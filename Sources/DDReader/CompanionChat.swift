@@ -65,7 +65,7 @@ enum CompanionNudge: Equatable, Sendable {
     /// Said when no model is set up, so she can still keep the reader company.
     func offlineLine(persona: CompanionPersona, page: Int, language: CompanionLanguage = .chinese) -> String {
         if language == .japanese { return japaneseLine(persona: persona, page: page) }
-        switch self {
+        return switch self {
         case let .lingering(minutes):
             page > 0 ? "第 \(page) 页已经看了 \(minutes) 分钟啦，要不要眨眨眼、伸个懒腰？" : "看了好久啦，歇一下眼睛吧？"
         case .selection:
