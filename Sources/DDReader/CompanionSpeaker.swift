@@ -18,6 +18,10 @@ final class CompanionSpeaker {
     private var finishedRendering = false
     private var timer: Timer?
     private var generation = 0
+    /// The line being rendered, kept so it can be spoken directly if rendering gives no sound.
+    private var fallback: AVSpeechUtterance?
+    private var heardAudio = false
+    private var watchdog: DispatchWorkItem?
 
     static let window = 1.0 / 60.0
 
@@ -25,15 +29,33 @@ final class CompanionSpeaker {
         engine.attach(player)
     }
 
-    var isSpeaking: Bool { timer != nil }
+    var isSpeaking: Bool { timer != nil || synthesizer.isSpeaking }
 
-    func speak(_ text: String, language: String = "zh-CN") {
+    /// Says `text` with an installed macOS voice for `language`. Returns false, and says
+    /// nothing, when this Mac has no voice for that language.
+    @discardableResult
+    func speak(_ text: String, language: String = "zh-CN", pitch: Float = 1.2,
+               rate: Float = AVSpeechUtteranceDefaultSpeechRate) -> Bool {
         stop()
         generation += 1
+        guard let voice = Self.voice(for: language) else { return false }
         let current = generation
         let utterance = AVSpeechUtterance(string: text)
-        utterance.voice = AVSpeechSynthesisVoice(language: language) ?? AVSpeechSynthesisVoice(language: "zh-CN")
-        utterance.pitchMultiplier = 1.2
+        utterance.voice = voice
+        utterance.pitchMultiplier = pitch
+        utterance.rate = rate
+        fallback = utterance
+        heardAudio = false
+        // Some voices (Siri and downloaded premium ones among them) render nothing to
+        // buffers. If no sound arrives soon, speak the line directly instead.
+        let work = DispatchWorkItem { [weak self] in
+            MainActor.assumeIsolated {
+                guard let self, self.generation == current, !self.heardAudio else { return }
+                self.speakDirectly()
+            }
+        }
+        watchdog = work
+        DispatchQueue.main.asyncAfter(deadline: .now() + 1.5, execute: work)
         // Explicitly @Sendable: the voice calls back on its own queue, not the main actor.
         synthesizer.write(utterance) { @Sendable [weak self] buffer in
             guard let pcm = buffer as? AVAudioPCMBuffer else { return }
@@ -45,10 +67,64 @@ final class CompanionSpeaker {
                 speaker.receive(samples, sampleRate: rate)
             }
         }
+        return true
+    }
+
+    /// The voice to use for a language: an installed, non-novelty voice for that exact
+    /// language if there is one, else one for the same language family, best quality first.
+    /// Nil when the Mac has none, so a Japanese line is never read by a Chinese voice.
+    nonisolated static func voice(for language: String) -> AVSpeechSynthesisVoice? {
+        let voices = AVSpeechSynthesisVoice.speechVoices().filter { !$0.voiceTraits.contains(.isNoveltyVoice) }
+        let family = language.prefix(2).lowercased()
+        let exact = voices.filter { $0.language.caseInsensitiveCompare(language) == .orderedSame }
+        let related = voices.filter { $0.language.prefix(2).lowercased() == family }
+        let pool = exact.isEmpty ? related : exact
+        return pool.max { $0.quality.rawValue < $1.quality.rawValue }
+    }
+
+    /// What to tell the reader when no voice is installed for her language.
+    nonisolated static func missingVoiceMessage(language: String) -> String {
+        let name = language.lowercased().hasPrefix("ja") ? "日语" : "中文"
+        return "这台 Mac 还没有\(name)的系统语音，所以我先不出声。可以在「系统设置 › 辅助功能 › 朗读内容 › 系统嗓音 › 管理嗓音…」里下载一个\(name)声音，或者装上 VOICEVOX。"
+    }
+
+    /// Plays the line straight to the speakers, for voices that do not render to buffers.
+    /// The mouth does not follow this sound.
+    private func speakDirectly() {
+        guard let utterance = fallback else { return }
+        fallback = nil
+        heardAudio = true
+        // Buffers still on their way belong to the abandoned rendering.
+        generation += 1
+        synthesizer.stopSpeaking(at: .immediate)
+        let copy = AVSpeechUtterance(string: utterance.speechString)
+        copy.voice = utterance.voice
+        copy.pitchMultiplier = utterance.pitchMultiplier
+        copy.rate = utterance.rate
+        synthesizer.speak(copy)
+    }
+
+    /// Plays audio a voice engine made, with the mouth following it.
+    func play(_ audio: WAVDecoder.Audio) {
+        stop()
+        generation += 1
+        guard !audio.samples.isEmpty else { return }
+        receive(audio.samples, sampleRate: audio.sampleRate)
+        receive([], sampleRate: audio.sampleRate)
+    }
+
+    /// About how long the macOS voice takes to say `text`, for pacing the balloon.
+    nonisolated static func estimatedDuration(of text: String, rate: Float) -> TimeInterval {
+        let speed = Double(max(0.2, rate) / AVSpeechUtteranceDefaultSpeechRate)
+        let japanese = CompanionLanguage.detect(text) == .japanese
+        return Double(text.count) / ((japanese ? 7.5 : 4.5) * speed)
     }
 
     func stop() {
         generation += 1
+        watchdog?.cancel()
+        watchdog = nil
+        fallback = nil
         synthesizer.stopSpeaking(at: .immediate)
         timer?.invalidate()
         timer = nil
@@ -66,10 +142,16 @@ final class CompanionSpeaker {
 
     private func receive(_ samples: [Float], sampleRate: Double) {
         if samples.isEmpty {
+            if !heardAudio, fallback != nil {
+                // The voice finished without any sound: let it speak the line itself.
+                speakDirectly()
+                return
+            }
             finishedRendering = true
             checkDone()
             return
         }
+        heardAudio = true
         if format?.sampleRate != sampleRate {
             guard let mono = AVAudioFormat(standardFormatWithSampleRate: sampleRate, channels: 1) else { return }
             if engine.isRunning { engine.stop() }

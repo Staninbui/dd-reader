@@ -53,18 +53,23 @@ final class CompanionPanel: NSPanel {
 }
 
 /// Covers the character. Dragging moves the whole window, a click opens the chat box,
-/// a double-click plays a motion, the scroll wheel resizes and a right-click opens the
-/// companion menu.
+/// pressing and holding talks to her by voice, a double-click plays a motion, the scroll
+/// wheel resizes and a right-click opens the companion menu.
 @MainActor
 final class CompanionDragSurface: NSView {
     var onClick: (() -> Void)?
     var onDoubleClick: (() -> Void)?
+    var onHoldBegan: (() -> Void)?
+    var onHoldEnded: (() -> Void)?
     var onScroll: ((CGFloat) -> Void)?
     var makeMenu: (() -> NSMenu?)?
     private var downAt: CGPoint?
     private var origin = CGPoint.zero
     private var dragging = false
     private var pendingClick: DispatchWorkItem?
+    private var pendingHold: DispatchWorkItem?
+    private var holding = false
+    static let holdDelay: TimeInterval = 0.45
 
     override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
 
@@ -72,6 +77,8 @@ final class CompanionDragSurface: NSView {
         if event.clickCount >= 2 {
             pendingClick?.cancel()
             pendingClick = nil
+            pendingHold?.cancel()
+            pendingHold = nil
             downAt = nil
             onDoubleClick?()
             return
@@ -79,23 +86,43 @@ final class CompanionDragSurface: NSView {
         downAt = NSEvent.mouseLocation
         origin = window?.frame.origin ?? .zero
         dragging = false
+        holding = false
+        let hold = DispatchWorkItem { [weak self] in
+            MainActor.assumeIsolated {
+                guard let self, self.downAt != nil, !self.dragging else { return }
+                self.pendingHold = nil
+                self.holding = true
+                self.onHoldBegan?()
+            }
+        }
+        pendingHold = hold
+        DispatchQueue.main.asyncAfter(deadline: .now() + Self.holdDelay, execute: hold)
     }
 
     override func mouseDragged(with event: NSEvent) {
-        guard let downAt, let window else { return }
+        guard let downAt, let window, !holding else { return }
         let now = NSEvent.mouseLocation
         let dx = now.x - downAt.x
         let dy = now.y - downAt.y
         if !dragging, hypot(dx, dy) < 3 { return }
+        pendingHold?.cancel()
+        pendingHold = nil
         dragging = true
         NSCursor.closedHand.set()
         window.setFrameOrigin(CGPoint(x: origin.x + dx, y: origin.y + dy))
     }
 
     override func mouseUp(with event: NSEvent) {
+        pendingHold?.cancel()
+        pendingHold = nil
         defer {
             downAt = nil
             dragging = false
+            holding = false
+        }
+        if holding {
+            onHoldEnded?()
+            return
         }
         guard downAt != nil, !dragging, event.clickCount == 1 else { return }
         // Wait out a possible second click, so a double-click does not also open the chat box.
@@ -155,6 +182,15 @@ final class Live2DPanelController: NSWindowController, NSWindowDelegate {
     private var pending: Task<Void, Never>?
     private var initiative = CompanionInitiative()
     private var initiativeTimer: Timer?
+    private let voice = CompanionVoice()
+    private let listener = CompanionListener()
+    private var voiceTask: Task<Void, Never>?
+    private var listenTask: Task<Void, Never>?
+    private var wantsListening = false
+    private var listeningByKey = false
+    private var keyMonitor: Any?
+    /// Languages she has already said she has no system voice for, this run.
+    private var missingVoiceNoted: Set<String> = []
 
     let modelPopup = NSPopUpButton()
     let expressionPopup = NSPopUpButton()
@@ -176,7 +212,9 @@ final class Live2DPanelController: NSWindowController, NSWindowDelegate {
     private static let heightKey = "live2d.height"
     private static let modelKey = "live2d.model"
     private static let frequencyKey = "live2d.initiative"
-    private static let readAloudKey = "live2d.readAloud"
+    private static let voiceKey = "live2d.voice"
+    private static let languageKey = "live2d.language"
+    private static let hearingKey = "live2d.hearing"
 
     init(library: Live2DLibrary = Live2DLibrary(), host: NSWindow? = nil, pdfView: PDFView? = nil,
          defaults: UserDefaults = .standard, aiSettings: AISettingsStore = .shared,
@@ -214,8 +252,17 @@ final class Live2DPanelController: NSWindowController, NSWindowDelegate {
             if NSApp.keyWindow is CompanionPanel { self?.host?.makeKey() }
         }
         bubble.onMouth = { [weak self] level in
-            guard let self, !self.readAloud else { return }
+            // With a voice, the sound moves her mouth; the typing only does when she is silent.
+            guard let self, self.voiceMode == .off else { return }
             self.mouth(level)
+        }
+        listener.onPartial = { [weak self] text in
+            guard let self, let panel = self.window else { return }
+            self.bubble.heard(text, parent: panel)
+        }
+        keyMonitor = NSEvent.addLocalMonitorForEvents(matching: [.keyDown, .keyUp]) { [weak self] event in
+            let consumed = MainActor.assumeIsolated { self?.handleTalkKey(event) ?? false }
+            return consumed ? nil : event
         }
         if let pdfView {
             NotificationCenter.default.addObserver(self, selector: #selector(documentChanged),
@@ -251,6 +298,9 @@ final class Live2DPanelController: NSWindowController, NSWindowDelegate {
     func hide() {
         pending?.cancel()
         pending = nil
+        voiceTask?.cancel()
+        voiceTask = nil
+        stopListening()
         bubble.hide()
         initiativeTimer?.invalidate()
         initiativeTimer = nil
@@ -339,6 +389,8 @@ final class Live2DPanelController: NSWindowController, NSWindowDelegate {
             content.addSubview(view)
         }
         dragSurface.onClick = { [weak self] in self?.talk() }
+        dragSurface.onHoldBegan = { [weak self] in self?.beginListening() }
+        dragSurface.onHoldEnded = { [weak self] in self?.endListening() }
         dragSurface.onDoubleClick = { [weak self] in self?.playTapMotion() }
         dragSurface.onScroll = { [weak self] delta in self?.resize(by: delta) }
         dragSurface.makeMenu = { [weak self] in self?.companionMenu() }
@@ -447,7 +499,10 @@ final class Live2DPanelController: NSWindowController, NSWindowDelegate {
             item.state = initiative.frequency == frequency ? .on : .off
         }
         talkItem.submenu = talkMenu
-        add("朗读她的话（系统语音）", #selector(toggleReadAloud), on: readAloud)
+        let hint = menu.addItem(withTitle: "按住她或按住 ⌥空格 说话", action: nil, keyEquivalent: "")
+        hint.isEnabled = false
+        let voiceItem = menu.addItem(withTitle: "声音和语言", action: nil, keyEquivalent: "")
+        voiceItem.submenu = voiceMenu()
         if !history.isEmpty { add("忘掉刚才的对话", #selector(forgetChat)) }
         menu.addItem(.separator())
         add(controls.isHidden ? "显示控制栏" : "收起控制栏", #selector(toggleControls))
@@ -574,6 +629,8 @@ final class Live2DPanelController: NSWindowController, NSWindowDelegate {
         bubble.hide()
         pending?.cancel()
         pending = nil
+        voiceTask?.cancel()
+        voiceTask = nil
         history = []
         fps = 0
         loadMs = 0
@@ -612,7 +669,7 @@ final class Live2DPanelController: NSWindowController, NSWindowDelegate {
     @objc private func speakLine() {
         let text = lineField.stringValue.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !text.isEmpty else { return }
-        speaker.speak(text)
+        say(text)
     }
 
     @objc private func toggleControls() {
@@ -672,7 +729,17 @@ final class Live2DPanelController: NSWindowController, NSWindowDelegate {
 
     // MARK: Chat
 
-    private var readAloud: Bool { defaults.bool(forKey: Self.readAloudKey) }
+    private var voiceMode: CompanionVoiceMode {
+        CompanionVoiceMode(rawValue: defaults.string(forKey: Self.voiceKey) ?? "") ?? .character
+    }
+
+    private var language: CompanionLanguage {
+        CompanionLanguage(rawValue: defaults.string(forKey: Self.languageKey) ?? "") ?? .chinese
+    }
+
+    private var hearing: CompanionHearing {
+        CompanionHearing(rawValue: defaults.string(forKey: Self.hearingKey) ?? "") ?? .chinese
+    }
 
     private var persona: CompanionPersona {
         CompanionPersona.forModel(modelPopup.titleOfSelectedItem ?? "")
@@ -694,6 +761,9 @@ final class Live2DPanelController: NSWindowController, NSWindowDelegate {
         guard let panel = window, !setupBoxVisible else { return }
         pending?.cancel()
         pending = nil
+        voiceTask?.cancel()
+        voiceTask = nil
+        stopListening()
         speaker.stop()
         bubble.ask(parent: panel)
     }
@@ -708,9 +778,141 @@ final class Live2DPanelController: NSWindowController, NSWindowDelegate {
         defaults.set(raw, forKey: Self.frequencyKey)
     }
 
-    @objc private func toggleReadAloud() {
-        defaults.set(!readAloud, forKey: Self.readAloudKey)
-        if !readAloud { speaker.stop() }
+    // MARK: Voice
+
+    private func voiceMenu() -> NSMenu {
+        let menu = NSMenu(title: "声音和语言")
+        func section(_ title: String) {
+            let item = menu.addItem(withTitle: title, action: nil, keyEquivalent: "")
+            item.isEnabled = false
+        }
+        func choice(_ title: String, _ action: Selector, _ value: String, on: Bool) {
+            let item = menu.addItem(withTitle: title, action: action, keyEquivalent: "")
+            item.target = self
+            item.representedObject = value
+            item.state = on ? .on : .off
+            item.indentationLevel = 1
+        }
+        section("她的声音")
+        for mode in CompanionVoiceMode.allCases {
+            choice(mode.title, #selector(pickVoiceMode(_:)), mode.rawValue, on: mode == voiceMode)
+        }
+        section("她说的语言")
+        for option in CompanionLanguage.allCases {
+            choice(option.title, #selector(pickLanguage(_:)), option.rawValue, on: option == language)
+        }
+        section("你说的语言（按住说话时）")
+        for option in CompanionHearing.allCases {
+            choice(option.title, #selector(pickHearing(_:)), option.rawValue, on: option == hearing)
+        }
+        menu.addItem(.separator())
+        let edit = menu.addItem(withTitle: "编辑声线设置…", action: #selector(editVoices), keyEquivalent: "")
+        edit.target = self
+        if !voice.lastCredit.isEmpty {
+            let last = menu.addItem(withTitle: "上一句的声音：\(voice.lastCredit)", action: nil, keyEquivalent: "")
+            last.isEnabled = false
+        }
+        return menu
+    }
+
+    @objc private func pickVoiceMode(_ sender: NSMenuItem) {
+        guard let raw = sender.representedObject as? String, let mode = CompanionVoiceMode(rawValue: raw) else { return }
+        defaults.set(raw, forKey: Self.voiceKey)
+        if mode == .off { speaker.stop() }
+    }
+
+    @objc private func pickLanguage(_ sender: NSMenuItem) {
+        guard let raw = sender.representedObject as? String, CompanionLanguage(rawValue: raw) != nil else { return }
+        defaults.set(raw, forKey: Self.languageKey)
+        // Earlier lines were in the other language; starting fresh keeps her consistent.
+        history = []
+    }
+
+    @objc private func pickHearing(_ sender: NSMenuItem) {
+        guard let raw = sender.representedObject as? String, CompanionHearing(rawValue: raw) != nil else { return }
+        defaults.set(raw, forKey: Self.hearingKey)
+    }
+
+    /// Opens companion-voices.json in TextEdit, creating it from the template first.
+    @objc private func editVoices() {
+        do {
+            let file = try voice.prepareSettingsFile()
+            let textEdit = URL(fileURLWithPath: "/System/Applications/TextEdit.app")
+            NSWorkspace.shared.open([file], withApplicationAt: textEdit, configuration: NSWorkspace.OpenConfiguration())
+        } catch {
+            if let panel = window { bubble.say("声线设置文件建不出来：\(error.localizedDescription)", parent: panel, typing: false) }
+        }
+    }
+
+    // MARK: Push to talk
+
+    /// ⌥Space held down while DD Reader is in front.
+    private func handleTalkKey(_ event: NSEvent) -> Bool {
+        guard event.keyCode == 49 else { return false }
+        if event.type == .keyDown {
+            let flags = event.modifierFlags.intersection(.deviceIndependentFlagsMask)
+            guard flags.contains(.option), !flags.contains(.command), !flags.contains(.control) else { return false }
+            if !event.isARepeat, !listeningByKey {
+                listeningByKey = true
+                beginListening()
+            }
+            return true
+        }
+        guard listeningByKey else { return false }
+        listeningByKey = false
+        endListening()
+        return true
+    }
+
+    private func beginListening() {
+        if !isShown { showWindow(nil) }
+        guard let panel = window, !setupBoxVisible else { return }
+        pending?.cancel()
+        pending = nil
+        voiceTask?.cancel()
+        voiceTask = nil
+        speaker.stop()
+        wantsListening = true
+        bubble.listen(parent: panel)
+        let hearing = self.hearing
+        listenTask?.cancel()
+        listenTask = Task { [weak self] in
+            guard let self else { return }
+            let failure = await self.listener.start(locale: hearing)
+            self.listenTask = nil
+            if let failure {
+                self.wantsListening = false
+                self.bubble.say(CompanionListener.message(for: failure), parent: panel, typing: false)
+            } else if !self.wantsListening {
+                // Let go before listening started.
+                self.listener.cancel()
+                self.bubble.hide()
+            }
+        }
+    }
+
+    private func endListening() {
+        guard wantsListening else { return }
+        wantsListening = false
+        // Still asking for permission: the task above tidies up once it returns.
+        guard listener.isListening else { return }
+        listener.stop { [weak self] text in
+            guard let self, let panel = self.window else { return }
+            if text.isEmpty {
+                self.bubble.say("没听清，再说一次？", parent: panel, typing: false)
+            } else {
+                self.bubble.hide()
+                self.send(text)
+            }
+        }
+    }
+
+    private func stopListening() {
+        wantsListening = false
+        listeningByKey = false
+        listenTask?.cancel()
+        listenTask = nil
+        listener.cancel()
     }
 
     @objc private func forgetChat() {
@@ -768,13 +970,14 @@ final class Live2DPanelController: NSWindowController, NSWindowDelegate {
         switch brain() {
         case let .unavailable(reason):
             if let nudge {
-                say(nudge.offlineLine(persona: persona, page: context.pageNumber))
+                say(nudge.offlineLine(persona: persona, page: context.pageNumber, language: language))
             } else {
                 say(reason)
             }
         case let .ready(endpoint, model, key):
             let messages = CompanionPrompt.messages(persona: persona, context: context, history: history,
-                                                    userLine: userLine, nudge: nudge, local: AIEndpoint.isLocal(endpoint))
+                                                    userLine: userLine, nudge: nudge, local: AIEndpoint.isLocal(endpoint),
+                                                    language: language)
             // She only shows she is thinking when the reader asked her something.
             if userLine != nil { bubble.think(parent: panel) }
             let client = chat
@@ -815,15 +1018,47 @@ final class Live2DPanelController: NSWindowController, NSWindowDelegate {
         }
     }
 
+    /// Shows the line in her balloon and, unless she is set to be silent, says it with the
+    /// best voice that is running. The balloon waits for the voice so the two stay together.
     private func say(_ line: String) {
         guard let panel = window else { return }
-        bubble.say(line, parent: panel)
-        if readAloud { speaker.speak(line) }
+        voiceTask?.cancel()
+        voiceTask = nil
+        speaker.stop()
+        let mode = voiceMode
+        guard mode != .off else {
+            bubble.say(line, parent: panel)
+            return
+        }
+        let model = modelPopup.titleOfSelectedItem ?? ""
+        if self.voice.waits(mode: mode, line: line, model: model), bubble.mode != .thinking { bubble.think(parent: panel) }
+        let voice = self.voice
+        voiceTask = Task { [weak self] in
+            let rendition = await voice.render(line, model: model, mode: mode)
+            guard !Task.isCancelled, let self, let panel = self.window else { return }
+            self.voiceTask = nil
+            switch rendition {
+            case let .audio(audio, _):
+                self.speaker.play(audio)
+                self.bubble.say(line, parent: panel, duration: audio.duration)
+            case let .system(language, pitch, rate):
+                if self.speaker.speak(line, language: language, pitch: pitch, rate: rate) {
+                    self.bubble.say(line, parent: panel, duration: CompanionSpeaker.estimatedDuration(of: line, rate: rate))
+                } else if self.missingVoiceNoted.insert(language).inserted {
+                    // No macOS voice for this language: say why once, then stay quiet.
+                    self.bubble.say(line + "\n\n" + CompanionSpeaker.missingVoiceMessage(language: language), parent: panel)
+                } else {
+                    self.bubble.say(line, parent: panel)
+                }
+            case .silent:
+                self.bubble.say(line, parent: panel)
+            }
+        }
     }
 
     /// Every few seconds: is there something she would bring up now?
     private func checkInitiative() {
-        guard isShown, ready, pending == nil, NSApp.isActive, let host, host.isVisible, !host.isMiniaturized else { return }
+        guard isShown, ready, pending == nil, voiceTask == nil, !wantsListening, NSApp.isActive, let host, host.isVisible, !host.isMiniaturized else { return }
         let now = Date()
         if let anyInput = CGEventType(rawValue: ~0) {
             let idle = CGEventSource.secondsSinceLastEventType(.combinedSessionState, eventType: anyInput)

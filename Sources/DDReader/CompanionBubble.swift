@@ -77,7 +77,7 @@ final class ComicBubbleView: NSView {
 /// the character's window, so it travels with her.
 @MainActor
 final class CompanionBubble: NSObject, NSTextFieldDelegate {
-    enum Mode: Equatable { case hidden, input, thinking, line }
+    enum Mode: Equatable { case hidden, input, listening, thinking, line }
 
     static let maxWidth: CGFloat = 260
 
@@ -87,6 +87,8 @@ final class CompanionBubble: NSObject, NSTextFieldDelegate {
     private(set) var mode = Mode.hidden
     private var full = ""
     private var shown = 0
+    private var progress = 0.0
+    private var perTick = 1.0
     private var ticker: Timer?
     private var hideAt: Date?
     private var dots = 0
@@ -154,13 +156,32 @@ final class CompanionBubble: NSObject, NSTextFieldDelegate {
         startTicker()
     }
 
+    /// While the reader holds to talk: a gray balloon with what has been heard so far.
+    func listen(parent: NSWindow) {
+        mode = .listening
+        stopTicker()
+        field.isHidden = true
+        balloon.fill = NSColor(white: 0.95, alpha: 1)
+        balloon.text = "在听…松开就发给她"
+        place(size: ComicBubbleView.size(for: balloon.text, maxWidth: Self.maxWidth), parent: parent)
+    }
+
+    func heard(_ text: String, parent: NSWindow) {
+        guard mode == .listening else { return }
+        balloon.text = text
+        place(size: ComicBubbleView.size(for: text, maxWidth: Self.maxWidth), parent: parent)
+    }
+
     /// Types `text` out a few characters at a time, then leaves it up long enough to read.
-    func say(_ text: String, parent: NSWindow, typing: Bool = true) {
+    /// With `duration` (how long her voice takes), the typing keeps pace with the voice.
+    func say(_ text: String, parent: NSWindow, typing: Bool = true, duration: TimeInterval? = nil) {
         mode = .line
         field.isHidden = true
         balloon.fill = .white
         full = text
         shown = typing ? 0 : text.count
+        progress = Double(shown)
+        perTick = Self.typingRate(characters: text.count, duration: duration) / Self.ticksPerSecond
         balloon.text = typing ? "" : text
         hideAt = nil
         place(size: ComicBubbleView.size(for: text, maxWidth: Self.maxWidth), parent: parent)
@@ -176,6 +197,14 @@ final class CompanionBubble: NSObject, NSTextFieldDelegate {
         panel.parent?.removeChildWindow(panel)
         panel.orderOut(nil)
         if was != .hidden { onDismiss?() }
+    }
+
+    static let ticksPerSecond = 30.0
+
+    /// Characters per second: 30 on its own, or the voice's pace, kept between 4 and 30.
+    nonisolated static func typingRate(characters: Int, duration: TimeInterval?) -> Double {
+        guard let duration, duration > 0, characters > 0 else { return 30 }
+        return min(30, max(4, Double(characters) / duration))
     }
 
     /// How long a finished line stays up.
@@ -208,7 +237,7 @@ final class CompanionBubble: NSObject, NSTextFieldDelegate {
 
     private func startTicker() {
         stopTicker()
-        ticker = Timer.scheduledTimer(withTimeInterval: 1.0 / 30, repeats: true) { [weak self] _ in
+        ticker = Timer.scheduledTimer(withTimeInterval: 1.0 / Self.ticksPerSecond, repeats: true) { [weak self] _ in
             MainActor.assumeIsolated { self?.tick() }
         }
     }
@@ -227,7 +256,10 @@ final class CompanionBubble: NSObject, NSTextFieldDelegate {
             balloon.text = String(repeating: "·", count: (dots / 8) % 3 + 1)
         case .line:
             if shown < full.count {
-                shown += 1
+                progress += perTick
+                let next = min(full.count, Int(progress))
+                guard next > shown else { return }
+                shown = next
                 balloon.text = String(full.prefix(shown))
                 phase += 0.9
                 onMouth?(Self.mouthLevel(for: full[full.index(full.startIndex, offsetBy: shown - 1)], phase: phase))
@@ -237,7 +269,7 @@ final class CompanionBubble: NSObject, NSTextFieldDelegate {
             } else if let hideAt, Date() >= hideAt {
                 hide()
             }
-        case .input, .hidden:
+        case .input, .listening, .hidden:
             stopTicker()
         }
     }
@@ -247,7 +279,7 @@ final class CompanionBubble: NSObject, NSTextFieldDelegate {
             shown = full.count
             balloon.text = full
             onMouth?(0)
-        } else if mode != .input {
+        } else if mode != .input, mode != .listening {
             hide()
         }
     }
