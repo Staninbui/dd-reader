@@ -5,8 +5,13 @@ final class ReadingWindow: NSWindow {
         didSet {
             NotificationCenter.default.addObserver(self, selector: #selector(cancelLookup),
                 name: NSApplication.didResignActiveNotification, object: nil)
+            // Hover lookup needs pointer moves without a pressed button.
+            acceptsMouseMovedEvents = true
         }
     }
+
+    /// Double-click, hover key and lookup-after-drag choices. Tests inject their own.
+    var gestures = LookupGestures.shared
 
     private enum Lookup {
         case idle
@@ -15,12 +20,14 @@ final class ReadingWindow: NSWindow {
         case sliding(ColumnSelection, PDFSelection)
         // Keep the origin in window coordinates while the preview bar resizes.
         case selecting(CGPoint, ColumnSelection?)
+        // A plain drag handed to PDFKit. Its release opens the preview.
+        case native
         case cancelled
 
         var active: Bool {
             switch self {
             case .pending, .link, .sliding, .selecting: true
-            case .idle, .cancelled: false
+            case .idle, .native, .cancelled: false
             }
         }
     }
@@ -29,6 +36,7 @@ final class ReadingWindow: NSWindow {
     private static let tolerance: CGFloat = 5
     private static let previewMS = 120
     private var lookup = Lookup.idle
+    private var hoverPending = false
     var trackingLookup: Bool { lookup.active }
     private var scheduled: DispatchWorkItem?
     private var lastHint = ""
@@ -37,6 +45,8 @@ final class ReadingWindow: NSWindow {
         DispatchQueue.main.asyncAfter(deadline: .now() + .milliseconds(delay), execute: work)
     }
     var resumeNative: ((NSEvent, NSEvent) -> Void)?
+    /// Tests stand in for PDFKit's own drag tracking after a native hand-off.
+    var continueNative: ((NSEvent) -> Void)?
 
     private func after(_ ms: Int, _ action: @escaping @MainActor (ReadingWindow) -> Void) {
         scheduled?.cancel()
@@ -53,6 +63,7 @@ final class ReadingWindow: NSWindow {
     private func finish(_ state: Lookup = .idle) {
         scheduled?.cancel()
         scheduled = nil
+        hoverPending = false
         lookup = state
     }
 
@@ -119,6 +130,10 @@ final class ReadingWindow: NSWindow {
         case .idle: return false
         case .cancelled:
             if up { finish() }
+        case .native:
+            // PDFKit keeps tracking the drag. Once it sees the release, preview its selection.
+            if let continueNative { continueNative(event) } else { super.sendEvent(event) }
+            if up { finishNativeDrag() }
         case let .link(link, origin):
             guard up else { return true }
             finish()
@@ -130,7 +145,8 @@ final class ReadingWindow: NSWindow {
         case let .pending(down):
             let p = event.locationInWindow, start = down.locationInWindow
             if up || hypot(p.x - start.x, p.y - start.y) > Self.tolerance {
-                finish()
+                // A drag that leaves before the hold is a normal PDFKit selection.
+                finish(!up && gestures.lookUpAfterDrag ? .native : .idle)
                 forward(down, followedBy: event)
             }
         case let .selecting(origin, existing):
@@ -172,6 +188,50 @@ final class ReadingWindow: NSWindow {
         // PDFKit may run its own tracking loop inside mouseDown.
         NSApp.postEvent(event, atStart: true)
         super.sendEvent(down)
+        // When that loop already consumed the release, the drag is over here.
+        if case .native = lookup,
+           NSApp.currentEvent?.type == .leftMouseUp || NSEvent.pressedMouseButtons & 1 == 0 {
+            finishNativeDrag()
+        }
+    }
+
+    private func finishNativeDrag() {
+        finish()
+        reader?.lookUpNativeSelection()
+    }
+
+    // MARK: - Hover lookup
+
+    private func hover(_ event: NSEvent) {
+        guard let reader, reader.view.document != nil,
+              gestures.hoverModifier.isHeld(in: event.modifierFlags),
+              !lookup.active, !(firstResponder is NSTextView) else {
+            cancelHover()
+            return
+        }
+        let location = event.type == .flagsChanged ? mouseLocationOutsideOfEventStream : event.locationInWindow
+        let view = reader.view
+        let hit = contentView?.hitTest(location)
+        guard view.bounds.contains(view.convert(location, from: nil)),
+              hit?.isDescendant(of: view) == true, !(hit is NSScroller) else {
+            cancelHover()
+            return
+        }
+        // Pressing the key looks up at once. Moving waits for the pointer to settle.
+        let delay = event.type == .flagsChanged ? 0 : Self.previewMS
+        after(delay) { window in
+            window.hoverPending = false
+            guard !window.lookup.active, let reader = window.reader else { return }
+            reader.hoverPreview(at: reader.view.convert(location, from: nil))
+        }
+        hoverPending = true
+    }
+
+    private func cancelHover() {
+        guard hoverPending else { return }
+        hoverPending = false
+        scheduled?.cancel()
+        scheduled = nil
     }
 
     private var workspace: ReadingWorkspace? { reader?.view.superview as? ReadingWorkspace }
@@ -303,6 +363,7 @@ final class ReadingWindow: NSWindow {
             }
         }
         if event.type == .scrollWheel && lookup.active { cancelLookup() }
+        if event.type == .mouseMoved || event.type == .flagsChanged { hover(event) }
         guard let reader, [.leftMouseDown, .leftMouseDragged, .leftMouseUp].contains(event.type) else {
             super.sendEvent(event)
             return
@@ -321,14 +382,15 @@ final class ReadingWindow: NSWindow {
                     lookup = .selecting(event.locationInWindow, nil)
                     return
                 }
-                if event.clickCount == 1, event.modifierFlags.intersection([.shift, .control, .command]).isEmpty,
+                if event.clickCount <= 2, event.modifierFlags.intersection([.shift, .control, .command]).isEmpty,
                    let page = view.page(for: point, nearest: false) {
                     let local = view.convert(point, to: page)
                     let interactiveAnnotation = page.annotations.reversed().first {
                         !HighlightRenderer.isHighlightAnnotation($0) && $0.bounds.contains(local)
                     }
                     if let annotation = interactiveAnnotation {
-                        if annotation.type == "Link" || annotation.type == PDFAnnotationSubtype.link.rawValue,
+                        if event.clickCount == 1,
+                           annotation.type == "Link" || annotation.type == PDFAnnotationSubtype.link.rawValue,
                            annotation.action is PDFActionGoTo || annotation.action == nil && annotation.url == nil {
                             lookup = .link(annotation, local)
                             return
@@ -337,7 +399,10 @@ final class ReadingWindow: NSWindow {
                         return
                     }
                     lookup = .pending(event)
-                    after(Self.holdMS) { $0.activate() }
+                    // A double-click is a long press that needs no wait: it looks up the
+                    // word at once, and keeping the button down slides like a hold.
+                    if event.clickCount == 2 { activate() }
+                    else { after(Self.holdMS) { $0.activate() } }
                     return
                 }
             }

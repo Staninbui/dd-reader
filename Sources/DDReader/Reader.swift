@@ -357,6 +357,33 @@ final class Reader: NSObject {
         previewSelection()
     }
 
+    /// Looks up the word under a pointer held with the hover key. Unlike a click it
+    /// stays quiet over blank space and leaves an unchanged word's preview alone.
+    @discardableResult
+    func hoverPreview(at point: CGPoint) -> Bool {
+        guard let page = view.page(for: point, nearest: false), hasTextLayer(page),
+              let word = WordPreview.word(at: point, in: view) else { return false }
+        if previewResult != nil, let current = view.currentSelection, current.coversSameText(as: word) {
+            return false
+        }
+        dismissPreview()
+        view.currentSelection = word
+        querySelection = view.currentSelection
+        previewSelection()
+        return true
+    }
+
+    /// Opens the preview for a plain drag that PDFKit has just finished selecting.
+    /// The selection stays native, so copying and closing the preview keep it.
+    @discardableResult
+    func lookUpNativeSelection() -> Bool {
+        guard view.document != nil, let selection = view.currentSelection,
+              LookupGestures.worthLookingUp(selection.string) else { return false }
+        querySelection = nil
+        previewSelection()
+        return true
+    }
+
     func previewSelection(message: String? = nil) {
         let selection = view.currentSelection
         let pages = selection?.pages ?? [view.currentPage].compactMap { $0 }

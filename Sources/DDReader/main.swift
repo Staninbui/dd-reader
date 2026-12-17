@@ -17,6 +17,7 @@ final class Application: NSObject, NSApplicationDelegate, NSWindowDelegate {
     private var sendQueueWindow: NotionSendQueueWindowController?
     private lazy var reader = Reader(history: history, notes: notes)
     private let hud = ReaderHUD()
+    private let lookupGestureMenu = LookupGestureMenu()
     private let recentMenu = NSMenu(title: "最近打开")
     private let recentPopover = NSPopover()
     private var popoverList: RecentListView?
@@ -112,6 +113,7 @@ final class Application: NSObject, NSApplicationDelegate, NSWindowDelegate {
         removeHL.target = window
         action("记一笔", #selector(ReadingWindow.composeNote), "n", shift: true)
         action("返回正文", #selector(ReadingWindow.returnToText), "\r", shift: true)
+        lookupGestureMenu.install(in: lookup)
         NSApp.mainMenu = menu
 
         window.title = "DD Reader"
