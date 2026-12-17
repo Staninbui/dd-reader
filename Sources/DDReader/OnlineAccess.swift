@@ -11,7 +11,7 @@ enum OnlineFeature: String, CaseIterable, Sendable {
     var title: String {
         switch self {
         case .wiktionaryEtymology: "从维基词典查词源"
-        case .aiExplanation: "AI 解释选中文字"
+        case .aiExplanation: "AI 解释（云端服务）"
         }
     }
 
@@ -21,7 +21,7 @@ enum OnlineFeature: String, CaseIterable, Sendable {
         case .wiktionaryEtymology:
             "打开后，在查词面板切到「词源」时，会把当前查询的单词或短语发送到 en.wiktionary.org。不会发送整句、笔记、PDF 或文件路径。维基词典的内容采用 CC BY-SA 4.0 许可。"
         case .aiExplanation:
-            "打开后，查询面板会出现「AI 解释」。只有你点这个按钮时，才会把选中的文字和同一页前后各约 \(ExplainRequest.contextLimit) 字原文发送到你在「AI 解释设置」里填写的服务。不会发送文件名、路径、笔记或其他页面。费用由你的服务账户承担，AI 的解释可能出错。"
+            "打开后，可以用云端服务做 AI 解释。只有你点「AI 解释」时，才会把选中的文字和同一页前后各约 \(ExplainRequest.contextLimit) 字原文发送到你在「AI 解释设置」里填写的服务。不会发送文件名、路径、笔记或其他页面。费用由你的服务账户承担，AI 的解释可能出错。本机模型不需要打开这个开关。"
         }
     }
 }

@@ -80,12 +80,15 @@ final class AIExplainBar: NSStackView {
             message = reason
         case .ready:
             if let request = model.request {
-                message = "点「AI 解释」后，会把选中文字和同页前后少量原文（共约 \(request.characterCount) 字）发送到 \(model.host)。"
-                    + "不会发送文件名、路径、笔记或其他页面。"
+                message = model.isLocal
+                    ? "点「AI 解释」后，会把选中文字和同页前后少量原文（共约 \(request.characterCount) 字）交给这台 Mac 上的模型。不出本机，也没有查询费用。"
+                    : "点「AI 解释」后，会把选中文字和同页前后少量原文（共约 \(request.characterCount) 字）发送到 \(model.host)，按服务商价格计费。"
+                        + "不会发送文件名、路径、笔记或其他页面。"
             }
         case .explaining:
             title = "取消"
-            message = "正在等待 \(model.host) 回复…"
+            message = model.isLocal ? "本机模型正在生成…第一次使用时要先把模型载入内存，可能要等几十秒。"
+                : "正在等待 \(model.host) 回复…"
         case let .result(text):
             title = "重新解释"
             heading += " · 可能出错，请对照原文"

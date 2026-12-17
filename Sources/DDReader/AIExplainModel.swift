@@ -41,10 +41,13 @@ final class AIExplainModel {
     /// Host and model shown next to the answer, so it is never mistaken for the dictionary.
     var serviceLabel: String {
         guard let endpoint = settings.endpoint, let model = settings.settings?.model else { return "" }
-        return "\(model) · \(endpoint.host ?? "")"
+        return isLocal ? "本机 · \(model)" : "\(model) · \(endpoint.host ?? "")"
     }
 
     var host: String { settings.endpoint?.host ?? "" }
+
+    /// The service runs on this Mac: nothing leaves it and there is no per-query cost.
+    var isLocal: Bool { settings.endpoint.map(AIEndpoint.isLocal) ?? false }
 
     /// A new selection, or nil when the panel has none. Never sends anything.
     func prepare(_ request: ExplainRequest?) {
@@ -106,23 +109,27 @@ final class AIExplainModel {
     }
 
     private func refreshAvailability() {
+        let available = availability()
         switch state {
         case .explaining, .result:
-            // Turning the feature off stops and hides everything at once.
-            if !online.isEnabled(.aiExplanation) {
+            // Turning the feature off or changing the service stops and clears the answer.
+            if available != .ready {
                 pending?.cancel()
                 pending = nil
-                state = .off
+                state = available
             }
         default:
-            state = availability()
+            state = available
         }
     }
 
+    /// A local service needs no internet switch, since nothing leaves the Mac.
+    /// A cloud service, or none yet, needs the reader to have allowed it.
     private func availability() -> State {
-        guard online.isEnabled(.aiExplanation) else { return .off }
+        let local = settings.settings?.isLocal ?? false
+        guard local || online.isEnabled(.aiExplanation) else { return .off }
         guard let current = settings.settings else {
-            return .needsSetup("还没有设置 AI 服务。打开「AI 解释设置」填写服务地址、模型和 API key。")
+            return .needsSetup("还没有设置 AI 服务。打开「AI 解释设置」选本机模型，或填写云端服务和 API key。")
         }
         if current.model.isEmpty { return .needsSetup(AIError.missingModel.message) }
         do {

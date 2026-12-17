@@ -1,38 +1,55 @@
 import AppKit
 
-/// Service address, model and API key for AI explanations. The key goes straight
-/// into the Keychain and is never shown again; the field is cleared after saving.
+/// Where AI explanations come from: a model on this Mac (free, nothing leaves it)
+/// or a cloud service with the reader's own key. The model is picked from the list
+/// the service reports, and can still be typed by hand.
 @MainActor
-final class AISettingsWindowController: NSWindowController {
+final class AISettingsWindowController: NSWindowController, NSComboBoxDelegate {
+    enum Mode: Int { case local = 0, cloud = 1 }
+
     private let settings: AISettingsStore
     private let keys: any AIKeyStore
     private let online: OnlineAccess
+    private let catalog: AIModelCatalog
+    private let probe: AIModelCatalog
+    private var detected: [LocalServer] = []
+    private var listing: Task<Void, Never>?
 
-    let enableBox = NSButton(checkboxWithTitle: "允许 AI 解释联网", target: nil, action: nil)
+    let modeSwitch = NSSegmentedControl(labels: ["本机模型", "云端服务"], trackingMode: .selectOne, target: nil, action: nil)
+    let localCaption = NSTextField(wrappingLabelWithString: "")
+    let findButton = NSButton(title: "查找本机服务", target: nil, action: nil)
+    let localServers = NSPopUpButton()
+    let enableBox = NSButton(checkboxWithTitle: "允许 AI 解释联网（云端服务需要）", target: nil, action: nil)
     let presets = NSPopUpButton()
     let baseField = NSTextField()
-    let modelField = NSTextField()
+    let modelBox = NSComboBox()
+    let refreshButton = NSButton(title: "刷新模型列表", target: nil, action: nil)
     let keyField = NSSecureTextField()
     let saveButton = NSButton(title: "保存", target: nil, action: nil)
     let deleteKeyButton = NSButton(title: "删除已保存的 key", target: nil, action: nil)
+    let clearButton = NSButton(title: "停用 AI 解释", target: nil, action: nil)
     let keyStatus = NSTextField(wrappingLabelWithString: "")
     let statusLabel = NSTextField(wrappingLabelWithString: "")
+    private var cloudViews: [NSView] = []
+    private var localViews: [NSView] = []
 
     init(settings: AISettingsStore = .shared, keys: any AIKeyStore = KeychainAIKeyStore(),
-         online: OnlineAccess = .shared) {
+         online: OnlineAccess = .shared, catalog: AIModelCatalog = AIModelCatalog(),
+         probe: AIModelCatalog = AIModelCatalog(transport: URLSessionAITransport(timeout: 2))) {
         self.settings = settings
         self.keys = keys
         self.online = online
-        let win = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 520, height: 520),
+        self.catalog = catalog
+        self.probe = probe
+        let win = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 520, height: 600),
                            styleMask: [.titled, .closable, .resizable], backing: .buffered, defer: false)
         win.title = "AI 解释设置"
         win.backgroundColor = Theme.chrome
         win.isReleasedWhenClosed = false
-        win.minSize = NSSize(width: 440, height: 440)
+        win.minSize = NSSize(width: 460, height: 480)
         super.init(window: win)
         buildUI()
         online.addObserver { [weak self] in self?.refreshSwitch() }
-        loadFields()
     }
 
     required init?(coder: NSCoder) { fatalError("Programmatic window controller") }
@@ -43,34 +60,65 @@ final class AISettingsWindowController: NSWindowController {
         loadFields()
     }
 
+    private var mode: Mode { Mode(rawValue: modeSwitch.selectedSegment) ?? .local }
+
     private func buildUI() {
         guard let content = window?.contentView else { return }
         let heading = NSTextField(labelWithString: "AI 解释")
         heading.font = .systemFont(ofSize: 15, weight: .semibold)
         let caption = NSTextField(wrappingLabelWithString:
-            "选中文字后，在查询面板点「AI 解释」，用你自己的 API key 请求兼容 OpenAI 接口的服务（DeepSeek、OpenAI、本机 Ollama 等）。"
-            + "只有点按钮时才发送：选中的文字和同一页前后各约 \(ExplainRequest.contextLimit) 字原文。"
-            + "不发送文件名、路径、笔记或其他页面。费用由你的服务账户承担。")
+            "选中文字后，在查询面板点「AI 解释」。只有点按钮时才会把选中的文字和同一页前后各约 \(ExplainRequest.contextLimit) 字原文交给模型。"
+            + "不发送文件名、路径、笔记或其他页面。")
         caption.font = .systemFont(ofSize: 11.5)
         caption.textColor = .secondaryLabelColor
 
+        modeSwitch.selectedSegment = Mode.local.rawValue
+        modeSwitch.target = self
+        modeSwitch.action = #selector(modeChanged)
+        modeSwitch.setAccessibilityLabel("模型来源")
+
+        localCaption.stringValue = "模型跑在这台 Mac 上：选中的文字不出本机，也没有查询费用，不需要联网开关。"
+            + "支持 Ollama、LM Studio、llama.cpp 等兼容 OpenAI 接口的本机服务。"
+        localCaption.font = .systemFont(ofSize: 11.5)
+        localCaption.textColor = .secondaryLabelColor
+        findButton.bezelStyle = .rounded
+        findButton.target = self
+        findButton.action = #selector(findLocal)
+        localServers.controlSize = .small
+        localServers.target = self
+        localServers.action = #selector(chooseLocalServer)
+        localServers.setAccessibilityLabel("找到的本机服务")
+        localServers.isHidden = true
+        let findRow = NSStackView(views: [findButton, localServers, NSView()])
+        findRow.spacing = 8
+
         enableBox.target = self
         enableBox.action = #selector(toggleEnabled)
-
         presets.addItem(withTitle: "选择常用服务…")
-        for preset in AIServiceSettings.presets { presets.addItem(withTitle: preset.title) }
+        for preset in AIServiceSettings.cloudPresets { presets.addItem(withTitle: preset.title) }
         presets.target = self
         presets.action = #selector(choosePreset)
         presets.controlSize = .small
 
-        baseField.placeholderString = "https://api.deepseek.com"
         baseField.setAccessibilityLabel("服务地址")
-        modelField.placeholderString = "deepseek-chat"
-        modelField.setAccessibilityLabel("模型名称")
-        keyField.placeholderString = "粘贴 API key（保存后清空输入框，本机 Ollama 可留空）"
-        keyField.setAccessibilityLabel("API key")
+        baseField.delegate = self
+        modelBox.placeholderString = "点「刷新模型列表」后从下拉框选，或直接输入"
+        modelBox.setAccessibilityLabel("模型")
+        modelBox.completes = true
+        modelBox.numberOfVisibleItems = 12
+        modelBox.delegate = self
+        modelBox.setContentHuggingPriority(.defaultLow, for: .horizontal)
+        refreshButton.controlSize = .small
+        refreshButton.bezelStyle = .rounded
+        refreshButton.target = self
+        refreshButton.action = #selector(refreshModels)
+        let modelRow = NSStackView(views: [modelBox, refreshButton])
+        modelRow.spacing = 6
 
-        for (button, selector) in [(saveButton, #selector(save)), (deleteKeyButton, #selector(deleteKey))] {
+        keyField.placeholderString = "粘贴 API key（保存后清空输入框）"
+        keyField.setAccessibilityLabel("API key")
+        for (button, selector) in [(saveButton, #selector(save)), (deleteKeyButton, #selector(deleteKey)),
+                                   (clearButton, #selector(clearSettings))] {
             button.bezelStyle = .rounded
             button.target = self
             button.action = selector
@@ -85,17 +133,20 @@ final class AISettingsWindowController: NSWindowController {
             field.font = .systemFont(ofSize: 12, weight: .medium)
             return field
         }
+        let keyLabel = fieldLabel("API key")
         let keyNote = NSTextField(wrappingLabelWithString:
-            "key 只存在本机钥匙串（不同步），按服务地址分开保存，所以不会被发到别的地址。")
+            "key 只存在本机钥匙串（不同步），按服务地址分开保存，所以不会被发到别的地址。费用由你的服务账户承担。")
         keyNote.font = .systemFont(ofSize: 11.5)
         keyNote.textColor = .secondaryLabelColor
-        let buttons = NSStackView(views: [saveButton, deleteKeyButton, NSView()])
+        let buttons = NSStackView(views: [saveButton, deleteKeyButton, NSView(), clearButton])
         buttons.spacing = 8
+        localViews = [localCaption, findRow]
+        cloudViews = [enableBox, presets, keyLabel, keyField, keyStatus, keyNote, deleteKeyButton]
         let serviceCard = CardView(fullWidthStack([
-            presets, fieldLabel("服务地址"), baseField, fieldLabel("模型"), modelField,
-            fieldLabel("API key"), keyField, keyStatus, keyNote, buttons
+            localCaption, findRow, enableBox, presets, fieldLabel("服务地址"), baseField,
+            fieldLabel("模型"), modelRow, keyLabel, keyField, keyStatus, keyNote, buttons
         ], spacing: 6))
-        let root = fullWidthStack([heading, caption, enableBox, serviceCard, statusLabel], spacing: 10)
+        let root = fullWidthStack([heading, caption, modeSwitch, serviceCard, statusLabel], spacing: 10)
         root.translatesAutoresizingMaskIntoConstraints = false
         content.addSubview(root)
         NSLayoutConstraint.activate([
@@ -104,15 +155,31 @@ final class AISettingsWindowController: NSWindowController {
             root.leadingAnchor.constraint(equalTo: content.leadingAnchor, constant: 16),
             root.trailingAnchor.constraint(equalTo: content.trailingAnchor, constant: -16)
         ])
+        applyMode()
     }
 
     private func loadFields() {
         let current = settings.settings
         baseField.stringValue = current?.baseURL ?? ""
-        modelField.stringValue = current?.model ?? ""
+        setModels([], selected: current?.model ?? "")
         keyField.stringValue = ""
         statusLabel.stringValue = ""
+        modeSwitch.selectedSegment = (current?.isLocal ?? true) ? Mode.local.rawValue : Mode.cloud.rawValue
         refreshSwitch()
+        applyMode()
+        if current == nil {
+            // First visit: look for a model server on this Mac and offer it.
+            findLocal()
+        } else if current?.isLocal == true || online.isEnabled(.aiExplanation) {
+            refreshModels()
+        }
+    }
+
+    private func applyMode() {
+        for view in localViews { view.isHidden = mode != .local }
+        for view in cloudViews { view.isHidden = mode != .cloud }
+        localServers.isHidden = mode != .local || detected.isEmpty
+        baseField.placeholderString = mode == .local ? "http://127.0.0.1:11434/v1" : "https://api.deepseek.com"
         refreshKeyStatus()
     }
 
@@ -121,7 +188,7 @@ final class AISettingsWindowController: NSWindowController {
     }
 
     private func refreshKeyStatus() {
-        guard let endpoint = try? AIEndpoint.chatURL(from: baseField.stringValue) else {
+        guard mode == .cloud, let endpoint = try? AIEndpoint.chatURL(from: baseField.stringValue) else {
             keyStatus.stringValue = ""
             deleteKeyButton.isEnabled = false
             return
@@ -130,6 +197,128 @@ final class AISettingsWindowController: NSWindowController {
         let saved = keys.hasKey(account: account)
         keyStatus.stringValue = saved ? "已为 \(account) 保存 key。输入新的 key 会替换它。" : "还没有为 \(account) 保存 key。"
         deleteKeyButton.isEnabled = saved
+    }
+
+    private func setModels(_ names: [String], selected: String) {
+        modelBox.removeAllItems()
+        modelBox.addItems(withObjectValues: names)
+        modelBox.stringValue = selected
+    }
+
+    private func isLocalAddress(_ text: String) -> Bool {
+        AIServiceSettings(baseURL: text, model: "").isLocal
+    }
+
+    // MARK: Actions
+
+    @objc private func modeChanged() {
+        listing?.cancel()
+        statusLabel.stringValue = ""
+        // Never carry a cloud address into local mode or the other way round.
+        if isLocalAddress(baseField.stringValue) != (mode == .local) {
+            baseField.stringValue = ""
+            setModels([], selected: "")
+        }
+        applyMode()
+        if mode == .local { findLocal() }
+    }
+
+    @objc private func findLocal() {
+        listing?.cancel()
+        findButton.isEnabled = false
+        show("正在查找这台 Mac 上的模型服务…", ok: true)
+        listing = Task { [weak self, probe] in
+            let found = await probe.detectLocalServers()
+            guard !Task.isCancelled, let self else { return }
+            self.findButton.isEnabled = true
+            self.detected = found
+            self.localServers.removeAllItems()
+            for server in found {
+                self.localServers.addItem(withTitle: "\(server.name)（\(server.models.count) 个模型）")
+            }
+            self.applyMode()
+            guard let first = found.first else {
+                if self.settings.settings == nil {
+                    // Nothing on this Mac: start on the cloud side instead.
+                    self.modeSwitch.selectedSegment = Mode.cloud.rawValue
+                    self.applyMode()
+                    self.show("这台 Mac 上没有找到正在运行的 Ollama、LM Studio 或 llama.cpp。启动后切回「本机模型」再找一次，或者先用云端服务。", ok: false)
+                } else {
+                    self.show("没有找到正在运行的本机模型服务。请先启动 Ollama 或 LM Studio。", ok: false)
+                }
+                return
+            }
+            let current = found.first(where: { $0.baseURL == self.baseField.stringValue }) ?? first
+            if let index = found.firstIndex(of: current) { self.localServers.selectItem(at: index) }
+            self.use(current)
+        }
+    }
+
+    @objc private func chooseLocalServer() {
+        guard detected.indices.contains(localServers.indexOfSelectedItem) else { return }
+        use(detected[localServers.indexOfSelectedItem])
+    }
+
+    private func use(_ server: LocalServer) {
+        modeSwitch.selectedSegment = Mode.local.rawValue
+        baseField.stringValue = server.baseURL
+        applyMode()
+        let keep = server.models.contains(modelBox.stringValue) ? modelBox.stringValue : (server.models.first ?? "")
+        setModels(server.models, selected: keep)
+        if server.models.isEmpty {
+            show("找到 \(server.name)，但还没有下载模型。先在 \(server.name) 里下载一个，再点「刷新模型列表」。", ok: false)
+        } else {
+            show("找到 \(server.name)，有 \(server.models.count) 个模型。选一个后点「保存」。", ok: true)
+        }
+    }
+
+    @objc private func refreshModels() {
+        let base = baseField.stringValue.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !base.isEmpty else { return }
+        let endpoint: URL
+        do {
+            endpoint = try AIEndpoint.chatURL(from: base)
+        } catch {
+            show((error as? AIError ?? .invalidBaseURL).message, ok: false)
+            return
+        }
+        let local = AIEndpoint.isLocal(endpoint)
+        var key: String?
+        if !local {
+            guard online.isEnabled(.aiExplanation) else {
+                show("列出云端模型要先勾选「允许 AI 解释联网」。也可以直接输入模型名称。", ok: false)
+                return
+            }
+            let typed = keyField.stringValue.trimmingCharacters(in: .whitespacesAndNewlines)
+            key = typed.isEmpty ? (try? keys.loadKey(account: AIEndpoint.keyAccount(for: endpoint))) : typed
+            guard let key, !key.isEmpty else {
+                show("先填写 API key，才能列出这个服务的模型。", ok: false)
+                return
+            }
+        }
+        listing?.cancel()
+        refreshButton.isEnabled = false
+        show("正在读取模型列表…", ok: true)
+        listing = Task { [weak self, catalog, key] in
+            let outcome: Result<[String], any Error>
+            do {
+                outcome = .success(try await catalog.models(base: base, key: key))
+            } catch {
+                outcome = .failure(error)
+            }
+            guard let self else { return }
+            self.refreshButton.isEnabled = true
+            guard !Task.isCancelled else { return }
+            switch outcome {
+            case let .success(names):
+                let current = self.modelBox.stringValue
+                self.setModels(names, selected: current.isEmpty ? (names.first ?? "") : current)
+                self.show(names.isEmpty ? "这个服务没有列出可用的模型，可以直接输入模型名称。"
+                          : "共 \(names.count) 个模型，从下拉框里选一个。", ok: !names.isEmpty)
+            case let .failure(error):
+                self.show(((error as? AIError) ?? .malformed).message + " 也可以直接输入模型名称。", ok: false)
+            }
+        }
     }
 
     @objc private func toggleEnabled() {
@@ -150,22 +339,27 @@ final class AISettingsWindowController: NSWindowController {
 
     @objc private func choosePreset() {
         let index = presets.indexOfSelectedItem - 1
-        guard AIServiceSettings.presets.indices.contains(index) else { return }
-        let preset = AIServiceSettings.presets[index].settings
+        guard AIServiceSettings.cloudPresets.indices.contains(index) else { return }
+        let preset = AIServiceSettings.cloudPresets[index].settings
         baseField.stringValue = preset.baseURL
-        modelField.stringValue = preset.model
+        setModels([], selected: preset.model)
         presets.selectItem(at: 0)
-        statusLabel.stringValue = "已填入示例，模型名称可以按需修改，然后点「保存」。"
+        show("已填入服务地址。填好 API key 后可以点「刷新模型列表」选模型，然后点「保存」。", ok: true)
         refreshKeyStatus()
     }
 
     @objc private func save() {
-        let value = AIServiceSettings(baseURL: baseField.stringValue, model: modelField.stringValue).trimmed
+        let value = AIServiceSettings(baseURL: baseField.stringValue, model: modelBox.stringValue).trimmed
         let endpoint: URL
         do {
             endpoint = try AIEndpoint.chatURL(from: value.baseURL)
         } catch {
             show((error as? AIError ?? .invalidBaseURL).message, ok: false)
+            return
+        }
+        let local = AIEndpoint.isLocal(endpoint)
+        if mode == .local && !local {
+            show("本机模型的地址要是 127.0.0.1 或 localhost。云端服务请切到「云端服务」。", ok: false)
             return
         }
         guard !value.model.isEmpty else {
@@ -174,7 +368,7 @@ final class AISettingsWindowController: NSWindowController {
         }
         let key = keyField.stringValue.trimmingCharacters(in: .whitespacesAndNewlines)
         keyField.stringValue = ""
-        if !key.isEmpty {
+        if !key.isEmpty && !local {
             do {
                 try keys.saveKey(key, account: AIEndpoint.keyAccount(for: endpoint))
             } catch {
@@ -185,7 +379,9 @@ final class AISettingsWindowController: NSWindowController {
         settings.save(value)
         refreshKeyStatus()
         if settings.lastSaveFailed {
-            show("服务地址和模型这次有效，但没能写入文件，重启后需要重新填写。", ok: false)
+            show("这次设置有效，但没能写入文件，重启后需要重新填写。", ok: false)
+        } else if local {
+            show("已保存。选中文字后就能用本机模型解释，不出本机，也不收费。", ok: true)
         } else if !online.isEnabled(.aiExplanation) {
             show("已保存。勾选上方「允许 AI 解释联网」后就能使用。", ok: true)
         } else {
@@ -202,6 +398,19 @@ final class AISettingsWindowController: NSWindowController {
             show("没能删除钥匙串里的 key，请再试一次。", ok: false)
         }
         refreshKeyStatus()
+    }
+
+    @objc private func clearSettings() {
+        listing?.cancel()
+        settings.clear()
+        baseField.stringValue = ""
+        setModels([], selected: "")
+        show("已停用。查询面板不再显示「AI 解释」。钥匙串里的 key 保留，需要时可以删除。", ok: true)
+        refreshKeyStatus()
+    }
+
+    func controlTextDidEndEditing(_ obj: Notification) {
+        if (obj.object as? NSTextField) === baseField { refreshKeyStatus() }
     }
 
     private func show(_ message: String, ok: Bool) {

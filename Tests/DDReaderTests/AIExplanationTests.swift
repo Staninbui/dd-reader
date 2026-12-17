@@ -66,6 +66,22 @@ private final class MemoryKeyStore: AIKeyStore, @unchecked Sendable {
     func deleteKey(account: String) throws { lock.withLock { keys[account] = nil } }
 }
 
+/// Answers by URL, like a set of servers on this Mac. Unknown addresses refuse the connection.
+private actor RoutedTransport: AIHTTPTransport {
+    private let routes: [String: (Int, String)]
+    private(set) var requests: [URLRequest] = []
+
+    init(_ routes: [String: (Int, String)]) { self.routes = routes }
+
+    func send(_ request: URLRequest) async throws -> (Data, Int) {
+        requests.append(request)
+        guard let url = request.url?.absoluteString, let route = routes[url] else {
+            throw URLError(.cannotConnectToHost)
+        }
+        return (Data(route.1.utf8), route.0)
+    }
+}
+
 private let secret = "sk-test-0123456789abcdef"
 
 private func okReply(_ content: String) -> String {
@@ -305,7 +321,8 @@ struct AIExplanationTests {
     @Test func onlineFeatureForAIIsOffByDefault() {
         let access = OnlineAccess(storageURL: temporaryURL("online-access.json"))
         #expect(!access.isEnabled(.aiExplanation))
-        #expect(OnlineFeature.aiExplanation.consent.contains("只有你点这个按钮时"))
+        #expect(OnlineFeature.aiExplanation.consent.contains("只有你点「AI 解释」时"))
+        #expect(OnlineFeature.aiExplanation.consent.contains("本机模型不需要"))
     }
 
     // MARK: Model
@@ -432,5 +449,100 @@ struct AIExplanationTests {
         #expect(preview.contains("上文：…As the batch size grows,"))
         bar.show(nil)
         #expect(bar.isHidden)
+    }
+
+    // MARK: Local or cloud, and the model list
+
+    @Test func modelListAddressesFollowTheChatAddress() throws {
+        #expect(try AIEndpoint.modelsURL(from: "http://127.0.0.1:11434/v1").absoluteString
+                == "http://127.0.0.1:11434/v1/models")
+        #expect(try AIEndpoint.modelsURL(from: "https://api.deepseek.com").absoluteString
+                == "https://api.deepseek.com/models")
+        let chat = try AIEndpoint.chatURL(from: "http://localhost:11434/v1")
+        #expect(AIEndpoint.ollamaTagsURL(for: chat)?.absoluteString == "http://localhost:11434/api/tags")
+        #expect(AIServiceSettings(baseURL: "http://127.0.0.1:1234/v1", model: "m").isLocal)
+        #expect(!AIServiceSettings(baseURL: "https://openrouter.ai/api/v1", model: "m").isLocal)
+        #expect(AIServiceSettings.localServers.allSatisfy { AIServiceSettings(baseURL: $0.baseURL, model: "").isLocal })
+    }
+
+    @Test func modelListIsSortedWithoutEmbeddingModels() async throws {
+        let body = #"{"object":"list","data":[{"id":"qwen3:8b"},{"id":"nomic-embed-text"},{"id":"deepseek-r1:7b"},{"id":"qwen3:8b"}]}"#
+        let transport = RoutedTransport(["http://127.0.0.1:11434/v1/models": (200, body)])
+        let names = try await AIModelCatalog(transport: transport).models(base: "http://127.0.0.1:11434/v1", key: nil)
+        #expect(names == ["deepseek-r1:7b", "qwen3:8b"])
+        #expect(await transport.requests.first?.value(forHTTPHeaderField: "Authorization") == nil)
+    }
+
+    @Test func olderOllamaFallsBackToItsOwnList() async throws {
+        let tags = #"{"models":[{"name":"llama3.2:3b"},{"name":"qwen2.5:7b"}]}"#
+        let transport = RoutedTransport([
+            "http://127.0.0.1:11434/v1/models": (404, "not found"),
+            "http://127.0.0.1:11434/api/tags": (200, tags)
+        ])
+        let names = try await AIModelCatalog(transport: transport).models(base: "http://127.0.0.1:11434/v1", key: nil)
+        #expect(names == ["llama3.2:3b", "qwen2.5:7b"])
+    }
+
+    @Test func cloudModelListSendsTheKeyOnlyThereAndReportsRefusals() async throws {
+        let transport = RoutedTransport([
+            "https://openrouter.ai/api/v1/models": (200, #"{"data":[{"id":"deepseek/deepseek-chat"}]}"#),
+            "https://api.deepseek.com/models": (401, #"{"error":"bad key \#(secret)"}"#)
+        ])
+        let catalog = AIModelCatalog(transport: transport)
+        let names = try await catalog.models(base: "https://openrouter.ai/api/v1", key: secret)
+        #expect(names == ["deepseek/deepseek-chat"])
+        #expect(await transport.requests.first?.value(forHTTPHeaderField: "Authorization") == "Bearer \(secret)")
+        do {
+            _ = try await catalog.models(base: "https://api.deepseek.com", key: secret)
+            Issue.record("expected unauthorized")
+        } catch let error as AIError {
+            #expect(error == .unauthorized)
+            #expect(!error.message.contains(secret))
+        }
+        // A cloud service is never asked for Ollama's list.
+        #expect(await transport.requests.allSatisfy { $0.url?.path.hasSuffix("/api/tags") == false })
+    }
+
+    @Test func detectsOnlyServersThatAreRunningOnThisMac() async throws {
+        let transport = RoutedTransport([
+            "http://127.0.0.1:1234/v1/models": (200, #"{"data":[{"id":"qwen3-8b"}]}"#),
+            "http://127.0.0.1:11434/v1/models": (200, #"{"data":[{"id":"gemma3:4b"}]}"#)
+        ])
+        let found = await AIModelCatalog(transport: transport).detectLocalServers()
+        #expect(found == [
+            LocalServer(name: "Ollama", baseURL: "http://127.0.0.1:11434/v1", models: ["gemma3:4b"]),
+            LocalServer(name: "LM Studio", baseURL: "http://127.0.0.1:1234/v1", models: ["qwen3-8b"])
+        ])
+        #expect(await transport.requests.allSatisfy { AIEndpoint.isLocal($0.url!) })
+    }
+
+    @Test func localModelNeedsNeitherTheOnlineSwitchNorAKey() async throws {
+        let fixture = Fixture(enabled: false,
+                              service: AIServiceSettings(baseURL: "http://127.0.0.1:11434/v1", model: "qwen3:8b"),
+                              key: nil)
+        fixture.model.prepare(sample)
+        #expect(fixture.model.state == .ready)
+        #expect(fixture.model.serviceLabel == "本机 · qwen3:8b")
+        await fixture.model.explain()?.value
+        #expect(await fixture.explainer.calls.count == 1)
+        #expect(fixture.keys.reads == 0)
+    }
+
+    @Test func cloudServiceStaysOffUntilTheSwitchIsOn() async throws {
+        let fixture = Fixture(enabled: false)
+        fixture.model.prepare(sample)
+        #expect(fixture.model.state == .off)
+        #expect(fixture.model.serviceLabel == "deepseek-chat · api.deepseek.com")
+        fixture.online.setEnabled(.aiExplanation, true)
+        #expect(fixture.model.state == .ready)
+    }
+
+    @Test func clearingTheServiceForgetsItButKeepsTheKey() throws {
+        let fixture = Fixture()
+        let account = AIEndpoint.keyAccount(for: try #require(fixture.settings.endpoint))
+        fixture.settings.clear()
+        #expect(fixture.settings.settings == nil)
+        #expect(AISettingsStore(storageURL: fixture.settings.storageURL).settings == nil)
+        #expect(fixture.keys.hasKey(account: account))
     }
 }
