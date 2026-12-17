@@ -118,7 +118,7 @@ final class Application: NSObject, NSApplicationDelegate, NSWindowDelegate {
         action("返回正文", #selector(ReadingWindow.returnToText), "\r", shift: true)
         lookupGestureMenu.install(in: lookup)
         let companion = submenu("精灵")
-        let live2D = companion.addItem(withTitle: "Live2D 原型浮窗…", action: #selector(openLive2DPrototype), keyEquivalent: "j")
+        let live2D = companion.addItem(withTitle: "显示或隐藏精灵（Live2D 原型）", action: #selector(toggleLive2DPrototype), keyEquivalent: "j")
         live2D.keyEquivalentModifierMask = [.command, .shift]
         live2D.target = self
         NSApp.mainMenu = menu
@@ -507,10 +507,15 @@ final class Application: NSObject, NSApplicationDelegate, NSWindowDelegate {
         aiSettingsWindow?.showWindow(self)
     }
 
-    /// Prototype: a floating Live2D character from the sample models the reader installed.
-    @objc private func openLive2DPrototype() {
+    /// Prototype: a Live2D character standing on the reading window, from the sample
+    /// models the reader installed.
+    @objc private func toggleLive2DPrototype() {
+        if let panel = live2DPanel, panel.isShown {
+            panel.hide()
+            return
+        }
         if live2DPanel == nil {
-            live2DPanel = Live2DPanelController()
+            live2DPanel = Live2DPanelController(host: window, pdfView: reader.view)
         }
         live2DPanel?.showWindow(self)
     }

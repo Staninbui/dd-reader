@@ -350,22 +350,8 @@ class Stage {
     this.frameBuffer = gl.getParameter(gl.FRAMEBUFFER_BINDING);
     this.resize();
     new ResizeObserver(() => this.resize()).observe(canvas);
-    canvas.addEventListener('wheel', event => {
-      event.preventDefault();
-      this.zoom = Math.min(4, Math.max(0.5, this.zoom * Math.exp(-event.deltaY * 0.002)));
-    }, { passive: false });
-    let dragStart: number | null = null;
-    let offsetStart = 0;
-    canvas.addEventListener('pointerdown', event => {
-      dragStart = event.clientY;
-      offsetStart = this.offsetY;
-      canvas.setPointerCapture(event.pointerId);
-    });
-    canvas.addEventListener('pointermove', event => {
-      if (dragStart === null) return;
-      this.offsetY = offsetStart - ((event.clientY - dragStart) / canvas.clientHeight) * 2;
-    });
-    canvas.addEventListener('pointerup', () => { dragStart = null; });
+    // Mouse input belongs to the Swift side: dragging moves the window and the
+    // scroll wheel resizes it, so the character never slides out of view.
     requestAnimationFrame(time => this.frame(time));
   }
 

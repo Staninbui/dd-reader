@@ -102,4 +102,21 @@ struct Live2DTests {
         buffer.int16ChannelData![0][1] = 0
         #expect(CompanionSpeaker.monoSamples(buffer) == [1, 0])
     }
+
+    @Test func docksToTheReadersLowerRightCorner() {
+        let host = CGRect(x: 100, y: 50, width: 1000, height: 800)
+        let frame = Live2DPanelController.frame(host: host, dock: CGPoint(x: 24, y: 24), height: 450)
+        #expect(frame == CGRect(x: 1100 - 24 - 300, y: 74, width: 300, height: 450))
+        #expect(Live2DPanelController.dock(host: host, panel: frame) == CGPoint(x: 24, y: 24))
+        let wider = CGRect(x: 100, y: 50, width: 1400, height: 800)
+        let moved = Live2DPanelController.frame(host: wider, dock: CGPoint(x: 24, y: 24), height: 450)
+        #expect(moved.maxX == wider.maxX - 24)
+    }
+
+    @Test func reactionMotionPrefersTapGroups() {
+        #expect(Live2DPanelController.reactionGroup(in: ["Idle": 3, "TapBody": 4]) == "TapBody")
+        #expect(Live2DPanelController.reactionGroup(in: ["Idle": 3, "Flick": 1, "Shake": 2]) == "Flick")
+        #expect(Live2DPanelController.reactionGroup(in: ["Idle": 3]) == nil)
+        #expect(Live2DPanelController.reactionGroup(in: ["TapBody": 0, "Idle": 2]) == nil)
+    }
 }

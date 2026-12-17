@@ -82,4 +82,4 @@ done
 version="$(basename "$sdk")"
 printf '{"sdk":"%s","installedAt":"%s"}\n' "$version" "$(date -u +%Y-%m-%dT%H:%M:%SZ)" > "$dest/runtime/install.json"
 echo "装好了：$dest"
-echo "在 DD Reader 的「精灵」菜单里选「Live2D 原型浮窗…」（⌘⇧J）。"
+echo "在 DD Reader 的「精灵」菜单里选「显示或隐藏精灵（Live2D 原型）」（⌘⇧J）。"
