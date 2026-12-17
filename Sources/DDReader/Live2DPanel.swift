@@ -52,22 +52,61 @@ final class CompanionPanel: NSPanel {
     override var canBecomeKey: Bool { true }
 }
 
-/// Covers the character. Dragging moves the whole window, the scroll wheel resizes
-/// it, a double-click plays a motion and a right-click opens the companion menu.
+/// Covers the character. Dragging moves the whole window, a click opens the chat box,
+/// a double-click plays a motion, the scroll wheel resizes and a right-click opens the
+/// companion menu.
 @MainActor
 final class CompanionDragSurface: NSView {
+    var onClick: (() -> Void)?
     var onDoubleClick: (() -> Void)?
     var onScroll: ((CGFloat) -> Void)?
     var makeMenu: (() -> NSMenu?)?
+    private var downAt: CGPoint?
+    private var origin = CGPoint.zero
+    private var dragging = false
+    private var pendingClick: DispatchWorkItem?
 
     override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
 
     override func mouseDown(with event: NSEvent) {
-        if event.clickCount == 2 {
+        if event.clickCount >= 2 {
+            pendingClick?.cancel()
+            pendingClick = nil
+            downAt = nil
             onDoubleClick?()
             return
         }
-        window?.performDrag(with: event)
+        downAt = NSEvent.mouseLocation
+        origin = window?.frame.origin ?? .zero
+        dragging = false
+    }
+
+    override func mouseDragged(with event: NSEvent) {
+        guard let downAt, let window else { return }
+        let now = NSEvent.mouseLocation
+        let dx = now.x - downAt.x
+        let dy = now.y - downAt.y
+        if !dragging, hypot(dx, dy) < 3 { return }
+        dragging = true
+        NSCursor.closedHand.set()
+        window.setFrameOrigin(CGPoint(x: origin.x + dx, y: origin.y + dy))
+    }
+
+    override func mouseUp(with event: NSEvent) {
+        defer {
+            downAt = nil
+            dragging = false
+        }
+        guard downAt != nil, !dragging, event.clickCount == 1 else { return }
+        // Wait out a possible second click, so a double-click does not also open the chat box.
+        let work = DispatchWorkItem { [weak self] in
+            MainActor.assumeIsolated {
+                self?.pendingClick = nil
+                self?.onClick?()
+            }
+        }
+        pendingClick = work
+        DispatchQueue.main.asyncAfter(deadline: .now() + NSEvent.doubleClickInterval, execute: work)
     }
 
     override func scrollWheel(with event: NSEvent) {
@@ -107,6 +146,15 @@ final class Live2DPanelController: NSWindowController, NSWindowDelegate {
     private var loadMs = 0
     private var textures = 0
     private var lastError: String?
+    private let bubble = CompanionBubble()
+    private let chat = CompanionChatClient()
+    private let aiSettings: AISettingsStore
+    private let keys: any AIKeyStore
+    private let online: OnlineAccess
+    private var history: [ChatTurn] = []
+    private var pending: Task<Void, Never>?
+    private var initiative = CompanionInitiative()
+    private var initiativeTimer: Timer?
 
     let modelPopup = NSPopUpButton()
     let expressionPopup = NSPopUpButton()
@@ -127,13 +175,19 @@ final class Live2DPanelController: NSWindowController, NSWindowDelegate {
     private static let dockKey = "live2d.dock"
     private static let heightKey = "live2d.height"
     private static let modelKey = "live2d.model"
+    private static let frequencyKey = "live2d.initiative"
+    private static let readAloudKey = "live2d.readAloud"
 
     init(library: Live2DLibrary = Live2DLibrary(), host: NSWindow? = nil, pdfView: PDFView? = nil,
-         defaults: UserDefaults = .standard) {
+         defaults: UserDefaults = .standard, aiSettings: AISettingsStore = .shared,
+         keys: any AIKeyStore = KeychainAIKeyStore(), online: OnlineAccess = .shared) {
         self.library = library
         self.host = host
         self.pdfView = pdfView
         self.defaults = defaults
+        self.aiSettings = aiSettings
+        self.keys = keys
+        self.online = online
         let panel = CompanionPanel(contentRect: NSRect(origin: .zero, size: Self.defaultSize),
                                    styleMask: [.borderless, .nonactivatingPanel],
                                    backing: .buffered, defer: false)
@@ -151,9 +205,21 @@ final class Live2DPanelController: NSWindowController, NSWindowDelegate {
         buildUI()
         readingBox.state = .on
         speaker.onLevel = { [weak self] level in
-            self?.call("ddr.mouth(\(String(format: "%.3f", level)))")
+            self?.mouth(level)
+        }
+        initiative.frequency = CompanionInitiative.Frequency(rawValue: defaults.string(forKey: Self.frequencyKey) ?? "") ?? .sometimes
+        bubble.anchor = { [weak self] in self?.headTip() }
+        bubble.onSubmit = { [weak self] text in self?.send(text) }
+        bubble.onDismiss = { [weak self] in
+            if NSApp.keyWindow is CompanionPanel { self?.host?.makeKey() }
+        }
+        bubble.onMouth = { [weak self] level in
+            guard let self, !self.readAloud else { return }
+            self.mouth(level)
         }
         if let pdfView {
+            NotificationCenter.default.addObserver(self, selector: #selector(documentChanged),
+                                                   name: .PDFViewDocumentChanged, object: pdfView)
             NotificationCenter.default.addObserver(self, selector: #selector(pageTurned),
                                                    name: .PDFViewPageChanged, object: pdfView)
             NotificationCenter.default.addObserver(self, selector: #selector(selectionChanged),
@@ -177,11 +243,17 @@ final class Live2DPanelController: NSWindowController, NSWindowDelegate {
         }
         place()
         panel.orderFront(nil)
+        if initiative.pageSince == .distantPast { initiative.pageSince = Date() }
         refresh()
         startTimers()
     }
 
     func hide() {
+        pending?.cancel()
+        pending = nil
+        bubble.hide()
+        initiativeTimer?.invalidate()
+        initiativeTimer = nil
         speaker.stop()
         followTimer?.invalidate()
         followTimer = nil
@@ -266,6 +338,7 @@ final class Live2DPanelController: NSWindowController, NSWindowDelegate {
             view.translatesAutoresizingMaskIntoConstraints = false
             content.addSubview(view)
         }
+        dragSurface.onClick = { [weak self] in self?.talk() }
         dragSurface.onDoubleClick = { [weak self] in self?.playTapMotion() }
         dragSurface.onScroll = { [weak self] delta in self?.resize(by: delta) }
         dragSurface.makeMenu = { [weak self] in self?.companionMenu() }
@@ -364,6 +437,19 @@ final class Live2DPanelController: NSWindowController, NSWindowDelegate {
             item.target = self
             if let on { item.state = on ? .on : .off }
         }
+        add("和她说话…", #selector(talkFromMenu))
+        let talkItem = menu.addItem(withTitle: "主动搭话", action: nil, keyEquivalent: "")
+        let talkMenu = NSMenu(title: "主动搭话")
+        for frequency in CompanionInitiative.Frequency.allCases {
+            let item = talkMenu.addItem(withTitle: frequency.title, action: #selector(pickFrequency(_:)), keyEquivalent: "")
+            item.target = self
+            item.representedObject = frequency.rawValue
+            item.state = initiative.frequency == frequency ? .on : .off
+        }
+        talkItem.submenu = talkMenu
+        add("朗读她的话（系统语音）", #selector(toggleReadAloud), on: readAloud)
+        if !history.isEmpty { add("忘掉刚才的对话", #selector(forgetChat)) }
+        menu.addItem(.separator())
         add(controls.isHidden ? "显示控制栏" : "收起控制栏", #selector(toggleControls))
         add("视线跟随鼠标", #selector(toggleFollowFromMenu), on: followBox.state == .on)
         add("跟着阅读反应", #selector(toggleReadingFromMenu), on: readingBox.state == .on)
@@ -485,6 +571,10 @@ final class Live2DPanelController: NSWindowController, NSWindowDelegate {
         guard ready, let name = modelPopup.titleOfSelectedItem, let model = models.first(where: { $0.name == name }) else { return }
         defaults.set(name, forKey: Self.modelKey)
         speaker.stop()
+        bubble.hide()
+        pending?.cancel()
+        pending = nil
+        history = []
         fps = 0
         loadMs = 0
         motionGroups = [:]
@@ -561,6 +651,7 @@ final class Live2DPanelController: NSWindowController, NSWindowDelegate {
     // MARK: Reacting to the reader
 
     @objc private func pageTurned() {
+        initiative.pageTurned(at: Date())
         guard isShown, readingBox.state == .on, let pdfView, let host else { return }
         let page = host.convertToScreen(pdfView.convert(pdfView.bounds, to: nil))
         attention = (CGPoint(x: page.midX, y: page.midY), Date().addingTimeInterval(1.5))
@@ -568,6 +659,8 @@ final class Live2DPanelController: NSWindowController, NSWindowDelegate {
     }
 
     @objc private func selectionChanged() {
+        let selected = !(pdfView?.currentSelection?.string ?? "").trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        if selected { initiative.selected(at: Date()) } else { initiative.selectionAt = nil }
         guard isShown, readingBox.state == .on, let pdfView, let host,
               let selection = pdfView.currentSelection, let page = selection.pages.first else { return }
         let bounds = selection.bounds(for: page)
@@ -575,6 +668,170 @@ final class Live2DPanelController: NSWindowController, NSWindowDelegate {
         let inView = pdfView.convert(bounds, from: page)
         let onScreen = host.convertToScreen(pdfView.convert(inView, to: nil))
         attention = (CGPoint(x: onScreen.midX, y: onScreen.midY), Date().addingTimeInterval(3))
+    }
+
+    // MARK: Chat
+
+    private var readAloud: Bool { defaults.bool(forKey: Self.readAloudKey) }
+
+    private var persona: CompanionPersona {
+        CompanionPersona.forModel(modelPopup.titleOfSelectedItem ?? "")
+    }
+
+    private func mouth(_ level: Double) {
+        call("ddr.mouth(\(String(format: "%.3f", level)))")
+    }
+
+    /// Just above her head on the left, where the balloon's tail points.
+    private func headTip() -> CGPoint? {
+        guard let frame = window?.frame else { return nil }
+        return CGPoint(x: frame.minX + frame.width * 0.36, y: frame.minY + frame.height * 0.86)
+    }
+
+    /// Opens the box where the reader types to her.
+    func talk() {
+        if !isShown { showWindow(nil) }
+        guard let panel = window, !setupBoxVisible else { return }
+        pending?.cancel()
+        pending = nil
+        speaker.stop()
+        bubble.ask(parent: panel)
+    }
+
+    private var setupBoxVisible: Bool { !setupBox.isHidden }
+
+    @objc private func talkFromMenu() { talk() }
+
+    @objc private func pickFrequency(_ sender: NSMenuItem) {
+        guard let raw = sender.representedObject as? String, let frequency = CompanionInitiative.Frequency(rawValue: raw) else { return }
+        initiative.frequency = frequency
+        defaults.set(raw, forKey: Self.frequencyKey)
+    }
+
+    @objc private func toggleReadAloud() {
+        defaults.set(!readAloud, forKey: Self.readAloudKey)
+        if !readAloud { speaker.stop() }
+    }
+
+    @objc private func forgetChat() {
+        history = []
+    }
+
+    @objc private func documentChanged() {
+        history = []
+        initiative.greeted = false
+        initiative.pageTurned(at: Date())
+    }
+
+    private func send(_ text: String) {
+        host?.makeKey()
+        initiative.spoke(at: Date())
+        respond(userLine: text, nudge: nil)
+    }
+
+    private enum Brain {
+        case ready(endpoint: URL, model: String, key: String?)
+        case unavailable(String)
+    }
+
+    /// The same AI service as AI explanations. A cloud service also needs its own
+    /// online switch, because chatting sends the page.
+    private func brain() -> Brain {
+        guard let endpoint = aiSettings.endpoint, let model = aiSettings.settings?.model else {
+            return .unavailable("我还不能聊天哦。在「DD Reader › AI 解释设置」里配一个模型就好，本机的 Ollama 也可以。")
+        }
+        if AIEndpoint.isLocal(endpoint) { return .ready(endpoint: endpoint, model: model, key: nil) }
+        guard online.isEnabled(.readingCompanion) else {
+            return .unavailable("要用云端模型和我聊天，先在「DD Reader › 联网功能」里打开「\(OnlineFeature.readingCompanion.title)」。")
+        }
+        guard let key = try? keys.loadKey(account: AIEndpoint.keyAccount(for: endpoint)), !key.isEmpty else {
+            return .unavailable("云端服务还没有 API key，在「AI 解释设置」里填一下吧。")
+        }
+        return .ready(endpoint: endpoint, model: model, key: key)
+    }
+
+    private func readingContext() -> CompanionContext {
+        guard let pdfView, let document = pdfView.document, let page = pdfView.currentPage else {
+            return CompanionContext(pageNumber: 0, pageCount: 0, pageText: "", selection: "")
+        }
+        return CompanionContext(pageNumber: document.index(for: page) + 1, pageCount: document.pageCount,
+                                pageText: page.string ?? "", selection: pdfView.currentSelection?.string ?? "")
+    }
+
+    /// Answers the reader, or says something on her own when `nudge` is set.
+    private func respond(userLine: String?, nudge: CompanionNudge?) {
+        guard let panel = window else { return }
+        pending?.cancel()
+        pending = nil
+        let persona = self.persona
+        let context = readingContext()
+        switch brain() {
+        case let .unavailable(reason):
+            if let nudge {
+                say(nudge.offlineLine(persona: persona, page: context.pageNumber))
+            } else {
+                say(reason)
+            }
+        case let .ready(endpoint, model, key):
+            let messages = CompanionPrompt.messages(persona: persona, context: context, history: history,
+                                                    userLine: userLine, nudge: nudge, local: AIEndpoint.isLocal(endpoint))
+            // She only shows she is thinking when the reader asked her something.
+            if userLine != nil { bubble.think(parent: panel) }
+            let client = chat
+            pending = Task { [weak self] in
+                let result: Result<String, any Error>
+                do {
+                    result = .success(try await client.reply(messages, endpoint: endpoint, model: model, key: key))
+                } catch {
+                    result = .failure(error)
+                }
+                guard !Task.isCancelled, let self else { return }
+                self.pending = nil
+                self.finish(result, userLine: userLine, nudge: nudge, persona: persona)
+            }
+        }
+    }
+
+    private func finish(_ result: Result<String, any Error>, userLine: String?, nudge: CompanionNudge?,
+                        persona: CompanionPersona) {
+        switch result {
+        case let .success(raw):
+            let line = CompanionPrompt.tidy(raw, persona: persona)
+            guard !line.isEmpty else { return bubble.hide() }
+            if let userLine { history.append(ChatTurn(role: .user, text: userLine)) }
+            history.append(ChatTurn(role: .assistant, text: line))
+            history = Array(history.suffix(CompanionPrompt.historyLimit * 2))
+            initiative.spoke(at: Date())
+            if nudge == .greeting { playTapMotion() }
+            say(line)
+        case let .failure(error):
+            if error is CancellationError { return }
+            if userLine == nil {
+                NSLog("Live2D companion: %@", String(describing: error))
+                return
+            }
+            let message = (error as? AIError)?.message ?? AIError.malformed.message
+            say("呜，我这边出错了：\(message)")
+        }
+    }
+
+    private func say(_ line: String) {
+        guard let panel = window else { return }
+        bubble.say(line, parent: panel)
+        if readAloud { speaker.speak(line) }
+    }
+
+    /// Every few seconds: is there something she would bring up now?
+    private func checkInitiative() {
+        guard isShown, ready, pending == nil, NSApp.isActive, let host, host.isVisible, !host.isMiniaturized else { return }
+        let now = Date()
+        if let anyInput = CGEventType(rawValue: ~0) {
+            let idle = CGEventSource.secondsSinceLastEventType(.combinedSessionState, eventType: anyInput)
+            initiative.lastActivity = max(initiative.lastActivity, now.addingTimeInterval(-idle))
+        }
+        guard let nudge = initiative.nudge(at: now, busy: bubble.isBusy || speaker.isSpeaking) else { return }
+        initiative.said(nudge, at: now)
+        respond(userLine: nil, nudge: nudge)
     }
 
     // MARK: Eye follow and stats
@@ -587,6 +844,10 @@ final class Live2DPanelController: NSWindowController, NSWindowDelegate {
         statsTimer?.invalidate()
         statsTimer = Timer.scheduledTimer(withTimeInterval: 1, repeats: true) { [weak self] _ in
             MainActor.assumeIsolated { self?.updateStats() }
+        }
+        initiativeTimer?.invalidate()
+        initiativeTimer = Timer.scheduledTimer(withTimeInterval: 5, repeats: true) { [weak self] _ in
+            MainActor.assumeIsolated { self?.checkInitiative() }
         }
     }
 
