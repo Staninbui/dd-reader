@@ -9,6 +9,7 @@ A native macOS PDF reader for English technical papers and books, with in-place 
 ## 功能
 
 - **查词**:长按左键滑查,松开固定;`⌥` 单击取词或在同栏拖选。使用 macOS 系统词典,可发音。
+- **词源**:查词面板可切到「词源」。本地英文词典带 ORIGIN 段时直接显示;在「DD Reader › 联网功能」里打开「从维基词典查词源」后,会并列显示维基词典的英语词源并附词条链接。默认关闭。
 - **双栏版面**:选区默认锁定起始栏,处理换行连字符,尽量不把两栏文字拼在一起。
 - **整句与翻译**:一键扩展到整句,用系统的设备端翻译(需要本机已下载对应语言包)。
 - **导航**:目录、页码跳转、内链往返、文内搜索、最近阅读和续读。
@@ -76,8 +77,9 @@ sh Scripts/run.sh
 
 ## 数据与隐私
 
-- 笔记、阅读记录、Notion 配置和发送队列保存在本机 `~/Library/Application Support/DDReader/`。这些文件包含你摘录的原文、想法和 PDF 的本地路径。
+- 笔记、阅读记录、Notion 配置、发送队列和联网开关保存在本机 `~/Library/Application Support/DDReader/`。这些文件包含你摘录的原文、想法和 PDF 的本地路径。
 - 查词和翻译使用系统能力,应用本身不把文本发给第三方服务。下载语言包由 macOS 处理。
+- 联网功能默认全部关闭,开关保存在本机。打开「从维基词典查词源」后,只有在查词面板切到「词源」时,才会把当前查询的单词或短语发送到 `en.wiktionary.org`。不发送整句、笔记、PDF 或文件路径;变量名、公式、数字等查询词不会发送。维基词典内容采用 [CC BY-SA 4.0](https://creativecommons.org/licenses/by-sa/4.0/) 许可,面板会标明来源并提供词条链接。
 - 只有在你确认发送后,笔记内容才会写入 Notion。PDF 文件和本地路径不会发送。
 - 应用没有统计或遥测。
 
@@ -103,6 +105,7 @@ swift test --filter NotionF16Tests
 | `DDREADER_NOTION_QUEUE_PATH` | 发送队列文件 |
 | `DDREADER_KEYCHAIN_SERVICE` | 钥匙串服务名 |
 | `DDREADER_NOTION_BASE_URL` | 本地模拟服务地址,只接受回环地址 |
+| `DDREADER_ONLINE_ACCESS_PATH` | 联网功能开关文件 |
 
 ## 项目结构
 
