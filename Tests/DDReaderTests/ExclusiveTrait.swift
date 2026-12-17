@@ -39,9 +39,12 @@ private let temporaryStoreDirectory: URL = {
                              ("DDREADER_NOTION_CONFIG_PATH", "notion-config.json"),
                              ("DDREADER_NOTES_PATH", "notes.json"),
                              ("DDREADER_HISTORY_PATH", "reading-history.json"),
-                             ("DDREADER_ONLINE_ACCESS_PATH", "online-access.json")] {
+                             ("DDREADER_ONLINE_ACCESS_PATH", "online-access.json"),
+                             ("DDREADER_AI_CONFIG_PATH", "ai-service.json")] {
         setenv(variable, directory.appendingPathComponent(file).path, 1)
     }
+    // Never read or write the reader's real AI key.
+    setenv("DDREADER_AI_KEYCHAIN_SERVICE", "com.ddreader.ai.tests", 1)
     return directory
 }()
 

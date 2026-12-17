@@ -10,6 +10,7 @@ A native macOS PDF reader for English technical papers and books, with in-place 
 
 - **查词**:长按左键滑查,松开固定;`⌥` 单击取词或在同栏拖选。使用 macOS 系统词典,可发音。
 - **词源**:查词面板可切到「词源」。本地英文词典带 ORIGIN 段时直接显示;在「DD Reader › 联网功能」里打开「从维基词典查词源」后,会并列显示维基词典的英语词源并附词条链接。默认关闭。
+- **AI 解释(可选)**:选中文字后,在查询面板点「AI 解释」,结合上下文解释。在「DD Reader › AI 解释设置…」里选来源:**本机模型**(Ollama、LM Studio、llama.cpp,自动查找正在运行的服务,不需要 key,不出本机,没有查询费用)或**云端服务**(DeepSeek、OpenAI、OpenRouter 等兼容 OpenAI 接口的服务,用你自己的 API key,需要勾选允许联网)。模型从服务列出的清单里选,也可以手动输入。默认关闭,只有点按钮才发送。
 - **双栏版面**:选区默认锁定起始栏,处理换行连字符,尽量不把两栏文字拼在一起。
 - **整句与翻译**:一键扩展到整句,用系统的设备端翻译(需要本机已下载对应语言包)。
 - **导航**:目录、页码跳转、内链往返、文内搜索、最近阅读和续读。
@@ -80,6 +81,7 @@ sh Scripts/run.sh
 - 笔记、阅读记录、Notion 配置、发送队列和联网开关保存在本机 `~/Library/Application Support/DDReader/`。这些文件包含你摘录的原文、想法和 PDF 的本地路径。
 - 查词和翻译使用系统能力,应用本身不把文本发给第三方服务。下载语言包由 macOS 处理。
 - 联网功能默认全部关闭,开关保存在本机。打开「从维基词典查词源」后,只有在查词面板切到「词源」时,才会把当前查询的单词或短语发送到 `en.wiktionary.org`。不发送整句、笔记、PDF 或文件路径;变量名、公式、数字等查询词不会发送。维基词典内容采用 [CC BY-SA 4.0](https://creativecommons.org/licenses/by-sa/4.0/) 许可,面板会标明来源并提供词条链接。
+- 只有在你点「AI 解释」时,才会把选中的文字和同一页前后各约 400 字原文交给你设置的模型。不发送文件名、路径、笔记或其他页面。按钮的提示里能看到将发送的全部内容。本机模型(127.0.0.1 / localhost)只在这台 Mac 上处理,不需要联网开关;设置窗口查找本机服务时只访问本机端口 11434、1234、8080。云端服务需要先打开「AI 解释(云端服务)」联网开关,且只接受 https。API key 只存在本机钥匙串(不同步),按服务地址分开保存,不会被发到别的地址;服务地址和模型名保存在 `ai-service.json`。云端费用由你的服务账户承担,AI 的解释可能出错。
 - 只有在你确认发送后,笔记内容才会写入 Notion。PDF 文件和本地路径不会发送。
 - 应用没有统计或遥测。
 
@@ -106,6 +108,8 @@ swift test --filter NotionF16Tests
 | `DDREADER_KEYCHAIN_SERVICE` | 钥匙串服务名 |
 | `DDREADER_NOTION_BASE_URL` | 本地模拟服务地址,只接受回环地址 |
 | `DDREADER_ONLINE_ACCESS_PATH` | 联网功能开关文件 |
+| `DDREADER_AI_CONFIG_PATH` | AI 服务地址和模型文件 |
+| `DDREADER_AI_KEYCHAIN_SERVICE` | AI key 的钥匙串服务名 |
 
 ## 项目结构
 
