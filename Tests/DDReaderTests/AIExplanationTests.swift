@@ -214,7 +214,7 @@ struct AIExplanationTests {
         let body = bodyObject(request)
         #expect(body["model"] as? String == "deepseek-chat")
         #expect(body["stream"] as? Bool == false)
-        #expect(body["max_tokens"] as? Int == 700)
+        #expect(body["max_tokens"] as? Int == 2048)
         let messages = try #require(body["messages"] as? [[String: String]])
         #expect(messages.map { $0["role"] } == ["system", "user"])
         let user = try #require(messages.last?["content"])
@@ -232,6 +232,8 @@ struct AIExplanationTests {
         _ = try await client.explain(sample, endpoint: try AIEndpoint.chatURL(from: "http://localhost:11434/v1"),
                                      model: "qwen2.5:7b", key: nil)
         #expect(await transport.requests.first?.value(forHTTPHeaderField: "Authorization") == nil)
+        // A local model costs nothing per token, so a thinking model gets room to finish.
+        #expect(bodyObject(try #require(await transport.requests.first))["max_tokens"] as? Int == 8192)
     }
 
     @Test func systemPromptTreatsMaterialAsReadingTextOnly() {
@@ -255,6 +257,31 @@ struct AIExplanationTests {
         let text = try await client.explain(sample, endpoint: try AIEndpoint.chatURL(from: "https://a.example"),
                                             model: "m", key: secret)
         #expect(text == "答案。")
+    }
+
+    @Test func thinkingCutOffOrWithoutItsOpeningTagIsNeverShown() {
+        #expect(OpenAICompatibleExplainer.clean("<think>\nThe user wants an explanation of") == "")
+        #expect(OpenAICompatibleExplainer.clean("Okay, let me think.\n</think>\n\n这句话的意思是……") == "这句话的意思是……")
+        #expect(OpenAICompatibleExplainer.clean("答案。<think>more") == "答案。")
+        #expect(OpenAICompatibleExplainer.clean("普通回答，没有思考段。") == "普通回答，没有思考段。")
+    }
+
+    @Test func answerCutAtTheLengthLimitSaysSo() async throws {
+        let cut = #"{"choices":[{"message":{"role":"assistant","content":"<think>a</think>这句话的主干是"},"finish_reason":"length"}]}"#
+        let client = OpenAICompatibleExplainer(transport: StubAITransport([.reply(200, cut)]))
+        let endpoint = try AIEndpoint.chatURL(from: "http://127.0.0.1:11434/v1")
+        let text = try await client.explain(sample, endpoint: endpoint, model: "qwen3:8b", key: nil)
+        #expect(text.hasPrefix("这句话的主干是"))
+        #expect(text.hasSuffix(OpenAICompatibleExplainer.truncationNote))
+    }
+
+    @Test func modelThatOnlyThoughtGetsAClearMessage() async throws {
+        let thinking = #"{"choices":[{"message":{"role":"assistant","content":"<think>Let me analyse the clause"},"finish_reason":"length"}]}"#
+        let client = OpenAICompatibleExplainer(transport: StubAITransport([.reply(200, thinking)]))
+        let endpoint = try AIEndpoint.chatURL(from: "http://127.0.0.1:11434/v1")
+        await #expect(throws: AIError.outOfTokens) {
+            _ = try await client.explain(sample, endpoint: endpoint, model: "qwen3:8b", key: nil)
+        }
     }
 
     @Test func badRequestRetriesOnceWithBareFields() async throws {

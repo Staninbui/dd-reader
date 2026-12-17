@@ -9,8 +9,13 @@ final class AIExplainBar: NSStackView {
     private let action = NSButton(title: "AI 解释", target: nil, action: nil)
     private let label = NSTextField(labelWithString: "AI 解释")
     private let scroll = NSTextView.scrollableTextView()
+    private lazy var scrollHeight = scroll.heightAnchor.constraint(equalToConstant: Self.noteHeight)
     var onLayout: (() -> Void)?
-    var extraHeight: CGFloat { isHidden ? 0 : (scroll.isHidden ? 44 : 150) }
+    var extraHeight: CGFloat { isHidden ? 0 : (scroll.isHidden ? 44 : scrollHeight.constant + 50) }
+
+    /// Notes and errors are short; an answer gets room to read without scrolling at once.
+    static let noteHeight: CGFloat = 64
+    static let answerHeight: CGFloat = 240
 
     init(model: AIExplainModel?) {
         self.model = model ?? AIExplainModel()
@@ -29,8 +34,11 @@ final class AIExplainBar: NSStackView {
         let heading = NSStackView(views: [label, NSView(), action])
         scroll.borderType = .noBorder
         scroll.drawsBackground = false
-        scroll.autohidesScrollers = true
-        scroll.heightAnchor.constraint(equalToConstant: 100).isActive = true
+        scroll.hasVerticalScroller = true
+        // Keep the scroller visible so a long answer reads as scrollable, not cut off.
+        scroll.autohidesScrollers = false
+        scroll.scrollerStyle = .legacy
+        scrollHeight.isActive = true
         if let text = scroll.documentView as? NSTextView {
             text.font = .systemFont(ofSize: 13)
             text.isEditable = false
@@ -103,6 +111,11 @@ final class AIExplainBar: NSStackView {
         action.title = title
         action.toolTip = model.request.map(Self.preview)
         scroll.isHidden = message.isEmpty
+        if case .result = model.state {
+            scrollHeight.constant = Self.answerHeight
+        } else {
+            scrollHeight.constant = Self.noteHeight
+        }
         if let text = scroll.documentView as? NSTextView {
             text.string = message
             text.scrollToBeginningOfDocument(nil)
