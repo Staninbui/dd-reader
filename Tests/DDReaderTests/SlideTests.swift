@@ -181,9 +181,9 @@ struct SlideTests {
         #expect(r.query == nil)
     }
 
-    @Test func fixedQueriesCancelAcrossModes() throws {
+    @Test func fixedQueriesCancelOnEscapeAcrossModes() throws {
         for mode in [Reader.Mode.normal, .column, .free] {
-            for interruption in ["escape", "resign", "inactive"] {
+            for interruption in ["escape"] {
                 let r = try Rig()
                 r.reader.mode = mode
                 let flags: NSEvent.ModifierFlags = mode == .normal ? .option : []
@@ -244,7 +244,31 @@ struct SlideTests {
         }
     }
 
-    @Test func resignClearsFixedSlideButPreservesNativeSelection() throws {
+    /// Switching apps must not lose the reader's place: finished lookups keep
+    /// their selection and preview until Esc, in every mode.
+    @Test func fixedQueriesSurviveSwitchingAway() throws {
+        for mode in [Reader.Mode.normal, .column, .free] {
+            for interruption in ["resign", "inactive"] {
+                let r = try Rig()
+                r.reader.mode = mode
+                let flags: NSEvent.ModifierFlags = mode == .normal ? .option : []
+                try r.send(.leftMouseDown, r.levels, flags: flags)
+                try r.send(.leftMouseUp, mode == .normal ? r.levels : r.off, flags: flags)
+                let query = try #require(r.query)
+                let selected = try #require(r.selected)
+                if interruption == "resign" { r.window.resignKey() }
+                else { NotificationCenter.default.post(name: NSApplication.didResignActiveNotification, object: NSApp) }
+                r.advance(500)
+                #expect(r.query == query, "\(mode) \(interruption)")
+                #expect(r.selected == selected, "\(mode) \(interruption)")
+                try r.escape()
+                #expect(r.query == nil, "\(mode) \(interruption)")
+                #expect(r.selected == nil, "\(mode) \(interruption)")
+            }
+        }
+    }
+
+    @Test func switchingAwayKeepsLongPressDoubleClickAndNativeSelections() throws {
         let r = try Rig()
         try r.send(.leftMouseDown, r.throughput)
         r.advance(250)
@@ -252,15 +276,29 @@ struct SlideTests {
         #expect(r.query == "throughput")
         r.window.resignKey()
         r.advance(500)
-        #expect(r.selected == nil)
-        #expect(r.query == nil)
+        #expect(r.selected == "throughput")
+        #expect(r.query == "throughput")
+
+        try r.send(.leftMouseDown, r.levels, clicks: 2)
+        try r.send(.leftMouseUp, r.levels, clicks: 2)
+        NotificationCenter.default.post(name: NSApplication.didResignActiveNotification, object: NSApp)
+        r.advance(500)
+        #expect(r.selected == "levels")
+        #expect(r.query == "levels")
+
         let page = try #require(r.reader.view.currentPage)
         let native = try #require(page.selection(for: NSRange(location: 0, length: 11)))
         r.reader.view.currentSelection = native
         r.reader.previewSelection()
+        let query = r.query
         r.window.resignKey()
         #expect(r.selected == native.string)
-        #expect(r.query == nil)
+        #expect(r.query == query)
+        // A pending hover lookup is dropped, not fired after the app comes back.
+        try r.move(r.off, flags: .option)
+        r.window.resignKey()
+        r.advance(500)
+        #expect(r.query == query)
     }
 
     @Test func cancellationAndReplacement() throws {
