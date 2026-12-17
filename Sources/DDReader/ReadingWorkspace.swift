@@ -1,0 +1,412 @@
+import PDFKit
+
+// Both presentations use the same panel, editor, and in-flight dictionary request.
+final class ReadingWorkspace: NSView {
+    enum SidebarTab: Int { case query = 0, notes = 1 }
+
+    let reader: Reader
+    let panel: PreviewBar
+    let outline: OutlineSidebar
+    let searchBar: SearchBar
+    let notesSidebar: NotesSidebarView
+    private let sidebarHeader = NSView()
+    let sidebarTabs = NSSegmentedControl(labels: ["查询", "笔记"], trackingMode: .selectOne, target: nil, action: nil)
+    private let sidebarClose = NSButton()
+    private(set) var sidebarTab: SidebarTab = .query
+    private var stacked = false
+    let card = NSScrollView()
+    private final class Content: NSView {
+        override var isFlipped: Bool { true }
+        var radius: CGFloat = 12
+    }
+    private let body = Content()
+    /// Material, rounded corners and shadow live behind the scroll view, which clips.
+    private let cardBackdrop = FloatingSurface(material: .popover, radius: 12)
+    private let outlineBackdrop = TintedBackdrop(material: .sidebar)
+    private let rightBackdrop = TintedBackdrop(material: .sidebar)
+    private let outlineDivider = SurfaceView(fill: Theme.divider)
+    private let rightDivider = SurfaceView(fill: Theme.divider)
+    private var layingOut = false
+    private var wasPinned = false
+    private var suppressFloatingCardForSearch = false
+    private weak var pinnedDocument: PDFDocument?
+    private var returnPosition: (original: CGPoint, pinned: CGRect, size: CGSize, scale: CGFloat)?
+    private weak var clip: NSClipView?
+    var onPin: ((Bool) -> Void)?
+    var onNotesCount: ((Int) -> Void)?
+    private weak var hud: ReaderHUD?
+
+    init(reader: Reader, dictionary: DictionarySession = DictionarySession(),
+         translation: TranslationModel? = nil) {
+        self.reader = reader
+        outline = OutlineSidebar(reader: reader)
+        panel = PreviewBar(reader: reader, dictionary: dictionary, translation: translation)
+        searchBar = SearchBar(reader: reader)
+        notesSidebar = NotesSidebarView(reader: reader)
+        super.init(frame: reader.view.frame)
+        addSubview(reader.view)
+        addSubview(outlineBackdrop)
+        addSubview(rightBackdrop)
+        addSubview(outline)
+        addSubview(searchBar)
+        reader.navigation.onLocation = { [weak self] in self?.outline.update() }
+        addSubview(cardBackdrop)
+        addSubview(card)
+        cardBackdrop.isHidden = true
+
+        sidebarTabs.controlSize = .small
+        sidebarTabs.selectedSegment = 0
+        sidebarTabs.target = self
+        sidebarTabs.action = #selector(sidebarTabChanged)
+        sidebarTabs.setAccessibilityLabel("右侧栏切换")
+        sidebarClose.isBordered = false
+        sidebarClose.image = NSImage(systemSymbolName: "xmark", accessibilityDescription: "收起侧栏")
+        sidebarClose.toolTip = "收起侧栏"
+        sidebarClose.target = self
+        sidebarClose.action = #selector(closeRightSidebar)
+        let headerRow = NSStackView(views: [sidebarTabs, NSView(), sidebarClose])
+        headerRow.orientation = .horizontal
+        headerRow.alignment = .centerY
+        headerRow.spacing = 6
+        headerRow.translatesAutoresizingMaskIntoConstraints = false
+        sidebarHeader.addSubview(headerRow)
+        NSLayoutConstraint.activate([
+            headerRow.leadingAnchor.constraint(equalTo: sidebarHeader.leadingAnchor, constant: 10),
+            headerRow.trailingAnchor.constraint(equalTo: sidebarHeader.trailingAnchor, constant: -8),
+            headerRow.centerYAnchor.constraint(equalTo: sidebarHeader.centerYAnchor)
+        ])
+        sidebarHeader.isHidden = true
+        notesSidebar.isHidden = true
+        addSubview(sidebarHeader)
+        addSubview(notesSidebar)
+        addSubview(outlineDivider)
+        addSubview(rightDivider)
+
+        notesSidebar.onNotesCountChange = { [weak self] count in
+            self?.sidebarTabs.setLabel(count > 0 ? "笔记 (\(count))" : "笔记", forSegment: 1)
+            self?.onNotesCount?(count)
+        }
+        reader.notes?.onChange = { [weak self] in
+            self?.notesSidebar.reload()
+        }
+        reader.onDocumentStateChange = { [weak self] in
+            guard let self else { return }
+            if let off = self.notesSidebar.offlineFingerprint, off == self.reader.currentFingerprint {
+                self.notesSidebar.exitOfflineMode()
+            } else {
+                self.notesSidebar.reload()
+            }
+        }
+        body.frame.size = CGSize(width: 360, height: 190)
+        card.documentView = body
+        card.borderType = .noBorder
+        card.drawsBackground = true
+        card.backgroundColor = .clear
+        card.autohidesScrollers = true
+        card.scrollerStyle = .overlay
+        card.wantsLayer = true
+        card.layer?.masksToBounds = true
+        body.addSubview(panel)
+        panel.translatesAutoresizingMaskIntoConstraints = false
+        let bottom = panel.bottomAnchor.constraint(equalTo: body.bottomAnchor, constant: -10)
+        bottom.priority = .init(180)
+        NSLayoutConstraint.activate([
+            panel.leadingAnchor.constraint(equalTo: body.leadingAnchor, constant: 12),
+            panel.trailingAnchor.constraint(equalTo: body.trailingAnchor, constant: -12),
+            panel.topAnchor.constraint(equalTo: body.topAnchor, constant: 10), bottom
+        ])
+        card.isHidden = true
+        panel.onLayout = { [weak self, weak bottom] in
+            // Let the dictionary keep its natural height above a pinned translation.
+            bottom?.priority = .init(self?.panel.compactTranslation == true ? 50 : 180)
+            if self?.panel.noteComposer.isHidden != false {
+                self?.card.contentView.scroll(to: .zero)
+            }
+            self?.arrange()
+        }
+        panel.onUserPreview = { [weak self] in
+            self?.suppressFloatingCardForSearch = false
+        }
+        searchBar.onLayout = { [weak self] in
+            guard let self else { return }
+            if !self.searchBar.isOpen || self.reader.search.matches.isEmpty {
+                self.suppressFloatingCardForSearch = false
+            }
+            self.arrange()
+        }
+        searchBar.onFocus = { [weak self] in
+            self?.reader.search.revealCurrentMatch()
+        }
+        reader.search.onNavigateMatch = { [weak self] in
+            self?.suppressFloatingCardForSearch = true
+            self?.repositionCard()
+        }
+        reader.search.onClose = { [weak self] in
+            self?.suppressFloatingCardForSearch = false
+            self?.outline.update()
+            self?.repositionCard()
+        }
+        for name in [Notification.Name.PDFViewDocumentChanged, .PDFViewPageChanged] {
+            NotificationCenter.default.addObserver(self, selector: #selector(refreshOutline), name: name, object: reader.view)
+        }
+        NotificationCenter.default.addObserver(self, selector: #selector(reposition),
+                                               name: .PDFViewScaleChanged, object: reader.view)
+    }
+
+    required init?(coder: NSCoder) { fatalError("Programmatic view") }
+
+    override func layout() {
+        super.layout()
+        arrange()
+    }
+
+    /// The HUD floats over the canvas but stays below the lookup card and side panels.
+    func installHUD(_ hud: ReaderHUD) {
+        self.hud = hud
+        addSubview(hud, positioned: .below, relativeTo: cardBackdrop)
+        layoutHUD()
+    }
+
+    func layoutHUD() {
+        guard let hud, !hud.isHidden else {
+            reader.view.noticeBottom = 18
+            return
+        }
+        let canvas = reader.view.frame
+        let width = hud.width(fitting: canvas.width - 16)
+        hud.frame = CGRect(x: floor(canvas.midX - width / 2), y: canvas.minY + ReaderHUD.bottomMargin,
+                           width: width, height: ReaderHUD.height)
+        reader.view.noticeBottom = ReaderHUD.bottomMargin + ReaderHUD.height + 12
+    }
+
+    @objc private func refreshOutline() {
+        observeScroll()
+        outline.update()
+    }
+
+    func toggleOutline() {
+        outline.isHidden.toggle()
+        arrange()
+        outline.update()
+    }
+
+    func togglePin() {
+        if panel.pinned && sidebarTab == .notes {
+            notesSidebar.flushPendingEdits()
+            sidebarTab = .query
+            sidebarTabs.selectedSegment = 0
+        }
+        panel.togglePin()
+    }
+
+    func selectSidebarTab(_ tab: SidebarTab) {
+        if tab == .query {
+            notesSidebar.flushPendingEdits()
+        }
+        sidebarTab = tab
+        sidebarTabs.selectedSegment = tab.rawValue
+        if tab == .notes && !panel.pinned {
+            panel.togglePin()
+        }
+        if tab == .notes {
+            notesSidebar.reload()
+        }
+        arrange()
+    }
+
+    func showNotesSidebar() {
+        notesSidebar.exitOfflineMode()
+        selectSidebarTab(.notes)
+    }
+
+    func showNotesOffline(fingerprint: String) {
+        notesSidebar.showOffline(fingerprint: fingerprint)
+        selectSidebarTab(.notes)
+    }
+
+    func toggleNotesSidebar() {
+        if panel.pinned && sidebarTab == .notes {
+            togglePin()
+        } else {
+            showNotesSidebar()
+        }
+    }
+
+    @objc private func sidebarTabChanged() {
+        let tab = SidebarTab(rawValue: sidebarTabs.selectedSegment) ?? .query
+        selectSidebarTab(tab)
+    }
+
+    @objc private func closeRightSidebar() {
+        if panel.pinned {
+            togglePin()
+        }
+    }
+
+    private func observeScroll() {
+        guard let current = reader.view.documentView?.enclosingScrollView?.contentView, current !== clip else { return }
+        let center = NotificationCenter.default
+        center.removeObserver(self, name: NSView.boundsDidChangeNotification, object: clip)
+        clip = current
+        current.postsBoundsChangedNotifications = true
+        center.addObserver(self, selector: #selector(reposition), name: NSView.boundsDidChangeNotification, object: current)
+    }
+
+    private func anchor() -> CGRect? {
+        let view = reader.view
+        guard let result = reader.previewResult else { return nil }
+        var rect = CGRect.null
+        for line in result.lines {
+            guard let page = view.document?.page(at: line.pageIndex) else { continue }
+            let local = view.convert(line.bounds, from: page)
+            if view.bounds.intersects(local) { rect = rect.union(local.intersection(view.bounds)) }
+        }
+        return rect.isNull ? nil : rect
+    }
+
+    private func arrange() {
+        guard !layingOut, bounds.width > 0, bounds.height > 0 else { return }
+        layingOut = true
+        defer { layingOut = false }
+        let view = reader.view
+        let width = panel.pinned ? min(360, max(280, floor(bounds.width * 0.34))) : 0
+        stacked = !outline.isHidden && panel.pinned && bounds.width - width < 410
+        let left = outline.isHidden || stacked ? 0 : min(245, max(164, floor(bounds.width * 0.22)))
+        let frame = CGRect(x: left, y: 0, width: max(1, bounds.width - width - left), height: bounds.height)
+        let top = min(220, floor(bounds.height * 0.38))
+        outline.frame = stacked
+            ? CGRect(x: frame.maxX, y: bounds.height - top, width: width, height: top)
+            : CGRect(x: 0, y: 0, width: max(164, left), height: bounds.height)
+        observeScroll()
+        if view.frame != frame {
+            view.returnMarker?.removeFromSuperview()
+            // A page can become shorter than the viewport when fitted to the
+            // sidebar. Recover the exact origin on return unless the user moved.
+            let before = clip?.bounds.origin
+            let saved = returnPosition
+            returnPosition = nil
+            let unchanged = wasPinned && !panel.pinned && pinnedDocument === view.document &&
+                saved?.pinned == clip?.bounds && saved?.size == bounds.size && saved?.scale == view.scaleFactor
+            reader.resizeViewport(to: frame, pinned: panel.pinned, restoring: unchanged ? saved?.original : nil)
+            if panel.pinned && !wasPinned, let before, let clip {
+                pinnedDocument = view.document
+                returnPosition = (before, clip.bounds, bounds.size, view.scaleFactor)
+            }
+        }
+        outlineBackdrop.frame = outline.frame
+        outlineBackdrop.isHidden = outline.isHidden
+        outlineDivider.isHidden = outline.isHidden || stacked
+        outlineDivider.frame = CGRect(x: outline.frame.maxX - 1, y: 0, width: 1, height: bounds.height)
+        rightBackdrop.isHidden = !panel.pinned
+        rightBackdrop.frame = CGRect(x: frame.maxX, y: 0, width: width, height: stacked ? bounds.height - top : bounds.height)
+        rightDivider.isHidden = !panel.pinned
+        rightDivider.frame = CGRect(x: frame.maxX, y: 0, width: 1, height: bounds.height)
+        outline.update()
+        wasPinned = panel.pinned
+        onPin?(panel.pinned)
+        let searchWidth = min(340, max(200, frame.width - 20))
+        let searchHeight: CGFloat = 36
+        searchBar.frame = CGRect(
+            x: max(frame.minX + 10, frame.maxX - searchWidth - 10),
+            y: max(10, bounds.height - searchHeight - 10),
+            width: min(searchWidth, max(1, frame.width - 20)),
+            height: searchHeight
+        )
+        reader.search.safeTopInset = searchBar.isOpen ? searchHeight + 20 : 0
+        layoutHUD()
+        repositionCard()
+    }
+
+    @objc private func reposition() {
+        reader.view.returnMarker?.removeFromSuperview()
+        reader.view.clearEmphasis()
+        guard !layingOut else { return }
+        outline.update()
+        guard !panel.pinned, !panel.isHidden else { return }
+        repositionCard()
+    }
+
+    private func syncCardBackdrop() {
+        cardBackdrop.isHidden = card.isHidden || panel.pinned
+        cardBackdrop.frame = card.frame
+    }
+
+    private func repositionCard() {
+        defer { syncCardBackdrop() }
+        let selected = anchor()
+        let hideFloatingForSearch = !panel.pinned && suppressFloatingCardForSearch &&
+            searchBar.isOpen && !reader.search.matches.isEmpty
+        let showPinnedTabs = panel.pinned && reader.notes != nil
+        let showingNotes = showPinnedTabs && sidebarTab == .notes
+
+        sidebarHeader.isHidden = !showPinnedTabs
+        notesSidebar.isHidden = !showingNotes
+
+        let rightHeight = stacked ? outline.frame.minY : bounds.height
+        let rightWidth = bounds.width - reader.view.frame.maxX
+        let headerHeight: CGFloat = showPinnedTabs ? 32 : 0
+        if showPinnedTabs {
+            sidebarHeader.frame = CGRect(x: reader.view.frame.maxX, y: max(0, rightHeight - headerHeight),
+                                         width: rightWidth, height: headerHeight)
+            notesSidebar.frame = CGRect(x: reader.view.frame.maxX, y: 0,
+                                        width: rightWidth, height: max(0, rightHeight - headerHeight))
+            notesSidebar.layoutSubtreeIfNeeded()
+        }
+
+        if showingNotes {
+            // Keep card.frame aligned with the right sidebar area so overlap checks stay valid, while hiding query scroll view.
+            card.frame = CGRect(x: reader.view.frame.maxX, y: 0, width: rightWidth, height: rightHeight)
+            card.isHidden = true
+            return
+        }
+
+        card.isHidden = panel.isHidden || hideFloatingForSearch ||
+            (!panel.pinned && reader.previewResult != nil && selected == nil)
+        guard !card.isHidden else { return }
+        let frame: CGRect
+        if panel.pinned {
+            frame = CGRect(x: reader.view.frame.maxX, y: 0, width: rightWidth, height: max(0, rightHeight - headerHeight))
+        } else {
+            let topInset = searchBar.isOpen ? reader.search.safeTopInset : 0
+            let area = CGRect(x: 0, y: 0, width: reader.view.bounds.width,
+                              height: max(120, reader.view.bounds.height - topInset))
+            let fallback = CGRect(x: area.midX, y: area.maxY - 10, width: 0, height: 0)
+            frame = Self.placement(in: area, anchor: selected ?? fallback, height: panel.preferredHeight)
+                .offsetBy(dx: reader.view.frame.minX, dy: 0)
+        }
+        body.radius = panel.pinned ? 0 : 12
+        card.layer?.cornerRadius = body.radius
+        card.frame = frame
+        let height = max(frame.height, panel.preferredHeight)
+        card.hasVerticalScroller = height > frame.height
+        body.frame.size = CGSize(width: frame.width, height: height)
+        body.layoutSubtreeIfNeeded()
+        if !panel.noteComposer.isHidden && card.hasVerticalScroller {
+            let composerFrame = body.convert(panel.noteComposer.bounds, from: panel.noteComposer)
+            body.scrollToVisible(composerFrame)
+        }
+    }
+
+    // PDFView and the workspace use bottom-left origins. Prefer the space above
+    // a line, leaving the next line readable. Clamp horizontally at both edges.
+    static func placement(in bounds: CGRect, anchor: CGRect, height: CGFloat) -> CGRect {
+        let safe = bounds.insetBy(dx: 8, dy: 8)
+        let width = min(360, safe.width)
+        let x = min(max(safe.minX, anchor.midX - width / 2), safe.maxX - width)
+        let above = safe.maxY - anchor.maxY - 9
+        let below = anchor.minY - safe.minY - 9
+        if above >= height || below >= height {
+            return CGRect(x: x, y: above >= height ? anchor.maxY + 9 : anchor.minY - height - 9,
+                          width: width, height: height)
+        }
+        // For tall selections try the opposite column before compacting.
+        let side = max(anchor.minX - safe.minX, safe.maxX - anchor.maxX) - 9
+        if side >= 280 {
+            let w = min(width, side), h = min(height, safe.height)
+            let y = min(max(safe.minY, anchor.midY - h / 2), safe.maxY - h)
+            return CGRect(x: anchor.midX < safe.midX ? safe.maxX - w : safe.minX, y: y, width: w, height: h)
+        }
+        let h = min(safe.height, max(106, above, below))
+        return CGRect(x: x, y: above > below ? safe.maxY - h : safe.minY, width: width, height: h)
+    }
+}

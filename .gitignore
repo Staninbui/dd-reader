@@ -1,0 +1,25 @@
+# Build output
+.build/
+.swiftpm/
+*.xcodeproj/
+xcuserdata/
+DerivedData/
+
+# macOS
+.DS_Store
+
+# Local secrets and personal data — never commit
+.env
+.env.*
+*.pem
+*.key
+notes.json
+reading-history.json
+notion-config.json
+notion-send-queue.json
+
+# Local reading material
+*.pdf
+
+# Editor / agent local settings
+.claude/

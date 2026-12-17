@@ -1,0 +1,130 @@
+# DD Reader
+
+读英文技术资料用的原生 macOS PDF 阅读器:在同一个窗口里查词、读懂长句、记下想法,然后从原来那一行接着读。
+
+A native macOS PDF reader for English technical papers and books, with in-place lookup, translation and notes. The interface is in Simplified Chinese.
+
+> 个人项目,仍在早期试用阶段。没有签名或公证过的安装包,需要从源码构建。
+
+## 功能
+
+- **查词**:长按左键滑查,松开固定;`⌥` 单击取词或在同栏拖选。使用 macOS 系统词典,可发音。
+- **双栏版面**:选区默认锁定起始栏,处理换行连字符,尽量不把两栏文字拼在一起。
+- **整句与翻译**:一键扩展到整句,用系统的设备端翻译(需要本机已下载对应语言包)。
+- **导航**:目录、页码跳转、内链往返、文内搜索、最近阅读和续读。
+- **笔记**:高亮、摘录、写想法,从笔记列表回到原文位置。原 PDF 不会被改写。
+- **Notion(可选)**:把选中的单条笔记写入指定数据库,支持离线排队、限流重试和重复写入保护。
+
+目前只支持带文字层的 PDF。扫描件可以浏览,但不能查词。EPUB、OCR 等见 [docs/feature-prompts.md](docs/feature-prompts.md) 里的 M3、M4。
+
+## 环境要求
+
+- macOS 15 或更新版本
+- Swift 6.0 工具链或更新(建议安装 Xcode)
+- 没有第三方依赖
+
+开发和实测环境是 macOS 27、Swift 6.4,更早的版本尚未实际验证。
+
+## 构建与运行
+
+```bash
+git clone https://github.com/Staninbui/dd-reader.git
+```
+
+```bash
+cd dd-reader
+```
+
+```bash
+sh Scripts/run.sh
+```
+
+脚本会编译并在 `.build/DD Reader.app` 生成应用后打开。重新构建后,macOS 可能会再次询问钥匙串访问权限,因为应用没有固定的开发者签名。
+
+## 常用快捷键
+
+| 操作 | 快捷键 |
+| --- | --- |
+| 打开文件 | `⌘O` |
+| 查找 / 下一处 / 上一处 | `⌘F` / `⌥⌘G` / `⇧⌥⌘G` |
+| 后退 / 前进 | `⌘[` / `⌘]` |
+| 目录 | `⌘T` |
+| 前往页 | `⌘G` |
+| 查询选区 / 整句 | `⌘D` / `⇧⌘D` |
+| 高亮选区 | `⇧⌘H` |
+| 笔记侧栏 | `⇧⌘L` |
+| 保存笔记 | `⌘↩` |
+| 设置 | `⌘,` |
+
+## 连接 Notion(可选)
+
+不连接 Notion 也能使用全部阅读和本地笔记功能。
+
+1. 在 Notion 创建一个内部连接(internal integration),只开启读取和插入内容权限。
+2. 建一个数据库,并把它(只把它)授权给这个连接。建议的列:
+
+   | 列名 | 类型 |
+   | --- | --- |
+   | `Name` | 标题(必需) |
+   | `Book` | 文本或单选 |
+   | `Page` | 文本 |
+   | `Quote` | 文本 |
+   | `Thought` | 文本 |
+   | `Local ID` | 文本(建议保留,用于核对是否重复写入) |
+
+3. 在应用里按 `⌘,`,粘贴令牌并选择目标。令牌保存在 macOS 钥匙串。
+
+## 数据与隐私
+
+- 笔记、阅读记录、Notion 配置和发送队列保存在本机 `~/Library/Application Support/DDReader/`。这些文件包含你摘录的原文、想法和 PDF 的本地路径。
+- 查词和翻译使用系统能力,应用本身不把文本发给第三方服务。下载语言包由 macOS 处理。
+- 只有在你确认发送后,笔记内容才会写入 Notion。PDF 文件和本地路径不会发送。
+- 应用没有统计或遥测。
+
+## 开发
+
+```bash
+swift build
+```
+
+测试使用 Swift Testing,会创建真实的 AppKit 窗口,需要在登录的图形会话中运行。一次跑完全部测试可能卡住,建议按套件运行,例如:
+
+```bash
+swift test --filter NotionF16Tests
+```
+
+已知问题(2026-12-17,按套件运行共 203 个测试):
+
+- `QueryPanelTests` 的 `pinKeepsEveryLineVisible` 稳定失败:固定查询侧栏再取消(或关闭)后,选中的正文行没有回到原来的屏幕位置(偏差超过 2 pt)。
+- `SelectionRegressionTests` 的 `reselectAfterMultilineEdit` 偶发失败。
+
+下列环境变量用于把开发数据和日常数据分开:
+
+| 变量 | 作用 |
+| --- | --- |
+| `DDREADER_NOTES_PATH` | 笔记文件 |
+| `DDREADER_HISTORY_PATH` | 阅读记录文件 |
+| `DDREADER_NOTION_CONFIG_PATH` | Notion 配置文件 |
+| `DDREADER_NOTION_QUEUE_PATH` | 发送队列文件 |
+| `DDREADER_KEYCHAIN_SERVICE` | 钥匙串服务名 |
+| `DDREADER_NOTION_BASE_URL` | 本地模拟服务地址,只接受回环地址 |
+
+## 项目结构
+
+| 路径 | 内容 |
+| --- | --- |
+| `Sources/DDReader/` | 应用源码(AppKit、PDFKit) |
+| `Tests/DDReaderTests/` | 测试 |
+| `Scripts/` | 运行脚本、图标生成、测试样例生成 |
+| `Resources/` | 应用图标 |
+| `docs/` | 产品规划与分功能的开发、验收清单 |
+
+## 参与
+
+欢迎提 issue。提交改动前请说明复现步骤或要解决的阅读场景,并附上跑过的检查。请不要在 issue 或测试样例中放入受版权保护的文档、真实令牌或个人笔记。
+
+## 许可证
+
+[MIT](LICENSE)
+
+本项目与 Notion Labs 没有从属或背书关系。

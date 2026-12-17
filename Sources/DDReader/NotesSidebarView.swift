@@ -1,0 +1,1322 @@
+import AppKit
+import PDFKit
+
+/// NSTextField subclass whose field editor uses a private UndoManager so typing in
+/// sidebar search never pollutes or clears the window's shared undo stack.
+final class IsolatedUndoSearchField: NSTextField {
+    private let privateCell = IsolatedUndoTextFieldCell(textCell: "")
+    var onFocusChange: ((Bool) -> Void)? { didSet { privateCell.onFocusChange = onFocusChange } }
+
+    override init(frame frameRect: NSRect) {
+        super.init(frame: frameRect)
+        cell = privateCell
+        stringValue = ""
+        isBordered = false
+        isBezeled = false
+        drawsBackground = false
+        focusRingType = .none
+        isEditable = true
+        isSelectable = true
+        usesSingleLineMode = true
+        font = .systemFont(ofSize: 12.5)
+    }
+
+    required init?(coder: NSCoder) { fatalError("Programmatic view") }
+}
+
+private final class IsolatedUndoFieldEditor: NSTextView {
+    private let localUndo = UndoManager()
+    override var undoManager: UndoManager? { localUndo }
+    var onFocusChange: ((Bool) -> Void)?
+
+    override func becomeFirstResponder() -> Bool {
+        let accepted = super.becomeFirstResponder()
+        if accepted { onFocusChange?(true) }
+        return accepted
+    }
+
+    override func resignFirstResponder() -> Bool {
+        let accepted = super.resignFirstResponder()
+        if accepted { onFocusChange?(false) }
+        return accepted
+    }
+}
+
+private final class IsolatedUndoTextFieldCell: NSTextFieldCell {
+    private lazy var editor: IsolatedUndoFieldEditor = {
+        let tv = IsolatedUndoFieldEditor()
+        tv.isFieldEditor = true
+        tv.allowsUndo = true
+        return tv
+    }()
+    var onFocusChange: ((Bool) -> Void)?
+
+    override func fieldEditor(for controlView: NSView) -> NSTextView? {
+        editor.onFocusChange = onFocusChange
+        return editor
+    }
+}
+
+final class NotesSidebarView: NSView, NSTableViewDataSource, NSTableViewDelegate, NSTextFieldDelegate, NSTextViewDelegate {
+    private static let rowID = NSUserInterfaceItemIdentifier("DDReaderNoteRow")
+
+    let reader: Reader
+    let searchField = IsolatedUndoSearchField(frame: .zero)
+    let clearSearchButton = IconButton(symbol: "xmark.circle.fill", label: "清除")
+    let tableView = NSTableView()
+    let scrollView = NSScrollView()
+    let emptyLabel = NSTextField(wrappingLabelWithString: "暂无笔记")
+
+    // Banners (shown conditionally, zero layout clutter when hidden)
+    let loadIssueBanner = SurfaceView(fill: Theme.statusRed.withAlphaComponent(0.10), radius: 8)
+    private let loadIssueLabel = NSTextField(wrappingLabelWithString: "")
+
+    let oldVersionBanner = SurfaceView(fill: Theme.statusOrange.withAlphaComponent(0.11), radius: 8)
+    private let oldVersionLabel = NSTextField(wrappingLabelWithString: "")
+    let associateButton = NSButton(title: "关联到当前文件", target: nil, action: nil)
+
+    let offlineBanner = SurfaceView(fill: Theme.insetSurface, radius: 8)
+    private let offlineLabel = NSTextField(wrappingLabelWithString: "")
+    let relinkFileButton = NSButton(title: "重新选择文件…", target: nil, action: nil)
+
+    let notionTargetBanner = SurfaceView(fill: Theme.statusOrange.withAlphaComponent(0.09), radius: 8)
+    let notionTargetLabel = NSTextField(wrappingLabelWithString: "")
+    let openQueueButton = NSButton(title: "发送队列…", target: nil, action: nil)
+    let resumeQueueButton = NSButton(title: "恢复队列", target: nil, action: nil)
+    private let notionBannerButtons = NSStackView()
+
+    let candidatePanel: NSStackView = CandidateStackView()
+    private let candidateTitle = NSTextField(wrappingLabelWithString: "")
+    private let candidateList = NSStackView()
+    private let candidateDismiss = NSButton(title: "取消", target: nil, action: nil)
+
+    // Inline editor (embedded above table or active when editing a note)
+    let inlineEditorContainer = SurfaceView(fill: Theme.cardSurface, stroke: Theme.cardBorder, radius: 10)
+    private let inlineEditorTitle = NSTextField(labelWithString: "编辑想法（⌘↩ 或失焦保存，Esc 取消）")
+    private let inlineScroll = NSScrollView()
+    let inlineTextView = NoteTextView()
+    private let inlineSaveButton = NSButton(title: "保存", target: nil, action: nil)
+    private let inlineCancelButton = NSButton(title: "取消", target: nil, action: nil)
+    private let editorUndoManager = UndoManager()
+
+    private let mainStack = NSStackView()
+    private(set) var offlineFingerprint: String?
+    private(set) var displayedNotes: [ReadingNote] = []
+    private(set) var editingNoteID: UUID?
+    private var editingOriginalThought: String = ""
+    private var currentCandidates: [AnchorCandidate] = []
+    private var activeJumpTask: Task<Void, Never>?
+    private var savedScrollOrigin: CGPoint?
+    private var activeQuery: String = ""
+    private var heightCache: [String: CGFloat] = [:]
+    private var measuredWidth: CGFloat = 0
+
+    var activeEditTextView: NoteTextView? {
+        editingNoteID != nil && !inlineEditorContainer.isHidden ? inlineTextView : nil
+    }
+
+    var onRequestRelinkFile: ((String) -> Void)?
+    var onNotesCountChange: ((Int) -> Void)?
+    var onPreviewNote: ((ReadingNote) -> Void)?
+    var onSendNote: ((ReadingNote) -> Void)?
+    var onOpenSendQueue: (() -> Void)?
+    var confirmLocalOnlyDelete: ((ReadingNote, @escaping () -> Void) -> Void)?
+
+    weak var notionSendCoordinator: NotionSendCoordinator? {
+        didSet {
+            notionSendCoordinator?.addObserver { [weak self] in
+                self?.reload()
+            }
+            notionSendCoordinator?.connection.addObserver { [weak self] in
+                self?.reload()
+            }
+            reload()
+        }
+    }
+
+    init(reader: Reader) {
+        self.reader = reader
+        super.init(frame: .zero)
+
+        // 1. Load issue banner (Constraint #9)
+        loadIssueLabel.font = .systemFont(ofSize: 11.5)
+        loadIssueLabel.textColor = .labelColor
+        loadIssueLabel.isSelectable = true
+        fillBanner(loadIssueBanner, symbol: "exclamationmark.triangle.fill", tint: Theme.statusRed,
+                   content: loadIssueLabel)
+        loadIssueBanner.isHidden = true
+
+        // 2. Old-version migration banner (Constraint #2)
+        oldVersionLabel.font = .systemFont(ofSize: 11.5)
+        associateButton.controlSize = .small
+        associateButton.bezelStyle = .rounded
+        associateButton.target = self
+        associateButton.action = #selector(associateClicked)
+        associateButton.setAccessibilityLabel("关联到当前文件")
+        let oldStack = NSStackView(views: [oldVersionLabel, associateButton])
+        oldStack.orientation = .vertical
+        oldStack.alignment = .leading
+        oldStack.spacing = 4
+        fillBanner(oldVersionBanner, symbol: "clock.arrow.circlepath", tint: Theme.statusOrange, content: oldStack)
+        oldVersionBanner.isHidden = true
+
+        // 3. Offline / missing-file banner (Constraint #3)
+        offlineLabel.font = .systemFont(ofSize: 11.5)
+        offlineLabel.textColor = .secondaryLabelColor
+        relinkFileButton.controlSize = .small
+        relinkFileButton.bezelStyle = .rounded
+        relinkFileButton.target = self
+        relinkFileButton.action = #selector(relinkClicked)
+        relinkFileButton.setAccessibilityLabel("重新选择文件")
+        let offStack = NSStackView(views: [offlineLabel, relinkFileButton])
+        offStack.orientation = .vertical
+        offStack.alignment = .leading
+        offStack.spacing = 4
+        fillBanner(offlineBanner, symbol: "externaldrive.badge.xmark", tint: .secondaryLabelColor, content: offStack)
+        offlineBanner.isHidden = true
+
+        // 3b. Notion target/sync/queue banner (F15/F16)
+        notionTargetLabel.font = .systemFont(ofSize: 11.5)
+        notionTargetLabel.textColor = .labelColor
+
+        openQueueButton.controlSize = .small
+        openQueueButton.bezelStyle = .rounded
+        openQueueButton.target = self
+        openQueueButton.action = #selector(openQueueClicked)
+        openQueueButton.setAccessibilityLabel("打开 Notion 发送队列")
+
+        resumeQueueButton.controlSize = .small
+        resumeQueueButton.bezelStyle = .rounded
+        resumeQueueButton.target = self
+        resumeQueueButton.action = #selector(resumeQueueClicked)
+        resumeQueueButton.setAccessibilityLabel("恢复 Notion 发送队列")
+        resumeQueueButton.isHidden = true
+
+        notionBannerButtons.setViews([openQueueButton, resumeQueueButton], in: .leading)
+        notionBannerButtons.orientation = .horizontal
+        notionBannerButtons.alignment = .centerY
+        notionBannerButtons.spacing = 6
+
+        let notionBannerStack = NSStackView(views: [notionTargetLabel, notionBannerButtons])
+        notionBannerStack.orientation = .vertical
+        notionBannerStack.alignment = .leading
+        notionBannerStack.spacing = 4
+        fillBanner(notionTargetBanner, symbol: "paperplane.circle.fill", tint: Theme.statusOrange,
+                   content: notionBannerStack)
+        notionTargetBanner.isHidden = true
+
+        // 4. Search row (Constraint #7)
+        searchField.placeholderString = "查找笔记（想法、原文、译文、章节、页码）"
+        searchField.delegate = self
+        searchField.setAccessibilityLabel("查找笔记")
+        searchField.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+        clearSearchButton.target = self
+        clearSearchButton.action = #selector(clearSearchClicked)
+        clearSearchButton.isHidden = true
+        clearSearchButton.setAccessibilityLabel("清除笔记查找")
+        let magnifier = NSImageView(image: Theme.symbol("magnifyingglass", "查找", size: 12))
+        magnifier.contentTintColor = .secondaryLabelColor
+        magnifier.setAccessibilityElement(false)
+        let searchContent = NSStackView(views: [magnifier, searchField, clearSearchButton])
+        searchContent.orientation = .horizontal
+        searchContent.alignment = .centerY
+        searchContent.spacing = 5
+        let searchRow = SurfaceView(fill: Theme.inputSurface, stroke: Theme.cardBorder, radius: 13)
+        searchRow.embed(searchContent, insets: NSEdgeInsets(top: 2, left: 9, bottom: 2, right: 3))
+        searchRow.heightAnchor.constraint(equalToConstant: 26).isActive = true
+        searchField.onFocusChange = { [weak searchRow] focused in
+            searchRow?.stroke = focused ? .controlAccentColor : Theme.cardBorder
+            searchRow?.strokeWidth = focused ? 1.5 : 0.5
+        }
+
+        // 5. Ambiguous candidate picker (Constraint #1)
+        candidatePanel.orientation = .vertical
+        candidatePanel.alignment = .leading
+        candidatePanel.spacing = 4
+        candidatePanel.edgeInsets = NSEdgeInsets(top: 6, left: 8, bottom: 6, right: 8)
+        candidateTitle.font = .systemFont(ofSize: 11.5, weight: .semibold)
+        candidateList.orientation = .vertical
+        candidateList.alignment = .leading
+        candidateList.spacing = 4
+        candidateDismiss.controlSize = .small
+        candidateDismiss.bezelStyle = .rounded
+        candidateDismiss.target = self
+        candidateDismiss.action = #selector(dismissCandidates)
+        candidatePanel.addArrangedSubview(candidateTitle)
+        candidatePanel.addArrangedSubview(candidateList)
+        candidatePanel.addArrangedSubview(candidateDismiss)
+        candidatePanel.isHidden = true
+
+        // 6. Inline note thought editor (Constraint #6, isolated UndoManager)
+        inlineEditorTitle.font = .systemFont(ofSize: 11, weight: .medium)
+        inlineEditorTitle.textColor = .secondaryLabelColor
+        inlineTextView.isRichText = false
+        inlineTextView.isEditable = true
+        inlineTextView.isSelectable = true
+        inlineTextView.allowsUndo = true
+        inlineTextView.font = .systemFont(ofSize: 13)
+        inlineTextView.textColor = .labelColor
+        inlineTextView.drawsBackground = false
+        inlineTextView.isVerticallyResizable = true
+        inlineTextView.isHorizontallyResizable = false
+        inlineTextView.autoresizingMask = [.width]
+        inlineTextView.textContainer?.widthTracksTextView = true
+        inlineTextView.textContainerInset = NSSize(width: 4, height: 4)
+        inlineTextView.placeholderText = "输入想法（留空可仅摘录）… ⌘↩ 保存"
+        inlineTextView.delegate = self
+        inlineTextView.setAccessibilityLabel("编辑笔记想法")
+        inlineTextView.onSubmit = { [weak self] in self?.commitActiveEdit() }
+        inlineTextView.onCancel = { [weak self] in self?.cancelActiveEdit() }
+
+        inlineScroll.documentView = inlineTextView
+        inlineScroll.hasVerticalScroller = true
+        inlineScroll.autohidesScrollers = true
+        inlineScroll.borderType = .noBorder
+        inlineScroll.drawsBackground = false
+        inlineScroll.translatesAutoresizingMaskIntoConstraints = false
+        inlineScroll.heightAnchor.constraint(equalToConstant: 72).isActive = true
+        let inlineWell = SurfaceView(fill: Theme.inputSurface, stroke: Theme.cardBorder, radius: 8)
+        inlineWell.embed(inlineScroll, insets: NSEdgeInsets(top: 2, left: 2, bottom: 2, right: 2))
+        inlineTextView.onFocusChange = { [weak inlineWell] focused in
+            inlineWell?.stroke = focused ? .controlAccentColor : Theme.cardBorder
+            inlineWell?.strokeWidth = focused ? 1.5 : 0.5
+        }
+
+        inlineSaveButton.controlSize = .small
+        inlineSaveButton.bezelStyle = .rounded
+        inlineSaveButton.target = self
+        inlineSaveButton.action = #selector(saveEditClicked)
+        inlineSaveButton.setAccessibilityLabel("保存编辑")
+
+        inlineCancelButton.controlSize = .small
+        inlineCancelButton.bezelStyle = .rounded
+        inlineCancelButton.target = self
+        inlineCancelButton.action = #selector(cancelEditClicked)
+        inlineCancelButton.setAccessibilityLabel("取消编辑")
+
+        let editButtons = NSStackView(views: [NSView(), inlineCancelButton, inlineSaveButton])
+        editButtons.orientation = .horizontal
+        editButtons.spacing = 6
+
+        let editStack = NSStackView(views: [inlineEditorTitle, inlineWell, editButtons])
+        editStack.orientation = .vertical
+        editStack.alignment = .leading
+        editStack.spacing = 4
+        editStack.translatesAutoresizingMaskIntoConstraints = false
+        inlineEditorContainer.addSubview(editStack)
+        for v in [inlineWell, editButtons] {
+            v.widthAnchor.constraint(equalTo: editStack.widthAnchor).isActive = true
+        }
+        NSLayoutConstraint.activate([
+            editStack.topAnchor.constraint(equalTo: inlineEditorContainer.topAnchor, constant: 6),
+            editStack.bottomAnchor.constraint(equalTo: inlineEditorContainer.bottomAnchor, constant: -6),
+            editStack.leadingAnchor.constraint(equalTo: inlineEditorContainer.leadingAnchor, constant: 8),
+            editStack.trailingAnchor.constraint(equalTo: inlineEditorContainer.trailingAnchor, constant: -8)
+        ])
+        inlineEditorContainer.isHidden = true
+
+        // 7. Reusable-row NSTableView (Constraint #8 — smooth for 500+ notes)
+        let col = NSTableColumn(identifier: NSUserInterfaceItemIdentifier("note"))
+        col.resizingMask = .autoresizingMask
+        tableView.addTableColumn(col)
+        tableView.headerView = nil
+        tableView.style = .plain
+        tableView.backgroundColor = .clear
+        tableView.selectionHighlightStyle = .none
+        tableView.intercellSpacing = NSSize(width: 0, height: 6)
+        tableView.dataSource = self
+        tableView.delegate = self
+        tableView.setAccessibilityLabel("笔记列表")
+
+        scrollView.documentView = tableView
+        scrollView.drawsBackground = false
+        scrollView.borderType = .noBorder
+        scrollView.hasVerticalScroller = true
+        scrollView.autohidesScrollers = true
+        scrollView.setContentHuggingPriority(.defaultLow, for: .vertical)
+
+        emptyLabel.font = .systemFont(ofSize: 12)
+        emptyLabel.textColor = .secondaryLabelColor
+        emptyLabel.alignment = .center
+        emptyLabel.maximumNumberOfLines = 0
+        emptyLabel.lineBreakMode = .byWordWrapping
+        emptyLabel.translatesAutoresizingMaskIntoConstraints = false
+
+        mainStack.orientation = .vertical
+        mainStack.alignment = .leading
+        mainStack.spacing = 6
+        mainStack.translatesAutoresizingMaskIntoConstraints = false
+        for view in [loadIssueBanner, oldVersionBanner, offlineBanner, notionTargetBanner, searchRow,
+                     candidatePanel, inlineEditorContainer, scrollView] {
+            mainStack.addArrangedSubview(view)
+            view.widthAnchor.constraint(equalTo: mainStack.widthAnchor).isActive = true
+        }
+        addSubview(mainStack)
+        addSubview(emptyLabel)
+        NSLayoutConstraint.activate([
+            mainStack.topAnchor.constraint(equalTo: topAnchor, constant: 8),
+            mainStack.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 10),
+            mainStack.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -10),
+            mainStack.bottomAnchor.constraint(equalTo: bottomAnchor, constant: -8),
+            emptyLabel.topAnchor.constraint(equalTo: scrollView.topAnchor, constant: 24),
+            emptyLabel.leadingAnchor.constraint(equalTo: scrollView.leadingAnchor, constant: 10),
+            emptyLabel.trailingAnchor.constraint(equalTo: scrollView.trailingAnchor, constant: -10)
+        ])
+        reload()
+    }
+
+    required init?(coder: NSCoder) { fatalError("Programmatic view") }
+
+    private func fillBanner(_ banner: SurfaceView, symbol: String, tint: NSColor, content: NSView) {
+        let icon = NSImageView(image: Theme.symbol(symbol, "提示", size: 13, weight: .medium))
+        icon.contentTintColor = tint
+        icon.setAccessibilityElement(false)
+        icon.translatesAutoresizingMaskIntoConstraints = false
+        content.translatesAutoresizingMaskIntoConstraints = false
+        banner.addSubview(icon)
+        banner.addSubview(content)
+        NSLayoutConstraint.activate([
+            icon.leadingAnchor.constraint(equalTo: banner.leadingAnchor, constant: 8),
+            icon.topAnchor.constraint(equalTo: banner.topAnchor, constant: 7),
+            icon.widthAnchor.constraint(equalToConstant: 16),
+            content.topAnchor.constraint(equalTo: banner.topAnchor, constant: 7),
+            content.bottomAnchor.constraint(equalTo: banner.bottomAnchor, constant: -7),
+            content.leadingAnchor.constraint(equalTo: icon.trailingAnchor, constant: 6),
+            content.trailingAnchor.constraint(equalTo: banner.trailingAnchor, constant: -8)
+        ])
+    }
+
+    var activeFingerprint: String? {
+        offlineFingerprint ?? reader.currentFingerprint
+    }
+
+    func showOffline(fingerprint: String) {
+        flushPendingEdits()
+        offlineFingerprint = fingerprint
+        dismissCandidates()
+        reload()
+    }
+
+    func exitOfflineMode() {
+        offlineFingerprint = nil
+        reload()
+    }
+
+    func setSearchQuery(_ query: String) {
+        let wasEmpty = activeQuery.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        let nowEmpty = query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        if wasEmpty && !nowEmpty {
+            savedScrollOrigin = scrollView.contentView.bounds.origin
+        }
+        searchField.stringValue = query
+        activeQuery = query
+        clearSearchButton.isHidden = nowEmpty
+        reload()
+        if !wasEmpty && nowEmpty, let saved = savedScrollOrigin {
+            savedScrollOrigin = nil
+            scrollView.contentView.scroll(to: scrollView.contentView.constrainBoundsRect(
+                CGRect(origin: saved, size: scrollView.contentView.bounds.size)
+            ).origin)
+            scrollView.reflectScrolledClipView(scrollView.contentView)
+        }
+    }
+
+    func reload() {
+        guard let store = reader.notes else {
+            displayedNotes = []
+            tableView.reloadData()
+            onNotesCountChange?(0)
+            return
+        }
+
+        // Data visibility banner (Constraint #9)
+        if let issue = store.lastLoadIssue {
+            loadIssueLabel.stringValue = issue.message
+            loadIssueBanner.isHidden = false
+        } else {
+            loadIssueBanner.isHidden = true
+        }
+
+        // Old-version banner (Constraint #2)
+        if offlineFingerprint == nil, let pending = reader.pendingOldVersion {
+            var msg = "有 \(pending.noteCount) 条笔记来自此文件的旧版本"
+            if pending.standaloneHighlightCount > 0 {
+                msg += "（另有 \(pending.standaloneHighlightCount) 条独立高亮不自动搬迁，将留在旧版本）"
+            }
+            oldVersionLabel.stringValue = msg
+            associateButton.isHidden = false
+            oldVersionBanner.isHidden = false
+        } else if offlineFingerprint == nil, let summary = reader.lastAssociationSummary {
+            var msg = "已关联旧版本笔记：已定位 \(summary.locatedCount) · 不唯一 \(summary.ambiguousCount) · 未找到 \(summary.notFoundCount)"
+            if summary.unmigratedHighlightCount > 0 {
+                msg += "；另有 \(summary.unmigratedHighlightCount) 条独立高亮留在旧版本"
+            }
+            oldVersionLabel.stringValue = msg
+            associateButton.isHidden = true
+            oldVersionBanner.isHidden = false
+        } else {
+            oldVersionBanner.isHidden = true
+        }
+
+        // Offline / missing-file banner (Constraint #3)
+        if let offFP = offlineFingerprint, reader.currentFingerprint != offFP {
+            let meta = store.documents[offFP]
+            let title = meta?.displayName ?? store.notes(for: offFP).first?.documentTitle ?? "文档"
+            offlineLabel.stringValue = "离线阅读「\(title)」的笔记（原 PDF 未打开或不可访问）"
+            offlineBanner.isHidden = false
+        } else {
+            offlineBanner.isHidden = true
+        }
+
+        // Notion target / queue status banner (F15/F16)
+        if let coord = notionSendCoordinator {
+            let totalTasks = coord.queueStore.tasks.count
+            let activeTasks = coord.queueStore.unfinishedCount
+            openQueueButton.title = totalTasks > 0 ? "发送队列 (\(totalTasks))…" : "发送队列…"
+            openQueueButton.isHidden = (totalTasks == 0 && coord.queueStore.pauseReason == nil)
+
+            if let saveErr = coord.queueStore.lastSaveError {
+                notionTargetLabel.stringValue = coord.queueStore.hasUnpersistedPostSendState
+                    ? "队列写入磁盘失败（已阻止自动重发）：\(saveErr)"
+                    : "队列保存失败：\(saveErr)"
+                resumeQueueButton.isHidden = true
+                notionTargetBanner.isHidden = false
+            } else if let pause = coord.queueStore.pauseReason {
+                notionTargetLabel.stringValue = "发送队列已暂停：\(pause.message)"
+                resumeQueueButton.isHidden = false
+                resumeQueueButton.isEnabled = (coord.connection.state == .connected)
+                notionTargetBanner.isHidden = false
+            } else if coord.connection.selectedTarget?.kind == .page {
+                notionTargetLabel.stringValue = "当前目标是页面，发送入口已禁用。请在「设置…」中改选一个数据源。"
+                resumeQueueButton.isHidden = true
+                notionTargetBanner.isHidden = false
+            } else if let rl = coord.activeRateLimitUntil {
+                let df = DateFormatter()
+                df.dateFormat = "HH:mm:ss"
+                notionTargetLabel.stringValue = "Notion 限流冷却中（\(df.string(from: rl)) 前全队列暂停发送与核对）。"
+                resumeQueueButton.isHidden = true
+                notionTargetBanner.isHidden = false
+            } else if !coord.networkMonitor.isReachable && activeTasks > 0 {
+                notionTargetLabel.stringValue = "当前离线，队列中有 \(activeTasks) 条未完成发送任务，联网恢复后将按顺序继续。"
+                resumeQueueButton.isHidden = true
+                notionTargetBanner.isHidden = false
+            } else if let feedback = coord.lastStatusFeedback, !feedback.isEmpty {
+                notionTargetLabel.stringValue = feedback
+                resumeQueueButton.isHidden = true
+                notionTargetBanner.isHidden = false
+            } else if activeTasks > 0 {
+                notionTargetLabel.stringValue = "Notion 队列中有 \(activeTasks) 条待处理任务。"
+                resumeQueueButton.isHidden = true
+                notionTargetBanner.isHidden = false
+            } else {
+                resumeQueueButton.isHidden = true
+                notionTargetBanner.isHidden = true
+            }
+            // An empty button row would still take spacing and can stretch the banner over the note list.
+            notionBannerButtons.isHidden = openQueueButton.isHidden && resumeQueueButton.isHidden
+        } else {
+            notionTargetBanner.isHidden = true
+        }
+
+        guard let fp = activeFingerprint else {
+            displayedNotes = []
+            emptyLabel.stringValue = "打开 PDF 后即可浏览和管理本书笔记"
+            emptyLabel.isHidden = false
+            tableView.reloadData()
+            onNotesCountChange?(0)
+            return
+        }
+
+        let allDocNotes = store.notes(for: fp)
+        onNotesCountChange?(allDocNotes.count)
+        let pageIndices = Set(allDocNotes.map(\.source.pageIndex))
+        let layouts = (offlineFingerprint == nil && reader.currentFingerprint == fp)
+            ? reader.columnLayouts(forPageIndices: pageIndices)
+            : [:]
+        let sorted = NoteOrdering.sortNotes(allDocNotes, pageLayouts: layouts)
+
+        let query = activeQuery.trimmingCharacters(in: .whitespacesAndNewlines)
+        displayedNotes = query.isEmpty
+            ? sorted
+            : sorted.filter { NoteOrdering.matchesQuery($0, query: query) }
+
+        if displayedNotes.isEmpty {
+            emptyLabel.stringValue = query.isEmpty ? "本书暂无笔记。选中正文后点「记一笔」即可保存摘录与想法。" : "未找到匹配「\(query)」的笔记"
+            emptyLabel.isHidden = false
+        } else {
+            emptyLabel.isHidden = true
+        }
+        tableView.reloadData()
+    }
+
+    // MARK: - Inline Editing (Constraint #6)
+
+    func beginEditing(noteID: UUID) {
+        flushPendingEdits()
+        guard let store = reader.notes,
+              let note = store.notes.first(where: { $0.id == noteID }) else { return }
+        editingNoteID = noteID
+        editingOriginalThought = note.thought
+        inlineTextView.string = note.thought
+        editorUndoManager.removeAllActions()
+        inlineEditorContainer.isHidden = false
+        window?.makeFirstResponder(inlineTextView)
+    }
+
+    func commitActiveEdit() {
+        guard let id = editingNoteID else { return }
+        if inlineTextView.hasMarkedText() { return }
+        let newThought = inlineTextView.string
+        editingNoteID = nil
+        inlineEditorContainer.isHidden = true
+        editorUndoManager.removeAllActions()
+        if newThought != editingOriginalThought {
+            reader.updateNoteThought(id: id, thought: newThought, undoManager: window?.undoManager)
+        }
+        if reader.view.document != nil {
+            window?.makeFirstResponder(reader.view)
+        }
+    }
+
+    func cancelActiveEdit() {
+        guard editingNoteID != nil else { return }
+        if inlineTextView.hasMarkedText() { return }
+        editingNoteID = nil
+        inlineEditorContainer.isHidden = true
+        inlineTextView.string = ""
+        editorUndoManager.removeAllActions()
+        if reader.view.document != nil {
+            window?.makeFirstResponder(reader.view)
+        }
+    }
+
+    func flushPendingEdits() {
+        guard let id = editingNoteID else { return }
+        let newThought = inlineTextView.string
+        editingNoteID = nil
+        inlineEditorContainer.isHidden = true
+        editorUndoManager.removeAllActions()
+        if newThought != editingOriginalThought {
+            reader.updateNoteThought(id: id, thought: newThought, undoManager: window?.undoManager)
+        }
+    }
+
+    func undoManager(for view: NSTextView) -> UndoManager? {
+        editorUndoManager
+    }
+
+    func textDidEndEditing(_ notification: Notification) {
+        if editingNoteID != nil && !inlineTextView.hasMarkedText() {
+            commitActiveEdit()
+        }
+    }
+
+    // MARK: - Search Field Delegate (Constraint #7)
+
+    func controlTextDidChange(_ notification: Notification) {
+        guard let field = notification.object as? NSTextField, field === searchField else { return }
+        // Wait for IME composition to settle before filtering so pinyin intermediates don't flicker.
+        if let editor = field.currentEditor() as? NSTextView, editor.hasMarkedText() {
+            return
+        }
+        setSearchQuery(field.stringValue)
+    }
+
+    func control(_ control: NSControl, textView: NSTextView, doCommandBy commandSelector: Selector) -> Bool {
+        guard control === searchField else { return false }
+        if commandSelector == #selector(NSResponder.cancelOperation(_:)) {
+            if textView.hasMarkedText() { return false }
+            if !searchField.stringValue.isEmpty {
+                setSearchQuery("")
+            } else if reader.view.document != nil {
+                window?.makeFirstResponder(reader.view)
+            }
+            return true
+        }
+        return false
+    }
+
+    // MARK: - Jump & Candidates (Constraints #1, #3, #5)
+
+    func jumpTo(noteID: UUID) {
+        guard let note = displayedNotes.first(where: { $0.id == noteID })
+                ?? reader.notes?.notes.first(where: { $0.id == noteID }) else { return }
+        dismissCandidates()
+        if offlineFingerprint != nil || reader.view.document == nil {
+            if let fp = activeFingerprint {
+                let alert = NSAlert()
+                alert.messageText = "无法跳转回原文"
+                alert.informativeText = "原 PDF 文件当前未打开或不可访问。您可以继续在此阅读笔记，或重新选择原 PDF 文件。"
+                alert.addButton(withTitle: "重新选择文件…")
+                alert.addButton(withTitle: "取消")
+                if let window {
+                    alert.beginSheetModal(for: window) { [weak self] resp in
+                        if resp == .alertFirstButtonReturn {
+                            self?.onRequestRelinkFile?(fp)
+                        }
+                    }
+                } else {
+                    onRequestRelinkFile?(fp)
+                }
+            }
+            return
+        }
+        activeJumpTask?.cancel()
+        activeJumpTask = Task { @MainActor [weak self] in
+            guard let self else { return }
+            let outcome = await self.reader.jumpToNote(note)
+            if case let .ambiguous(candidates) = outcome {
+                self.presentCandidates(candidates, quote: note.source.normalizedQuote)
+            }
+        }
+    }
+
+    private func presentCandidates(_ candidates: [AnchorCandidate], quote: String) {
+        currentCandidates = candidates
+        for v in candidateList.arrangedSubviews {
+            candidateList.removeArrangedSubview(v)
+            v.removeFromSuperview()
+        }
+        candidateTitle.stringValue = "找到 \(candidates.count) 处匹配，请选择要跳转的位置："
+        for (idx, cand) in candidates.enumerated() {
+            var meta = "第 \(cand.pageIndex + 1) 页"
+            if let col = cand.columnLabel { meta += " · \(col)" }
+            let snippet = "\(cand.prefix.suffix(18))【\(quote.prefix(24))】\(cand.suffix.prefix(18))"
+            let btn = NSButton(title: "\(meta)  \(snippet)", target: self, action: #selector(candidateChosen(_:)))
+            btn.tag = idx
+            btn.controlSize = .small
+            btn.bezelStyle = .rounded
+            btn.alignment = .left
+            btn.lineBreakMode = .byTruncatingTail
+            btn.setAccessibilityLabel("候选位置 \(idx + 1)")
+            candidateList.addArrangedSubview(btn)
+            btn.widthAnchor.constraint(equalTo: candidateList.widthAnchor).isActive = true
+        }
+        candidatePanel.isHidden = false
+    }
+
+    @objc private func candidateChosen(_ sender: NSButton) {
+        let idx = sender.tag
+        guard currentCandidates.indices.contains(idx) else { return }
+        let cand = currentCandidates[idx]
+        dismissCandidates()
+        reader.jumpToCandidate(cand)
+    }
+
+    @objc private func dismissCandidates() {
+        currentCandidates.removeAll()
+        candidatePanel.isHidden = true
+    }
+
+    @objc private func clearSearchClicked() {
+        setSearchQuery("")
+    }
+
+    @objc private func associateClicked() {
+        associateButton.isEnabled = false
+        Task { @MainActor [weak self] in
+            guard let self else { return }
+            _ = await self.reader.associatePendingOldVersion(undoManager: self.window?.undoManager)
+            self.associateButton.isEnabled = true
+            self.reload()
+        }
+    }
+
+    @objc private func relinkClicked() {
+        guard let fp = activeFingerprint else { return }
+        onRequestRelinkFile?(fp)
+    }
+
+    @objc private func saveEditClicked() { commitActiveEdit() }
+    @objc private func cancelEditClicked() { cancelActiveEdit() }
+    @objc private func openQueueClicked() { onOpenSendQueue?() }
+    @objc private func resumeQueueClicked() {
+        guard let coord = notionSendCoordinator else { return }
+        Task { @MainActor [weak self] in
+            await coord.resumeQueueAfterReconnect()
+            self?.reload()
+        }
+    }
+
+    // MARK: - NSTableViewDataSource & Delegate (Reusable Rows)
+
+    func numberOfRows(in tableView: NSTableView) -> Int {
+        displayedNotes.count
+    }
+
+    func tableView(_ tableView: NSTableView, heightOfRow row: Int) -> CGFloat {
+        guard displayedNotes.indices.contains(row) else { return 86 }
+        let note = displayedNotes[row]
+        let showNotion = notionSendCoordinator != nil || note.notionRecord != nil
+        let width = columnWidth
+        let key = "\(note.id.uuidString)|\(Int(width))|\(showNotion)|\(note.thought.hashValue)|" +
+            "\(note.source.normalizedQuote.hashValue)|\(note.translation?.isEmpty == false)"
+        if let cached = heightCache[key] { return cached }
+        let height = NoteRowCellView.height(for: note, width: width, showNotionControls: showNotion)
+        heightCache[key] = height
+        return height
+    }
+
+    private var columnWidth: CGFloat {
+        let width = tableView.tableColumns.first?.width ?? 0
+        return width > 80 ? width : 260
+    }
+
+    override func layout() {
+        super.layout()
+        scrollView.layoutSubtreeIfNeeded()
+        let width = columnWidth
+        guard width != measuredWidth else { return }
+        measuredWidth = width
+        heightCache.removeAll()
+        if !displayedNotes.isEmpty { tableView.reloadData() }
+    }
+
+    static func localDeleteConfirmationText(for note: ReadingNote, activeTask: NotionSendTask? = nil) -> (title: String, message: String) {
+        if let task = activeTask {
+            switch task.status {
+            case .pending, .needsAction:
+                return (
+                    "删除本地笔记",
+                    "该笔记有尚未发送的 Notion 队列任务（目标：\(task.targetTitle)）。删除本地笔记将取消该待发送任务（未写入远端）；删除后仍可通过「撤销」恢复本地笔记。"
+                )
+            case .sending, .unconfirmed:
+                return (
+                    "删除本地笔记（将保留队列核对任务）",
+                    "该笔记正在发送或处于待确认状态（目标：\(task.targetTitle)）。删除本地笔记不会取消远端核对，队列将保留该任务记录直至核对完毕，以避免留下无人认领的远端页面。可在「发送队列」中查看结果。"
+                )
+            case .sent, .cancelled:
+                break
+            }
+        }
+        if let record = note.notionRecord {
+            switch record.status {
+            case .pending:
+                return (
+                    "删除本地笔记",
+                    "删除本地笔记将取消其待发送 Notion 任务（未写入远端）；删除后仍可通过「撤销」恢复本地笔记。"
+                )
+            case .sending, .unconfirmed:
+                return (
+                    "删除本地笔记（将保留队列核对任务）",
+                    "该笔记正在发送或待确认，队列将保留任务记录直至核对完毕，避免留下无人认领的远端页面。"
+                )
+            default:
+                break
+            }
+            if let pageID = record.remotePageID, !pageID.isEmpty {
+                return (
+                    "删除本地笔记",
+                    "仅删除本地笔记，不会删除 Notion 远端记录（远端页面 ID：\(pageID)）。删除后仍可通过「撤销」恢复本地笔记。"
+                )
+            }
+        }
+        return (
+            "删除本地笔记",
+            "删除本地笔记不会删除 Notion 远端已有记录；删除后可通过「撤销」恢复本地笔记。"
+        )
+    }
+
+    private func handleDeleteButton(for note: ReadingNote) {
+        let activeTask = notionSendCoordinator?.queueStore.activeOrSentTask(forNoteID: note.id)
+        let hasActiveOrRecord = (note.notionRecord != nil) || (activeTask != nil)
+        if !hasActiveOrRecord {
+            if editingNoteID == note.id { cancelActiveEdit() }
+            reader.deleteNote(id: note.id, undoManager: window?.undoManager)
+            return
+        }
+        let performDelete = { [weak self] in
+            guard let self else { return }
+            if self.editingNoteID == note.id { self.cancelActiveEdit() }
+            self.reader.deleteNote(id: note.id, undoManager: self.window?.undoManager)
+        }
+        if let customConfirm = confirmLocalOnlyDelete {
+            customConfirm(note, performDelete)
+            return
+        }
+        let text = Self.localDeleteConfirmationText(for: note, activeTask: activeTask)
+        let alert = NSAlert()
+        alert.messageText = text.title
+        alert.informativeText = text.message
+        alert.addButton(withTitle: "删除本地笔记")
+        alert.addButton(withTitle: "取消")
+        if let window {
+            alert.beginSheetModal(for: window) { resp in
+                if resp == .alertFirstButtonReturn {
+                    performDelete()
+                }
+            }
+        } else {
+            performDelete()
+        }
+    }
+
+    func tableView(_ tableView: NSTableView, viewFor tableColumn: NSTableColumn?, row: Int) -> NSView? {
+        guard displayedNotes.indices.contains(row) else { return nil }
+        let note = displayedNotes[row]
+        let cell: NoteRowCellView
+        // Text wraps to this width, matching what heightOfRow measured.
+        let width = columnWidth
+        if let reused = tableView.makeView(withIdentifier: Self.rowID, owner: self) as? NoteRowCellView {
+            cell = reused
+        } else {
+            cell = NoteRowCellView()
+            cell.identifier = Self.rowID
+        }
+        let eligibility = notionSendCoordinator?.sendEligibility(for: note)
+        let task = notionSendCoordinator?.queueStore.activeOrSentTask(forNoteID: note.id)
+        cell.configure(
+            note: note,
+            task: task,
+            showNotionControls: notionSendCoordinator != nil || note.notionRecord != nil,
+            width: width,
+            sendEligibility: eligibility,
+            onJump: { [weak self] id in self?.jumpTo(noteID: id) },
+            onPreview: { [weak self] n in self?.onPreviewNote?(n) },
+            onSend: { [weak self] n in self?.onSendNote?(n) },
+            onOpenInNotion: { [weak self] n in _ = self?.notionSendCoordinator?.openInNotion(note: n) },
+            onCheckRemote: { [weak self] id in
+                guard let self, let coord = self.notionSendCoordinator else { return }
+                Task { @MainActor [weak self] in
+                    _ = await coord.checkRemotePage(noteID: id)
+                    self?.reload()
+                }
+            },
+            onCancelTask: { [weak self] id in
+                guard let self, let coord = self.notionSendCoordinator else { return }
+                Task { @MainActor [weak self] in
+                    await coord.cancelNoteTask(noteID: id)
+                    self?.reload()
+                }
+            },
+            onRetryTask: { [weak self] id in
+                guard let self, let coord = self.notionSendCoordinator else { return }
+                Task { @MainActor [weak self] in
+                    await coord.retryNoteTask(noteID: id)
+                    self?.reload()
+                }
+            },
+            onReconcileTask: { [weak self] id in
+                guard let self, let coord = self.notionSendCoordinator else { return }
+                Task { @MainActor [weak self] in
+                    await coord.reconcileNote(noteID: id)
+                    self?.reload()
+                }
+            },
+            onEdit: { [weak self] id in self?.beginEditing(noteID: id) },
+            onDelete: { [weak self] noteToDelete in
+                self?.handleDeleteButton(for: noteToDelete)
+            }
+        )
+        return cell
+    }
+}
+
+private final class NoteRowCellView: NSTableCellView {
+    private static let quoteFont = NSFont.systemFont(ofSize: 12, weight: .medium)
+    private static let thoughtFont = NSFont.systemFont(ofSize: 12)
+    /// Status bar (3) + leading gap (9) + trailing padding (8).
+    private static let horizontalChrome: CGFloat = 20
+    private static let measure: NSTextField = {
+        let field = NSTextField(wrappingLabelWithString: "")
+        field.isSelectable = false
+        return field
+    }()
+
+    private static func textHeight(_ text: String, font: NSFont, width: CGFloat) -> CGFloat {
+        measure.font = font
+        let area = NSRect(x: 0, y: 0, width: max(40, width), height: 10_000)
+        measure.stringValue = "测"
+        let line = ceil(measure.cell?.cellSize(forBounds: area).height ?? 16)
+        measure.stringValue = text
+        let full = ceil(measure.cell?.cellSize(forBounds: area).height ?? line)
+        return min(full, line * 2)
+    }
+
+    private static func quoteText(_ note: ReadingNote) -> String { "「\(note.source.normalizedQuote)」" }
+
+    /// Mirrors the constraints below: 1pt card inset + 8pt padding top and bottom, 4pt between blocks.
+    static func height(for note: ReadingNote, width: CGFloat, showNotionControls: Bool) -> CGFloat {
+        let textWidth = width - horizontalChrome
+        var height: CGFloat = 18 + 22 + 4 + textHeight(quoteText(note), font: quoteFont, width: textWidth)
+        let thought = note.thought.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !thought.isEmpty { height += 4 + textHeight(thought, font: thoughtFont, width: textWidth) }
+        if note.translation?.isEmpty == false { height += 4 + 15 }
+        if showNotionControls { height += 4 + 24 }
+        return height
+    }
+
+    private let card = SurfaceView(fill: Theme.cardSurface, stroke: Theme.cardBorder, radius: 10)
+    private let statusBar = SurfaceView(fill: Theme.accentAmber, radius: 1.5)
+    private let statusDot = SurfaceView(fill: Theme.accentAmber, radius: 3)
+    private let moreButton = IconButton(symbol: "ellipsis.circle", label: "更多操作")
+    private lazy var quoteHeight = quoteLabel.heightAnchor.constraint(equalToConstant: 16)
+    private lazy var thoughtHeight = thoughtLabel.heightAnchor.constraint(equalToConstant: 16)
+    private var hoverControls: [NSView] = []
+    private let metaLabel = NSTextField(labelWithString: "")
+    private let quoteLabel = NSTextField(wrappingLabelWithString: "")
+    private let thoughtLabel = NSTextField(wrappingLabelWithString: "")
+    private let translationLabel = NSTextField(labelWithString: "")
+    private let notionStatusLabel = NSTextField(labelWithString: "")
+    private let sendButton = PillButton(title: "发送到 Notion…", target: nil, action: nil)
+    private let cancelSendButton = PillButton(title: "取消", target: nil, action: nil)
+    private let retrySendButton = PillButton(title: "重试", target: nil, action: nil)
+    private let reconcileRemoteButton = PillButton(title: "核对远端", target: nil, action: nil)
+    private let resolveUnconfirmedButton = PillButton(title: "确认状态…", target: nil, action: nil)
+    private let openNotionButton = PillButton(title: "在 Notion 中查看", target: nil, action: nil)
+    private let checkRemoteButton = PillButton(title: "检查远端", target: nil, action: nil)
+    private let notionRow = NSStackView()
+    private let jumpButton = IconButton(symbol: "arrow.uturn.backward", label: "回原文")
+    private let previewButton = IconButton(symbol: "eye", label: "预览")
+    private let editButton = IconButton(symbol: "pencil", label: "编辑")
+    private let deleteButton = IconButton(symbol: "trash", label: "删除")
+
+    private var note: ReadingNote?
+    private var overflow: [NSButton] = []
+    private var noteID: UUID?
+    private var onJump: ((UUID) -> Void)?
+    private var onPreview: ((ReadingNote) -> Void)?
+    private var onSend: ((ReadingNote) -> Void)?
+    private var onOpenInNotion: ((ReadingNote) -> Void)?
+    private var onCheckRemote: ((UUID) -> Void)?
+    private var onCancelTask: ((UUID) -> Void)?
+    private var onRetryTask: ((UUID) -> Void)?
+    private var onReconcileTask: ((UUID) -> Void)?
+    private var onEdit: ((UUID) -> Void)?
+    private var onDelete: ((ReadingNote) -> Void)?
+
+    override init(frame frameRect: NSRect) {
+        super.init(frame: frameRect)
+        card.translatesAutoresizingMaskIntoConstraints = false
+
+        metaLabel.font = .monospacedDigitSystemFont(ofSize: 10.5, weight: .medium)
+        metaLabel.textColor = .secondaryLabelColor
+        metaLabel.lineBreakMode = .byTruncatingTail
+        metaLabel.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+
+        quoteLabel.font = Self.quoteFont
+        thoughtLabel.font = Self.thoughtFont
+        thoughtLabel.textColor = .labelColor
+        for label in [quoteLabel, thoughtLabel] {
+            label.isSelectable = false
+            label.maximumNumberOfLines = 2
+            label.cell?.truncatesLastVisibleLine = true
+            label.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+            label.setContentCompressionResistancePriority(.defaultLow, for: .vertical)
+        }
+
+        translationLabel.font = .systemFont(ofSize: 11)
+        translationLabel.textColor = .secondaryLabelColor
+        translationLabel.lineBreakMode = .byTruncatingTail
+        translationLabel.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+
+        notionStatusLabel.font = .systemFont(ofSize: 10.5, weight: .medium)
+        notionStatusLabel.textColor = .secondaryLabelColor
+        notionStatusLabel.lineBreakMode = .byTruncatingTail
+        notionStatusLabel.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+
+        for (btn, sel, label) in [(jumpButton, #selector(jumpClicked), "回到原文"),
+                                  (previewButton, #selector(previewClicked), "Notion 发送预览"),
+                                  (editButton, #selector(editClicked), "编辑笔记"),
+                                  (deleteButton, #selector(deleteClicked), "删除笔记"),
+                                  (sendButton, #selector(sendClicked), "发送到 Notion"),
+                                  (cancelSendButton, #selector(cancelSendClicked), "取消发送任务"),
+                                  (retrySendButton, #selector(retrySendClicked), "手动重试发送"),
+                                  (reconcileRemoteButton, #selector(reconcileRemoteClicked), "核对远端状态"),
+                                  (resolveUnconfirmedButton, #selector(sendClicked), "确认待确认状态"),
+                                  (openNotionButton, #selector(openNotionClicked), "在 Notion 中查看"),
+                                  (checkRemoteButton, #selector(checkRemoteClicked), "检查远端")] {
+            btn.target = self
+            btn.action = sel
+            btn.setAccessibilityLabel(label)
+        }
+        for pill in [sendButton, cancelSendButton, retrySendButton, reconcileRemoteButton,
+                     resolveUnconfirmedButton, openNotionButton, checkRemoteButton] {
+            pill.controlSize = .small
+            pill.restyle()
+        }
+        cancelSendButton.tint = .secondaryLabelColor
+        resolveUnconfirmedButton.tint = Theme.statusOrange
+        moreButton.target = self
+        moreButton.action = #selector(showMoreMenu)
+
+        let header = NSStackView(views: [metaLabel, NSView(), jumpButton, previewButton, editButton, deleteButton])
+        header.orientation = .horizontal
+        header.alignment = .centerY
+        header.spacing = 2
+        header.setHuggingPriority(.defaultLow, for: .horizontal)
+        hoverControls = [jumpButton, previewButton, editButton, deleteButton]
+
+        statusDot.translatesAutoresizingMaskIntoConstraints = false
+        notionRow.setViews([
+            statusDot, notionStatusLabel, NSView(),
+            sendButton, retrySendButton, reconcileRemoteButton, resolveUnconfirmedButton,
+            cancelSendButton, openNotionButton, checkRemoteButton, moreButton
+        ], in: .leading)
+        notionRow.orientation = .horizontal
+        notionRow.alignment = .centerY
+        notionRow.spacing = 5
+
+        let stack = NSStackView(views: [header, quoteLabel, thoughtLabel, translationLabel, notionRow])
+        stack.orientation = .vertical
+        stack.alignment = .leading
+        stack.spacing = 4
+        stack.translatesAutoresizingMaskIntoConstraints = false
+        for v in [header, quoteLabel, thoughtLabel, translationLabel, notionRow] {
+            v.widthAnchor.constraint(equalTo: stack.widthAnchor).isActive = true
+        }
+
+        statusBar.translatesAutoresizingMaskIntoConstraints = false
+        card.addSubview(statusBar)
+        card.addSubview(stack)
+        addSubview(card)
+        let bottom = stack.bottomAnchor.constraint(equalTo: card.bottomAnchor, constant: -8)
+        bottom.priority = .defaultHigh
+        NSLayoutConstraint.activate([
+            card.topAnchor.constraint(equalTo: topAnchor, constant: 1),
+            card.bottomAnchor.constraint(equalTo: bottomAnchor, constant: -1),
+            card.leadingAnchor.constraint(equalTo: leadingAnchor),
+            card.trailingAnchor.constraint(equalTo: trailingAnchor),
+            statusBar.leadingAnchor.constraint(equalTo: card.leadingAnchor, constant: 4),
+            statusBar.topAnchor.constraint(equalTo: card.topAnchor, constant: 8),
+            statusBar.bottomAnchor.constraint(equalTo: card.bottomAnchor, constant: -8),
+            statusBar.widthAnchor.constraint(equalToConstant: 3),
+            stack.topAnchor.constraint(equalTo: card.topAnchor, constant: 8),
+            bottom,
+            stack.leadingAnchor.constraint(equalTo: statusBar.trailingAnchor, constant: 5),
+            stack.trailingAnchor.constraint(equalTo: card.trailingAnchor, constant: -8),
+            header.heightAnchor.constraint(equalToConstant: 22),
+            notionRow.heightAnchor.constraint(equalToConstant: 24),
+            translationLabel.heightAnchor.constraint(equalToConstant: 15),
+            statusDot.widthAnchor.constraint(equalToConstant: 6),
+            statusDot.heightAnchor.constraint(equalToConstant: 6),
+            quoteHeight,
+            thoughtHeight
+        ])
+        setHovering(false)
+    }
+
+    required init?(coder: NSCoder) { fatalError("Programmatic view") }
+
+    func configure(note: ReadingNote,
+                   task: NotionSendTask?,
+                   showNotionControls: Bool,
+                   width: CGFloat,
+                   sendEligibility: NotionSendCoordinator.SendEligibility?,
+                   onJump: @escaping (UUID) -> Void,
+                   onPreview: @escaping (ReadingNote) -> Void,
+                   onSend: @escaping (ReadingNote) -> Void,
+                   onOpenInNotion: @escaping (ReadingNote) -> Void,
+                   onCheckRemote: @escaping (UUID) -> Void,
+                   onCancelTask: @escaping (UUID) -> Void,
+                   onRetryTask: @escaping (UUID) -> Void,
+                   onReconcileTask: @escaping (UUID) -> Void,
+                   onEdit: @escaping (UUID) -> Void,
+                   onDelete: @escaping (ReadingNote) -> Void) {
+        self.note = note
+        self.noteID = note.id
+        self.onJump = onJump
+        self.onPreview = onPreview
+        self.onSend = onSend
+        self.onOpenInNotion = onOpenInNotion
+        self.onCheckRemote = onCheckRemote
+        self.onCancelTask = onCancelTask
+        self.onRetryTask = onRetryTask
+        self.onReconcileTask = onReconcileTask
+        self.onEdit = onEdit
+        self.onDelete = onDelete
+
+        var metaParts: [String] = []
+        if note.source.spansMultiplePages {
+            metaParts.append("第 \(note.source.pageIndex + 1)–\(note.source.endPageIndex + 1) 页")
+        } else {
+            metaParts.append("第 \(note.source.pageIndex + 1) 页")
+        }
+        if let printed = note.source.printedPageLabel, !printed.isEmpty {
+            metaParts.append("印刷页 \(printed)")
+        }
+        if let chapter = note.source.chapterTitle, !chapter.isEmpty {
+            metaParts.append(chapter)
+        }
+        metaLabel.stringValue = metaParts.joined(separator: " · ")
+
+        let textWidth = width - Self.horizontalChrome
+        quoteLabel.stringValue = Self.quoteText(note)
+        quoteLabel.toolTip = note.source.rawQuote
+        quoteLabel.preferredMaxLayoutWidth = textWidth
+        quoteHeight.constant = Self.textHeight(quoteLabel.stringValue, font: Self.quoteFont, width: textWidth)
+
+        let trimmedThought = note.thought.trimmingCharacters(in: .whitespacesAndNewlines)
+        thoughtLabel.isHidden = trimmedThought.isEmpty
+        thoughtLabel.stringValue = trimmedThought
+        thoughtLabel.preferredMaxLayoutWidth = textWidth
+        thoughtHeight.constant = Self.textHeight(trimmedThought, font: Self.thoughtFont, width: textWidth)
+
+        if let tr = note.translation, !tr.isEmpty {
+            let src = note.translationSource.map { "（\($0)）" } ?? ""
+            translationLabel.stringValue = "译：\(tr)\(src)"
+            translationLabel.isHidden = false
+        } else {
+            translationLabel.isHidden = true
+        }
+
+        notionRow.isHidden = !showNotionControls
+        previewButton.isHidden = showNotionControls  // lives in the ⋯ menu when the Notion row exists
+        applyStatusColor(Theme.accentAmber)
+        setHovering(isPointerInside)
+        if showNotionControls {
+            let status: NotionNoteSyncStatus
+            if let task {
+                switch task.status {
+                case .pending: status = .pending
+                case .sending: status = .sending
+                case .sent: status = .sent
+                case .needsAction: status = .needsAction
+                case .unconfirmed: status = .unconfirmed
+                case .cancelled: status = .cancelled
+                }
+            } else {
+                status = note.notionRecord?.status ?? .unsent
+            }
+
+            let boundTarget = task?.targetTitle ?? note.notionRecord?.targetTitle
+            let targetSuffix = (status != .unsent && boundTarget?.isEmpty == false) ? " → \(boundTarget!)" : ""
+            let isModifiedAfterSend = NoteStore.isModifiedAfterSend(note)
+            let isModifiedSinceSnap = NoteStore.isModifiedSinceSnapshot(note)
+
+            if status == .sent && isModifiedAfterSend {
+                notionStatusLabel.stringValue = "已发送\(targetSuffix) · 笔记已修改"
+                applyStatusColor(Theme.statusOrange)
+            } else if (status == .pending || status == .needsAction) && isModifiedSinceSnap {
+                notionStatusLabel.stringValue = "\(status.displayText)\(targetSuffix) · 笔记已修改"
+                applyStatusColor(Theme.statusOrange)
+            } else {
+                notionStatusLabel.stringValue = status.displayText + targetSuffix
+                switch status {
+                case .unsent:
+                    // Blue bar with a grey dot, so "not sent yet" does not read like the orange "needs action".
+                    applyStatusColor(Theme.statusBlue)
+                    statusDot.fill = .systemGray
+                    notionStatusLabel.textColor = .secondaryLabelColor
+                case .pending, .sending: applyStatusColor(Theme.statusBlue)
+                case .sent: applyStatusColor(Theme.statusGreen)
+                case .needsAction: applyStatusColor(Theme.statusOrange)
+                case .unconfirmed: applyStatusColor(Theme.statusRed)
+                case .cancelled: applyStatusColor(.secondaryLabelColor)
+                }
+            }
+            notionStatusLabel.toolTip = task?.reconcileBlockedReason ?? task?.lastError ?? note.notionRecord?.lastErrorMessage
+
+            switch sendEligibility {
+            case .ready:
+                sendButton.isHidden = (status == .needsAction)
+                sendButton.isEnabled = true
+                sendButton.title = "发送到 Notion…"
+                sendButton.toolTip = "打开单条发送确认面板"
+            case .alreadySent:
+                sendButton.isHidden = false
+                sendButton.isEnabled = true
+                sendButton.title = "发送到 Notion…"
+                sendButton.toolTip = "查看已发送位置（不会重复发送）"
+            case let .disabled(reason):
+                sendButton.isHidden = (status == .unconfirmed || status == .pending || status == .sending)
+                sendButton.isEnabled = false
+                sendButton.title = "发送到 Notion…"
+                sendButton.toolTip = reason
+            case nil:
+                sendButton.isHidden = true
+            }
+
+            cancelSendButton.isHidden = !(status == .pending || status == .sending || status == .needsAction)
+            retrySendButton.isHidden = (status != .needsAction)
+            let canAutoReconcile = (status == .unconfirmed && (task?.localIDPropertyID?.isEmpty == false))
+            reconcileRemoteButton.isHidden = !canAutoReconcile
+            resolveUnconfirmedButton.isHidden = (status != .unconfirmed)
+
+            let validURL = NotionURLValidator.validatedNotionHTTPSURL(task?.remotePageURL ?? note.notionRecord?.pageURL) != nil
+            openNotionButton.isHidden = !validURL
+            openNotionButton.isEnabled = validURL
+
+            let hasRemoteID = !((task?.remotePageID ?? note.notionRecord?.remotePageID)?.isEmpty ?? true)
+            checkRemoteButton.isHidden = !(status == .sent && hasRemoteID)
+            checkRemoteButton.isEnabled = (status == .sent && hasRemoteID)
+            collapseActions()
+        }
+    }
+
+    /// The visibility rules above decide which actions exist; the row shows only the most
+    /// relevant one and the rest move into the ⋯ menu.
+    private func collapseActions() {
+        let ranked = [reconcileRemoteButton, resolveUnconfirmedButton, retrySendButton, openNotionButton,
+                      cancelSendButton, sendButton, checkRemoteButton]
+        let available = ranked.filter { !$0.isHidden }
+        overflow = Array(available.dropFirst())
+        for button in overflow { button.isHidden = true }
+        available.first?.invalidateIntrinsicContentSize()
+    }
+
+    @objc private func showMoreMenu() {
+        let menu = NSMenu()
+        menu.autoenablesItems = false
+        for button in overflow + [previewButton as NSButton] {
+            let title = button === previewButton ? "Notion 发送预览" : button.title
+            let item = NSMenuItem(title: title, action: button.action, keyEquivalent: "")
+            item.target = self
+            item.isEnabled = button.isEnabled
+            item.toolTip = button.toolTip
+            menu.addItem(item)
+        }
+        menu.popUp(positioning: nil, at: NSPoint(x: 0, y: moreButton.bounds.maxY + 4), in: moreButton)
+    }
+
+    private func applyStatusColor(_ color: NSColor) {
+        statusBar.fill = color
+        statusDot.fill = color
+        notionStatusLabel.textColor = color
+    }
+
+    // MARK: Hover
+
+    private var isPointerInside: Bool {
+        guard let window else { return false }
+        return visibleRect.contains(convert(window.mouseLocationOutsideOfEventStream, from: nil))
+    }
+
+    /// Icon actions stay in the view tree (keyboard / VoiceOver reach them); only opacity changes.
+    private func setHovering(_ hovering: Bool) {
+        hoverControls.forEach { $0.alphaValue = hovering ? 1 : 0 }
+        card.stroke = hovering ? Theme.divider : Theme.cardBorder
+    }
+
+    override func updateTrackingAreas() {
+        super.updateTrackingAreas()
+        trackingAreas.forEach(removeTrackingArea)
+        addTrackingArea(NSTrackingArea(rect: .zero, options: [.mouseEnteredAndExited, .activeInActiveApp, .inVisibleRect],
+                                       owner: self))
+        setHovering(isPointerInside)
+    }
+
+    override func mouseEntered(with event: NSEvent) { setHovering(true) }
+    override func mouseExited(with event: NSEvent) { setHovering(false) }
+
+    @objc private func jumpClicked() { if let id = noteID { onJump?(id) } }
+    @objc private func previewClicked() { if let note { onPreview?(note) } }
+    @objc private func sendClicked() { if let note { onSend?(note) } }
+    @objc private func cancelSendClicked() { if let id = noteID { onCancelTask?(id) } }
+    @objc private func retrySendClicked() { if let id = noteID { onRetryTask?(id) } }
+    @objc private func reconcileRemoteClicked() { if let id = noteID { onReconcileTask?(id) } }
+    @objc private func openNotionClicked() { if let note { onOpenInNotion?(note) } }
+    @objc private func checkRemoteClicked() { if let id = noteID { onCheckRemote?(id) } }
+    @objc private func editClicked() { if let id = noteID { onEdit?(id) } }
+    @objc private func deleteClicked() { if let note { onDelete?(note) } }
+}
+
+private final class CandidateStackView: NSStackView {
+    override func draw(_ dirtyRect: NSRect) {
+        let path = NSBezierPath(roundedRect: bounds.insetBy(dx: 0.5, dy: 0.5), xRadius: 8, yRadius: 8)
+        Theme.statusBlue.withAlphaComponent(0.09).setFill()
+        path.fill()
+        Theme.statusBlue.withAlphaComponent(0.45).setStroke()
+        path.stroke()
+    }
+}

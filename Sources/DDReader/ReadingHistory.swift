@@ -1,0 +1,519 @@
+import CryptoKit
+import PDFKit
+
+struct ReadingAnchor: Codable, Equatable, Sendable {
+    let quote: String
+    let prefix: String
+    let suffix: String
+    let columnFractionX: Double
+}
+
+struct ReadingLocation: Codable, Equatable, Sendable {
+    let pageIndex: Int
+    let pointX: Double
+    let pointY: Double
+    let fractionX: Double
+    let fractionY: Double
+    let scale: Double
+    let fitsWidth: Bool
+    let chapterY: Double?
+    let anchor: ReadingAnchor?
+
+    func isClose(to other: ReadingLocation) -> Bool {
+        pageIndex == other.pageIndex &&
+            fitsWidth == other.fitsWidth &&
+            abs(scale - other.scale) < 0.0005 &&
+            abs(pointX - other.pointX) < 1 &&
+            abs(pointY - other.pointY) < 1 &&
+            abs(fractionX - other.fractionX) < 0.005 &&
+            abs(fractionY - other.fractionY) < 0.005
+    }
+}
+
+struct ReadingRecord: Codable, Equatable, Identifiable, Sendable {
+    let id: UUID
+    var fingerprint: String
+    var displayName: String
+    var lastPath: String
+    var bookmarkData: Data?
+    var pageCount: Int
+    var location: ReadingLocation
+    var lastOpenedAt: Date
+}
+
+enum RelinkReason: Equatable, Sendable {
+    case missingFile
+    case authorizationFailed
+}
+
+enum ResolutionResult: Sendable {
+    case resolved(url: URL, refreshedBookmark: Data?, securityScoped: Bool)
+    case missing(record: ReadingRecord)
+    case authorizationFailed(record: ReadingRecord)
+}
+
+enum ResumeOutcome: Equatable, Sendable {
+    case fresh
+    case restored
+    case relocatedByAnchor(pageNumber: Int)
+    case ambiguousAnchor(matchCount: Int)
+    case missingAnchor
+}
+
+enum OpenRecordOutcome: Equatable, Sendable {
+    case opened(ResumeOutcome)
+    case needsRelink(record: ReadingRecord, reason: RelinkReason)
+}
+
+protocol BookmarkResolving: Sendable {
+    func createBookmark(for url: URL) -> Data?
+    func resolve(record: ReadingRecord) -> ResolutionResult
+}
+
+struct SystemBookmarkResolver: BookmarkResolving {
+    private static var isSandboxed: Bool {
+        ProcessInfo.processInfo.environment["APP_SANDBOX_CONTAINER_ID"] != nil
+    }
+
+    func createBookmark(for url: URL) -> Data? {
+        let options: URL.BookmarkCreationOptions = Self.isSandboxed ? [.withSecurityScope] : []
+        return try? url.bookmarkData(options: options, includingResourceValuesForKeys: nil, relativeTo: nil)
+    }
+
+    func resolve(record: ReadingRecord) -> ResolutionResult {
+        if let data = record.bookmarkData {
+            var stale = false
+            let options: URL.BookmarkResolutionOptions = Self.isSandboxed
+                ? [.withoutUI, .withSecurityScope]
+                : [.withoutUI]
+            do {
+                let url = try URL(resolvingBookmarkData: data, options: options, relativeTo: nil, bookmarkDataIsStale: &stale)
+                var accessed = false
+                if Self.isSandboxed {
+                    accessed = url.startAccessingSecurityScopedResource()
+                    if !accessed {
+                        return .authorizationFailed(record: record)
+                    }
+                }
+                if FileManager.default.fileExists(atPath: url.path) {
+                    if FileManager.default.isReadableFile(atPath: url.path) {
+                        let refreshed = stale ? createBookmark(for: url) : nil
+                        return .resolved(url: url, refreshedBookmark: refreshed, securityScoped: accessed)
+                    }
+                    if accessed { url.stopAccessingSecurityScopedResource() }
+                    return .authorizationFailed(record: record)
+                }
+                if accessed { url.stopAccessingSecurityScopedResource() }
+            } catch let error as NSError {
+                if error.domain == NSCocoaErrorDomain &&
+                    (error.code == NSFileReadNoPermissionError || error.code == NSFileNoSuchFileError) {
+                    if error.code == NSFileReadNoPermissionError {
+                        return .authorizationFailed(record: record)
+                    }
+                } else if error.domain == NSPOSIXErrorDomain &&
+                    (error.code == Int(EACCES) || error.code == Int(EPERM)) {
+                    return .authorizationFailed(record: record)
+                }
+            }
+        }
+
+        let fallbackURL = URL(fileURLWithPath: record.lastPath)
+        if FileManager.default.fileExists(atPath: fallbackURL.path) {
+            if FileManager.default.isReadableFile(atPath: fallbackURL.path) {
+                return .resolved(url: fallbackURL, refreshedBookmark: createBookmark(for: fallbackURL), securityScoped: false)
+            }
+            return .authorizationFailed(record: record)
+        }
+        return .missing(record: record)
+    }
+}
+
+private struct HistoryPayload: Codable {
+    var version: Int = 1
+    var records: [ReadingRecord]
+}
+
+@MainActor
+final class ReadingHistory: NSObject {
+    static let maxRecords = 50
+
+    let storageURL: URL
+    let bookmarkResolver: any BookmarkResolving
+    var debounceInterval: TimeInterval
+    private(set) var records: [ReadingRecord] = []
+    private(set) var writeCount = 0
+    var onChange: (() -> Void)?
+
+    private weak var reader: Reader?
+    private weak var clip: NSClipView?
+    private var pendingSave: DispatchWorkItem?
+    private var suppressTracking = false
+    private var lastPersistedByID: [UUID: ReadingLocation] = [:]
+
+    static func defaultStorageURL() -> URL {
+        if let custom = ProcessInfo.processInfo.environment["DDREADER_HISTORY_PATH"], !custom.isEmpty {
+            return URL(fileURLWithPath: custom)
+        }
+        let base = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first
+            ?? FileManager.default.temporaryDirectory
+        return base.appendingPathComponent("DDReader/reading-history.json")
+    }
+
+    init(storageURL: URL, bookmarkResolver: any BookmarkResolving = SystemBookmarkResolver(),
+         debounceInterval: TimeInterval = 0.65) {
+        self.storageURL = storageURL
+        self.bookmarkResolver = bookmarkResolver
+        self.debounceInterval = debounceInterval
+        super.init()
+    }
+
+    deinit {
+        NotificationCenter.default.removeObserver(self)
+    }
+
+    func attach(to reader: Reader) {
+        self.reader = reader
+        let center = NotificationCenter.default
+        center.removeObserver(self)
+        for name in [Notification.Name.PDFViewDocumentChanged, .PDFViewPageChanged, .PDFViewScaleChanged] {
+            center.addObserver(self, selector: #selector(viewportDidChange), name: name, object: reader.view)
+        }
+        observeScroll()
+    }
+
+    private func observeScroll() {
+        guard let current = reader?.view.documentView?.enclosingScrollView?.contentView, current !== clip else { return }
+        let center = NotificationCenter.default
+        center.removeObserver(self, name: NSView.boundsDidChangeNotification, object: clip)
+        clip = current
+        current.postsBoundsChangedNotifications = true
+        center.addObserver(self, selector: #selector(viewportDidChange), name: NSView.boundsDidChangeNotification, object: current)
+    }
+
+    @objc private func viewportDidChange() {
+        observeScroll()
+        guard let reader, !suppressTracking,
+              !reader.search.isActive, !reader.navigatingSearch, !reader.isResizingViewport,
+              reader.currentRecordID != nil, reader.view.document != nil else { return }
+        scheduleSave()
+    }
+
+    private func scheduleSave() {
+        pendingSave?.cancel()
+        let work = DispatchWorkItem { [weak self] in
+            MainActor.assumeIsolated {
+                self?.commitCurrent(force: false)
+            }
+        }
+        pendingSave = work
+        DispatchQueue.main.asyncAfter(deadline: .now() + debounceInterval, execute: work)
+    }
+
+    func flushCurrent() {
+        pendingSave?.cancel()
+        pendingSave = nil
+        commitCurrent(force: true)
+    }
+
+    private func commitCurrent(force: Bool) {
+        guard let reader, !suppressTracking,
+              !reader.search.isActive, !reader.navigatingSearch,
+              let recordID = reader.currentRecordID,
+              let index = records.firstIndex(where: { $0.id == recordID }),
+              let location = Self.captureLocation(from: reader) else { return }
+        let unchanged = lastPersistedByID[recordID]?.isClose(to: location) == true
+        if !force && unchanged { return }
+        records[index].location = location
+        records[index].lastOpenedAt = Date()
+        if let doc = reader.view.document {
+            records[index].pageCount = doc.pageCount
+        }
+        sortAndTrim()
+        if !unchanged || !FileManager.default.fileExists(atPath: storageURL.path) {
+            saveNow()
+            lastPersistedByID[recordID] = location
+            onChange?()
+        }
+    }
+
+    func load() {
+        guard FileManager.default.fileExists(atPath: storageURL.path) else {
+            records = []
+            lastPersistedByID = [:]
+            onChange?()
+            return
+        }
+        do {
+            let data = try Data(contentsOf: storageURL)
+            let decoder = JSONDecoder()
+            decoder.dateDecodingStrategy = .iso8601
+            let payload = try decoder.decode(HistoryPayload.self, from: data)
+            records = payload.records
+            sortAndTrim()
+            lastPersistedByID = Dictionary(uniqueKeysWithValues: records.map { ($0.id, $0.location) })
+            onChange?()
+        } catch {
+            records = []
+            lastPersistedByID = [:]
+        }
+    }
+
+    func saveNow() {
+        do {
+            let dir = storageURL.deletingLastPathComponent()
+            try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+            let encoder = JSONEncoder()
+            encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
+            encoder.dateEncodingStrategy = .iso8601
+            let data = try encoder.encode(HistoryPayload(version: 1, records: records))
+            try data.write(to: storageURL, options: .atomic)
+            writeCount += 1
+        } catch {
+            // Keep reading resilient if disk write fails.
+        }
+    }
+
+    func remove(id: UUID) {
+        pendingSave?.cancel()
+        pendingSave = nil
+        records.removeAll { $0.id == id }
+        lastPersistedByID.removeValue(forKey: id)
+        if reader?.currentRecordID == id {
+            reader?.clearCurrentRecordAssociation()
+        }
+        saveNow()
+        onChange?()
+    }
+
+    func clearAll() {
+        pendingSave?.cancel()
+        pendingSave = nil
+        records.removeAll()
+        lastPersistedByID.removeAll()
+        reader?.clearCurrentRecordAssociation()
+        saveNow()
+        onChange?()
+    }
+
+    func matchRecord(for url: URL, fingerprint: String, relinking recordID: UUID?) -> (record: ReadingRecord, contentChanged: Bool)? {
+        if let recordID, let existing = records.first(where: { $0.id == recordID }) {
+            return (existing, existing.fingerprint != fingerprint)
+        }
+        if let exact = records.first(where: { $0.fingerprint == fingerprint }) {
+            return (exact, false)
+        }
+        let targetPath = url.standardizedFileURL.path
+        if let samePath = records.first(where: { URL(fileURLWithPath: $0.lastPath).standardizedFileURL.path == targetPath }) {
+            return (samePath, true)
+        }
+        for rec in records where rec.bookmarkData != nil {
+            if case let .resolved(resolvedURL, _, accessed) = bookmarkResolver.resolve(record: rec) {
+                defer { if accessed { resolvedURL.stopAccessingSecurityScopedResource() } }
+                if resolvedURL.standardizedFileURL.path == targetPath {
+                    return (rec, true)
+                }
+            }
+        }
+        return nil
+    }
+
+    func registerOpened(url: URL, fingerprint: String, pageCount: Int,
+                        relinking recordID: UUID?, reader: Reader) -> (recordID: UUID, outcome: ResumeOutcome, previousFingerprint: String?) {
+        observeScroll()
+        suppressTracking = true
+        defer { suppressTracking = false }
+
+        let matched = matchRecord(for: url, fingerprint: fingerprint, relinking: recordID)
+        let bookmark = bookmarkResolver.createBookmark(for: url)
+        let outcome: ResumeOutcome
+        let activeID: UUID
+        var previousFingerprint: String?
+
+        if let (existing, contentChanged) = matched {
+            if contentChanged {
+                previousFingerprint = existing.fingerprint
+            }
+            outcome = Self.apply(existing, contentChanged: contentChanged, to: reader)
+            activeID = existing.id
+            // Deduplicate if relinking merged into another record's fingerprint.
+            records.removeAll { $0.id != activeID && $0.fingerprint == fingerprint }
+            let location = Self.captureLocation(from: reader) ?? existing.location
+            let updated = ReadingRecord(
+                id: activeID,
+                fingerprint: fingerprint,
+                displayName: url.lastPathComponent,
+                lastPath: url.standardizedFileURL.path,
+                bookmarkData: bookmark ?? existing.bookmarkData,
+                pageCount: pageCount,
+                location: location,
+                lastOpenedAt: Date()
+            )
+            if let idx = records.firstIndex(where: { $0.id == activeID }) {
+                records[idx] = updated
+            } else {
+                records.insert(updated, at: 0)
+            }
+            lastPersistedByID[activeID] = location
+        } else {
+            outcome = .fresh
+            activeID = UUID()
+            let location = Self.captureLocation(from: reader) ?? ReadingLocation(
+                pageIndex: 0, pointX: 0, pointY: 0, fractionX: 0.5, fractionY: 0.5,
+                scale: Double(reader.view.scaleFactor), fitsWidth: reader.fitsWidth,
+                chapterY: nil, anchor: nil
+            )
+            let created = ReadingRecord(
+                id: activeID,
+                fingerprint: fingerprint,
+                displayName: url.lastPathComponent,
+                lastPath: url.standardizedFileURL.path,
+                bookmarkData: bookmark,
+                pageCount: pageCount,
+                location: location,
+                lastOpenedAt: Date()
+            )
+            records.insert(created, at: 0)
+            lastPersistedByID[activeID] = location
+        }
+
+        sortAndTrim()
+        saveNow()
+        onChange?()
+        return (activeID, outcome, previousFingerprint)
+    }
+
+    func updateBookmark(for id: UUID, url: URL, bookmark: Data?) {
+        guard let idx = records.firstIndex(where: { $0.id == id }) else { return }
+        records[idx].displayName = url.lastPathComponent
+        records[idx].lastPath = url.standardizedFileURL.path
+        if let bookmark { records[idx].bookmarkData = bookmark }
+        saveNow()
+        onChange?()
+    }
+
+    func resolve(_ record: ReadingRecord) -> ResolutionResult {
+        bookmarkResolver.resolve(record: record)
+    }
+
+    func displayLabel(for record: ReadingRecord) -> String {
+        let duplicates = records.filter { $0.displayName == record.displayName }.count
+        guard duplicates > 1 else { return record.displayName }
+        let parent = URL(fileURLWithPath: record.lastPath).deletingLastPathComponent().lastPathComponent
+        return parent.isEmpty ? record.displayName : "\(record.displayName) (\(parent))"
+    }
+
+    private func sortAndTrim() {
+        records.sort { $0.lastOpenedAt > $1.lastOpenedAt }
+        if records.count > Self.maxRecords {
+            records.removeSubrange(Self.maxRecords...)
+        }
+    }
+
+    static func fingerprint(of url: URL) throws -> String {
+        let handle = try FileHandle(forReadingFrom: url)
+        defer { try? handle.close() }
+        var hasher = SHA256()
+        while let chunk = try handle.read(upToCount: 65_536), !chunk.isEmpty {
+            hasher.update(data: chunk)
+        }
+        return hasher.finalize().map { String(format: "%02x", $0) }.joined()
+    }
+
+    static func captureLocation(from reader: Reader) -> ReadingLocation? {
+        let view = reader.view
+        guard let doc = view.document, let page = view.currentPage,
+              page.document === doc, view.bounds.width > 0, view.bounds.height > 0 else { return nil }
+        let visible = view.convert(page.bounds(for: view.displayBox), from: page).intersection(view.bounds)
+        guard !visible.isNull else { return nil }
+        let center = CGPoint(x: visible.midX, y: visible.midY)
+        let point = view.convert(center, to: page)
+        let fraction = CGPoint(x: center.x / view.bounds.width, y: center.y / view.bounds.height)
+        let anchor = DocumentAnchor.captureAnchor(on: page, around: point, visibleInView: visible, reader: reader)
+        return ReadingLocation(
+            pageIndex: doc.index(for: page),
+            pointX: Double(point.x),
+            pointY: Double(point.y),
+            fractionX: Double(fraction.x),
+            fractionY: Double(fraction.y),
+            scale: Double(view.scaleFactor),
+            fitsWidth: reader.fitsWidth,
+            chapterY: reader.navigation.chapterY.map { Double($0) },
+            anchor: anchor
+        )
+    }
+
+    static func apply(_ record: ReadingRecord, contentChanged: Bool, to reader: Reader) -> ResumeOutcome {
+        let view = reader.view
+        guard let doc = view.document, doc.pageCount > 0 else { return .fresh }
+        let loc = record.location
+
+        func restoreZoom() {
+            if loc.fitsWidth {
+                reader.fitWidth()
+            } else {
+                reader.fitsWidth = false
+                let clamped = max(view.minScaleFactor, min(view.maxScaleFactor, CGFloat(loc.scale)))
+                view.scaleFactor = clamped
+            }
+        }
+
+        func scrollPoint(_ point: CGPoint, on page: PDFPage, toFraction fraction: CGPoint, chapterY: CGFloat?) {
+            view.go(to: page)
+            view.layoutSubtreeIfNeeded()
+            if let clip = view.documentView?.enclosingScrollView?.contentView {
+                let target = CGPoint(x: fraction.x * view.bounds.width, y: fraction.y * view.bounds.height)
+                let actual = clip.convert(view.convert(point, from: page), from: view)
+                let desired = clip.convert(target, from: view)
+                let rect = clip.bounds.offsetBy(dx: actual.x - desired.x, dy: actual.y - desired.y)
+                clip.scroll(to: clip.constrainBoundsRect(rect).origin)
+                clip.enclosingScrollView?.reflectScrolledClipView(clip)
+            }
+            reader.navigation.syncLocation(page: page, chapterY: chapterY)
+        }
+
+        if contentChanged {
+            restoreZoom()
+            if let anchor = loc.anchor {
+                switch DocumentAnchor.locateAnchor(anchor, in: doc, reader: reader) {
+                case let .unique(pageIndex, bounds):
+                    guard let page = doc.page(at: pageIndex) else { return .missingAnchor }
+                    let point = CGPoint(x: bounds.midX, y: bounds.midY)
+                    let fraction = CGPoint(x: CGFloat(loc.fractionX), y: CGFloat(loc.fractionY))
+                    scrollPoint(point, on: page, toFraction: fraction, chapterY: bounds.maxY)
+                    view.showNotice("文档内容已变动，已按原文定位到第 \(pageIndex + 1) 页")
+                    return .relocatedByAnchor(pageNumber: pageIndex + 1)
+                case let .ambiguous(count, _):
+                    if let first = doc.page(at: 0) {
+                        view.go(to: first)
+                        reader.navigation.syncLocation(page: first, chapterY: nil)
+                    }
+                    view.showNotice("文档内容已变动，原引文出现 \(count) 处无法唯一定位，已停留在第 1 页")
+                    return .ambiguousAnchor(matchCount: count)
+                case .notFound:
+                    if let first = doc.page(at: 0) {
+                        view.go(to: first)
+                        reader.navigation.syncLocation(page: first, chapterY: nil)
+                    }
+                    view.showNotice("文档内容已变动，未找到上次阅读的原文位置，已停留在第 1 页")
+                    return .missingAnchor
+                }
+            }
+            if let first = doc.page(at: 0) {
+                view.go(to: first)
+                reader.navigation.syncLocation(page: first, chapterY: nil)
+            }
+            view.showNotice("文档内容已变动，无法核对原位置，已停留在第 1 页")
+            return .missingAnchor
+        }
+
+        guard loc.pageIndex >= 0, loc.pageIndex < doc.pageCount,
+              let page = doc.page(at: loc.pageIndex) else {
+            return .fresh
+        }
+        restoreZoom()
+        let point = CGPoint(x: CGFloat(loc.pointX), y: CGFloat(loc.pointY))
+        let fraction = CGPoint(x: CGFloat(loc.fractionX), y: CGFloat(loc.fractionY))
+        scrollPoint(point, on: page, toFraction: fraction, chapterY: loc.chapterY.map { CGFloat($0) })
+        return .restored
+    }
+}

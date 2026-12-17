@@ -1,0 +1,519 @@
+import AppKit
+import PDFKit
+import UniformTypeIdentifiers
+
+@MainActor
+final class Application: NSObject, NSApplicationDelegate, NSWindowDelegate {
+    private let window = ReadingWindow(contentRect: NSRect(x: 0, y: 0, width: 940, height: 740),
+                                  styleMask: [.titled, .closable, .miniaturizable, .resizable],
+                                  backing: .buffered, defer: false)
+    private let history = ReadingHistory(storageURL: ReadingHistory.defaultStorageURL())
+    private let notes = NoteStore(storageURL: NoteStore.defaultStorageURL())
+    private let notion = NotionConnectionController()
+    private lazy var notionSendCoordinator = NotionSendCoordinator(connection: notion, noteStore: notes)
+    private var settingsWindow: NotionSettingsWindowController?
+    private var previewWindow: NotionPreviewWindowController?
+    private var sendConfirmationWindow: NotionSendConfirmationWindowController?
+    private var sendQueueWindow: NotionSendQueueWindowController?
+    private lazy var reader = Reader(history: history, notes: notes)
+    private let hud = ReaderHUD()
+    private let recentMenu = NSMenu(title: "最近打开")
+    private let recentPopover = NSPopover()
+    private var popoverList: RecentListView?
+    private var welcomeRecent: RecentListView?
+    private lazy var toolbar = MainToolbar(actions: .init(
+        target: self, outline: #selector(toggleOutline), history: #selector(travelHistory(_:)),
+        recent: #selector(toggleRecentPopover), open: #selector(choose), mode: #selector(changeMode),
+        window: window, find: #selector(ReadingWindow.openSearch),
+        notes: #selector(ReadingWindow.toggleNotesSidebar)))
+    private lazy var welcome = WelcomeView(openTarget: self, openAction: #selector(choose))
+    private var notesCount = 0
+    private var workspace: ReadingWorkspace?
+
+    func applicationDidFinishLaunching(_ notification: Notification) {
+        applyFallbackIcon()
+        history.load()
+        notes.load()
+        notion.loadSavedState()
+        notionSendCoordinator.loadQueueAndReconcileOnLaunch()
+        notionSendCoordinator.startMonitoring()
+        notion.addObserver { [weak self] in
+            guard let self else { return }
+            self.previewWindow?.updateTarget(self.notion.selectedTarget)
+            self.sendConfirmationWindow?.refreshState()
+        }
+        let menu = NSMenu()
+        func submenu(_ title: String) -> NSMenu {
+            let item = menu.addItem(withTitle: title, action: nil, keyEquivalent: "")
+            let sub = NSMenu(title: title)
+            item.submenu = sub
+            return sub
+        }
+        let appMenu = submenu("DD Reader")
+        appMenu.addItem(withTitle: "设置…", action: #selector(openSettings), keyEquivalent: ",").target = self
+        appMenu.addItem(withTitle: "Notion 发送队列…", action: #selector(openNotionSendQueueMenu), keyEquivalent: "").target = self
+        appMenu.addItem(.separator())
+        appMenu.addItem(withTitle: "退出 DD Reader", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
+        let file = submenu("文件")
+        file.addItem(withTitle: "打开…", action: #selector(choose), keyEquivalent: "o").target = self
+        let recentItem = file.addItem(withTitle: "最近打开", action: nil, keyEquivalent: "")
+        recentItem.submenu = recentMenu
+        file.addItem(.separator())
+        file.addItem(withTitle: "关闭", action: #selector(NSWindow.performClose(_:)), keyEquivalent: "w")
+        let edit = submenu("编辑")
+        edit.addItem(withTitle: "撤销", action: Selector(("undo:")), keyEquivalent: "z")
+        let redo = edit.addItem(withTitle: "重做", action: Selector(("redo:")), keyEquivalent: "z")
+        redo.keyEquivalentModifierMask = [.command, .shift]
+        edit.addItem(.separator())
+        edit.addItem(withTitle: "复制", action: #selector(NSText.copy(_:)), keyEquivalent: "c")
+        edit.addItem(withTitle: "粘贴", action: #selector(NSText.paste(_:)), keyEquivalent: "v")
+        edit.addItem(withTitle: "全选", action: #selector(NSText.selectAll(_:)), keyEquivalent: "a")
+        edit.addItem(.separator())
+        let find = edit.addItem(withTitle: "查找…", action: #selector(ReadingWindow.openSearch), keyEquivalent: "f")
+        find.target = window
+        let findNext = edit.addItem(withTitle: "查找下一处", action: #selector(ReadingWindow.nextSearchMatch), keyEquivalent: "g")
+        findNext.target = window
+        findNext.keyEquivalentModifierMask = [.command, .option]
+        let findPrev = edit.addItem(withTitle: "查找上一处", action: #selector(ReadingWindow.previousSearchMatch), keyEquivalent: "g")
+        findPrev.target = window
+        findPrev.keyEquivalentModifierMask = [.command, .option, .shift]
+        let navigation = submenu("导航")
+        for (title, command, key) in [("后退", #selector(previousLocation), "["),
+                                      ("前进", #selector(nextLocation), "]"),
+                                      ("显示或隐藏目录", #selector(toggleOutline), "t"),
+                                      ("前往文件页", #selector(editPage), "g")] {
+            let item = navigation.addItem(withTitle: title, action: command, keyEquivalent: key)
+            item.target = self
+        }
+        let lookup = submenu("查询")
+        func action(_ title: String, _ selector: Selector, _ key: String, shift: Bool = false) {
+            let item = lookup.addItem(withTitle: title, action: selector, keyEquivalent: key)
+            item.target = window
+            item.keyEquivalentModifierMask = shift ? [.command, .shift] : .command
+        }
+        action("查询选区", #selector(ReadingWindow.querySelection), "d")
+        action("整句 / 恢复选区", #selector(ReadingWindow.toggleSentence), "d", shift: true)
+        action("固定 / 浮动", #selector(ReadingWindow.toggleSidebar), "s", shift: true)
+        action("显示或隐藏笔记侧栏", #selector(ReadingWindow.toggleNotesSidebar), "l", shift: true)
+        action("高亮选区", #selector(ReadingWindow.highlightSelection), "h", shift: true)
+        let removeHL = lookup.addItem(withTitle: "移除选区内的高亮", action: #selector(ReadingWindow.removeHighlightsInSelection), keyEquivalent: "")
+        removeHL.target = window
+        action("记一笔", #selector(ReadingWindow.composeNote), "n", shift: true)
+        action("返回正文", #selector(ReadingWindow.returnToText), "\r", shift: true)
+        NSApp.mainMenu = menu
+
+        window.title = "DD Reader"
+        window.delegate = self
+        window.isReleasedWhenClosed = false
+        window.contentMinSize = NSSize(width: 520, height: 320)
+        let content = window.contentView!
+        window.reader = reader
+        let workspace = ReadingWorkspace(reader: reader)
+        self.workspace = workspace
+        workspace.notesSidebar.onRequestRelinkFile = { [weak self] expectedFP in
+            self?.chooseFileForOfflineNotes(expectedFingerprint: expectedFP)
+        }
+        workspace.notesSidebar.notionSendCoordinator = notionSendCoordinator
+        workspace.notesSidebar.onPreviewNote = { [weak self] note in
+            self?.openNotionPreview(for: note)
+        }
+        workspace.notesSidebar.onSendNote = { [weak self] note in
+            self?.openNotionSendConfirmation(for: note)
+        }
+        workspace.notesSidebar.onOpenSendQueue = { [weak self] in
+            self?.openNotionSendQueue()
+        }
+        let view = reader.view
+        view.registerForDraggedTypes([.fileURL])
+        view.onDrop = { [weak self] url in self?.open(url) }
+        welcome.onDrop = { [weak self] url in self?.open(url) }
+        reader.navigation.onChange = { [weak self] in self?.refresh() }
+        history.onChange = { [weak self] in self?.rebuildRecentUI() }
+        setupRecentViews()
+
+        window.titleVisibility = .hidden
+        window.titlebarAppearsTransparent = true
+        window.titlebarSeparatorStyle = .line
+        window.backgroundColor = Theme.chrome
+        window.toolbarStyle = .unifiedCompact
+        window.toolbar = toolbar.toolbar
+
+        hud.pageField.target = self
+        hud.pageField.action = #selector(jump)
+        for (button, action) in [(hud.smallerButton as NSButton, #selector(smaller)),
+                                 (hud.largerButton, #selector(larger)), (hud.fitButton, #selector(fit))] {
+            button.target = self
+            button.action = action
+        }
+        workspace.installHUD(hud)
+        workspace.onNotesCount = { [weak self] count in
+            self?.notesCount = count
+            self?.updateNotesButton()
+        }
+        workspace.onPin = { [weak self] _ in self?.updateNotesButton() }
+        workspace.notesSidebar.reload()
+
+        for item in [workspace, welcome] { item.translatesAutoresizingMaskIntoConstraints = false }
+        content.addSubview(workspace)
+        view.addSubview(welcome)
+        NSLayoutConstraint.activate([
+            workspace.topAnchor.constraint(equalTo: content.topAnchor),
+            workspace.bottomAnchor.constraint(equalTo: content.bottomAnchor),
+            workspace.leadingAnchor.constraint(equalTo: content.leadingAnchor),
+            workspace.trailingAnchor.constraint(equalTo: content.trailingAnchor),
+            welcome.topAnchor.constraint(equalTo: view.topAnchor),
+            welcome.bottomAnchor.constraint(equalTo: view.bottomAnchor),
+            welcome.leadingAnchor.constraint(equalTo: view.leadingAnchor),
+            welcome.trailingAnchor.constraint(equalTo: view.trailingAnchor)
+        ])
+        refresh()
+        for name in [Notification.Name.PDFViewPageChanged, .PDFViewScaleChanged] {
+            NotificationCenter.default.addObserver(self, selector: #selector(refresh), name: name, object: view)
+        }
+        NotificationCenter.default.addObserver(self, selector: #selector(flushProgress),
+                                               name: NSApplication.willResignActiveNotification, object: nil)
+        rebuildRecentUI()
+        window.center()
+        toolbar.fit(windowWidth: window.frame.width)
+        window.makeKeyAndOrderFront(nil)
+        NSApp.activate(ignoringOtherApps: true)
+        if let path = ProcessInfo.processInfo.environment["DDREADER_OPEN_PATH"], !path.isEmpty {
+            open(URL(fileURLWithPath: path))
+        }
+    }
+
+    func application(_ application: NSApplication, open urls: [URL]) {
+        if let first = urls.first(where: { $0.pathExtension.lowercased() == "pdf" }) {
+            open(first)
+        }
+    }
+
+    func windowWillClose(_ notification: Notification) {
+        workspace?.notesSidebar.flushPendingEdits()
+        history.flushCurrent()
+        notes.flushDrafts()
+        reader.cleanupTransientAnnotations()
+    }
+
+    func applicationWillTerminate(_ notification: Notification) {
+        workspace?.notesSidebar.flushPendingEdits()
+        history.flushCurrent()
+        notes.flushDrafts()
+        notionSendCoordinator.stopMonitoring()
+    }
+
+    @objc private func flushProgress() {
+        workspace?.notesSidebar.flushPendingEdits()
+        history.flushCurrent()
+        notes.flushDrafts()
+    }
+
+    private func setupRecentViews() {
+        let popList = RecentListView(history: history, notes: notes, preferredWidth: 340)
+        popList.currentRecordID = { [weak self] in self?.reader.currentRecordID }
+        popList.onSelect = { [weak self] record in
+            self?.recentPopover.close()
+            self?.openRecent(record)
+        }
+        popList.onRemove = { [weak self] record in self?.history.remove(id: record.id) }
+        popList.onClear = { [weak self] in self?.history.clearAll() }
+        popList.onSelectNotedDocument = { [weak self] summary in
+            self?.recentPopover.close()
+            self?.openNotedDocument(summary)
+        }
+        popoverList = popList
+
+        let vc = NSViewController()
+        vc.view = popList
+        vc.preferredContentSize = NSSize(width: 340, height: popList.preferredHeight)
+        recentPopover.contentViewController = vc
+        recentPopover.behavior = .transient
+
+        let wList = RecentListView(history: history, notes: notes, maxVisible: 5)
+        wList.currentRecordID = { [weak self] in self?.reader.currentRecordID }
+        wList.onSelect = { [weak self] record in self?.openRecent(record) }
+        wList.onRemove = { [weak self] record in self?.history.remove(id: record.id) }
+        wList.onClear = { [weak self] in self?.history.clearAll() }
+        wList.onSelectNotedDocument = { [weak self] summary in self?.openNotedDocument(summary) }
+        wList.translatesAutoresizingMaskIntoConstraints = false
+        welcomeRecent = wList
+        welcome.recentCard.addSubview(wList)
+        NSLayoutConstraint.activate([
+            wList.topAnchor.constraint(equalTo: welcome.recentCard.topAnchor),
+            wList.leadingAnchor.constraint(equalTo: welcome.recentCard.leadingAnchor),
+            wList.trailingAnchor.constraint(equalTo: welcome.recentCard.trailingAnchor),
+            wList.bottomAnchor.constraint(equalTo: welcome.recentCard.bottomAnchor)
+        ])
+    }
+
+    private func rebuildRecentUI() {
+        popoverList?.reload()
+        if let popList = popoverList {
+            let size = NSSize(width: 340, height: popList.preferredHeight)
+            recentPopover.contentViewController?.preferredContentSize = size
+            recentPopover.contentSize = size
+        }
+        welcomeRecent?.reload()
+        welcome.recentCard.isHidden = !(welcomeRecent?.hasAnyContent ?? !history.records.isEmpty)
+        if let issue = notes.lastLoadIssue {
+            welcome.issueLabel.stringValue = issue.message
+            welcome.issueLabel.isHidden = false
+        } else {
+            welcome.issueLabel.isHidden = true
+        }
+
+        recentMenu.removeAllItems()
+        if history.records.isEmpty {
+            let empty = recentMenu.addItem(withTitle: "暂无最近阅读记录", action: nil, keyEquivalent: "")
+            empty.isEnabled = false
+        } else {
+            for record in history.records.prefix(20) {
+                let label = "\(history.displayLabel(for: record))  ·  第 \(record.location.pageIndex + 1) / \(record.pageCount) 页"
+                let item = recentMenu.addItem(withTitle: label, action: #selector(openRecentMenuItem(_:)), keyEquivalent: "")
+                item.target = self
+                item.representedObject = record.id
+                item.toolTip = record.lastPath
+            }
+            recentMenu.addItem(.separator())
+            let clear = recentMenu.addItem(withTitle: "清空最近记录（仅移除记录，不删除原文件）",
+                                           action: #selector(clearRecentRecords), keyEquivalent: "")
+            clear.target = self
+        }
+    }
+
+    @objc private func toggleRecentPopover() {
+        if recentPopover.isShown {
+            recentPopover.close()
+        } else {
+            rebuildRecentUI()
+            recentPopover.show(relativeTo: toolbar.recentItem)
+        }
+    }
+
+    @objc private func openRecentMenuItem(_ sender: NSMenuItem) {
+        guard let id = sender.representedObject as? UUID,
+              let record = history.records.first(where: { $0.id == id }) else { return }
+        openRecent(record)
+    }
+
+    @objc private func clearRecentRecords() {
+        history.clearAll()
+    }
+
+    func windowDidResize(_ notification: Notification) {
+        toolbar.fit(windowWidth: window.frame.width)
+    }
+
+    @objc private func toggleOutline() {
+        guard let space = reader.view.superview as? ReadingWorkspace, reader.view.document != nil else { return }
+        window.makeFirstResponder(reader.view)
+        space.toggleOutline()
+    }
+
+    @objc private func travelHistory(_ sender: NSToolbarItemGroup) {
+        if sender.selectedIndex == 0 { previousLocation() } else { nextLocation() }
+    }
+
+    private func updateNotesButton() {
+        let showing = workspace.map { $0.panel.pinned && $0.sidebarTab == .notes } ?? false
+        toolbar.updateNotes(count: notesCount, showing: showing)
+    }
+
+    /// `swift run` has no bundle, so load the checked-in icon from the source tree.
+    private func applyFallbackIcon() {
+        guard Bundle.main.url(forResource: "AppIcon", withExtension: "icns") == nil else { return }
+        let url = URL(fileURLWithPath: #filePath).deletingLastPathComponent()
+            .appendingPathComponent("../../Resources/AppIcon.icns").standardizedFileURL
+        if let image = NSImage(contentsOf: url) { NSApp.applicationIconImage = image }
+    }
+
+    @objc private func previousLocation() { reader.view.goBack(nil) }
+    @objc private func nextLocation() { reader.view.goForward(nil) }
+    @objc private func editPage() {
+        guard reader.view.document != nil else { return }
+        window.makeFirstResponder(hud.pageField)
+        hud.pageField.selectText(nil)
+    }
+
+    @objc private func changeMode() {
+        window.makeFirstResponder(reader.view)
+        reader.mode = Reader.Mode(rawValue: toolbar.selectedModeIndex) ?? .normal
+    }
+
+    @objc private func choose() {
+        let panel = NSOpenPanel()
+        panel.allowedContentTypes = [.pdf]
+        panel.beginSheetModal(for: window) { [weak self] response in
+            if response == .OK, let url = panel.url { self?.open(url) }
+        }
+    }
+
+    private func openNotedDocument(_ summary: NotedDocumentSummary) {
+        if summary.fileAvailable {
+            open(URL(fileURLWithPath: summary.lastPath))
+            workspace?.showNotesSidebar()
+        } else {
+            workspace?.showNotesOffline(fingerprint: summary.fingerprint)
+        }
+    }
+
+    private func chooseFileForOfflineNotes(expectedFingerprint: String) {
+        let panel = NSOpenPanel()
+        panel.allowedContentTypes = [.pdf]
+        panel.message = "重新选择对应 PDF 文件以恢复原文跳转"
+        panel.beginSheetModal(for: window) { [weak self] response in
+            guard let self, response == .OK, let url = panel.url else { return }
+            self.open(url)
+            if self.reader.currentFingerprint == expectedFingerprint {
+                self.workspace?.notesSidebar.exitOfflineMode()
+            } else {
+                self.workspace?.notesSidebar.exitOfflineMode()
+                self.reader.setPendingOldVersionHint(expectedFingerprint)
+                self.workspace?.showNotesSidebar()
+            }
+        }
+    }
+
+    private func open(_ url: URL, relinking recordID: UUID? = nil) {
+        workspace?.notesSidebar.flushPendingEdits()
+        do {
+            try reader.open(url, relinking: recordID)
+            welcome.isHidden = true
+            window.title = url.lastPathComponent + " — DD Reader"
+            window.makeFirstResponder(reader.view)
+            refresh()
+            rebuildRecentUI()
+        } catch {
+            let alert = NSAlert()
+            alert.messageText = "无法打开「\(url.lastPathComponent)」"
+            alert.informativeText = error.localizedDescription
+            alert.beginSheetModal(for: window)
+        }
+    }
+
+    private func openRecent(_ record: ReadingRecord) {
+        do {
+            switch try reader.openRecent(record) {
+            case .opened:
+                let title = reader.currentURL?.lastPathComponent ?? record.displayName
+                welcome.isHidden = true
+                window.title = title + " — DD Reader"
+                window.makeFirstResponder(reader.view)
+                refresh()
+                rebuildRecentUI()
+            case let .needsRelink(staleRecord, reason):
+                promptRelink(for: staleRecord, reason: reason)
+            }
+        } catch {
+            let alert = NSAlert()
+            alert.messageText = "无法打开「\(record.displayName)」"
+            alert.informativeText = error.localizedDescription
+            alert.beginSheetModal(for: window)
+        }
+    }
+
+    private func promptRelink(for record: ReadingRecord, reason: RelinkReason) {
+        let alert = NSAlert()
+        switch reason {
+        case .missingFile:
+            alert.messageText = "找不到「\(record.displayName)」"
+            alert.informativeText = "文件可能已被移动、重命名或删除。可重新选择该 PDF 以恢复阅读进度；取消将保留此记录。"
+        case .authorizationFailed:
+            alert.messageText = "「\(record.displayName)」的访问授权已失效"
+            alert.informativeText = "请重新选择该 PDF 文件以恢复访问授权与上次阅读进度；取消将保留此记录。"
+        }
+        let hasNotes = !notes.notes(for: record.fingerprint).isEmpty
+        alert.addButton(withTitle: "重新选择文件…")
+        alert.addButton(withTitle: "取消")
+        if hasNotes {
+            alert.addButton(withTitle: "查看笔记")
+        }
+        if reason == .missingFile {
+            alert.addButton(withTitle: "仅移除记录")
+        }
+        alert.beginSheetModal(for: window) { [weak self] response in
+            guard let self else { return }
+            if response == .alertFirstButtonReturn {
+                let panel = NSOpenPanel()
+                panel.allowedContentTypes = [.pdf]
+                panel.message = "重新关联「\(record.displayName)」"
+                panel.beginSheetModal(for: self.window) { [weak self] panelResponse in
+                    if panelResponse == .OK, let url = panel.url {
+                        self?.open(url, relinking: record.id)
+                    }
+                }
+            } else if hasNotes && response == .alertThirdButtonReturn {
+                self.workspace?.showNotesOffline(fingerprint: record.fingerprint)
+            } else if (!hasNotes && response == .alertThirdButtonReturn) ||
+                        (hasNotes && response.rawValue == NSApplication.ModalResponse.alertThirdButtonReturn.rawValue + 1) {
+                self.history.remove(id: record.id)
+            }
+        }
+    }
+
+    @objc private func refresh() {
+        let open = reader.view.document != nil
+        toolbar.update(documentName: open ? reader.currentDisplayName : nil,
+                       canGoBack: reader.view.canGoBack, canGoForward: reader.view.canGoForward)
+        hud.isHidden = !open
+        hud.printedLabel.stringValue = reader.printedLabel.map { "· 印刷页 " + $0 } ?? ""
+        if hud.pageField.currentEditor() == nil { hud.pageField.integerValue = reader.pageNumber }
+        hud.totalLabel.stringValue = "/ \(reader.view.document?.pageCount ?? 0)"
+        hud.scaleLabel.stringValue = "\(Int((reader.view.scaleFactor * 100).rounded()))%"
+        workspace?.layoutHUD()
+    }
+
+    @objc private func jump() {
+        let input = hud.pageField.stringValue
+        window.makeFirstResponder(reader.view)
+        reader.jump(input)
+        refresh()
+    }
+
+    @objc private func openSettings() {
+        if settingsWindow == nil {
+            settingsWindow = NotionSettingsWindowController(controller: notion)
+        }
+        settingsWindow?.showWindow(self)
+    }
+
+    @objc private func openNotionSendQueueMenu() {
+        openNotionSendQueue()
+    }
+
+    private func openNotionSendQueue() {
+        if sendQueueWindow == nil {
+            sendQueueWindow = NotionSendQueueWindowController(coordinator: notionSendCoordinator)
+        }
+        sendQueueWindow?.showWindow(self)
+    }
+
+    private func openNotionPreview(for note: ReadingNote) {
+        previewWindow?.close()
+        let preview = NotionPreviewWindowController(note: note, target: notion.selectedTarget)
+        previewWindow = preview
+        preview.showWindow(self)
+    }
+
+    private func openNotionSendConfirmation(for note: ReadingNote) {
+        sendConfirmationWindow?.close()
+        let panel = NotionSendConfirmationWindowController(
+            note: note,
+            coordinator: notionSendCoordinator,
+            connection: notion
+        )
+        sendConfirmationWindow = panel
+        panel.showWindow(self)
+    }
+
+    @objc private func smaller() { reader.zoom(by: 1 / 1.2) }
+    @objc private func larger() { reader.zoom(by: 1.2) }
+    @objc private func fit() { reader.fitWidth() }
+    func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { true }
+}
+
+let app = NSApplication.shared
+let delegate = Application()
+app.delegate = delegate
+app.setActivationPolicy(.regular)
+app.run()

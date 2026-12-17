@@ -1,0 +1,330 @@
+import PDFKit
+
+final class PreviewBar: NSStackView, NSTextFieldDelegate {
+    private let dictionary: DictionarySession
+    private let original = NSTextField(labelWithString: "")
+    private let query = NSTextField()
+    private let location = NSTextField(labelWithString: "")
+    private let preview = NSButton(title: "预览选区", target: nil, action: nil)
+    private let expand = NSButton(title: "整句", target: nil, action: nil)
+    let highlightButton = PillButton(title: "高亮", target: nil, action: nil)
+    let noteButton = PillButton(title: "记一笔", target: nil, action: nil)
+    private let queryRow = NSStackView()
+    private let noteActionRow = NSStackView()
+    private let rangeRow = NSStackView()
+    private let pin = IconButton(symbol: "sidebar.right", label: "固定到右侧栏")
+    private let close = IconButton(symbol: "xmark", label: "关闭查询")
+    private let hint = NSTextField(wrappingLabelWithString: "")
+    private let translationRow: TranslationBar
+    private let dictionaryRow: DictionaryBar
+    let noteComposer = NoteComposerView()
+    var compactTranslation: Bool { pinned && !translationRow.isHidden && translationRow.model.state != .idle }
+    var preparingTranslation: Bool { translationRow.model.state == .preparing }
+    var editingQuery: Bool { query.currentEditor() != nil }
+    var editingNote: Bool { !noteComposer.isHidden && window?.firstResponder === noteComposer.textView }
+    var onLayout: (() -> Void)?
+    var onUserPreview: (() -> Void)?
+    private(set) var pinned = false
+    private(set) var hasContent = false
+    var preferredHeight: CGFloat {
+        if reader?.previewResult == nil { return 94 + noteComposer.extraHeight }
+        return 204
+            + (noteActionRow.isHidden ? 0 : 28)
+            + translationRow.extraHeight
+            + (edges.isHidden ? 0 : 28)
+            + (hint.isHidden ? 0 : 34)
+            + noteComposer.extraHeight
+    }
+    private let edges = NSSegmentedControl(labels: ["起点 ←", "起点 →", "终点 ←", "终点 →"],
+                                          trackingMode: .momentary, target: nil, action: nil)
+    private weak var reader: Reader?
+    private var locationPill: NSView?
+
+    private func syncLocationPill() { locationPill?.isHidden = location.stringValue.isEmpty }
+
+    init(reader: Reader, dictionary: DictionarySession = DictionarySession(),
+         translation: TranslationModel? = nil) {
+        translationRow = TranslationBar(model: translation)
+        dictionaryRow = DictionaryBar(reader: reader, session: dictionary)
+        self.dictionary = dictionary
+        self.reader = reader
+        super.init(frame: .zero)
+        orientation = .vertical
+        alignment = .leading
+        spacing = 5
+        query.usesSingleLineMode = true
+        query.font = .systemFont(ofSize: 14, weight: .medium)
+        original.font = .systemFont(ofSize: 12)
+        original.textColor = .secondaryLabelColor
+        hint.font = .systemFont(ofSize: 12)
+        hint.textColor = .secondaryLabelColor
+        for button in [pin, close] { button.target = self }
+        close.action = #selector(closePanel)
+        pin.action = #selector(togglePin)
+        updatePin()
+        preview.target = self
+        preview.action = #selector(showSelection)
+        original.lineBreakMode = .byTruncatingTail
+        original.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+        location.font = .monospacedDigitSystemFont(ofSize: 12, weight: .medium)
+        location.textColor = .secondaryLabelColor
+        query.setAccessibilityLabel("查询文本")
+        query.placeholderString = "修正后按回车查词"
+        query.delegate = self
+        query.target = self
+        query.action = #selector(finishEditing)
+        query.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+        expand.target = self
+        expand.action = #selector(toggleSentence)
+        expand.toolTip = "扩展到同栏整句，或恢复最初的选区"
+        highlightButton.target = self
+        highlightButton.action = #selector(highlightClicked)
+        highlightButton.toolTip = "高亮当前选区 ⇧⌘H"
+        highlightButton.setAccessibilityLabel("高亮")
+        noteButton.target = self
+        noteButton.action = #selector(noteClicked)
+        noteButton.toolTip = "摘录或写下想法 ⇧⌘N"
+        noteButton.setAccessibilityLabel("记一笔")
+        edges.target = self
+        edges.action = #selector(moveBoundary)
+        edges.setAccessibilityLabel("逐词调整范围")
+        edges.isHidden = true
+        let locationPill = SurfaceView(fill: Theme.insetSurface, radius: 8)
+        locationPill.embed(location, insets: NSEdgeInsets(top: 1, left: 6, bottom: 1, right: 6))
+        self.locationPill = locationPill
+        let sourceRow = NSStackView(views: [original, NSView(), locationPill, pin, close])
+        sourceRow.spacing = 5
+        for item in [query, expand] { queryRow.addArrangedSubview(item) }
+        for item in [highlightButton, noteButton, NSView()] { noteActionRow.addArrangedSubview(item) }
+        noteActionRow.spacing = 6
+        noteActionRow.isHidden = true
+        for item in [edges, preview] { rangeRow.addArrangedSubview(item) }
+        rangeRow.spacing = 4
+        for item in [edges, preview, expand, highlightButton, noteButton] { item.controlSize = .small }
+        highlightButton.tint = Theme.statusOrange
+        highlightButton.restyle(symbol: "highlighter")
+        noteButton.tint = Theme.statusBlue
+        noteButton.restyle(symbol: "square.and.pencil")
+        for row in [sourceRow, hint, queryRow, noteActionRow, rangeRow, dictionaryRow, translationRow, noteComposer] {
+            addArrangedSubview(row)
+            row.widthAnchor.constraint(equalTo: widthAnchor).isActive = true
+        }
+        translationRow.onLayout = { [weak self] in self?.onLayout?() }
+        translationRow.onTranslationChange = { [weak self] text in
+            self?.noteComposer.updateAvailableTranslation(text)
+        }
+        noteComposer.onLayout = { [weak self] in self?.onLayout?() }
+        noteComposer.onDraftChange = { [weak self] snapshot, thought, includeTranslation, translation in
+            self?.reader?.updateDraft(for: snapshot, thought: thought,
+                                      includeTranslation: includeTranslation, translation: translation)
+            self?.refreshNoteButtonTitle(for: snapshot)
+        }
+        noteComposer.onSave = { [weak self] snapshot, thought, translation, source in
+            guard let self, let reader = self.reader else { return }
+            if reader.saveNote(from: snapshot, thought: thought,
+                               translation: translation, translationSource: source) != nil {
+                reader.view.showNotice("已保存笔记")
+            }
+            self.refreshNoteButtonTitle(for: snapshot)
+            self.window?.makeFirstResponder(reader.view)
+        }
+        noteComposer.onCollapse = { [weak self] in
+            guard let self else { return }
+            self.reader?.notes?.flushDrafts()
+            self.window?.makeFirstResponder(self.reader?.view)
+        }
+        noteComposer.onDiscardDraft = { [weak self] snapshot in
+            self?.reader?.discardDraft(for: snapshot)
+            self?.refreshNoteButtonTitle(for: snapshot)
+        }
+        reader.onPreview = { [weak self] result, message in self?.show(result, message) }
+        show(nil, "")
+    }
+
+    required init?(coder: NSCoder) { fatalError("Programmatic view") }
+
+    private func updatePin() {
+        let label = pinned ? "切换为浮窗" : "固定到右侧栏"
+        pin.title = label
+        pin.toolTip = label
+        pin.setAccessibilityLabel(label)
+        pin.image = Theme.symbol(pinned ? "rectangle.on.rectangle" : "sidebar.right", label)
+    }
+
+    @objc private func highlightClicked() {
+        window?.makeFirstResponder(reader?.view)
+        if let window = window as? ReadingWindow {
+            window.highlightSelection()
+        } else if let reader {
+            _ = reader.highlightCurrentSelection(undoManager: window?.undoManager)
+        }
+    }
+
+    @objc private func noteClicked() {
+        openNoteComposer()
+    }
+
+    func openNoteComposer() {
+        guard let reader, reader.notes != nil,
+              let snapshot = reader.currentSelectionSnapshot() else { return }
+        onUserPreview?()
+        hasContent = true
+        isHidden = false
+        let existingDraft = reader.draft(for: snapshot)
+        noteComposer.open(
+            snapshot: snapshot,
+            documentTitle: reader.currentDisplayName,
+            draft: existingDraft,
+            availableTranslation: translationRow.currentTranslatedText
+        )
+        refreshNoteButtonTitle(for: snapshot)
+        onLayout?()
+        window?.makeFirstResponder(noteComposer.textView)
+    }
+
+    private func refreshNoteButtonTitle(for snapshot: SelectionSnapshot?) {
+        guard let snapshot, let reader, reader.draft(for: snapshot) != nil else {
+            noteButton.title = "记一笔"
+            return
+        }
+        noteButton.title = "继续草稿"
+    }
+
+    @objc func togglePin() {
+        if !editingNote {
+            window?.makeFirstResponder(reader?.view)
+        }
+        pinned.toggle()
+        updatePin()
+        isHidden = !pinned && !hasContent
+        onLayout?()
+    }
+
+    @objc private func closePanel() {
+        if !noteComposer.isHidden {
+            reader?.notes?.flushDrafts()
+            noteComposer.close()
+        }
+        if pinned { togglePin() }
+        if let window = window as? ReadingWindow { window.returnToText() }
+        else { reader?.clearQuery() }
+    }
+
+    @objc private func toggleSentence() {
+        window?.makeFirstResponder(reader?.view)
+        if reader?.sentence == nil { reader?.expandSentence() }
+        else { reader?.restoreSelection() }
+    }
+
+    @objc private func moveBoundary() {
+        let index = edges.selectedSegment
+        guard index >= 0 else { return }
+        window?.makeFirstResponder(reader?.view)
+        reader?.adjustSentence(startEdge: index < 2, by: index.isMultiple(of: 2) ? -1 : 1)
+    }
+
+    @objc private func showSelection() {
+        window?.makeFirstResponder(reader?.view)
+        if reader?.sentence != nil { reader?.confirmSentence() }
+        else { reader?.previewSelection() }
+    }
+
+    func controlTextDidChange(_ notification: Notification) {
+        dictionary.clear()
+        translationRow.show(nil)
+        onLayout?()
+    }
+
+    @objc private func finishEditing() {
+        if reader?.previewResult != nil && reader?.needsConfirmation != true {
+            dictionary.search(query.stringValue)
+            translationRow.show(query.stringValue, automatic: reader?.sentence != nil)
+            onLayout?()
+        }
+        window?.makeFirstResponder(reader?.view)
+    }
+
+    private func show(_ result: WordPreview?, _ message: String) {
+        if reader?.navigatingSearch != true && (result != nil || !message.isEmpty) {
+            onUserPreview?()
+        }
+        let scope = reader?.sentence
+        let pending = reader?.needsConfirmation == true
+        hasContent = result != nil || !message.isEmpty
+        isHidden = !hasContent && !pinned
+        defer {
+            syncLocationPill()
+            onLayout?()
+        }
+        hint.isHidden = result != nil && message.isEmpty && result?.needsReview != true
+        hint.stringValue = message + (result?.needsReview == true ? " 请核对断词" : "")
+        queryRow.isHidden = result == nil
+        noteActionRow.isHidden = result == nil || reader?.notes == nil
+        dictionaryRow.isHidden = result == nil
+        rangeRow.isHidden = scope == nil
+        edges.isHidden = scope == nil
+        if result == nil {
+            if !noteComposer.isHidden {
+                reader?.notes?.flushDrafts()
+                noteComposer.close()
+            }
+            refreshNoteButtonTitle(for: nil)
+        } else {
+            let snap = reader?.currentSelectionSnapshot()
+            if !noteComposer.isHidden, noteComposer.activeSnapshot?.anchorKey != snap?.anchorKey {
+                reader?.notes?.flushDrafts()
+                noteComposer.close()
+            }
+            refreshNoteButtonTitle(for: snap)
+        }
+        expand.title = scope == nil ? "整句" : "恢复选区"
+        preview.title = scope == nil ? "预览选区" : "确认范围"
+        preview.isHidden = scope == nil || !pending
+        if let scope {
+            for index in 0..<4 {
+                edges.setEnabled(scope.canMove(startEdge: index < 2, by: index.isMultiple(of: 2) ? -1 : 1),
+                                 forSegment: index)
+            }
+        }
+        if let result, !pending {
+            dictionary.search(result.query)
+        } else {
+            dictionary.clear()
+        }
+        let tracking = (reader?.view.window as? ReadingWindow)?.trackingLookup == true
+        if let result, !pending, !tracking {
+            let automatic = !result.needsReview && (scope != nil ||
+                (message.isEmpty && result.query.split(separator: " ").count >= 4))
+            translationRow.show(result.query, automatic: automatic)
+        } else {
+            translationRow.show(nil)
+        }
+        query.isEnabled = result != nil && !pending
+        query.stringValue = result?.query ?? ""
+        original.toolTip = result?.raw
+        location.toolTip = result?.lines.map { line in
+            let r = line.bounds
+            return "第 \(line.pageIndex + 1) 页  \(NSStringFromRange(line.range))  " +
+                String(format: "x %.1f  y %.1f  w %.1f  h %.1f", r.minX, r.minY, r.width, r.height)
+        }.joined(separator: "\n")
+        guard let result, let first = result.lines.first else {
+            let help: String = switch reader?.mode {
+            case .column: "拖选同栏正文，松开预览。跨栏请切换到「自由选区」"
+            case .free: "允许跨栏拖选，切回「同栏查询」恢复锁栏"
+            default: "长按左键滑查，松开固定，Esc 取消。⌥ 单击取词或拖选同栏查询"
+            }
+            original.stringValue = "查询"
+            hint.stringValue = message.isEmpty ? help : message
+            location.stringValue = ""
+            return
+        }
+        original.stringValue = "原文  " + result.lines.map(\.source).joined(separator: " ↵ ")
+        if let last = result.lines.last, last.pageIndex != first.pageIndex {
+            let low = min(first.pageIndex, last.pageIndex) + 1
+            let high = max(first.pageIndex, last.pageIndex) + 1
+            location.stringValue = "第 \(low)–\(high) 页  ·  \(result.lines.count) 行"
+        } else {
+            location.stringValue = "第 \(first.pageIndex + 1) 页  ·  \(result.lines.count) 行"
+        }
+    }
+}
