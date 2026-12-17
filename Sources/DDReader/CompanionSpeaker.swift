@@ -27,13 +27,15 @@ final class CompanionSpeaker {
 
     var isSpeaking: Bool { timer != nil }
 
-    func speak(_ text: String, language: String = "zh-CN") {
+    func speak(_ text: String, language: String = "zh-CN", pitch: Float = 1.2,
+               rate: Float = AVSpeechUtteranceDefaultSpeechRate) {
         stop()
         generation += 1
         let current = generation
         let utterance = AVSpeechUtterance(string: text)
         utterance.voice = AVSpeechSynthesisVoice(language: language) ?? AVSpeechSynthesisVoice(language: "zh-CN")
-        utterance.pitchMultiplier = 1.2
+        utterance.pitchMultiplier = pitch
+        utterance.rate = rate
         // Explicitly @Sendable: the voice calls back on its own queue, not the main actor.
         synthesizer.write(utterance) { @Sendable [weak self] buffer in
             guard let pcm = buffer as? AVAudioPCMBuffer else { return }
@@ -45,6 +47,22 @@ final class CompanionSpeaker {
                 speaker.receive(samples, sampleRate: rate)
             }
         }
+    }
+
+    /// Plays audio a voice engine made, with the mouth following it.
+    func play(_ audio: WAVDecoder.Audio) {
+        stop()
+        generation += 1
+        guard !audio.samples.isEmpty else { return }
+        receive(audio.samples, sampleRate: audio.sampleRate)
+        receive([], sampleRate: audio.sampleRate)
+    }
+
+    /// About how long the macOS voice takes to say `text`, for pacing the balloon.
+    nonisolated static func estimatedDuration(of text: String, rate: Float) -> TimeInterval {
+        let speed = Double(max(0.2, rate) / AVSpeechUtteranceDefaultSpeechRate)
+        let japanese = CompanionLanguage.detect(text) == .japanese
+        return Double(text.count) / ((japanese ? 7.5 : 4.5) * speed)
     }
 
     func stop() {
