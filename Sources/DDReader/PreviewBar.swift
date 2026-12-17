@@ -331,7 +331,7 @@ final class PreviewBar: NSStackView, NSTextFieldDelegate {
             let help: String = switch reader?.mode {
             case .column: "拖选同栏正文，松开预览。跨栏请切换到「自由选区」"
             case .free: "允许跨栏拖选，切回「同栏查询」恢复锁栏"
-            default: "长按左键滑查，松开固定，Esc 取消。⌥ 单击取词或拖选同栏查询"
+            default: "双击或长按左键查词，拖选松手即查询，Esc 取消。按住 ⌥ 悬停取词，⌥ 拖选锁定同栏"
             }
             original.stringValue = "查询"
             hint.stringValue = message.isEmpty ? help : message

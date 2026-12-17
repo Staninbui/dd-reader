@@ -11,6 +11,8 @@ struct SlideTests {
     private final class Rig {
         let reader = Reader()
         let window: ReadingWindow
+        let gestures = LookupGestures(storageURL: FileManager.default.temporaryDirectory
+            .appendingPathComponent("ddreader-gestures-\(UUID().uuidString).json"))
         var now = 0
         var pending: [(Int, DispatchWorkItem)] = []
         var forwarded: [NSEvent.EventType] = []
@@ -30,6 +32,8 @@ struct SlideTests {
             try #require(reader.view.currentPage != nil)
             window.scheduleLookup = { [unowned self] delay, work in pending.append((now + delay, work)) }
             window.resumeNative = { [unowned self] down, event in forwarded += [down.type, event.type] }
+            window.continueNative = { [unowned self] event in forwarded.append(event.type) }
+            window.gestures = gestures
         }
 
         func advance(_ ms: Int) {
@@ -39,14 +43,26 @@ struct SlideTests {
             for (_, work) in due { work.perform() }
         }
 
-        func send(_ type: NSEvent.EventType, _ point: CGPoint, flags: NSEvent.ModifierFlags = []) throws {
+        func send(_ type: NSEvent.EventType, _ point: CGPoint, flags: NSEvent.ModifierFlags = [],
+                  clicks: Int = 1) throws {
             let view = reader.view
             let page = try #require(view.currentPage)
             let p = view.convert(view.convert(point, from: page), to: nil)
             let event = try #require(NSEvent.mouseEvent(with: type, location: p, modifierFlags: flags,
                 timestamp: Double(now) / 1000, windowNumber: window.windowNumber,
-                context: nil, eventNumber: 1, clickCount: 1, pressure: 1))
+                context: nil, eventNumber: 1, clickCount: type == .mouseMoved ? 0 : clicks, pressure: 1))
             window.sendEvent(event)
+        }
+
+        func move(_ point: CGPoint, flags: NSEvent.ModifierFlags = []) throws {
+            try send(.mouseMoved, point, flags: flags)
+        }
+
+        /// What PDFKit would have selected for a plain drag over this text.
+        func nativeSelection(of text: String, on page: PDFPage) throws -> PDFSelection {
+            let range = try #require(page.string as NSString?).range(of: text)
+            try #require(range.location != NSNotFound)
+            return try #require(page.selection(for: range))
         }
 
         func escape() throws {
@@ -424,5 +440,140 @@ extension SlideTests {
         #expect(model.state == .result("译：" + (rig.query ?? "")))
         try rig.escape()
         #expect(model.state == .idle)
+    }
+}
+
+// Gestures added beside the long press: double-click, hover key and lookup after a plain drag.
+extension SlideTests {
+    @Test func doubleClickLooksUpAtOnceAndCanSlide() throws {
+        let r = try Rig()
+        // The first click of a double-click still belongs to PDFKit.
+        try r.send(.leftMouseDown, r.levels)
+        r.advance(40)
+        try r.send(.leftMouseUp, r.levels)
+        #expect(r.forwarded == [.leftMouseDown, .leftMouseUp])
+        try r.send(.leftMouseDown, r.levels, clicks: 2)
+        #expect(r.selected == "levels")
+        r.advance(120)
+        #expect(r.query == "levels")
+        try r.send(.leftMouseUp, r.levels, clicks: 2)
+        #expect(r.query == "levels")
+        r.advance(500)
+        #expect(r.query == "levels")
+        #expect(r.forwarded == [.leftMouseDown, .leftMouseUp])
+
+        // Holding the second press slides like a long press.
+        try r.send(.leftMouseDown, r.levels, clicks: 2)
+        try r.send(.leftMouseDragged, r.off, clicks: 2)
+        #expect(r.selected == "levels off")
+        try r.send(.leftMouseUp, r.off, clicks: 2)
+        #expect(r.query == "levels off")
+        try r.escape()
+        #expect(r.query == nil)
+    }
+
+    @Test func plainDragReleaseOpensPreviewAndTranslates() async throws {
+        let r = try Rig()
+        let service = FixtureTranslator()
+        NotificationCenter.default.removeObserver(r.window, name: NSApplication.didResignActiveNotification, object: nil)
+        let model = TranslationModel(service: service)
+        let panel = PreviewBar(reader: r.reader, translation: model)
+        let page = try #require(r.reader.view.currentPage)
+        try r.send(.leftMouseDown, r.levels)
+        r.advance(40)
+        try r.send(.leftMouseDragged, CGPoint(x: 61, y: 692))
+        #expect(r.forwarded == [.leftMouseDown, .leftMouseDragged])
+        #expect(r.query == nil)
+        // PDFKit makes the selection while it tracks the drag.
+        r.reader.view.currentSelection = try r.nativeSelection(of: ColumnSample.left[1], on: page)
+        try r.send(.leftMouseDragged, r.end)
+        #expect(r.query == nil)
+        try r.send(.leftMouseUp, r.end)
+        #expect(r.forwarded == [.leftMouseDown, .leftMouseDragged, .leftMouseDragged, .leftMouseUp])
+        let query = try #require(r.query)
+        #expect(query.contains("memory"))
+        // The selection stays native: closing the preview keeps it for copying.
+        #expect(r.reader.querySelection == nil)
+        await model.pending?.value
+        #expect(service.inputs == [query])
+        withExtendedLifetime(panel) {}
+    }
+
+    @Test func plainDragReleaseCanBeTurnedOff() throws {
+        let r = try Rig()
+        r.gestures.setLookUpAfterDrag(false)
+        let page = try #require(r.reader.view.currentPage)
+        try r.send(.leftMouseDown, r.levels)
+        r.advance(40)
+        try r.send(.leftMouseDragged, CGPoint(x: 61, y: 692))
+        r.reader.view.currentSelection = try r.nativeSelection(of: ColumnSample.left[1], on: page)
+        try r.send(.leftMouseUp, r.end)
+        #expect(r.query == nil)
+    }
+
+    @Test func plainDragOverBlankStaysQuiet() throws {
+        let r = try Rig()
+        var message = ""
+        r.reader.onPreview = { _, hint in message = hint }
+        try r.send(.leftMouseDown, r.levels)
+        r.advance(40)
+        try r.send(.leftMouseDragged, CGPoint(x: 61, y: 692))
+        r.reader.view.clearSelection()
+        try r.send(.leftMouseUp, r.end)
+        #expect(r.query == nil)
+        #expect(message.isEmpty)
+    }
+
+    @Test func hoverKeyLooksUpWordUnderPointer() throws {
+        let r = try Rig()
+        try r.move(r.levels, flags: .option)
+        r.advance(119)
+        #expect(r.query == nil)
+        r.advance(1)
+        #expect(r.query == "levels")
+        try r.move(r.off, flags: .option)
+        r.advance(120)
+        #expect(r.query == "off")
+        // Without the key the pointer moves freely and the last word stays.
+        try r.move(r.levels)
+        r.advance(500)
+        #expect(r.query == "off")
+        // Releasing the key before the pointer settles cancels the pending lookup.
+        try r.move(r.levels, flags: .option)
+        try r.move(r.levels)
+        r.advance(500)
+        #expect(r.query == "off")
+        // Shortcuts that add another key are not hovers.
+        try r.move(r.levels, flags: [.option, .command])
+        r.advance(500)
+        #expect(r.query == "off")
+
+        r.gestures.setHoverModifier(.control)
+        try r.move(r.levels, flags: .option)
+        r.advance(500)
+        #expect(r.query == "off")
+        try r.move(r.levels, flags: .control)
+        r.advance(120)
+        #expect(r.query == "levels")
+
+        r.gestures.setHoverModifier(.off)
+        try r.move(r.off, flags: .control)
+        r.advance(500)
+        #expect(r.query == "levels")
+    }
+
+    @Test func hoverWaitsForPressedLookups() throws {
+        let r = try Rig()
+        try r.send(.leftMouseDown, r.levels)
+        r.advance(250)
+        // A long press in progress owns the pointer.
+        try r.move(r.off, flags: .option)
+        r.advance(500)
+        #expect(r.query == "levels")
+        try r.send(.leftMouseUp, r.levels)
+        #expect(r.query == "levels")
+        try r.move(r.off, flags: .option)
+        r.advance(120)
+        #expect(r.query == "off")
     }
 }
