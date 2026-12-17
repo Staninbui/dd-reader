@@ -299,6 +299,7 @@ enum AIError: Error, Equatable, Sendable {
     case offline(local: Bool)
     case malformed
     case emptyReply
+    case outOfTokens
 
     static func check(status: Int) throws {
         switch status {
@@ -340,6 +341,7 @@ enum AIError: Error, Equatable, Sendable {
         case let .offline(local): local ? "连不上本机服务。Ollama 或 LM Studio 是否已经在运行？" : "连不上服务，请检查网络或服务地址。"
         case .malformed: "服务的回复格式不对。这个地址是否兼容 OpenAI 的 chat/completions 接口？"
         case .emptyReply: "服务没有返回内容，可以再试一次。"
+        case .outOfTokens: "模型还在思考时就用完了长度上限，没给出回答。可以少选一些文字再试，或换一个不带思考过程的模型。"
         }
     }
 }
@@ -355,7 +357,7 @@ struct URLSessionAITransport: AIHTTPTransport {
     private let session: URLSession
 
     /// Long enough for a local model to load into memory on its first request.
-    init(timeout: TimeInterval = 120) {
+    init(timeout: TimeInterval = 300) {
         let configuration = URLSessionConfiguration.ephemeral
         configuration.timeoutIntervalForRequest = timeout
         configuration.timeoutIntervalForResource = timeout * 2
@@ -437,9 +439,22 @@ struct OpenAICompatibleExplainer: AIExplaining {
         struct Choice: Decodable {
             struct Content: Decodable { let content: String? }
             let message: Content?
+            let finishReason: String?
+
+            enum CodingKeys: String, CodingKey {
+                case message
+                case finishReason = "finish_reason"
+            }
         }
         let choices: [Choice]?
     }
+
+    /// Room for the answer. Reasoning models (Qwen3, DeepSeek-R1 and others) count their
+    /// thinking against this limit too, so a small limit cuts the answer off mid-sentence.
+    /// A model on this Mac costs nothing per token, so it gets far more room.
+    static func tokenLimit(local: Bool) -> Int { local ? 8192 : 2048 }
+
+    static let truncationNote = "\n\n（回答达到长度上限，后面被截断了。可以少选一些文字再试。）"
 
     func makeRequest(_ request: ExplainRequest, endpoint: URL, model: String, key: String?,
                      minimal: Bool = false) throws -> URLRequest {
@@ -447,7 +462,7 @@ struct OpenAICompatibleExplainer: AIExplaining {
                         messages: [Message(role: "system", content: Self.systemPrompt),
                                    Message(role: "user", content: Self.userMessage(for: request))],
                         temperature: minimal ? nil : 0.3,
-                        maxTokens: minimal ? nil : 700)
+                        maxTokens: minimal ? nil : Self.tokenLimit(local: AIEndpoint.isLocal(endpoint)))
         var urlRequest = URLRequest(url: endpoint)
         urlRequest.httpMethod = "POST"
         urlRequest.setValue("application/json", forHTTPHeaderField: "Content-Type")
@@ -484,15 +499,24 @@ struct OpenAICompatibleExplainer: AIExplaining {
         guard let reply = try? JSONDecoder().decode(Reply.self, from: data), let choices = reply.choices else {
             throw AIError.malformed
         }
+        let truncated = choices.first?.finishReason == "length"
         let text = Self.clean(choices.first?.message?.content ?? "")
-        guard !text.isEmpty else { throw AIError.emptyReply }
-        return text
+        guard !text.isEmpty else { throw truncated ? AIError.outOfTokens : AIError.emptyReply }
+        return truncated ? text + Self.truncationNote : text
     }
 
     /// Reasoning models served through Ollama and others put their notes in <think> blocks.
+    /// A reply cut off while thinking has no closing tag, and some chat templates drop the
+    /// opening one, so both halves are handled: the notes are never shown as the answer.
     static func clean(_ text: String) -> String {
-        text.replacingOccurrences(of: #"<think>[\s\S]*?</think>"#, with: "", options: .regularExpression)
-            .trimmingCharacters(in: .whitespacesAndNewlines)
+        var text = text.replacingOccurrences(of: #"<think>[\s\S]*?</think>"#, with: "", options: .regularExpression)
+        if let open = text.range(of: "<think>") {
+            text = String(text[..<open.lowerBound])
+        }
+        if let close = text.range(of: "</think>", options: .backwards) {
+            text = String(text[close.upperBound...])
+        }
+        return text.trimmingCharacters(in: .whitespacesAndNewlines)
     }
 }
 
