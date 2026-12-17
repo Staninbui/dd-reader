@@ -3,6 +3,8 @@ import PDFKit
 // Both presentations use the same panel, editor, and in-flight dictionary request.
 final class ReadingWorkspace: NSView {
     enum SidebarTab: Int { case query = 0, notes = 1 }
+    /// Tall enough for a regular-size segmented control with icons.
+    static let sidebarHeaderHeight: CGFloat = 38
 
     let reader: Reader
     let panel: PreviewBar
@@ -54,13 +56,20 @@ final class ReadingWorkspace: NSView {
         addSubview(card)
         cardBackdrop.isHidden = true
 
-        sidebarTabs.controlSize = .small
+        sidebarTabs.controlSize = .regular
+        let tabIcons: [(tab: SidebarTab, symbol: String, label: String)] = [
+            (.query, "character.book.closed", "查询"), (.notes, "note.text", "笔记")
+        ]
+        for icon in tabIcons {
+            sidebarTabs.setImage(Theme.symbol(icon.symbol, icon.label, size: 13), forSegment: icon.tab.rawValue)
+            sidebarTabs.setToolTip(icon.label, forSegment: icon.tab.rawValue)
+        }
         sidebarTabs.selectedSegment = 0
         sidebarTabs.target = self
         sidebarTabs.action = #selector(sidebarTabChanged)
         sidebarTabs.setAccessibilityLabel("右侧栏切换")
         sidebarClose.isBordered = false
-        sidebarClose.image = NSImage(systemSymbolName: "xmark", accessibilityDescription: "收起侧栏")
+        sidebarClose.image = Theme.symbol("xmark", "收起侧栏", size: 13)
         sidebarClose.toolTip = "收起侧栏"
         sidebarClose.target = self
         sidebarClose.action = #selector(closeRightSidebar)
@@ -344,7 +353,7 @@ final class ReadingWorkspace: NSView {
 
         let rightHeight = stacked ? outline.frame.minY : bounds.height
         let rightWidth = bounds.width - reader.view.frame.maxX
-        let headerHeight: CGFloat = showPinnedTabs ? 32 : 0
+        let headerHeight: CGFloat = showPinnedTabs ? Self.sidebarHeaderHeight : 0
         if showPinnedTabs {
             sidebarHeader.frame = CGRect(x: reader.view.frame.maxX, y: max(0, rightHeight - headerHeight),
                                          width: rightWidth, height: headerHeight)
