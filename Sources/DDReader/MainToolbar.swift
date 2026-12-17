@@ -157,6 +157,7 @@ final class MainToolbar: NSObject, NSToolbarDelegate {
                 target: actions.target, action: actions.history)
             group.label = "后退/前进"
             group.paletteLabel = "后退与前进"
+            group.toolTip = "后退 ⌘[ · 前进 ⌘]"
             group.controlRepresentation = .expanded
             group.autovalidates = false
             for (item, tip) in zip(group.subitems, ["后退 ⌘[", "前进 ⌘]"]) {
