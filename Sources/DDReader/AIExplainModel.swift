@@ -75,16 +75,19 @@ final class AIExplainModel {
             state = available
             return nil
         }
-        let key: String?
-        do {
-            key = try keys.loadKey(account: AIEndpoint.keyAccount(for: endpoint))
-        } catch {
-            state = .failed(AIError.keychain.message)
-            return nil
-        }
-        if (key ?? "").isEmpty && !AIEndpoint.isLocal(endpoint) {
-            state = .failed(AIError.missingKey.message)
-            return nil
+        // A model on this Mac never gets a key, so the Keychain is not touched for it.
+        var key: String?
+        if !AIEndpoint.isLocal(endpoint) {
+            do {
+                key = try keys.loadKey(account: AIEndpoint.keyAccount(for: endpoint))
+            } catch {
+                state = .failed(AIError.keychain.message)
+                return nil
+            }
+            if (key ?? "").isEmpty {
+                state = .failed(AIError.missingKey.message)
+                return nil
+            }
         }
         state = .explaining
         let task = Task { [weak self, explainer] in
