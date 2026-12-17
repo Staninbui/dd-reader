@@ -17,6 +17,7 @@ final class PreviewBar: NSStackView, NSTextFieldDelegate {
     private let hint = NSTextField(wrappingLabelWithString: "")
     private let translationRow: TranslationBar
     private let dictionaryRow: DictionaryBar
+    private let aiRow: AIExplainBar
     let noteComposer = NoteComposerView()
     var compactTranslation: Bool { pinned && !translationRow.isHidden && translationRow.model.state != .idle }
     var preparingTranslation: Bool { translationRow.model.state == .preparing }
@@ -31,6 +32,7 @@ final class PreviewBar: NSStackView, NSTextFieldDelegate {
         return 204
             + (noteActionRow.isHidden ? 0 : 28)
             + translationRow.extraHeight
+            + aiRow.extraHeight
             + (edges.isHidden ? 0 : 28)
             + (hint.isHidden ? 0 : 34)
             + noteComposer.extraHeight
@@ -43,8 +45,9 @@ final class PreviewBar: NSStackView, NSTextFieldDelegate {
     private func syncLocationPill() { locationPill?.isHidden = location.stringValue.isEmpty }
 
     init(reader: Reader, dictionary: DictionarySession = DictionarySession(),
-         translation: TranslationModel? = nil) {
+         translation: TranslationModel? = nil, ai: AIExplainModel? = nil) {
         translationRow = TranslationBar(model: translation)
+        aiRow = AIExplainBar(model: ai)
         dictionaryRow = DictionaryBar(reader: reader, session: dictionary)
         self.dictionary = dictionary
         self.reader = reader
@@ -105,11 +108,12 @@ final class PreviewBar: NSStackView, NSTextFieldDelegate {
         highlightButton.restyle(symbol: "highlighter")
         noteButton.tint = Theme.statusBlue
         noteButton.restyle(symbol: "square.and.pencil")
-        for row in [sourceRow, hint, queryRow, noteActionRow, rangeRow, dictionaryRow, translationRow, noteComposer] {
+        for row in [sourceRow, hint, queryRow, noteActionRow, rangeRow, dictionaryRow, translationRow, aiRow, noteComposer] {
             addArrangedSubview(row)
             row.widthAnchor.constraint(equalTo: widthAnchor).isActive = true
         }
         translationRow.onLayout = { [weak self] in self?.onLayout?() }
+        aiRow.onLayout = { [weak self] in self?.onLayout?() }
         translationRow.onTranslationChange = { [weak self] text in
             self?.noteComposer.updateAvailableTranslation(text)
         }
@@ -232,6 +236,7 @@ final class PreviewBar: NSStackView, NSTextFieldDelegate {
     func controlTextDidChange(_ notification: Notification) {
         dictionary.clear()
         translationRow.show(nil)
+        aiRow.show(nil)
         onLayout?()
     }
 
@@ -239,9 +244,22 @@ final class PreviewBar: NSStackView, NSTextFieldDelegate {
         if reader?.previewResult != nil && reader?.needsConfirmation != true {
             dictionary.search(query.stringValue)
             translationRow.show(query.stringValue, automatic: reader?.sentence != nil)
+            aiRow.show(aiRequest(query.stringValue))
             onLayout?()
         }
         window?.makeFirstResponder(reader?.view)
+    }
+
+    /// The selection plus a little of the same page around it, from the current preview's lines.
+    private func aiRequest(_ selection: String) -> ExplainRequest? {
+        guard let reader, let lines = reader.previewResult?.lines,
+              let first = lines.first, let last = lines.last,
+              let document = reader.view.document else { return nil }
+        return ExplainRequest.make(selection: selection,
+                                   beforeIn: document.page(at: first.pageIndex)?.string,
+                                   at: first.range.location,
+                                   afterIn: document.page(at: last.pageIndex)?.string,
+                                   at: NSMaxRange(last.range))
     }
 
     private func show(_ result: WordPreview?, _ message: String) {
@@ -299,6 +317,8 @@ final class PreviewBar: NSStackView, NSTextFieldDelegate {
         } else {
             translationRow.show(nil)
         }
+        // Prepared only; nothing is sent until the reader presses the AI button.
+        aiRow.show(result != nil && !pending ? aiRequest(result?.query ?? "") : nil)
         query.isEnabled = result != nil && !pending
         query.stringValue = result?.query ?? ""
         original.toolTip = result?.raw

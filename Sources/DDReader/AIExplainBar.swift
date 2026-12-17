@@ -1,0 +1,118 @@
+import AppKit
+
+/// The AI explanation row in the lookup panel. Hidden while the feature is off.
+/// It shows what would be sent before anything is sent, and labels the answer
+/// with the model and host so it is never confused with the dictionary.
+@MainActor
+final class AIExplainBar: NSStackView {
+    let model: AIExplainModel
+    private let action = NSButton(title: "AI 解释", target: nil, action: nil)
+    private let label = NSTextField(labelWithString: "AI 解释")
+    private let scroll = NSTextView.scrollableTextView()
+    var onLayout: (() -> Void)?
+    var extraHeight: CGFloat { isHidden ? 0 : (scroll.isHidden ? 44 : 150) }
+
+    init(model: AIExplainModel?) {
+        self.model = model ?? AIExplainModel()
+        super.init(frame: .zero)
+        orientation = .vertical
+        alignment = .leading
+        spacing = 4
+        edgeInsets = NSEdgeInsets(top: 8, left: 8, bottom: 8, right: 8)
+        action.controlSize = .small
+        action.target = self
+        action.action = #selector(performAction)
+        label.font = .systemFont(ofSize: 12, weight: .medium)
+        label.textColor = .secondaryLabelColor
+        label.lineBreakMode = .byTruncatingTail
+        label.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+        let heading = NSStackView(views: [label, NSView(), action])
+        scroll.borderType = .noBorder
+        scroll.drawsBackground = false
+        scroll.autohidesScrollers = true
+        scroll.heightAnchor.constraint(equalToConstant: 100).isActive = true
+        if let text = scroll.documentView as? NSTextView {
+            text.font = .systemFont(ofSize: 13)
+            text.isEditable = false
+            // Selectable so the reader can copy a useful explanation.
+            text.isSelectable = true
+            text.drawsBackground = false
+            text.textContainer?.lineFragmentPadding = 0
+            text.setAccessibilityLabel("AI 解释")
+        }
+        for view in [heading, scroll] {
+            addArrangedSubview(view)
+            view.widthAnchor.constraint(equalTo: widthAnchor, constant: -16).isActive = true
+        }
+        self.model.onChange = { [weak self] in self?.render() }
+        render()
+    }
+
+    required init?(coder: NSCoder) { fatalError("Programmatic view") }
+
+    override func draw(_ dirtyRect: NSRect) { Theme.drawInsetCard(in: bounds) }
+
+    func show(_ request: ExplainRequest?) {
+        model.prepare(request)
+        render()
+    }
+
+    @objc private func performAction() {
+        switch model.state {
+        case .off: break
+        case .needsSetup: NSApp.sendAction(Selector(("openAISettings:")), to: nil, from: self)
+        case .explaining: model.cancel()
+        case .ready, .result, .failed: model.explain()
+        }
+    }
+
+    private func render() {
+        let oldHeight = extraHeight
+        let service = model.serviceLabel
+        var title = "AI 解释"
+        var message = ""
+        var heading = service.isEmpty ? "AI 解释" : "AI 解释 · \(service)"
+        switch model.state {
+        case .off:
+            break
+        case let .needsSetup(reason):
+            title = "设置…"
+            message = reason
+        case .ready:
+            if let request = model.request {
+                message = "点「AI 解释」后，会把选中文字和同页前后少量原文（共约 \(request.characterCount) 字）发送到 \(model.host)。"
+                    + "不会发送文件名、路径、笔记或其他页面。"
+            }
+        case .explaining:
+            title = "取消"
+            message = "正在等待 \(model.host) 回复…"
+        case let .result(text):
+            title = "重新解释"
+            heading += " · 可能出错，请对照原文"
+            message = text
+        case let .failed(reason):
+            title = "重试"
+            message = reason
+        }
+        isHidden = model.state == .off || model.request == nil
+        label.stringValue = heading
+        label.toolTip = heading
+        action.title = title
+        action.toolTip = model.request.map(Self.preview)
+        scroll.isHidden = message.isEmpty
+        if let text = scroll.documentView as? NSTextView {
+            text.string = message
+            text.scrollToBeginningOfDocument(nil)
+        }
+        if oldHeight != extraHeight { onLayout?() }
+    }
+
+    /// Exactly the material that would be sent, for the button's tooltip.
+    nonisolated static func preview(_ request: ExplainRequest) -> String {
+        var lines: [String] = []
+        if !request.before.isEmpty { lines.append("上文：…" + request.before) }
+        lines.append("选中：" + request.selection)
+        if !request.after.isEmpty { lines.append("下文：" + request.after + "…") }
+        return lines.joined(separator: "\n\n")
+    }
+}

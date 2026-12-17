@@ -15,6 +15,7 @@ final class Application: NSObject, NSApplicationDelegate, NSWindowDelegate {
     private var previewWindow: NotionPreviewWindowController?
     private var sendConfirmationWindow: NotionSendConfirmationWindowController?
     private var sendQueueWindow: NotionSendQueueWindowController?
+    private var aiSettingsWindow: AISettingsWindowController?
     private lazy var reader = Reader(history: history, notes: notes)
     private let hud = ReaderHUD()
     private let recentMenu = NSMenu(title: "最近打开")
@@ -52,6 +53,7 @@ final class Application: NSObject, NSApplicationDelegate, NSWindowDelegate {
         let appMenu = submenu("DD Reader")
         appMenu.addItem(withTitle: "设置…", action: #selector(openSettings), keyEquivalent: ",").target = self
         appMenu.addItem(withTitle: "Notion 发送队列…", action: #selector(openNotionSendQueueMenu), keyEquivalent: "").target = self
+        appMenu.addItem(withTitle: "AI 解释设置…", action: #selector(openAISettings(_:)), keyEquivalent: "").target = self
         let onlineItem = appMenu.addItem(withTitle: "联网功能", action: nil, keyEquivalent: "")
         let onlineMenu = NSMenu(title: "联网功能")
         onlineItem.submenu = onlineMenu
@@ -487,6 +489,14 @@ final class Application: NSObject, NSApplicationDelegate, NSWindowDelegate {
             settingsWindow = NotionSettingsWindowController(controller: notion)
         }
         settingsWindow?.showWindow(self)
+    }
+
+    /// Also reached from the lookup panel through the responder chain.
+    @objc func openAISettings(_ sender: Any?) {
+        if aiSettingsWindow == nil {
+            aiSettingsWindow = AISettingsWindowController()
+        }
+        aiSettingsWindow?.showWindow(self)
     }
 
     @objc private func toggleOnlineFeature(_ sender: NSMenuItem) {
