@@ -7,11 +7,14 @@ enum OnlineFeature: String, CaseIterable, Sendable {
     case wiktionaryEtymology
     /// Send the selected text and a little of the same page to the AI service the reader set up.
     case aiExplanation
+    /// Send the page on screen and the chat to the AI service when chatting with the companion.
+    case readingCompanion
 
     var title: String {
         switch self {
         case .wiktionaryEtymology: "从维基词典查词源"
         case .aiExplanation: "AI 解释（云端服务）"
+        case .readingCompanion: "读书精灵聊天（云端服务）"
         }
     }
 
@@ -22,6 +25,8 @@ enum OnlineFeature: String, CaseIterable, Sendable {
             "打开后，在查词面板切到「词源」时，会把当前查询的单词或短语发送到 en.wiktionary.org。不会发送整句、笔记、PDF 或文件路径。维基词典的内容采用 CC BY-SA 4.0 许可。"
         case .aiExplanation:
             "打开后，可以用云端服务做 AI 解释。只有你点「AI 解释」时，才会把选中的文字和同一页前后各约 \(ExplainRequest.contextLimit) 字原文发送到你在「AI 解释设置」里填写的服务。不会发送文件名、路径、笔记或其他页面。费用由你的服务账户承担，AI 的解释可能出错。本机模型不需要打开这个开关。"
+        case .readingCompanion:
+            "打开后，读书精灵可以用你在「AI 解释设置」里填写的云端服务聊天。你和她说话时，以及她主动搭话时，会发送当前这一页的文字（约 \(CompanionContext.pageLimit(local: false)) 字以内）、选中的文字、页码和最近几轮对话。不会发送文件名、路径或笔记。主动搭话可以在精灵的右键菜单里关掉。费用由你的服务账户承担，她说的话可能出错。本机模型不需要打开这个开关。"
         }
     }
 }
