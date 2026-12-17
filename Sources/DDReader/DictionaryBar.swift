@@ -9,6 +9,8 @@ final class DictionaryBar: NSStackView {
     private let play = IconButton(symbol: "speaker.wave.2.fill", label: "发音")
     private let stop = IconButton(symbol: "stop.fill", label: "停止")
     private let copyTerm = IconButton(symbol: "doc.on.doc", label: "复制查询词")
+    private let tabs = NSSegmentedControl(labels: ["释义", "词源"], trackingMode: .selectOne, target: nil, action: nil)
+    private let openEntry = IconButton(symbol: "safari", label: "在浏览器中打开词条")
     private let scroll = NSTextView.scrollableTextView()
     private weak var reader: Reader?
 
@@ -41,13 +43,22 @@ final class DictionaryBar: NSStackView {
         stop.action = #selector(stopSpeech)
         copyTerm.target = self
         copyTerm.action = #selector(copyQuery)
+        tabs.selectedSegment = 0
+        tabs.segmentStyle = .rounded
+        tabs.setAccessibilityLabel("释义或词源")
+        tabs.toolTip = "在本地释义和词源之间切换"
+        tabs.target = self
+        tabs.action = #selector(switchTab)
+        openEntry.target = self
+        openEntry.action = #selector(openSourcePage)
         source.textColor = .secondaryLabelColor
         source.font = .systemFont(ofSize: 12)
         source.lineBreakMode = .byTruncatingTail
         source.setContentCompressionResistancePriority(.init(240), for: .horizontal)
-        for control in [terms, languages] { control.controlSize = .small }
+        for control in [terms, languages, tabs] as [NSControl] { control.controlSize = .small }
         let row = NSStackView(views: [terms, languages, play, stop])
-        let attribution = NSStackView(views: [source, NSView(), copyTerm])
+        // The tab switch sits on the footer row so the top row keeps its width in narrow panels.
+        let attribution = NSStackView(views: [tabs, source, NSView(), openEntry, copyTerm])
 
         row.spacing = 6
         scroll.borderType = .noBorder
@@ -91,8 +102,15 @@ final class DictionaryBar: NSStackView {
         languages.isEnabled = enabled && !session.voices.isEmpty
         play.isEnabled = languages.isEnabled
         stop.isEnabled = languages.isEnabled
+        tabs.isEnabled = enabled
+        let etymology = enabled && tabs.selectedSegment == 1
+        openEntry.isHidden = !etymology
+        openEntry.isEnabled = etymology && session.etymologyEntries.contains { $0.link != nil }
         if let text = scroll.documentView as? NSTextView {
-            if let reader, reader.sentence != nil, let sentence = reader.previewResult?.query,
+            if etymology {
+                text.string = etymologyText()
+                source.stringValue = session.etymologyEntries.map(\.source).joined(separator: " ＋ ")
+            } else if let reader, reader.sentence != nil, let sentence = reader.previewResult?.query,
                sentence.contains(" "), session.source.isEmpty,
                reader.needsConfirmation || session.term == sentence {
                 text.string = sentence
@@ -102,6 +120,30 @@ final class DictionaryBar: NSStackView {
             }
             text.scrollToBeginningOfDocument(nil)
         }
+    }
+
+    private func etymologyText() -> String {
+        if session.definition == "正在查词…" { return session.definition }
+        var parts: [String] = []
+        let labelled = session.etymologyEntries.count > 1
+        for entry in session.etymologyEntries {
+            parts.append(labelled ? "【\(entry.source)】\n\(entry.text)" : entry.text)
+        }
+        if session.etymologyLoading { parts.append("正在从维基词典查词源…") }
+        if !session.etymologyNote.isEmpty { parts.append(session.etymologyNote) }
+        return parts.joined(separator: "\n\n")
+    }
+
+    @objc private func switchTab() {
+        window?.makeFirstResponder(reader?.view)
+        session.showEtymology(tabs.selectedSegment == 1)
+        render()
+    }
+
+    @objc private func openSourcePage() {
+        guard let link = session.etymologyEntries.compactMap(\.link).first,
+              link.scheme == "https", link.host == "en.wiktionary.org" else { return }
+        NSWorkspace.shared.open(link)
     }
 
     @objc private func chooseTerm() {

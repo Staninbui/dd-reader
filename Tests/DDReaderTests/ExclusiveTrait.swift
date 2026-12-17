@@ -38,7 +38,8 @@ private let temporaryStoreDirectory: URL = {
     for (variable, file) in [("DDREADER_NOTION_QUEUE_PATH", "notion-send-queue.json"),
                              ("DDREADER_NOTION_CONFIG_PATH", "notion-config.json"),
                              ("DDREADER_NOTES_PATH", "notes.json"),
-                             ("DDREADER_HISTORY_PATH", "reading-history.json")] {
+                             ("DDREADER_HISTORY_PATH", "reading-history.json"),
+                             ("DDREADER_ONLINE_ACCESS_PATH", "online-access.json")] {
         setenv(variable, directory.appendingPathComponent(file).path, 1)
     }
     return directory

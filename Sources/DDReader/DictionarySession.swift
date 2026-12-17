@@ -4,18 +4,39 @@ import Foundation
 final class DictionarySession {
     private let service: any DictionaryService
     private let speaker: any Pronouncing
+    private let etymologyService: (any EtymologyService)?
+    private let online: OnlineAccess
+    private let etymologyDelay: Duration
     private var pending: Task<Void, Never>?
+    private(set) var etymologyTask: Task<Void, Never>?
+    private var localOrigin: EtymologyEntry?
+    private var definitionReady = false
     private var requestedTerm = ""
     private(set) var term = ""
     private(set) var choices: [String] = []
     private(set) var definition = ""
     private(set) var source = ""
+    /// Whether the panel is showing the etymology tab. Wiktionary is only asked while it is.
+    private(set) var etymologyVisible = false
+    private(set) var etymologyEntries: [EtymologyEntry] = []
+    private(set) var etymologyNote = ""
+    private(set) var etymologyLoading = false
     var voices: [String] { speaker.voices }
     var onChange: (() -> Void)?
 
-    init(service: any DictionaryService = LocalDictionary(), speaker: any Pronouncing = Pronunciation()) {
+    init(service: any DictionaryService = LocalDictionary(), speaker: any Pronouncing = Pronunciation(),
+         etymology: (any EtymologyService)? = WiktionaryEtymology(), online: OnlineAccess = .shared,
+         etymologyDelay: Duration = .milliseconds(350)) {
         self.service = service
         self.speaker = speaker
+        self.etymologyService = etymology
+        self.online = online
+        self.etymologyDelay = etymologyDelay
+        online.addObserver { [weak self] in
+            guard let self else { return }
+            self.refreshEtymology()
+            self.onChange?()
+        }
     }
 
     func clear() {
@@ -27,6 +48,7 @@ final class DictionarySession {
         choices = []
         definition = ""
         source = ""
+        resetEtymology()
         onChange?()
     }
 
@@ -46,6 +68,7 @@ final class DictionarySession {
         term = requested
         source = ""
         definition = requested.isEmpty ? "" : "正在查词…"
+        resetEtymology()
         onChange?()
         let task = Task { [weak self, service] in
             guard !requested.isEmpty, !Task.isCancelled else { return }
@@ -56,6 +79,13 @@ final class DictionarySession {
             term = result.match
             source = result.source
             definition = result.text
+            definitionReady = true
+            // A phrase can be answered by its headword's entry, whose origin is the headword's.
+            if !result.source.isEmpty, !result.match.contains(" "),
+               let origin = LocalOrigin.extract(from: result.text) {
+                localOrigin = EtymologyEntry(text: origin, source: result.source, link: nil)
+            }
+            refreshEtymology()
             onChange?()
         }
         pending = task
@@ -98,6 +128,73 @@ final class DictionarySession {
         let message = term.contains(" ") ? "未找到可靠的短语释义。可从菜单切换到单词，或复制查询词。"
             : "未找到释义。可复制查询词，或在系统「词典」设置中启用其他词典。"
         return (term, base, "", message)
+    }
+
+    // MARK: Etymology
+
+    func showEtymology(_ visible: Bool) {
+        guard etymologyVisible != visible else { return }
+        etymologyVisible = visible
+        refreshEtymology()
+        onChange?()
+    }
+
+    private func resetEtymology() {
+        etymologyTask?.cancel()
+        etymologyTask = nil
+        localOrigin = nil
+        definitionReady = false
+        etymologyEntries = []
+        etymologyNote = ""
+        etymologyLoading = false
+    }
+
+    /// Local origin first, then Wiktionary when the reader has allowed it.
+    /// Never asks the network while the etymology tab is hidden.
+    private func refreshEtymology() {
+        etymologyTask?.cancel()
+        etymologyTask = nil
+        etymologyLoading = false
+        let local = localOrigin.map { [$0] } ?? []
+        etymologyEntries = local
+        etymologyNote = ""
+        guard definitionReady, !term.isEmpty else { return }
+        guard let etymologyService, online.isEnabled(.wiktionaryEtymology) else {
+            if local.isEmpty {
+                etymologyNote = "本地词典没有这个词的词源。在菜单「DD Reader › 联网功能」中打开「从维基词典查词源」后，可以联网查询。"
+            }
+            return
+        }
+        guard etymologyVisible else { return }
+        guard WiktionaryEtymology.isQueryable(term) else {
+            if local.isEmpty { etymologyNote = "这个查询词不适合查词源。" }
+            return
+        }
+        etymologyLoading = true
+        let requested = term
+        let delay = etymologyDelay
+        etymologyTask = Task { [weak self, etymologyService] in
+            // Wait for the selection to settle before sending anything.
+            if delay > .zero { try? await Task.sleep(for: delay) }
+            guard !Task.isCancelled else { return }
+            let outcome: Result<EtymologyLookup, any Error>
+            do {
+                outcome = .success(try await etymologyService.etymology(for: requested))
+            } catch {
+                outcome = .failure(error)
+            }
+            guard !Task.isCancelled, let self, self.term == requested else { return }
+            self.etymologyLoading = false
+            switch outcome {
+            case let .success(.found(entry)):
+                self.etymologyEntries = local + [entry]
+            case .success(.missing):
+                if local.isEmpty { self.etymologyNote = "维基词典没有收录这个词的英语词源。" }
+            case .failure:
+                self.etymologyNote = "暂时连不上维基词典，稍后切回「词源」会再试一次。"
+            }
+            self.onChange?()
+        }
     }
 
     func play(_ language: String) {

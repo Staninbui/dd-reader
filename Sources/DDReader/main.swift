@@ -52,6 +52,18 @@ final class Application: NSObject, NSApplicationDelegate, NSWindowDelegate {
         let appMenu = submenu("DD Reader")
         appMenu.addItem(withTitle: "设置…", action: #selector(openSettings), keyEquivalent: ",").target = self
         appMenu.addItem(withTitle: "Notion 发送队列…", action: #selector(openNotionSendQueueMenu), keyEquivalent: "").target = self
+        let onlineItem = appMenu.addItem(withTitle: "联网功能", action: nil, keyEquivalent: "")
+        let onlineMenu = NSMenu(title: "联网功能")
+        onlineItem.submenu = onlineMenu
+        for feature in OnlineFeature.allCases {
+            let item = onlineMenu.addItem(withTitle: feature.title, action: #selector(toggleOnlineFeature(_:)), keyEquivalent: "")
+            item.target = self
+            item.representedObject = feature.rawValue
+            item.state = OnlineAccess.shared.isEnabled(feature) ? .on : .off
+            OnlineAccess.shared.addObserver { [weak item] in
+                item?.state = OnlineAccess.shared.isEnabled(feature) ? .on : .off
+            }
+        }
         appMenu.addItem(.separator())
         appMenu.addItem(withTitle: "退出 DD Reader", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
         let file = submenu("文件")
@@ -475,6 +487,28 @@ final class Application: NSObject, NSApplicationDelegate, NSWindowDelegate {
             settingsWindow = NotionSettingsWindowController(controller: notion)
         }
         settingsWindow?.showWindow(self)
+    }
+
+    @objc private func toggleOnlineFeature(_ sender: NSMenuItem) {
+        guard let raw = sender.representedObject as? String, let feature = OnlineFeature(rawValue: raw) else { return }
+        let access = OnlineAccess.shared
+        if access.isEnabled(feature) {
+            access.setEnabled(feature, false)
+            return
+        }
+        let alert = NSAlert()
+        alert.messageText = "打开「\(feature.title)」？"
+        alert.informativeText = feature.consent + "\n\n可以随时在「DD Reader › 联网功能」里关掉。"
+        alert.addButton(withTitle: "打开")
+        alert.addButton(withTitle: "取消")
+        guard alert.runModal() == .alertFirstButtonReturn else { return }
+        access.setEnabled(feature, true)
+        if access.lastSaveFailed {
+            let warning = NSAlert()
+            warning.messageText = "设置没能保存"
+            warning.informativeText = "这次打开仍然有效，但重启后会恢复为关闭。"
+            warning.runModal()
+        }
     }
 
     @objc private func openNotionSendQueueMenu() {
