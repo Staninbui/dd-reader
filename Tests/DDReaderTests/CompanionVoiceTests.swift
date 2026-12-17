@@ -273,6 +273,17 @@ struct CompanionVoiceTests {
         #expect(CompanionSpeaker.estimatedDuration(of: "好的好的", rate: 0.6) < CompanionSpeaker.estimatedDuration(of: "好的好的", rate: 0.4))
     }
 
+    @Test func aLanguageWithNoVoiceIsNotReadByAnotherLanguage() {
+        #expect(CompanionSpeaker.voice(for: "zz-ZZ") == nil)
+        if let voice = CompanionSpeaker.voice(for: "ja-JP") {
+            #expect(voice.language.hasPrefix("ja"))
+        }
+        let japanese = CompanionSpeaker.missingVoiceMessage(language: "ja-JP")
+        #expect(japanese.contains("日语"))
+        #expect(japanese.contains("管理嗓音"))
+        #expect(CompanionSpeaker.missingVoiceMessage(language: "zh-CN").contains("中文"))
+    }
+
     @Test func japaneseModeAsksForJapaneseReplies() {
         let persona = CompanionPersona.forModel("Hiyori")
         #expect(CompanionPrompt.system(persona: persona, language: .japanese).contains(CompanionLanguage.japanese.promptRule))

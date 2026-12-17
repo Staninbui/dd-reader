@@ -189,6 +189,8 @@ final class Live2DPanelController: NSWindowController, NSWindowDelegate {
     private var wantsListening = false
     private var listeningByKey = false
     private var keyMonitor: Any?
+    /// Languages she has already said she has no system voice for, this run.
+    private var missingVoiceNoted: Set<String> = []
 
     let modelPopup = NSPopUpButton()
     let expressionPopup = NSPopUpButton()
@@ -1040,8 +1042,14 @@ final class Live2DPanelController: NSWindowController, NSWindowDelegate {
                 self.speaker.play(audio)
                 self.bubble.say(line, parent: panel, duration: audio.duration)
             case let .system(language, pitch, rate):
-                self.speaker.speak(line, language: language, pitch: pitch, rate: rate)
-                self.bubble.say(line, parent: panel, duration: CompanionSpeaker.estimatedDuration(of: line, rate: rate))
+                if self.speaker.speak(line, language: language, pitch: pitch, rate: rate) {
+                    self.bubble.say(line, parent: panel, duration: CompanionSpeaker.estimatedDuration(of: line, rate: rate))
+                } else if self.missingVoiceNoted.insert(language).inserted {
+                    // No macOS voice for this language: say why once, then stay quiet.
+                    self.bubble.say(line + "\n\n" + CompanionSpeaker.missingVoiceMessage(language: language), parent: panel)
+                } else {
+                    self.bubble.say(line, parent: panel)
+                }
             case .silent:
                 self.bubble.say(line, parent: panel)
             }
