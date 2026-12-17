@@ -3,7 +3,7 @@ import PDFKit
 final class ReadingWindow: NSWindow {
     weak var reader: Reader? {
         didSet {
-            NotificationCenter.default.addObserver(self, selector: #selector(cancelLookup),
+            NotificationCenter.default.addObserver(self, selector: #selector(suspendLookup),
                 name: NSApplication.didResignActiveNotification, object: nil)
             // Hover lookup needs pointer moves without a pressed button.
             acceptsMouseMovedEvents = true
@@ -73,9 +73,22 @@ final class ReadingWindow: NSWindow {
         reader?.clearQuery()
     }
 
+    /// Switching to another app or window interrupts a press or drag still in
+    /// progress, but a finished selection and its preview stay, so the reader
+    /// comes back to the line they were on. Esc still clears them.
+    @objc func suspendLookup() {
+        if lookup.active {
+            cancelLookup()
+        } else if case .cancelled = lookup {
+            // Keep swallowing the rest of an already interrupted mouse sequence.
+        } else {
+            finish()
+        }
+    }
+
     override func resignKey() {
         // The system language download sheet takes key status from its own reader.
-        if attachedSheet == nil || workspace?.panel.preparingTranslation != true { cancelLookup() }
+        if attachedSheet == nil || workspace?.panel.preparingTranslation != true { suspendLookup() }
         super.resignKey()
     }
 

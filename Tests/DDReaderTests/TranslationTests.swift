@@ -160,8 +160,9 @@ extension TranslationTests {
         service.sheet?.resume()
         await task?.value
         #expect(model.state == .declined && r.previewResult?.query == SentenceSample.second)
+        // Switching away keeps the sentence and its panel; the reader closes it with Esc.
         window.resignKey()
-        #expect(model.state == .idle && r.previewResult == nil)
+        #expect(model.state == .declined && r.previewResult?.query == SentenceSample.second)
     }
 }
 
