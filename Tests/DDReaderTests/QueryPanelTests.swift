@@ -3,6 +3,51 @@ import Testing
 @testable import DDReader
 @testable import ColumnSamples
 
+@MainActor private var scrollerStyleSettled = false
+
+/// Waits for AppKit's initial scroller style (which starts as `.overlay` before async preference/HID
+/// sync on the run loop) and `PDFView`'s scroll/clip layout to stabilize before reading coordinates.
+@MainActor
+func stabilizePDFLayout(of view: PDFView, in container: NSView? = nil) async throws {
+    if !scrollerStyleSettled {
+        // When the system actually uses `.overlay`, AppKit emits no completion notification,
+        // so a short bounded wait (150 ms once per process) is needed unless `.legacy` arrives earlier.
+        try await waitUntil(timeout: .milliseconds(150)) {
+            NSScroller.preferredScrollerStyle == .legacy
+        }
+        scrollerStyleSettled = true
+    }
+    var previous: (CGRect, CGRect, NSScroller.Style, NSScroller.Style)?
+    try await waitUntil {
+        view.layoutDocumentView()
+        (container ?? view).layoutSubtreeIfNeeded()
+        guard let scrollView = view.documentView?.enclosingScrollView else { return false }
+        let preferred = NSScroller.preferredScrollerStyle
+        guard scrollView.scrollerStyle == preferred,
+              !view.needsLayout,
+              !scrollView.needsLayout,
+              !scrollView.contentView.needsLayout else {
+            previous = nil
+            return false
+        }
+        let clip = scrollView.contentView
+        if preferred == .legacy {
+            let vShown = scrollView.verticalScroller?.isHidden == false
+            let hShown = scrollView.horizontalScroller?.isHidden == false
+            let expectedWidth = vShown ? clip.frame.width < scrollView.bounds.width : clip.frame.width == scrollView.bounds.width
+            let expectedHeight = hShown ? clip.frame.height < scrollView.bounds.height : clip.frame.height == scrollView.bounds.height
+            guard expectedWidth && expectedHeight else {
+                previous = nil
+                return false
+            }
+        }
+        let current = (clip.frame, clip.bounds, scrollView.scrollerStyle, preferred)
+        defer { previous = current }
+        guard let last = previous else { return false }
+        return last == current
+    }
+}
+
 @MainActor
 @Suite(.exclusive)
 struct QueryPanelTests {
@@ -204,7 +249,7 @@ extension QueryPanelTests {
     }
 
     @Test(arguments: [520, 560, 600, 940])
-    func pinKeepsEveryLineVisible(width: Int) throws {
+    func pinKeepsEveryLineVisible(width: Int) async throws {
         _ = NSApplication.shared
         let r = Reader()
         let session = DictionarySession(service: TestDictionary([:]), speaker: Speaker())
@@ -217,6 +262,7 @@ extension QueryPanelTests {
         for edges in [false, true] {
             r.view.document = PDFDocument(data: edges ? try edgeSample() : ColumnSample.rows.pdf())
             r.fitWidth()
+            try await stabilizePDFLayout(of: r.view, in: space)
             let page = try #require(r.view.currentPage)
             let text = try #require(page.string as NSString?)
             let words = edges ? ["Northwest", "Northeast", "Southwest", "Southeast"] :
@@ -234,6 +280,7 @@ extension QueryPanelTests {
                 let term = session.term
                 let before = result.lines.map { r.view.convert($0.bounds, from: page) }
                 window.toggleSidebar()
+                r.view.layoutDocumentView()
                 space.layoutSubtreeIfNeeded()
                 let viewport = r.view.bounds
                 let pinned = result.lines.map { r.view.convert($0.bounds, from: page) }
@@ -249,6 +296,7 @@ extension QueryPanelTests {
                     window.toggleSidebar()
                     #expect(r.view.currentSelection === original && session.term == term)
                 }
+                r.view.layoutDocumentView()
                 space.layoutSubtreeIfNeeded()
                 for (line, start) in zip(result.lines, before) {
                     let returned = r.view.convert(line.bounds, from: page)

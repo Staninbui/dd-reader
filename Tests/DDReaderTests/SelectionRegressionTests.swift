@@ -97,7 +97,7 @@ struct SelectionRegressionTests {
         }
     }
 
-    @Test func reselectAfterMultilineEdit() throws {
+    @Test func reselectAfterMultilineEdit() async throws {
         _ = NSApplication.shared
         let reader = Reader()
         reader.mode = .column
@@ -108,6 +108,7 @@ struct SelectionRegressionTests {
         window.contentView?.addSubview(view)
         view.frame = CGRect(x: 0, y: 60, width: 940, height: 680)
         view.document = PDFDocument(data: ColumnSample.heading.pdf())
+        try await stabilizePDFLayout(of: view)
         let page = try #require(view.currentPage)
         let a = view.convert(view.convert(CGPoint(x: 230, y: 714), from: page), to: nil)
         let b = view.convert(view.convert(CGPoint(x: 88, y: 692), from: page), to: nil)

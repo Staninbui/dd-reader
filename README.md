@@ -93,11 +93,6 @@ swift build
 swift test --filter NotionF16Tests
 ```
 
-已知问题(2026-12-17,按套件运行共 203 个测试):
-
-- `QueryPanelTests` 的 `pinKeepsEveryLineVisible` 稳定失败:固定查询侧栏再取消(或关闭)后,选中的正文行没有回到原来的屏幕位置(偏差超过 2 pt)。
-- `SelectionRegressionTests` 的 `reselectAfterMultilineEdit` 偶发失败。
-
 下列环境变量用于把开发数据和日常数据分开:
 
 | 变量 | 作用 |
