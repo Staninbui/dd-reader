@@ -16,6 +16,7 @@ final class Application: NSObject, NSApplicationDelegate, NSWindowDelegate {
     private var sendConfirmationWindow: NotionSendConfirmationWindowController?
     private var sendQueueWindow: NotionSendQueueWindowController?
     private var aiSettingsWindow: AISettingsWindowController?
+    private var live2DPanel: Live2DPanelController?
     private lazy var reader = Reader(history: history, notes: notes)
     private let hud = ReaderHUD()
     private let lookupGestureMenu = LookupGestureMenu()
@@ -116,6 +117,10 @@ final class Application: NSObject, NSApplicationDelegate, NSWindowDelegate {
         action("记一笔", #selector(ReadingWindow.composeNote), "n", shift: true)
         action("返回正文", #selector(ReadingWindow.returnToText), "\r", shift: true)
         lookupGestureMenu.install(in: lookup)
+        let companion = submenu("精灵")
+        let live2D = companion.addItem(withTitle: "Live2D 原型浮窗…", action: #selector(openLive2DPrototype), keyEquivalent: "j")
+        live2D.keyEquivalentModifierMask = [.command, .shift]
+        live2D.target = self
         NSApp.mainMenu = menu
 
         window.title = "DD Reader"
@@ -500,6 +505,14 @@ final class Application: NSObject, NSApplicationDelegate, NSWindowDelegate {
             aiSettingsWindow = AISettingsWindowController()
         }
         aiSettingsWindow?.showWindow(self)
+    }
+
+    /// Prototype: a floating Live2D character from the sample models the reader installed.
+    @objc private func openLive2DPrototype() {
+        if live2DPanel == nil {
+            live2DPanel = Live2DPanelController()
+        }
+        live2DPanel?.showWindow(self)
     }
 
     @objc private func toggleOnlineFeature(_ sender: NSMenuItem) {

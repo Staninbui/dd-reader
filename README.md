@@ -77,6 +77,24 @@ sh Scripts/run.sh
 
 3. 在应用里按 `⌘,`,粘贴令牌并选择目标。令牌保存在 macOS 钥匙串。
 
+## 读书精灵 Live2D 原型(试验)
+
+用 Live2D 官方示例模型试一个浮在阅读窗口旁边的角色:口型跟着系统语音动,眼睛跟着鼠标,能换表情和动作,并显示帧率、内存和模型体积。设计草案在 PR #7。
+
+仓库里不含任何 Live2D 的代码或模型,需要你自己下载并接受 Live2D 的许可:
+
+1. 从 Live2D 官网下载「Cubism SDK for Web」(https://www.live2d.com/en/sdk/download/web/),阅读并接受它的许可后解压。示例模型适用「Free Material License」,个人和年营收 1000 万日元以下的公司可以用,要注明出处。
+2. 安装 Node.js(`brew install node`),然后运行:
+
+   ```sh
+   Scripts/setup-live2d.sh 解压后的SDK文件夹
+   ```
+
+   默认复制 Hiyori、Mao、Haru 三个模型,也可以在后面写别的模型名,或写 `all`。文件装在 `~/Library/Application Support/DDReader/Live2D/`,设置环境变量 `DDREADER_LIVE2D_DIR` 可以换位置。
+3. 运行应用,在「精灵」菜单选「Live2D 原型浮窗…」(`⌘⇧J`)。滚轮缩放角色,上下拖动调整位置。
+
+内存一栏的「网页进程」读的是 WebKit 未公开的进程号,只用于这个原型;显卡进程的占用要在活动监视器里看。
+
 ## 数据与隐私
 
 - 笔记、阅读记录、Notion 配置、发送队列和联网开关保存在本机 `~/Library/Application Support/DDReader/`。这些文件包含你摘录的原文、想法和 PDF 的本地路径。
