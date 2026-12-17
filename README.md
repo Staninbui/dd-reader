@@ -102,12 +102,12 @@ swift test --filter NotionF16Tests
 | --- | --- |
 | `DDREADER_NOTES_PATH` | 笔记文件 |
 | `DDREADER_HISTORY_PATH` | 阅读记录文件 |
+| `DDREADER_LOOKUP_GESTURES_PATH` | 查词手势设置文件 |
 | `DDREADER_NOTION_CONFIG_PATH` | Notion 配置文件 |
 | `DDREADER_NOTION_QUEUE_PATH` | 发送队列文件 |
 | `DDREADER_KEYCHAIN_SERVICE` | 钥匙串服务名 |
 | `DDREADER_NOTION_BASE_URL` | 本地模拟服务地址,只接受回环地址 |
 | `DDREADER_ONLINE_ACCESS_PATH` | 联网功能开关文件 |
-| `DDREADER_LOOKUP_GESTURES_PATH` | 查词手势设置文件 |
 
 ## 项目结构
 
