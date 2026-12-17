@@ -151,7 +151,8 @@ final class Application: NSObject, NSApplicationDelegate, NSWindowDelegate {
         window.titlebarAppearsTransparent = true
         window.titlebarSeparatorStyle = .line
         window.backgroundColor = Theme.chrome
-        window.toolbarStyle = .unifiedCompact
+        // Full-height unified toolbar, as in Preview: room for large icons with labels.
+        window.toolbarStyle = .unified
         window.toolbar = toolbar.toolbar
 
         hud.pageField.target = self
