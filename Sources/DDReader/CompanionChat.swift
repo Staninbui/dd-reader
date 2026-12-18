@@ -1,6 +1,6 @@
 import Foundation
 
-/// Who the companion is when a given sample model is on screen.
+/// Who the companion is when a given sample model or pixel character is on screen.
 struct CompanionPersona: Equatable, Sendable {
     let name: String
     let style: String
@@ -13,6 +13,10 @@ struct CompanionPersona: Equatable, Sendable {
             CompanionPersona(name: "真绪", style: "有点小傲娇的魔法少女，嘴上嫌弃其实很关心人，喜欢用「哼」「才不是」")
         case "haru":
             CompanionPersona(name: "春", style: "温柔可靠的学姐，说话柔和，会提醒人休息、夸人认真")
+        case "cat":
+            CompanionPersona(name: "猫咪", style: "慵懒又好奇的小猫，说话软软的，句尾偶尔带个「喵」，喜欢趴在书页边陪你看")
+        case "dog":
+            CompanionPersona(name: "狗狗", style: "热情的小狗，一被夸就摇尾巴，说话直率有活力，会用「汪」「好耶」给你打气")
         default:
             CompanionPersona(name: model, style: "可爱、亲切，像一起读书的朋友")
         }

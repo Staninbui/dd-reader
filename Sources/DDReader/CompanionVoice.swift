@@ -79,6 +79,8 @@ struct CompanionVoiceProfile: Equatable, Sendable {
         case "hiyori": CompanionVoiceProfile(voicevoxSpeaker: "春日部つむぎ", voicevoxStyle: "ノーマル", pitch: 1.35, rate: 0.53)
         case "mao": CompanionVoiceProfile(voicevoxSpeaker: "四国めたん", voicevoxStyle: "ツンツン", pitch: 1.25, rate: 0.5)
         case "haru": CompanionVoiceProfile(voicevoxSpeaker: "冥鳴ひまり", voicevoxStyle: "ノーマル", pitch: 1.1, rate: 0.46)
+        case "cat": CompanionVoiceProfile(voicevoxSpeaker: "猫使ビィ", voicevoxStyle: "ノーマル", pitch: 1.4, rate: 0.5)
+        case "dog": CompanionVoiceProfile(voicevoxSpeaker: "雨晴はう", voicevoxStyle: "ノーマル", pitch: 1.3, rate: 0.54)
         default: CompanionVoiceProfile(voicevoxSpeaker: "ずんだもん", voicevoxStyle: "ノーマル", pitch: 1.2, rate: 0.5)
         }
     }
@@ -146,11 +148,11 @@ struct CompanionVoiceSettings: Codable, Equatable, Sendable {
         characters?.first { $0.key.caseInsensitiveCompare(model) == .orderedSame }?.value
     }
 
-    /// The file "编辑声线设置…" creates: every sample character with her VOICEVOX voice and
+    /// The file "编辑声线设置…" creates: every sample and pixel character with her VOICEVOX voice and
     /// an empty GPT-SoVITS entry to fill in.
     static func template() -> CompanionVoiceSettings {
         var characters: [String: Character] = [:]
-        for model in ["Hiyori", "Mao", "Haru"] {
+        for model in ["Hiyori", "Mao", "Haru", "cat", "dog"] {
             let profile = CompanionVoiceProfile.forModel(model)
             characters[model] = Character(
                 gptSoVITS: SoVITS(gptWeights: "", sovitsWeights: "", refAudio: "", promptText: "", promptLang: "zh", speed: 1.0),
