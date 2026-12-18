@@ -70,7 +70,7 @@ final class NotionPreviewWindowController: NSWindowController {
             titleField.font = .systemFont(ofSize: 13, weight: .semibold)
             let subField = NSTextField(wrappingLabelWithString: subtitle)
             subField.font = .systemFont(ofSize: 11)
-            subField.textColor = .secondaryLabelColor
+            subField.textColor = Theme.textSecondary
 
             textView.isEditable = false
             textView.isSelectable = true
@@ -114,7 +114,7 @@ final class NotionPreviewWindowController: NSWindowController {
 
         let privacyNote = NSTextField(wrappingLabelWithString: "仅预览单条待发送载荷，本窗口不发出任何写请求。不包含整书内容、文件路径、文档指纹、前后文与坐标、其他笔记或任何凭证。")
         privacyNote.font = .systemFont(ofSize: 11)
-        privacyNote.textColor = .secondaryLabelColor
+        privacyNote.textColor = Theme.textSecondary
 
         let root = NSStackView(views: [headerRow, columns, privacyNote])
         root.orientation = .vertical

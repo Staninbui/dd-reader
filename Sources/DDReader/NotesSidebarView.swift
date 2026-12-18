@@ -162,7 +162,7 @@ final class NotesSidebarView: NSView, NSTableViewDataSource, NSTableViewDelegate
 
         // 3. Offline / missing-file banner (Constraint #3)
         offlineLabel.font = .systemFont(ofSize: 11.5)
-        offlineLabel.textColor = .secondaryLabelColor
+        offlineLabel.textColor = Theme.textSecondary
         relinkFileButton.controlSize = .small
         relinkFileButton.bezelStyle = .rounded
         relinkFileButton.target = self
@@ -172,7 +172,7 @@ final class NotesSidebarView: NSView, NSTableViewDataSource, NSTableViewDelegate
         offStack.orientation = .vertical
         offStack.alignment = .leading
         offStack.spacing = 4
-        fillBanner(offlineBanner, symbol: "externaldrive.badge.xmark", tint: .secondaryLabelColor, content: offStack)
+        fillBanner(offlineBanner, symbol: "externaldrive.badge.xmark", tint: Theme.textSecondary, content: offStack)
         offlineBanner.isHidden = true
 
         // 3b. Notion target/sync/queue banner (F15/F16)
@@ -215,7 +215,7 @@ final class NotesSidebarView: NSView, NSTableViewDataSource, NSTableViewDelegate
         clearSearchButton.isHidden = true
         clearSearchButton.setAccessibilityLabel("清除笔记查找")
         let magnifier = NSImageView(image: Theme.symbol("magnifyingglass", "查找", size: 12))
-        magnifier.contentTintColor = .secondaryLabelColor
+        magnifier.contentTintColor = Theme.textSecondary
         magnifier.setAccessibilityElement(false)
         let searchContent = NSStackView(views: [magnifier, searchField, clearSearchButton])
         searchContent.orientation = .horizontal
@@ -249,7 +249,7 @@ final class NotesSidebarView: NSView, NSTableViewDataSource, NSTableViewDelegate
 
         // 6. Inline note thought editor (Constraint #6, isolated UndoManager)
         inlineEditorTitle.font = .systemFont(ofSize: 11, weight: .medium)
-        inlineEditorTitle.textColor = .secondaryLabelColor
+        inlineEditorTitle.textColor = Theme.textSecondary
         inlineTextView.isRichText = false
         inlineTextView.isEditable = true
         inlineTextView.isSelectable = true
@@ -336,7 +336,7 @@ final class NotesSidebarView: NSView, NSTableViewDataSource, NSTableViewDelegate
         scrollView.setContentHuggingPriority(.defaultLow, for: .vertical)
 
         emptyLabel.font = .systemFont(ofSize: 12)
-        emptyLabel.textColor = .secondaryLabelColor
+        emptyLabel.textColor = Theme.textSecondary
         emptyLabel.alignment = .center
         emptyLabel.maximumNumberOfLines = 0
         emptyLabel.lineBreakMode = .byWordWrapping
@@ -990,7 +990,7 @@ private final class NoteRowCellView: NSTableCellView {
         card.translatesAutoresizingMaskIntoConstraints = false
 
         metaLabel.font = .monospacedDigitSystemFont(ofSize: 10.5, weight: .medium)
-        metaLabel.textColor = .secondaryLabelColor
+        metaLabel.textColor = Theme.textSecondary
         metaLabel.lineBreakMode = .byTruncatingTail
         metaLabel.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
 
@@ -1006,12 +1006,12 @@ private final class NoteRowCellView: NSTableCellView {
         }
 
         translationLabel.font = .systemFont(ofSize: 11)
-        translationLabel.textColor = .secondaryLabelColor
+        translationLabel.textColor = Theme.textSecondary
         translationLabel.lineBreakMode = .byTruncatingTail
         translationLabel.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
 
         notionStatusLabel.font = .systemFont(ofSize: 10.5, weight: .medium)
-        notionStatusLabel.textColor = .secondaryLabelColor
+        notionStatusLabel.textColor = Theme.textSecondary
         notionStatusLabel.lineBreakMode = .byTruncatingTail
         notionStatusLabel.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
 
@@ -1035,7 +1035,7 @@ private final class NoteRowCellView: NSTableCellView {
             pill.controlSize = .small
             pill.restyle()
         }
-        cancelSendButton.tint = .secondaryLabelColor
+        cancelSendButton.tint = Theme.textSecondary
         resolveUnconfirmedButton.tint = Theme.statusOrange
         moreButton.target = self
         moreButton.action = #selector(showMoreMenu)
@@ -1197,12 +1197,12 @@ private final class NoteRowCellView: NSTableCellView {
                     // Blue bar with a grey dot, so "not sent yet" does not read like the orange "needs action".
                     applyStatusColor(Theme.statusBlue)
                     statusDot.fill = .systemGray
-                    notionStatusLabel.textColor = .secondaryLabelColor
+                    notionStatusLabel.textColor = Theme.textSecondary
                 case .pending, .sending: applyStatusColor(Theme.statusBlue)
                 case .sent: applyStatusColor(Theme.statusGreen)
                 case .needsAction: applyStatusColor(Theme.statusOrange)
                 case .unconfirmed: applyStatusColor(Theme.statusRed)
-                case .cancelled: applyStatusColor(.secondaryLabelColor)
+                case .cancelled: applyStatusColor(Theme.textSecondary)
                 }
             }
             notionStatusLabel.toolTip = task?.reconcileBlockedReason ?? task?.lastError ?? note.notionRecord?.lastErrorMessage

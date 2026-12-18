@@ -354,7 +354,7 @@ private class NoticePill: FloatingSurface {
         let success = message.hasPrefix("已")
         let icon = NSImageView(image: Theme.symbol(success ? "checkmark.circle.fill" : "info.circle.fill",
                                                    success ? "完成" : "提示", size: 13, weight: .medium))
-        icon.contentTintColor = success ? Theme.statusGreen : .secondaryLabelColor
+        icon.contentTintColor = success ? Theme.statusGreen : Theme.textSecondary
         icon.setContentHuggingPriority(.required, for: .horizontal)
         icon.setContentCompressionResistancePriority(.required, for: .horizontal)
         let label = NSTextField(labelWithString: message)

@@ -25,7 +25,7 @@ final class WelcomeView: NSView {
         heading.font = .systemFont(ofSize: 24, weight: .semibold)
         let subtitle = NSTextField(wrappingLabelWithString: "双栏英文技术阅读 · 长按滑查 · 整句翻译 · Notion 随读随记")
         subtitle.font = .systemFont(ofSize: 12)
-        subtitle.textColor = .secondaryLabelColor
+        subtitle.textColor = Theme.textSecondary
         subtitle.alignment = .center
 
         let openButton = PillButton(title: "打开 PDF…  ⌘O", target: openTarget, action: openAction)
@@ -35,7 +35,7 @@ final class WelcomeView: NSView {
         openButton.setAccessibilityLabel("打开 PDF…")
 
         caption.font = .systemFont(ofSize: 11.5)
-        caption.textColor = .secondaryLabelColor
+        caption.textColor = Theme.textSecondary
         caption.alignment = .center
         caption.lineBreakMode = .byTruncatingTail
         caption.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)

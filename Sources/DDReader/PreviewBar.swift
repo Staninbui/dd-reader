@@ -58,9 +58,9 @@ final class PreviewBar: NSStackView, NSTextFieldDelegate {
         query.usesSingleLineMode = true
         query.font = .systemFont(ofSize: 14, weight: .medium)
         original.font = .systemFont(ofSize: 12)
-        original.textColor = .secondaryLabelColor
+        original.textColor = Theme.textSecondary
         hint.font = .systemFont(ofSize: 12)
-        hint.textColor = .secondaryLabelColor
+        hint.textColor = Theme.textSecondary
         for button in [pin, close] { button.target = self }
         close.action = #selector(closePanel)
         pin.action = #selector(togglePin)
@@ -70,7 +70,7 @@ final class PreviewBar: NSStackView, NSTextFieldDelegate {
         original.lineBreakMode = .byTruncatingTail
         original.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
         location.font = .monospacedDigitSystemFont(ofSize: 12, weight: .medium)
-        location.textColor = .secondaryLabelColor
+        location.textColor = Theme.textSecondary
         query.setAccessibilityLabel("查询文本")
         query.placeholderString = "修正后按回车查词"
         query.delegate = self

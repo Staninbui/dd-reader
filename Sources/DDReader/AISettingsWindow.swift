@@ -70,7 +70,7 @@ final class AISettingsWindowController: NSWindowController, NSComboBoxDelegate {
             "选中文字后，在查询面板点「AI 解释」。只有点按钮时才会把选中的文字和同一页前后各约 \(ExplainRequest.contextLimit) 字原文交给模型。"
             + "不发送文件名、路径、笔记或其他页面。")
         caption.font = .systemFont(ofSize: 11.5)
-        caption.textColor = .secondaryLabelColor
+        caption.textColor = Theme.textSecondary
 
         modeSwitch.selectedSegment = Mode.local.rawValue
         modeSwitch.target = self
@@ -80,7 +80,7 @@ final class AISettingsWindowController: NSWindowController, NSComboBoxDelegate {
         localCaption.stringValue = "模型跑在这台 Mac 上：选中的文字不出本机，也没有查询费用，不需要联网开关。"
             + "支持 Ollama、LM Studio、llama.cpp 等兼容 OpenAI 接口的本机服务。"
         localCaption.font = .systemFont(ofSize: 11.5)
-        localCaption.textColor = .secondaryLabelColor
+        localCaption.textColor = Theme.textSecondary
         findButton.bezelStyle = .rounded
         findButton.target = self
         findButton.action = #selector(findLocal)
@@ -125,7 +125,7 @@ final class AISettingsWindowController: NSWindowController, NSComboBoxDelegate {
         }
         saveButton.keyEquivalent = "\r"
         keyStatus.font = .systemFont(ofSize: 11.5)
-        keyStatus.textColor = .secondaryLabelColor
+        keyStatus.textColor = Theme.textSecondary
         statusLabel.font = .systemFont(ofSize: 12)
 
         func fieldLabel(_ text: String) -> NSTextField {
@@ -137,7 +137,7 @@ final class AISettingsWindowController: NSWindowController, NSComboBoxDelegate {
         let keyNote = NSTextField(wrappingLabelWithString:
             "key 只存在本机钥匙串（不同步），按服务地址分开保存，所以不会被发到别的地址。费用由你的服务账户承担。")
         keyNote.font = .systemFont(ofSize: 11.5)
-        keyNote.textColor = .secondaryLabelColor
+        keyNote.textColor = Theme.textSecondary
         let buttons = NSStackView(views: [saveButton, deleteKeyButton, NSView(), clearButton])
         buttons.spacing = 8
         localViews = [localCaption, findRow]

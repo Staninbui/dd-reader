@@ -104,7 +104,7 @@ final class NotionSendConfirmationWindowController: NSWindowController {
         titleField.font = .systemFont(ofSize: 15, weight: .semibold)
 
         targetLabel.font = .systemFont(ofSize: 12.5, weight: .medium)
-        targetLabel.textColor = .secondaryLabelColor
+        targetLabel.textColor = Theme.textSecondary
 
         // Mapping rows
         let mappingTitle = NSTextField(labelWithString: "字段映射（按属性 ID 保存）")

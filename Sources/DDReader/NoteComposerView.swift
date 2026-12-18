@@ -101,7 +101,7 @@ final class NoteComposerView: NSStackView, NSTextViewDelegate {
         spacing = 6
 
         provenanceLabel.font = .systemFont(ofSize: 11.5, weight: .medium)
-        provenanceLabel.textColor = .secondaryLabelColor
+        provenanceLabel.textColor = Theme.textSecondary
         provenanceLabel.lineBreakMode = .byTruncatingTail
         provenanceLabel.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
 
@@ -168,7 +168,7 @@ final class NoteComposerView: NSStackView, NSTextViewDelegate {
 
         discardButton.controlSize = .small
         discardButton.isBordered = false
-        discardButton.contentTintColor = .secondaryLabelColor
+        discardButton.contentTintColor = Theme.textSecondary
         discardButton.target = self
         discardButton.action = #selector(discardClicked)
         discardButton.setAccessibilityLabel("清空草稿")

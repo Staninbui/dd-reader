@@ -17,7 +17,7 @@ final class OutlineSidebar: NSView, NSOutlineViewDataSource, NSOutlineViewDelega
         super.init(frame: .zero)
         isHidden = true
         title.font = .systemFont(ofSize: 13, weight: .semibold)
-        empty.textColor = .secondaryLabelColor
+        empty.textColor = Theme.textSecondary
         empty.font = .systemFont(ofSize: 12)
         empty.alignment = .center
         emptyIcon.contentTintColor = .tertiaryLabelColor
