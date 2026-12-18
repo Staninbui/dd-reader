@@ -177,6 +177,7 @@ final class Application: NSObject, NSApplicationDelegate, NSWindowDelegate {
         }
         workspace.onPin = { [weak self] _ in self?.updateNotesButton() }
         workspace.notesSidebar.reload()
+        workspace.panel.onAskCompanion = { [weak self] in self?.askCompanionAboutSelection() }
 
         for item in [workspace, welcome] { item.translatesAutoresizingMaskIntoConstraints = false }
         content.addSubview(workspace)
@@ -517,18 +518,25 @@ final class Application: NSObject, NSApplicationDelegate, NSWindowDelegate {
             panel.hide()
             return
         }
-        if live2DPanel == nil {
-            live2DPanel = Live2DPanelController(host: window, pdfView: reader.view)
-        }
-        live2DPanel?.showWindow(self)
+        companionPanel().showWindow(self)
     }
 
     /// Open her speech balloon for typing, showing her first if she is hidden.
     @objc private func talkToCompanion() {
-        if live2DPanel == nil {
-            live2DPanel = Live2DPanelController(host: window, pdfView: reader.view)
-        }
-        live2DPanel?.talk()
+        companionPanel().talk()
+    }
+
+    /// 问精灵 in the lookup bar: her box opens, and an empty Enter asks about the selection.
+    private func askCompanionAboutSelection() {
+        companionPanel().askAboutSelection()
+    }
+
+    private func companionPanel() -> Live2DPanelController {
+        if let live2DPanel { return live2DPanel }
+        let panel = Live2DPanelController(host: window, pdfView: reader.view)
+        panel.reader = reader
+        live2DPanel = panel
+        return panel
     }
 
     @objc private func toggleOnlineFeature(_ sender: NSMenuItem) {

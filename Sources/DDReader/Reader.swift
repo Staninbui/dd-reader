@@ -510,7 +510,22 @@ final class Reader: NSObject {
     }
 
     func currentSelectionSnapshot() -> SelectionSnapshot? {
-        guard let doc = view.document, let selection = view.currentSelection else { return nil }
+        guard let selection = view.currentSelection else { return nil }
+        return snapshot(of: selection)
+    }
+
+    /// A quote at the start of a page, for a note made when nothing was selected, such
+    /// as one of the companion's replies.
+    func pageOpeningSnapshot(pageIndex: Int) -> SelectionSnapshot? {
+        guard let doc = view.document, pageIndex >= 0, pageIndex < doc.pageCount,
+              let page = doc.page(at: pageIndex), let text = page.string,
+              let range = CompanionPageAnchor.openingRange(of: text),
+              let selection = page.selection(for: range) else { return nil }
+        return snapshot(of: selection)
+    }
+
+    func snapshot(of selection: PDFSelection) -> SelectionSnapshot? {
+        guard let doc = view.document else { return nil }
         let rawQuote = selection.string?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
         guard !rawQuote.isEmpty else { return nil }
         let normalizedQuote = DocumentAnchor.normalizeWhitespace(rawQuote)

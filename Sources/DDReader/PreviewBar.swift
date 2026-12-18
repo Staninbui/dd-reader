@@ -9,6 +9,9 @@ final class PreviewBar: NSStackView, NSTextFieldDelegate {
     private let expand = NSButton(title: "整句", target: nil, action: nil)
     let highlightButton = PillButton(title: "高亮", target: nil, action: nil)
     let noteButton = PillButton(title: "记一笔", target: nil, action: nil)
+    let askButton = PillButton(title: "问精灵", target: nil, action: nil)
+    /// Opens the companion's box about the selected text. Set by the app.
+    var onAskCompanion: (() -> Void)?
     private let queryRow = NSStackView()
     private let noteActionRow = NSStackView()
     private let rangeRow = NSStackView()
@@ -88,6 +91,10 @@ final class PreviewBar: NSStackView, NSTextFieldDelegate {
         noteButton.action = #selector(noteClicked)
         noteButton.toolTip = "摘录或写下想法 ⇧⌘N"
         noteButton.setAccessibilityLabel("记一笔")
+        askButton.target = self
+        askButton.action = #selector(askClicked)
+        askButton.toolTip = "把选中的文字带去问读书精灵"
+        askButton.setAccessibilityLabel("问精灵")
         edges.target = self
         edges.action = #selector(moveBoundary)
         edges.setAccessibilityLabel("逐词调整范围")
@@ -98,16 +105,18 @@ final class PreviewBar: NSStackView, NSTextFieldDelegate {
         let sourceRow = NSStackView(views: [original, NSView(), locationPill, pin, close])
         sourceRow.spacing = 5
         for item in [query, expand] { queryRow.addArrangedSubview(item) }
-        for item in [highlightButton, noteButton, NSView()] { noteActionRow.addArrangedSubview(item) }
+        for item in [highlightButton, noteButton, askButton, NSView()] { noteActionRow.addArrangedSubview(item) }
         noteActionRow.spacing = 6
         noteActionRow.isHidden = true
         for item in [edges, preview] { rangeRow.addArrangedSubview(item) }
         rangeRow.spacing = 4
-        for item in [edges, preview, expand, highlightButton, noteButton] { item.controlSize = .small }
+        for item in [edges, preview, expand, highlightButton, noteButton, askButton] { item.controlSize = .small }
         highlightButton.tint = Theme.statusOrange
         highlightButton.restyle(symbol: "highlighter")
         noteButton.tint = Theme.statusBlue
         noteButton.restyle(symbol: "square.and.pencil")
+        askButton.tint = Theme.statusGreen
+        askButton.restyle(symbol: "bubble.left.and.text.bubble.right")
         for row in [sourceRow, hint, queryRow, noteActionRow, rangeRow, dictionaryRow, translationRow, aiRow, noteComposer] {
             addArrangedSubview(row)
             row.widthAnchor.constraint(equalTo: widthAnchor).isActive = true
@@ -166,6 +175,10 @@ final class PreviewBar: NSStackView, NSTextFieldDelegate {
 
     @objc private func noteClicked() {
         openNoteComposer()
+    }
+
+    @objc private func askClicked() {
+        onAskCompanion?()
     }
 
     func openNoteComposer() {
@@ -277,7 +290,11 @@ final class PreviewBar: NSStackView, NSTextFieldDelegate {
         hint.isHidden = result != nil && message.isEmpty && result?.needsReview != true
         hint.stringValue = message + (result?.needsReview == true ? " 请核对断词" : "")
         queryRow.isHidden = result == nil
-        noteActionRow.isHidden = result == nil || reader?.notes == nil
+        // 问精灵 needs no notes store, so the row shows whenever something is selected.
+        noteActionRow.isHidden = result == nil || (reader?.notes == nil && onAskCompanion == nil)
+        highlightButton.isHidden = reader?.notes == nil
+        noteButton.isHidden = reader?.notes == nil
+        askButton.isHidden = onAskCompanion == nil
         dictionaryRow.isHidden = result == nil
         rangeRow.isHidden = scope == nil
         edges.isHidden = scope == nil
