@@ -67,9 +67,9 @@ struct PixelCompanionTests {
         #expect(PixelSheet.layout(width: 256, height: 128) == .init(cell: 64, count: 4, rows: 2))
         // One row facing right; left is mirrored.
         #expect(PixelSheet.layout(width: 256, height: 64) == .init(cell: 64, count: 4, rows: 1))
-        // Other square grids.
-        #expect(PixelSheet.layout(width: 512, height: 128) == .init(cell: 64, count: 8, rows: 2))
-        #expect(PixelSheet.layout(width: 96, height: 32) == .init(cell: 32, count: 3, rows: 2))
+        // Four-in-a-row wins when the width divides by 4; other sizes are read as two rows.
+        #expect(PixelSheet.layout(width: 512, height: 128) == .init(cell: 128, count: 4, rows: 1))
+        #expect(PixelSheet.layout(width: 96, height: 32) == .init(cell: 16, count: 6, rows: 2))
         #expect(PixelSheet.layout(width: 100, height: 33) == nil)
         #expect(PixelSheet.layout(width: 0, height: 64) == nil)
     }

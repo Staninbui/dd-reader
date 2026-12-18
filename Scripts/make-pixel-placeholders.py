@@ -9,7 +9,11 @@ apart until real art replaces them, then writes:
     Sources/DDReader/PixelPlaceholders.swift         (what the app loads)
 
 Run with: uv run --with pillow Scripts/make-pixel-placeholders.py
+
+With --embed it keeps the PNGs already in Resources/Pixel/placeholders/<id>/ (the
+generated Nano Banana art) and only rewrites PixelPlaceholders.swift from them.
 """
+import sys
 import base64
 import io
 from pathlib import Path
@@ -22,6 +26,7 @@ OUT = ROOT / "Resources/Pixel/placeholders"
 SWIFT = ROOT / "Sources/DDReader/PixelPlaceholders.swift"
 CYCLES = ["idle", "walk", "run", "jump"]
 CELL = 64
+EMBED = "--embed" in sys.argv
 SHIFT = 3  # room above the head for ears
 
 # The mannequins use four greys: outline, shade, body, highlight.
@@ -109,8 +114,11 @@ def main():
         (OUT / char_id).mkdir(parents=True, exist_ok=True)
         lines.append(f'        "{char_id}": [')
         for cycle in CYCLES:
-            image = build(char_id, cycle)
-            image.save(OUT / char_id / f"{cycle}.png", optimize=True)
+            if EMBED:
+                image = Image.open(OUT / char_id / f"{cycle}.png").convert("RGBA")
+            else:
+                image = build(char_id, cycle)
+                image.save(OUT / char_id / f"{cycle}.png", optimize=True)
             buffer = io.BytesIO()
             image.save(buffer, format="PNG", optimize=True)
             encoded = base64.b64encode(buffer.getvalue()).decode()

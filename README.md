@@ -169,7 +169,7 @@ VOICEVOX 的每个角色有各自的使用条款,公开使用生成的声音时�
 
 不装 Live2D 也能用:角色列表里有「猫咪」和「狗狗」两个像素角色,侧面站在阅读窗口上。聊天、漫画气泡、主动搭话、声音和按住说话都和 Live2D 角色一样。她们不对口型,说话时会轻轻上下跳;双击跳一下;鼠标在哪边就转向哪边;控制栏的「动作」里可以让她走路、跑步、跳。
 
-现在显示的是占位图:用 [nb3-pixel-character-craft](https://github.com/cayden970207/nb3-pixel-character-craft) 的 CC0 侧视骨架改了颜色、加了耳朵。换成正式的图:
+内置的猫咪和狗狗是用 [nb3-pixel-character-craft](https://github.com/cayden970207/nb3-pixel-character-craft) 的 CC0 侧视骨架加 Nano Banana 3 生成的像素图(定妆图在 `Resources/Pixel/art/`)。想换成自己的图:
 
 1. 用 nb3-pixel-character-craft 的 `side2`(`side_chibi_64`)做出精灵表,每个动作一张 PNG:4 帧,每帧 64×64,上一行朝右、下一行朝左(256×128)。只有朝右一行(256×64)也可以,朝左会自动镜像。
 2. 右键角色选「打开像素角色文件夹」,把图放进 `cat/` 或 `dog/`:`idle.png`(必须有)、`walk.png`、`run.png`、`jump.png`。文件夹在 `~/Library/Application Support/DDReader/Pixel/`,设置环境变量 `DDREADER_PIXEL_DIR` 可以换位置。
@@ -179,7 +179,7 @@ VOICEVOX 的每个角色有各自的使用条款,公开使用生成的声音时�
 
 声音:猫咪默认用 VOICEVOX 的猫使ビィ,狗狗用雨晴はう;没开 VOICEVOX 时用系统语音,两个的音调不同。要换,在 `companion-voices.json` 里按 `cat`、`dog` 写。
 
-占位图的来源:`Resources/Pixel/mannequin/` 是 nb3-pixel-character-craft 的侧视骨架(CC0 1.0),`Scripts/make-pixel-placeholders.py` 用它们生成 `Resources/Pixel/placeholders/` 和 `Sources/DDReader/PixelPlaceholders.swift`。
+内置图的来源:`Resources/Pixel/mannequin/` 是 nb3-pixel-character-craft 的侧视骨架(CC0 1.0),`Scripts/make-pixel-placeholders.py` 的 `--embed` 模式把 `Resources/Pixel/placeholders/` 里的成品嵌进 `Sources/DDReader/PixelPlaceholders.swift`。
 
 ## 数据与隐私
 
