@@ -155,6 +155,10 @@ final class CompanionDragSurface: NSView {
 @MainActor
 final class Live2DPanelController: NSWindowController, NSWindowDelegate {
     private let library: Live2DLibrary
+    private let pixels: PixelLibrary
+    private var pixelCharacters: [PixelCharacter] = []
+    /// The Live2D setup steps, opened from the menu while pixel characters stand in.
+    private var showingSetup = false
     private weak var host: NSWindow?
     private weak var pdfView: PDFView?
     private let defaults: UserDefaults
@@ -202,6 +206,7 @@ final class Live2DPanelController: NSWindowController, NSWindowDelegate {
     let statsLabel = NSTextField(wrappingLabelWithString: "")
     let notice = NSTextField(wrappingLabelWithString: "")
     let dragSurface = CompanionDragSurface()
+    let pixelStage = PixelStageView()
     private let stage = NSView()
     private let setupBox = NSVisualEffectView()
     private let controls = NSVisualEffectView()
@@ -216,10 +221,11 @@ final class Live2DPanelController: NSWindowController, NSWindowDelegate {
     private static let languageKey = "live2d.language"
     private static let hearingKey = "live2d.hearing"
 
-    init(library: Live2DLibrary = Live2DLibrary(), host: NSWindow? = nil, pdfView: PDFView? = nil,
+    init(library: Live2DLibrary = Live2DLibrary(), pixels: PixelLibrary = PixelLibrary(), host: NSWindow? = nil, pdfView: PDFView? = nil,
          defaults: UserDefaults = .standard, aiSettings: AISettingsStore = .shared,
          keys: any AIKeyStore = KeychainAIKeyStore(), online: OnlineAccess = .shared) {
         self.library = library
+        self.pixels = pixels
         self.host = host
         self.pdfView = pdfView
         self.defaults = defaults
@@ -309,6 +315,7 @@ final class Live2DPanelController: NSWindowController, NSWindowDelegate {
         followTimer = nil
         statsTimer?.invalidate()
         statsTimer = nil
+        pixelStage.stop()
         guard let panel = window else { return }
         panel.parent?.removeChildWindow(panel)
         panel.orderOut(nil)
@@ -405,12 +412,17 @@ final class Live2DPanelController: NSWindowController, NSWindowDelegate {
         notice.font = .systemFont(ofSize: 12)
         let openButton = NSButton(title: "打开 Live2D 文件夹", target: self, action: #selector(openFolder))
         let recheckButton = NSButton(title: "重新检查", target: self, action: #selector(recheck))
-        let setupStack = NSStackView(views: [notice, NSStackView(views: [openButton, recheckButton])])
+        let laterButton = NSButton(title: "先不装", target: self, action: #selector(closeSetup))
+        let setupStack = NSStackView(views: [notice, NSStackView(views: [openButton, recheckButton, laterButton])])
         setupStack.orientation = .vertical
         setupStack.alignment = .leading
         setupStack.spacing = 10
         setupStack.translatesAutoresizingMaskIntoConstraints = false
         setupBox.addSubview(setupStack)
+
+        pixelStage.translatesAutoresizingMaskIntoConstraints = false
+        pixelStage.isHidden = true
+        stage.addSubview(pixelStage)
 
         modelPopup.target = self
         modelPopup.action = #selector(pickModel)
@@ -458,6 +470,10 @@ final class Live2DPanelController: NSWindowController, NSWindowDelegate {
             stage.leadingAnchor.constraint(equalTo: content.leadingAnchor),
             stage.trailingAnchor.constraint(equalTo: content.trailingAnchor),
             stage.bottomAnchor.constraint(equalTo: content.bottomAnchor),
+            pixelStage.topAnchor.constraint(equalTo: stage.topAnchor),
+            pixelStage.leadingAnchor.constraint(equalTo: stage.leadingAnchor),
+            pixelStage.trailingAnchor.constraint(equalTo: stage.trailingAnchor),
+            pixelStage.bottomAnchor.constraint(equalTo: stage.bottomAnchor),
             dragSurface.topAnchor.constraint(equalTo: stage.topAnchor),
             dragSurface.leadingAnchor.constraint(equalTo: stage.leadingAnchor),
             dragSurface.trailingAnchor.constraint(equalTo: stage.trailingAnchor),
@@ -508,16 +524,19 @@ final class Live2DPanelController: NSWindowController, NSWindowDelegate {
         add(controls.isHidden ? "显示控制栏" : "收起控制栏", #selector(toggleControls))
         add("视线跟随鼠标", #selector(toggleFollowFromMenu), on: followBox.state == .on)
         add("跟着阅读反应", #selector(toggleReadingFromMenu), on: readingBox.state == .on)
-        if models.count > 1 {
+        if modelPopup.numberOfItems > 1 {
             let item = menu.addItem(withTitle: "换角色", action: nil, keyEquivalent: "")
             let sub = NSMenu(title: "换角色")
-            for model in models {
-                let choice = sub.addItem(withTitle: model.name, action: #selector(pickModelFromMenu(_:)), keyEquivalent: "")
+            for entry in modelPopup.itemArray {
+                let choice = sub.addItem(withTitle: entry.title, action: #selector(pickModelFromMenu(_:)), keyEquivalent: "")
                 choice.target = self
-                choice.state = model.name == modelPopup.titleOfSelectedItem ? .on : .off
+                choice.representedObject = entry.representedObject
+                choice.state = entry == modelPopup.selectedItem ? .on : .off
             }
             item.submenu = sub
         }
+        add("打开像素角色文件夹", #selector(openPixelFolder))
+        if !library.isInstalled { add("怎么装 Live2D 角色…", #selector(openSetup)) }
         menu.addItem(.separator())
         add("放回阅读窗口右下角", #selector(resetPlacement))
         add("隐藏精灵", #selector(hideFromMenu))
@@ -526,30 +545,54 @@ final class Live2DPanelController: NSWindowController, NSWindowDelegate {
 
     // MARK: Install state
 
-    /// Shows the character when the runtime and at least one model are on disk,
-    /// and the setup steps otherwise.
+    /// Lists the installed Live2D models and the pixel characters, and shows the selected one.
+    /// The Live2D setup steps show when asked for from the menu, or when there is nothing to show.
     func refresh() {
         models = library.models()
+        pixelCharacters = pixels.characters()
         let missing = library.missingRuntime
-        let installed = missing.isEmpty && !models.isEmpty
-        setupBox.isHidden = installed
-        if !installed {
+        let live2DReady = missing.isEmpty && !models.isEmpty
+        if live2DReady { showingSetup = false }
+        var lines = ["还没装好 Live2D。",
+                     "1. 到 Live2D 官网下载「Cubism SDK for Web」，在那里阅读并接受它的许可。",
+                     "2. 解压后在终端运行：Scripts/setup-live2d.sh <SDK 文件夹>",
+                     "3. 回到这里按「重新检查」。"]
+        if !missing.isEmpty { lines.append("缺少：" + missing.joined(separator: "、")) }
+        else if models.isEmpty { lines.append("没有找到模型（models 文件夹里应有 *.model3.json）。") }
+        notice.stringValue = lines.joined(separator: "\n")
+        var choices: [(title: String, character: CompanionCharacter)] = []
+        if live2DReady { choices += models.map { (title: $0.name, character: CompanionCharacter.live2D($0.name)) } }
+        choices += pixelCharacters.map { (title: $0.title, character: CompanionCharacter.pixel($0.id)) }
+        setupBox.isHidden = live2DReady || (!choices.isEmpty && !showingSetup)
+        if choices.isEmpty {
             controls.isHidden = true
-            var lines = ["还没装好 Live2D。",
-                         "1. 到 Live2D 官网下载「Cubism SDK for Web」，在那里阅读并接受它的许可。",
-                         "2. 解压后在终端运行：Scripts/setup-live2d.sh <SDK 文件夹>",
-                         "3. 回到这里按「重新检查」。"]
-            if !missing.isEmpty { lines.append("缺少：" + missing.joined(separator: "、")) }
-            else if models.isEmpty { lines.append("没有找到模型（models 文件夹里应有 *.model3.json）。") }
-            notice.stringValue = lines.joined(separator: "\n")
             return
         }
-        let selected = modelPopup.titleOfSelectedItem ?? defaults.string(forKey: Self.modelKey)
+        let selected = selectedCharacter ?? CompanionCharacter(key: defaults.string(forKey: Self.modelKey) ?? "")
         modelPopup.removeAllItems()
-        modelPopup.addItems(withTitles: models.map(\.name))
-        if let selected, models.contains(where: { $0.name == selected }) { modelPopup.selectItem(withTitle: selected) }
-        if webView == nil { makeWebView() } else if ready { loadSelectedModel() }
+        for choice in choices {
+            let item = NSMenuItem(title: choice.title, action: nil, keyEquivalent: "")
+            item.representedObject = choice.character.key
+            modelPopup.menu?.addItem(item)
+        }
+        if let selected, let index = choices.firstIndex(where: { $0.character == selected }) {
+            modelPopup.selectItem(at: index)
+        } else {
+            modelPopup.selectItem(at: 0)
+        }
+        loadSelectedModel()
     }
+
+    /// The character the picker shows.
+    private var selectedCharacter: CompanionCharacter? {
+        (modelPopup.selectedItem?.representedObject as? String).flatMap(CompanionCharacter.init(key:))
+    }
+
+    /// True while a pixel character, not the Live2D page, is on screen.
+    private var pixelActive: Bool { !pixelStage.isHidden && pixelStage.isLoaded }
+
+    /// Something is on screen that can react and talk.
+    private var characterReady: Bool { pixelActive || ready }
 
     private func makeWebView() {
         let config = WKWebViewConfiguration()
@@ -618,13 +661,48 @@ final class Live2DPanelController: NSWindowController, NSWindowDelegate {
     @objc private func pickModel() { loadSelectedModel() }
 
     @objc private func pickModelFromMenu(_ sender: NSMenuItem) {
-        modelPopup.selectItem(withTitle: sender.title)
+        guard let key = sender.representedObject as? String,
+              let index = modelPopup.itemArray.firstIndex(where: { $0.representedObject as? String == key }) else { return }
+        modelPopup.selectItem(at: index)
         loadSelectedModel()
     }
 
     private func loadSelectedModel() {
-        guard ready, let name = modelPopup.titleOfSelectedItem, let model = models.first(where: { $0.name == name }) else { return }
-        defaults.set(name, forKey: Self.modelKey)
+        guard let choice = selectedCharacter else { return }
+        switch choice {
+        case let .pixel(id):
+            guard let character = pixelCharacters.first(where: { $0.id == id }) else { return }
+            defaults.set(choice.key, forKey: Self.modelKey)
+            resetConversation()
+            webView?.isHidden = true
+            pixelStage.isHidden = false
+            lastError = pixelStage.load(character) ? nil : "读不出「\(character.title)」的像素图（idle.png）"
+            fill(expressions: [], motions: [:])
+            fillPixelMotions()
+            updateStats()
+        case let .live2D(name):
+            pixelStage.stop()
+            pixelStage.isHidden = true
+            guard let model = models.first(where: { $0.name == name }) else { return }
+            guard let webView else {
+                // The page loads the model once it says it is ready.
+                makeWebView()
+                return
+            }
+            webView.isHidden = false
+            guard ready else { return }
+            defaults.set(choice.key, forKey: Self.modelKey)
+            resetConversation()
+            fps = 0
+            loadMs = 0
+            motionGroups = [:]
+            call("ddr.load(\(Self.jsString(library.url(for: model))))")
+            updateStats()
+        }
+    }
+
+    /// A new character starts with a quiet balloon and no conversation.
+    private func resetConversation() {
         speaker.stop()
         bubble.hide()
         pending?.cancel()
@@ -632,11 +710,18 @@ final class Live2DPanelController: NSWindowController, NSWindowDelegate {
         voiceTask?.cancel()
         voiceTask = nil
         history = []
-        fps = 0
-        loadMs = 0
-        motionGroups = [:]
-        call("ddr.load(\(Self.jsString(library.url(for: model))))")
-        updateStats()
+    }
+
+    /// The pixel character's cycles, in the motion picker.
+    private func fillPixelMotions() {
+        motionPopup.removeAllItems()
+        motionPopup.addItem(withTitle: "站着")
+        for cycle in pixelStage.cycles where cycle != .idle {
+            let item = NSMenuItem(title: cycle.title, action: nil, keyEquivalent: "")
+            item.representedObject = cycle.rawValue
+            motionPopup.menu?.addItem(item)
+        }
+        motionPopup.isEnabled = pixelStage.cycles.count > 1
     }
 
     @objc private func pickExpression() {
@@ -648,6 +733,11 @@ final class Live2DPanelController: NSWindowController, NSWindowDelegate {
     }
 
     @objc private func pickMotion() {
+        if pixelActive {
+            let cycle = (motionPopup.selectedItem?.representedObject as? String).flatMap(PixelCycle.init(rawValue:)) ?? .idle
+            pixelStage.play(cycle, loops: cycle == .jump ? 1 : 3)
+            return
+        }
         guard let pair = motionPopup.selectedItem?.representedObject as? [String], pair.count == 2 else { return }
         call("ddr.motion(\(Self.jsString(pair[0])), \(Int(pair[1]) ?? 0))")
     }
@@ -661,6 +751,11 @@ final class Live2DPanelController: NSWindowController, NSWindowDelegate {
     }
 
     private func playTapMotion() {
+        if pixelActive {
+            lastReaction = Date()
+            pixelStage.play(.jump)
+            return
+        }
         guard let group = Self.reactionGroup(in: motionGroups), let count = motionGroups[group] else { return }
         lastReaction = Date()
         call("ddr.motion(\(Self.jsString(group)), \(Int.random(in: 0..<count)))")
@@ -705,6 +800,24 @@ final class Live2DPanelController: NSWindowController, NSWindowDelegate {
 
     @objc private func recheck() { refresh() }
 
+    @objc private func openSetup() {
+        showingSetup = true
+        refresh()
+    }
+
+    @objc private func closeSetup() {
+        showingSetup = false
+        refresh()
+    }
+
+    @objc private func openPixelFolder() {
+        for (id, _) in PixelLibrary.builtIn {
+            try? FileManager.default.createDirectory(at: pixels.root.appendingPathComponent(id, isDirectory: true),
+                                                     withIntermediateDirectories: true)
+        }
+        NSWorkspace.shared.open(pixels.root)
+    }
+
     // MARK: Reacting to the reader
 
     @objc private func pageTurned() {
@@ -742,15 +855,22 @@ final class Live2DPanelController: NSWindowController, NSWindowDelegate {
     }
 
     private var persona: CompanionPersona {
-        CompanionPersona.forModel(modelPopup.titleOfSelectedItem ?? "")
+        CompanionPersona.forModel(selectedCharacter?.personaKey ?? "")
     }
 
     private func mouth(_ level: Double) {
+        if pixelActive {
+            pixelStage.talk(level)
+            return
+        }
         call("ddr.mouth(\(String(format: "%.3f", level)))")
     }
 
     /// Just above her head on the left, where the balloon's tail points.
     private func headTip() -> CGPoint? {
+        if pixelActive, let window {
+            return window.convertPoint(toScreen: pixelStage.convert(pixelStage.headPoint, to: nil))
+        }
         guard let frame = window?.frame else { return nil }
         return CGPoint(x: frame.minX + frame.width * 0.36, y: frame.minY + frame.height * 0.86)
     }
@@ -1030,7 +1150,7 @@ final class Live2DPanelController: NSWindowController, NSWindowDelegate {
             bubble.say(line, parent: panel)
             return
         }
-        let model = modelPopup.titleOfSelectedItem ?? ""
+        let model = selectedCharacter?.personaKey ?? ""
         if self.voice.waits(mode: mode, line: line, model: model), bubble.mode != .thinking { bubble.think(parent: panel) }
         let voice = self.voice
         voiceTask = Task { [weak self] in
@@ -1058,7 +1178,7 @@ final class Live2DPanelController: NSWindowController, NSWindowDelegate {
 
     /// Every few seconds: is there something she would bring up now?
     private func checkInitiative() {
-        guard isShown, ready, pending == nil, voiceTask == nil, !wantsListening, NSApp.isActive, let host, host.isVisible, !host.isMiniaturized else { return }
+        guard isShown, characterReady, pending == nil, voiceTask == nil, !wantsListening, NSApp.isActive, let host, host.isVisible, !host.isMiniaturized else { return }
         let now = Date()
         if let anyInput = CGEventType(rawValue: ~0) {
             let idle = CGEventSource.secondsSinceLastEventType(.combinedSessionState, eventType: anyInput)
@@ -1087,7 +1207,8 @@ final class Live2DPanelController: NSWindowController, NSWindowDelegate {
     }
 
     private func followMouse() {
-        guard ready, let window, let webView, window.isVisible else { return }
+        guard characterReady, let window, window.isVisible else { return }
+        let surface: NSView = pixelActive ? pixelStage : (webView ?? stage)
         let now = Date()
         let target: CGPoint
         if let attention, attention.until > now {
@@ -1099,11 +1220,15 @@ final class Live2DPanelController: NSWindowController, NSWindowDelegate {
             look(at: .zero, force: false)
             return
         }
-        let frame = window.convertToScreen(webView.convert(webView.bounds, to: nil))
+        let frame = window.convertToScreen(surface.convert(surface.bounds, to: nil))
         look(at: Self.lookDirection(mouse: target, stage: frame), force: false)
     }
 
     private func look(at point: CGPoint, force: Bool) {
+        if pixelActive {
+            pixelStage.face(towards: point.x)
+            return
+        }
         guard force || abs(point.x - lastLook.x) > 0.01 || abs(point.y - lastLook.y) > 0.01 else { return }
         lastLook = point
         call("ddr.look(\(String(format: "%.3f", point.x)), \(String(format: "%.3f", point.y)))")
@@ -1127,7 +1252,13 @@ final class Live2DPanelController: NSWindowController, NSWindowDelegate {
             return
         }
         statsLabel.textColor = .secondaryLabelColor
-        let model = models.first { $0.name == modelPopup.titleOfSelectedItem }
+        if pixelActive, case let .pixel(id)? = selectedCharacter {
+            let own = Self.footprint(of: getpid()).map { ByteCountFormatter.string(fromByteCount: Int64($0), countStyle: .memory) } ?? "?"
+            let placeholder = pixelCharacters.first { $0.id == id }?.isPlaceholder == true
+            statsLabel.stringValue = "像素角色 · \(pixelStage.cellSize)×\(pixelStage.cellSize) · \(placeholder ? "占位图" : "自己的图")\n内存：本程序 \(own)"
+            return
+        }
+        let model = models.first { $0.name == selectedCharacter?.personaKey }
         let size = ByteCountFormatter.string(fromByteCount: model?.bytes ?? 0, countStyle: .file)
         let own = Self.footprint(of: getpid()).map { ByteCountFormatter.string(fromByteCount: Int64($0), countStyle: .memory) } ?? "?"
         let web = webContentPID().flatMap(Self.footprint(of:)).map { ByteCountFormatter.string(fromByteCount: Int64($0), countStyle: .memory) } ?? "?"

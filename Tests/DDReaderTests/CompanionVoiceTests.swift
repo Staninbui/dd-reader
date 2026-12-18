@@ -95,6 +95,8 @@ struct CompanionVoiceTests {
         #expect(decoded.character("hiyori")?.voicevoxSpeaker == "春日部つむぎ")
         #expect(decoded.character("MAO")?.voicevoxStyle == "ツンツン")
         #expect(decoded.character("Hiyori")?.gptSoVITS?.isUsable == false)
+        #expect(decoded.character("cat")?.voicevoxSpeaker == "猫使ビィ")
+        #expect(decoded.character("dog")?.voicevoxSpeaker == "雨晴はう")
     }
 
     @Test func missingOrBrokenFileMeansDefaults() throws {
