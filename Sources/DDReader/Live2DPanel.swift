@@ -443,11 +443,11 @@ final class Live2DPanelController: NSWindowController, NSWindowDelegate {
         let collapse = NSButton(title: "收起", target: self, action: #selector(toggleControls))
         collapse.bezelStyle = .inline
         statsLabel.font = .monospacedDigitSystemFont(ofSize: 10, weight: .regular)
-        statsLabel.textColor = .secondaryLabelColor
+        statsLabel.textColor = Theme.textSecondary
 
         func row(_ label: String, _ control: NSView) -> NSStackView {
             let title = NSTextField(labelWithString: label)
-            title.textColor = .secondaryLabelColor
+            title.textColor = Theme.textSecondary
             title.setContentHuggingPriority(.required, for: .horizontal)
             return NSStackView(views: [title, control])
         }
@@ -1251,7 +1251,7 @@ final class Live2DPanelController: NSWindowController, NSWindowDelegate {
             statsLabel.stringValue = "出错：\(lastError)"
             return
         }
-        statsLabel.textColor = .secondaryLabelColor
+        statsLabel.textColor = Theme.textSecondary
         if pixelActive, case let .pixel(id)? = selectedCharacter {
             let own = Self.footprint(of: getpid()).map { ByteCountFormatter.string(fromByteCount: Int64($0), countStyle: .memory) } ?? "?"
             let placeholder = pixelCharacters.first { $0.id == id }?.isPlaceholder == true

@@ -23,7 +23,7 @@ final class ReaderHUD: FloatingSurface {
         super.init(material: .hudWindow, radius: Self.height / 2)
         for label in [fileLabel, totalLabel, printedLabel, scaleLabel] {
             label.font = .monospacedDigitSystemFont(ofSize: 11.5, weight: .medium)
-            label.textColor = .secondaryLabelColor
+            label.textColor = Theme.textSecondary
         }
         scaleLabel.textColor = .labelColor
         scaleLabel.alignment = .center
@@ -42,7 +42,7 @@ final class ReaderHUD: FloatingSurface {
         let pageWell = SurfaceView(fill: Theme.insetSurface, radius: 6)
         pageWell.embed(pageField, insets: NSEdgeInsets(top: 2, left: 2, bottom: 2, right: 2))
 
-        fitButton.tint = .secondaryLabelColor
+        fitButton.tint = Theme.textSecondary
         fitButton.controlSize = .small
         fitButton.restyle()
         fitButton.contentTintColor = .labelColor

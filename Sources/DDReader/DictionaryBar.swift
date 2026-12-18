@@ -51,7 +51,7 @@ final class DictionaryBar: NSStackView {
         tabs.action = #selector(switchTab)
         openEntry.target = self
         openEntry.action = #selector(openSourcePage)
-        source.textColor = .secondaryLabelColor
+        source.textColor = Theme.textSecondary
         source.font = .systemFont(ofSize: 12)
         source.lineBreakMode = .byTruncatingTail
         source.setContentCompressionResistancePriority(.init(240), for: .horizontal)

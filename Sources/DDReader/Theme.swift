@@ -30,6 +30,13 @@ enum Theme {
     static let dropZoneBorder = dynamic(hex(0x3C372D, 0.15), hex(0xFFFFFF, 0.14))
     static let accentAmber = dynamic(hex(0xD97706), hex(0xF59E0B))
 
+    /// Warm second-level text. The system secondary label is about 3.8:1 on the warm light surfaces;
+    /// this stays at or above 4.8:1 on every panel background in both modes.
+    static let textSecondary = dynamic(hex(0x67625A), hex(0xB5B4B0))
+    /// Deep accent that sits under white text (filled primary buttons). The bright system accent
+    /// stays for strokes such as focus rings.
+    static let accentFill = dynamic(hex(0x0062CC), hex(0x0060D0))
+
     /// Text-safe status colors (WCAG AA against the card surfaces in both modes).
     static let statusGreen = dynamic(hex(0x046C4E), hex(0x34D399))
     static let statusBlue = dynamic(hex(0x1D4ED8), hex(0x7DB4FB))
@@ -235,7 +242,7 @@ final class IconButton: NSButton {
         imagePosition = .imageOnly
         isBordered = false
         bezelStyle = .regularSquare
-        contentTintColor = .secondaryLabelColor
+        contentTintColor = Theme.textSecondary
         toolTip = label
         self.target = target
         self.action = action
@@ -288,7 +295,7 @@ final class PillButton: NSButton {
 
     override func draw(_ dirtyRect: NSRect) {
         let alpha: CGFloat = prominent ? (isHighlighted ? 0.8 : 1) : (isHighlighted ? 0.30 : 0.15)
-        tint.withAlphaComponent(isEnabled ? alpha : alpha * 0.45).setFill()
+        (prominent ? Theme.accentFill : tint).withAlphaComponent(isEnabled ? alpha : alpha * 0.45).setFill()
         NSBezierPath(roundedRect: bounds, xRadius: bounds.height / 2, yRadius: bounds.height / 2).fill()
         super.draw(dirtyRect)
     }

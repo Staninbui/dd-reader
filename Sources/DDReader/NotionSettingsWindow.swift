@@ -61,13 +61,13 @@ final class NotionSettingsWindowController: NSWindowController, NSTableViewDataS
 
         let caption = NSTextField(wrappingLabelWithString: "个人集成令牌仅保存在本机系统钥匙串（不同步）。连接检查与目标选择只读取信息；只有在你确认发送笔记时才会写入。")
         caption.font = .systemFont(ofSize: 11.5)
-        caption.textColor = .secondaryLabelColor
+        caption.textColor = Theme.textSecondary
 
         // Status banner
         statusLabel.font = .systemFont(ofSize: 13, weight: .semibold)
         detailLabel.font = .systemFont(ofSize: 12)
         nextStepLabel.font = .systemFont(ofSize: 11.5)
-        nextStepLabel.textColor = .secondaryLabelColor
+        nextStepLabel.textColor = Theme.textSecondary
 
         // Token row (masked NSSecureTextField; cleared on success)
         let tokenCaption = NSTextField(labelWithString: "个人集成令牌：")
@@ -146,7 +146,7 @@ final class NotionSettingsWindowController: NSWindowController, NSTableViewDataS
         scrollView.setContentHuggingPriority(.defaultLow, for: .vertical)
 
         emptyTargetsLabel.font = .systemFont(ofSize: 11.5)
-        emptyTargetsLabel.textColor = .secondaryLabelColor
+        emptyTargetsLabel.textColor = Theme.textSecondary
 
         let credentialsCard = CardView(fullWidthStack([tokenCaption, tokenField, tokenActionRow]))
         let targetCard = CardView(fullWidthStack(
@@ -175,7 +175,7 @@ final class NotionSettingsWindowController: NSWindowController, NSTableViewDataS
         case .connecting:
             feedbackBanner.show(symbol: "arrow.triangle.2.circlepath", color: Theme.statusBlue)
         case .disconnected:
-            feedbackBanner.show(symbol: "bolt.horizontal.circle", color: .secondaryLabelColor)
+            feedbackBanner.show(symbol: "bolt.horizontal.circle", color: Theme.textSecondary)
         case .rateLimited, .targetInaccessible:
             feedbackBanner.show(symbol: "exclamationmark.triangle.fill", color: Theme.statusOrange)
         case .invalidCredentials, .insufficientPermissions, .networkUnavailableOrTimeout:

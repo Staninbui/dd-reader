@@ -44,16 +44,16 @@ final class RecentListView: NSView {
         clearButton.controlSize = .small
         clearButton.bezelStyle = .recessed
         clearButton.isBordered = false
-        clearButton.contentTintColor = .secondaryLabelColor
+        clearButton.contentTintColor = Theme.textSecondary
         clearButton.toolTip = "仅清空最近阅读记录，不会删除本地 PDF 文件"
         clearButton.setAccessibilityLabel("清空最近记录")
         clearButton.target = self
         clearButton.action = #selector(clearClicked)
 
         caption.font = .systemFont(ofSize: 11)
-        caption.textColor = .secondaryLabelColor
+        caption.textColor = Theme.textSecondary
         emptyLabel.font = .systemFont(ofSize: 12)
-        emptyLabel.textColor = .secondaryLabelColor
+        emptyLabel.textColor = Theme.textSecondary
         emptyLabel.alignment = .center
 
         header.orientation = .horizontal
@@ -87,7 +87,7 @@ final class RecentListView: NSView {
         ])
 
         notedSectionHeader.font = .systemFont(ofSize: 12, weight: .semibold)
-        notedSectionHeader.textColor = .secondaryLabelColor
+        notedSectionHeader.textColor = Theme.textSecondary
         notedList.orientation = .vertical
         notedList.alignment = .leading
         notedList.spacing = 4
@@ -195,7 +195,7 @@ final class RecentListView: NSView {
                               breakMode: .byTruncatingMiddle)
         let subLabel = label(summary.fileAvailable ? "文件可用" : "文件不可访问 · 可读笔记",
                              font: .systemFont(ofSize: 10.5),
-                             color: summary.fileAvailable ? .secondaryLabelColor : Theme.statusOrange)
+                             color: summary.fileAvailable ? Theme.textSecondary : Theme.statusOrange)
 
         let countLabel = NSTextField(labelWithString: "\(summary.noteCount) 条笔记")
         countLabel.font = .monospacedDigitSystemFont(ofSize: 10.5, weight: .semibold)
@@ -270,10 +270,10 @@ final class RecentListView: NSView {
         openButton.setAccessibilityLabel("打开 \(name)")
         openButton.translatesAutoresizingMaskIntoConstraints = false
 
-        let icon = rowIcon("doc.richtext", tint: isCurrent ? .controlAccentColor : .secondaryLabelColor)
+        let icon = rowIcon("doc.richtext", tint: isCurrent ? .controlAccentColor : Theme.textSecondary)
         let nameLabel = label(name, font: .systemFont(ofSize: 12.5, weight: .medium), breakMode: .byTruncatingMiddle)
         let subLabel = label(subtitleText, font: .monospacedDigitSystemFont(ofSize: 11, weight: .regular),
-                             color: .secondaryLabelColor)
+                             color: Theme.textSecondary)
         let progress = ProgressLine(fraction: record.pageCount > 0
             ? CGFloat(record.location.pageIndex + 1) / CGFloat(record.pageCount) : 0)
 
@@ -287,7 +287,7 @@ final class RecentListView: NSView {
         let removeButton = NSButton()
         removeButton.image = NSImage(systemSymbolName: "xmark", accessibilityDescription: "移除记录")
         removeButton.isBordered = false
-        removeButton.contentTintColor = .secondaryLabelColor
+        removeButton.contentTintColor = Theme.textSecondary
         removeButton.toolTip = "仅移除记录，不删除原 PDF 文件"
         removeButton.setAccessibilityLabel("移除记录 \(name)")
         removeButton.identifier = NSUserInterfaceItemIdentifier(record.id.uuidString)

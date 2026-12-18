@@ -27,7 +27,7 @@ final class TranslationBar: NSStackView {
         action.target = self
         action.action = #selector(performAction)
         label.font = .systemFont(ofSize: 12, weight: .medium)
-        label.textColor = .secondaryLabelColor
+        label.textColor = Theme.textSecondary
         label.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
         let heading = NSStackView(views: [label, NSView(), action])
         scroll.borderType = .noBorder

@@ -99,7 +99,7 @@ final class NotionSendQueueWindowController: NSWindowController, NSTableViewData
         scrollView.setContentHuggingPriority(.defaultLow, for: .vertical)
 
         emptyLabel.font = .systemFont(ofSize: 12.5)
-        emptyLabel.textColor = .secondaryLabelColor
+        emptyLabel.textColor = Theme.textSecondary
         emptyLabel.alignment = .center
         emptyLabel.translatesAutoresizingMaskIntoConstraints = false
 
@@ -317,11 +317,11 @@ private final class QueueTaskRowView: NSTableCellView {
         titleLabel.font = .systemFont(ofSize: 12, weight: .medium)
         titleLabel.lineBreakMode = .byTruncatingTail
         targetLabel.font = .systemFont(ofSize: 11)
-        targetLabel.textColor = .secondaryLabelColor
+        targetLabel.textColor = Theme.textSecondary
         targetLabel.lineBreakMode = .byTruncatingMiddle
         statusLabel.font = .systemFont(ofSize: 11, weight: .semibold)
         detailLabel.font = .systemFont(ofSize: 11)
-        detailLabel.textColor = .secondaryLabelColor
+        detailLabel.textColor = Theme.textSecondary
         detailLabel.lineBreakMode = .byTruncatingTail
 
         for (btn, sel) in [
@@ -410,7 +410,7 @@ private final class QueueTaskRowView: NSTableCellView {
         case .sent: Theme.statusGreen
         case .needsAction: Theme.statusOrange
         case .unconfirmed: Theme.statusRed
-        case .cancelled: .secondaryLabelColor
+        case .cancelled: Theme.textSecondary
         }
         statusLabel.textColor = color
         statusPill.fill = color.withAlphaComponent(0.12)

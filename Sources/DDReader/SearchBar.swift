@@ -37,7 +37,7 @@ final class SearchBar: FloatingSurface, NSTextFieldDelegate {
         isHidden = true
 
         icon.image = NSImage(systemSymbolName: "magnifyingglass", accessibilityDescription: "查找")
-        icon.contentTintColor = .secondaryLabelColor
+        icon.contentTintColor = Theme.textSecondary
         icon.setContentHuggingPriority(.required, for: .horizontal)
 
         field.usesSingleLineMode = true
@@ -53,7 +53,7 @@ final class SearchBar: FloatingSurface, NSTextFieldDelegate {
         searchField.onFocus = { [weak self] in self?.handleFocus() }
 
         status.font = .monospacedDigitSystemFont(ofSize: 11, weight: .medium)
-        status.textColor = .secondaryLabelColor
+        status.textColor = Theme.textSecondary
         status.alignment = .right
         status.lineBreakMode = .byClipping
         status.setContentHuggingPriority(.required, for: .horizontal)
@@ -156,8 +156,8 @@ final class SearchBar: FloatingSurface, NSTextFieldDelegate {
         status.stringValue = search.statusText
         statusPill.isHidden = search.statusText.isEmpty
         status.textColor = (search.state == .noMatches || search.state == .noTextLayer)
-            ? .systemOrange
-            : .secondaryLabelColor
+            ? Theme.statusOrange
+            : Theme.textSecondary
         status.toolTip = search.state == .noTextLayer ? "此文档无文字层，无法搜索" : nil
         let hadMatches = nextButton.isEnabled
         let hasMatches = !search.matches.isEmpty
