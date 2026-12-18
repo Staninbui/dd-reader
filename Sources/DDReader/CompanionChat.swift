@@ -168,9 +168,12 @@ enum CompanionPrompt {
 /// Talks to the reader's AI service (the same one AI explanations use).
 struct CompanionChatClient: Sendable {
     private let transport: any AIHTTPTransport
+    private let lines: any AILineTransport
 
-    init(transport: any AIHTTPTransport = URLSessionAITransport()) {
+    init(transport: any AIHTTPTransport = URLSessionAITransport(),
+         lines: any AILineTransport = URLSessionLineTransport()) {
         self.transport = transport
+        self.lines = lines
     }
 
     private struct Message: Encodable { let role: String; let content: String }
@@ -178,7 +181,7 @@ struct CompanionChatClient: Sendable {
     private struct Body: Encodable {
         let model: String
         let messages: [Message]
-        let stream = false
+        let stream: Bool
         let temperature: Double?
         let maxTokens: Int?
 
@@ -209,14 +212,15 @@ struct CompanionChatClient: Sendable {
     static func tokenLimit(local: Bool) -> Int { local ? 4096 : 400 }
 
     func makeRequest(_ messages: [(role: String, content: String)], endpoint: URL, model: String, key: String?,
-                     minimal: Bool = false) throws -> URLRequest {
+                     minimal: Bool = false, stream: Bool = false) throws -> URLRequest {
         let body = Body(model: model, messages: messages.map { Message(role: $0.role, content: $0.content) },
+                        stream: stream,
                         temperature: minimal ? nil : 0.8,
                         maxTokens: minimal ? nil : Self.tokenLimit(local: AIEndpoint.isLocal(endpoint)))
         var request = URLRequest(url: endpoint)
         request.httpMethod = "POST"
         request.setValue("application/json", forHTTPHeaderField: "Content-Type")
-        request.setValue("application/json", forHTTPHeaderField: "Accept")
+        request.setValue(stream ? "text/event-stream" : "application/json", forHTTPHeaderField: "Accept")
         request.setValue("DDReader", forHTTPHeaderField: "User-Agent")
         if let key, !key.isEmpty {
             request.setValue("Bearer \(key)", forHTTPHeaderField: "Authorization")
@@ -250,6 +254,87 @@ struct CompanionChatClient: Sendable {
         let text = OpenAICompatibleExplainer.clean(choices.first?.message?.content ?? "")
         guard !text.isEmpty else { throw AIError.emptyReply }
         return text
+    }
+}
+
+extension CompanionChatClient {
+    /// The reply as it is written: each element is the whole raw text so far, thinking
+    /// included, so the caller decides what to show. Asks the service to stream; a service
+    /// that answers in one piece still works and yields once. Cancelling the task that
+    /// reads the stream closes the connection, which is how the stop button works.
+    func stream(_ messages: [(role: String, content: String)], endpoint: URL, model: String,
+                key: String?) -> AsyncThrowingStream<String, any Error> {
+        let client = self
+        return AsyncThrowingStream { continuation in
+            let task = Task {
+                do {
+                    do {
+                        try await client.streamOnce(messages, endpoint: endpoint, model: model, key: key,
+                                                    minimal: false, into: continuation)
+                    } catch AIError.badRequest {
+                        try Task.checkCancellation()
+                        try await client.streamOnce(messages, endpoint: endpoint, model: model, key: key,
+                                                    minimal: true, into: continuation)
+                    }
+                    continuation.finish()
+                } catch let error as URLError {
+                    continuation.finish(throwing: AIError.from(error, local: AIEndpoint.isLocal(endpoint)))
+                } catch {
+                    continuation.finish(throwing: error)
+                }
+            }
+            continuation.onTermination = { _ in task.cancel() }
+        }
+    }
+
+    private func streamOnce(_ messages: [(role: String, content: String)], endpoint: URL, model: String,
+                            key: String?, minimal: Bool,
+                            into continuation: AsyncThrowingStream<String, any Error>.Continuation) async throws {
+        let request = try makeRequest(messages, endpoint: endpoint, model: model, key: key,
+                                      minimal: minimal, stream: true)
+        var status = 0
+        var eventStream = false
+        var raw = ""
+        var finish: String?
+        var plain: [String] = []
+        for try await event in lines.stream(request) {
+            try Task.checkCancellation()
+            switch event {
+            case let .head(code, isEvents):
+                status = code
+                eventStream = isEvents
+            case let .line(line):
+                // An error or a service that ignored `stream` answers with ordinary JSON.
+                guard status == 200, eventStream else {
+                    plain.append(line)
+                    continue
+                }
+                switch try CompanionSSE.parse(line) {
+                case let .text(piece):
+                    guard !piece.isEmpty else { continue }
+                    raw += piece
+                    continuation.yield(raw)
+                case let .finish(reason):
+                    finish = reason
+                case .done:
+                    break
+                case .ignore:
+                    continue
+                }
+            }
+        }
+        try AIError.check(status: status)
+        if !eventStream {
+            let data = Data(plain.joined(separator: "\n").utf8)
+            guard let reply = try? JSONDecoder().decode(Reply.self, from: data), let choices = reply.choices else {
+                throw AIError.malformed
+            }
+            raw = choices.first?.message?.content ?? ""
+            if !raw.isEmpty { continuation.yield(raw) }
+        }
+        if OpenAICompatibleExplainer.clean(raw).isEmpty {
+            throw finish == "length" ? AIError.outOfTokens : AIError.emptyReply
+        }
     }
 }
 

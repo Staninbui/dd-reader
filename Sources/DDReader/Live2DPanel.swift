@@ -184,6 +184,12 @@ final class Live2DPanelController: NSWindowController, NSWindowDelegate {
     private let online: OnlineAccess
     private var history: [ChatTurn] = []
     private var pending: Task<Void, Never>?
+    /// The reader pressed stop: keep what she has said so far.
+    private var stopRequested = false
+    /// What she said last, kept so it can be copied or saved as a note.
+    private var lastExchange: CompanionExchange?
+    /// The book and its notes, for saving what she said. Set by the app.
+    weak var reader: Reader?
     private var initiative = CompanionInitiative()
     private var initiativeTimer: Timer?
     private let voice = CompanionVoice()
@@ -254,6 +260,8 @@ final class Live2DPanelController: NSWindowController, NSWindowDelegate {
         initiative.frequency = CompanionInitiative.Frequency(rawValue: defaults.string(forKey: Self.frequencyKey) ?? "") ?? .sometimes
         bubble.anchor = { [weak self] in self?.headTip() }
         bubble.onSubmit = { [weak self] text in self?.send(text) }
+        bubble.onStop = { [weak self] in self?.stopReply() }
+        bubble.contextMenu = { [weak self] in self?.lineMenu() }
         bubble.onDismiss = { [weak self] in
             if NSApp.keyWindow is CompanionPanel { self?.host?.makeKey() }
         }
@@ -519,6 +527,10 @@ final class Live2DPanelController: NSWindowController, NSWindowDelegate {
         hint.isEnabled = false
         let voiceItem = menu.addItem(withTitle: "声音和语言", action: nil, keyEquivalent: "")
         voiceItem.submenu = voiceMenu()
+        if lastExchange != nil {
+            add("复制她刚才的话", #selector(copyLastLine))
+            add("把她刚才的话存为笔记", #selector(saveLastLineAsNote))
+        }
         if !history.isEmpty { add("忘掉刚才的对话", #selector(forgetChat)) }
         menu.addItem(.separator())
         add(controls.isHidden ? "显示控制栏" : "收起控制栏", #selector(toggleControls))
@@ -875,8 +887,9 @@ final class Live2DPanelController: NSWindowController, NSWindowDelegate {
         return CGPoint(x: frame.minX + frame.width * 0.36, y: frame.minY + frame.height * 0.86)
     }
 
-    /// Opens the box where the reader types to her.
-    func talk() {
+    /// Opens the box where the reader types to her. Under it, a line says what will be
+    /// sent and to whom. With `aboutSelection`, an empty Enter asks about the selection.
+    func talk(aboutSelection: Bool = false) {
         if !isShown { showWindow(nil) }
         guard let panel = window, !setupBoxVisible else { return }
         pending?.cancel()
@@ -885,7 +898,22 @@ final class Live2DPanelController: NSWindowController, NSWindowDelegate {
         voiceTask = nil
         stopListening()
         speaker.stop()
-        bubble.ask(parent: panel)
+        let context = readingContext()
+        var sending: String?
+        if case let .ready(endpoint, _, _) = brain() {
+            sending = CompanionSendPreview.line(context: context, history: history, endpoint: endpoint)
+        }
+        let hasSelection = !context.selection.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        bubble.ask(parent: panel, sending: sending,
+                   emptyQuestion: aboutSelection && hasSelection ? Self.selectionQuestion : nil)
+    }
+
+    /// What 问精灵 asks when the reader just presses Enter.
+    static let selectionQuestion = "选中的这段在讲什么？"
+
+    /// From 问精灵 in the lookup bar: talk about the selected text.
+    func askAboutSelection() {
+        talk(aboutSelection: true)
     }
 
     private var setupBoxVisible: Bool { !setupBox.isHidden }
@@ -1039,8 +1067,47 @@ final class Live2DPanelController: NSWindowController, NSWindowDelegate {
         history = []
     }
 
+    /// Right-click on her balloon, once she has finished a line.
+    private func lineMenu() -> NSMenu? {
+        // Only on her reply itself, not on an error or a line she said without the model.
+        guard let exchange = lastExchange, bubble.currentLine.hasPrefix(exchange.answer) else { return nil }
+        let menu = NSMenu(title: "她的话")
+        for (title, action) in [("复制", #selector(copyLastLine)), ("存为笔记", #selector(saveLastLineAsNote))] {
+            menu.addItem(withTitle: title, action: action, keyEquivalent: "").target = self
+        }
+        return menu
+    }
+
+    @objc private func copyLastLine() {
+        guard let exchange = lastExchange else { return }
+        NSPasteboard.general.clearContents()
+        NSPasteboard.general.setString(exchange.copyText, forType: .string)
+    }
+
+    /// Keeps what she said in the book's notes: the selection it was about as the quote,
+    /// or the start of the page when nothing was selected.
+    @objc private func saveLastLineAsNote() {
+        guard let exchange = lastExchange else { return }
+        guard let reader, reader.notes != nil, let fingerprint = reader.currentFingerprint else {
+            say("现在存不了笔记呢，先打开一本书吧。")
+            return
+        }
+        guard exchange.documentFingerprint == fingerprint else {
+            reader.view.showNotice("换了一本书，这句存不回原来那本了")
+            return
+        }
+        guard let source = exchange.source ?? reader.pageOpeningSnapshot(pageIndex: exchange.pageIndex) else {
+            reader.view.showNotice("这一页没有文字，没法存成笔记")
+            return
+        }
+        if reader.saveNote(from: source, thought: exchange.noteThought, translation: nil, translationSource: nil) != nil {
+            reader.view.showNotice("已存为笔记")
+        }
+    }
+
     @objc private func documentChanged() {
         history = []
+        lastExchange = nil
         initiative.greeted = false
         initiative.pageTurned(at: Date())
     }
@@ -1100,33 +1167,83 @@ final class Live2DPanelController: NSWindowController, NSWindowDelegate {
                                                     language: language)
             // She only shows she is thinking when the reader asked her something.
             if userLine != nil { bubble.think(parent: panel) }
-            let client = chat
+            let asked = Asked(userLine: userLine, nudge: nudge, persona: persona, pageIndex: context.pageNumber - 1,
+                              fingerprint: reader?.currentFingerprint,
+                              source: context.selection.isEmpty ? nil : reader?.currentSelectionSnapshot())
+            let replies = chat.stream(messages, endpoint: endpoint, model: model, key: key)
+            stopRequested = false
             pending = Task { [weak self] in
-                let result: Result<String, any Error>
+                var raw = ""
+                var failure: (any Error)?
                 do {
-                    result = .success(try await client.reply(messages, endpoint: endpoint, model: model, key: key))
+                    // Her words go into the balloon as they arrive.
+                    for try await text in replies {
+                        raw = text
+                        guard let self, !Task.isCancelled else { break }
+                        let shown = CompanionStreamText.visible(raw, persona: persona)
+                        if !shown.isEmpty, let panel = self.window { self.bubble.stream(shown, parent: panel) }
+                        // The balloon is full: no need to pay for the rest.
+                        if CompanionStreamText.isFull(raw, persona: persona) { break }
+                    }
                 } catch {
-                    result = .failure(error)
+                    failure = error
                 }
-                guard !Task.isCancelled, let self else { return }
+                guard let self else { return }
+                let stopped = self.stopRequested
+                self.stopRequested = false
+                // Cancelled because the reader opened the box or she said something else.
+                if Task.isCancelled && !stopped { return }
                 self.pending = nil
-                self.finish(result, userLine: userLine, nudge: nudge, persona: persona)
+                let shown = CompanionStreamText.visible(raw, persona: persona)
+                if stopped || (failure != nil && !shown.isEmpty) {
+                    // Stopped, or the connection broke halfway: keep what she managed to say.
+                    self.finish(.success(raw), asked: asked, streamed: true, stopped: true)
+                } else if let failure {
+                    self.finish(.failure(failure), asked: asked, streamed: false, stopped: false)
+                } else {
+                    self.finish(.success(raw), asked: asked, streamed: !shown.isEmpty, stopped: false)
+                }
             }
         }
     }
 
-    private func finish(_ result: Result<String, any Error>, userLine: String?, nudge: CompanionNudge?,
-                        persona: CompanionPersona) {
+    /// What a reply was an answer to, kept from the moment it was asked.
+    private struct Asked {
+        let userLine: String?
+        let nudge: CompanionNudge?
+        let persona: CompanionPersona
+        let pageIndex: Int
+        let fingerprint: String?
+        let source: SelectionSnapshot?
+    }
+
+    /// The stop button: she ends where she is, and what she said stays up.
+    private func stopReply() {
+        guard pending != nil else { return }
+        stopRequested = true
+        pending?.cancel()
+    }
+
+    private func finish(_ result: Result<String, any Error>, asked: Asked, streamed: Bool, stopped: Bool) {
+        let userLine = asked.userLine
         switch result {
         case let .success(raw):
-            let line = CompanionPrompt.tidy(raw, persona: persona)
+            let line = CompanionStreamText.visible(raw, persona: asked.persona)
             guard !line.isEmpty else { return bubble.hide() }
             if let userLine { history.append(ChatTurn(role: .user, text: userLine)) }
             history.append(ChatTurn(role: .assistant, text: line))
             history = Array(history.suffix(CompanionPrompt.historyLimit * 2))
             initiative.spoke(at: Date())
-            if nudge == .greeting { playTapMotion() }
-            say(line)
+            lastExchange = CompanionExchange(question: userLine, answer: line, speaker: asked.persona.name,
+                                             documentFingerprint: asked.fingerprint, pageIndex: asked.pageIndex,
+                                             source: asked.source, stopped: stopped)
+            if asked.nudge == .greeting { playTapMotion() }
+            if stopped {
+                // Stopped means quiet: no voice for the half line.
+                if let panel = window { bubble.say(line, parent: panel, typing: false) }
+            } else {
+                say(line, typed: !streamed)
+            }
         case let .failure(error):
             if error is CancellationError { return }
             if userLine == nil {
@@ -1140,18 +1257,24 @@ final class Live2DPanelController: NSWindowController, NSWindowDelegate {
 
     /// Shows the line in her balloon and, unless she is set to be silent, says it with the
     /// best voice that is running. The balloon waits for the voice so the two stay together.
-    private func say(_ line: String) {
+    /// With `typed` false the line is already on screen (it streamed in), so it is not
+    /// typed out again and the balloon does not go back to thinking while the voice renders.
+    private func say(_ line: String, typed: Bool = true) {
         guard let panel = window else { return }
         voiceTask?.cancel()
         voiceTask = nil
         speaker.stop()
         let mode = voiceMode
         guard mode != .off else {
-            bubble.say(line, parent: panel)
+            bubble.say(line, parent: panel, typing: typed)
             return
         }
         let model = selectedCharacter?.personaKey ?? ""
-        if self.voice.waits(mode: mode, line: line, model: model), bubble.mode != .thinking { bubble.think(parent: panel) }
+        if typed, self.voice.waits(mode: mode, line: line, model: model), bubble.mode != .thinking {
+            bubble.think(parent: panel)
+        } else if !typed {
+            bubble.say(line, parent: panel, typing: false)
+        }
         let voice = self.voice
         voiceTask = Task { [weak self] in
             let rendition = await voice.render(line, model: model, mode: mode)
@@ -1160,18 +1283,20 @@ final class Live2DPanelController: NSWindowController, NSWindowDelegate {
             switch rendition {
             case let .audio(audio, _):
                 self.speaker.play(audio)
-                self.bubble.say(line, parent: panel, duration: audio.duration)
+                self.bubble.say(line, parent: panel, typing: typed, duration: audio.duration)
             case let .system(language, pitch, rate):
                 if self.speaker.speak(line, language: language, pitch: pitch, rate: rate) {
-                    self.bubble.say(line, parent: panel, duration: CompanionSpeaker.estimatedDuration(of: line, rate: rate))
+                    self.bubble.say(line, parent: panel, typing: typed,
+                                    duration: CompanionSpeaker.estimatedDuration(of: line, rate: rate))
                 } else if self.missingVoiceNoted.insert(language).inserted {
                     // No macOS voice for this language: say why once, then stay quiet.
-                    self.bubble.say(line + "\n\n" + CompanionSpeaker.missingVoiceMessage(language: language), parent: panel)
+                    self.bubble.say(line + "\n\n" + CompanionSpeaker.missingVoiceMessage(language: language), parent: panel,
+                                    typing: typed)
                 } else {
-                    self.bubble.say(line, parent: panel)
+                    self.bubble.say(line, parent: panel, typing: typed)
                 }
             case .silent:
-                self.bubble.say(line, parent: panel)
+                self.bubble.say(line, parent: panel, typing: typed)
             }
         }
     }
