@@ -1,0 +1,268 @@
+{
+  "entries" : [
+    {
+      "contexts" : [
+        {
+          "bookTitle" : "BERT",
+          "documentFingerprint" : "5692a5514787a8c6727b4ff3b726a3385798bc68e12138d1d4af83947e2acf6e",
+          "lookedUpAt" : "2026-12-19T14:51:31Z",
+          "pageIndex" : 0,
+          "pageLabel" : "1",
+          "sentence" : "Unlike recent language repre- sentation models (Peters et al., 2018a; Radford et al., 2018), BERT is designed to pre- train deep bidirectional representations from unlabeled text by jointly conditioning on both left and right context in all layers.",
+          "surface" : "representations"
+        }
+      ],
+      "definition" : "representation rep·re·sen·ta·tion | ˌreprəˌzenˈtāSHən | noun 1 the action of speaking or acting on behalf of someone or the state of being so represented: asylum-seekers should be guaranteed good legal advice and representation. 2 the description or portrayal of someone or something in a particular way or as being of a certain nature: the representation of women in newspapers. • the depiction of someone or something in a picture or other work of art: Picasso is striving for some absolute representation of reality. • a thing, especially a picture or model, that depicts a likeness or reproduction of someone or something: a striking representation of a vase of flowers. • (in some theories of perception) a mental state or concept regarded as corresponding to a thing perceived. 3 (representations) formal statements made to a higher authority, especially so as to communicate an opinion or register a protest: they took legal advice and made representations to the prosecutors. • a statement or allegation: any buyer was relying on a representation that the tapes were genuine. ORIGIN late Middle English (in the sense ‘image, likeness’): from Old French representation or Latin repraesentatio(n-), from repraesentare ‘bring before, exhibit’ (see represent).",
+      "definitionSource" : "macOS 词典 · 未见中文释义",
+      "etymologies" : [
+        {
+          "source" : "macOS 词典 · 未见中文释义",
+          "text" : "late Middle English (in the sense ‘image, likeness’): from Old French representation or Latin repraesentatio(n-), from repraesentare ‘bring before, exhibit’ (see represent)."
+        }
+      ],
+      "firstLookedUpAt" : "2026-12-19T14:51:31Z",
+      "id" : "DBAD99B9-42F9-4AE9-9AF0-6B23F8FFFE31",
+      "key" : "representations",
+      "lastLookedUpAt" : "2026-12-19T14:51:31Z",
+      "lookupCount" : 1,
+      "term" : "representations",
+      "wiktionaryCheckedAt" : "2026-12-19T14:55:39Z"
+    },
+    {
+      "contexts" : [
+        {
+          "bookTitle" : "BERT",
+          "documentFingerprint" : "5692a5514787a8c6727b4ff3b726a3385798bc68e12138d1d4af83947e2acf6e",
+          "lookedUpAt" : "2026-12-19T14:51:57Z",
+          "pageIndex" : 0,
+          "pageLabel" : "1",
+          "sentence" : "Unlike recent language repre- sentation models (Peters et al., 2018a; Radford et al., 2018), BERT is designed to pre- train deep bidirectional representations from unlabeled text by jointly conditioning on both left and right context in all layers.",
+          "surface" : "conditioning"
+        }
+      ],
+      "definition" : "conditioning | kənˈdiSHəniNG | noun the process of training or accustoming a person or animal to behave in a certain way or to accept certain circumstances: social conditioning.",
+      "definitionSource" : "macOS 词典 · 未见中文释义",
+      "etymologies" : [
+
+      ],
+      "firstLookedUpAt" : "2026-12-19T14:51:57Z",
+      "id" : "85495D22-BC47-45F6-8484-B158B18E3EFC",
+      "key" : "conditioning",
+      "lastLookedUpAt" : "2026-12-19T14:51:57Z",
+      "lookupCount" : 1,
+      "term" : "conditioning",
+      "wiktionaryCheckedAt" : "2026-12-19T14:55:38Z"
+    },
+    {
+      "contexts" : [
+        {
+          "bookTitle" : "BERT",
+          "documentFingerprint" : "5692a5514787a8c6727b4ff3b726a3385798bc68e12138d1d4af83947e2acf6e",
+          "lookedUpAt" : "2026-12-19T14:51:59Z",
+          "pageIndex" : 0,
+          "pageLabel" : "1",
+          "sentence" : "BERT is conceptually simple and empirically powerful.",
+          "surface" : "powerful"
+        }
+      ],
+      "definition" : "powerful pow·er·ful | ˈpou(ə)rf(ə)l | adjective 1 having control and influence over people and events: the world's most powerful nation | powerful financial interests threatened to create a monopoly in land ownership | she was once one of the most powerful women in American business. 2 having or producing great force or energy: a fast, powerful car | computers are now more compact and powerful | biotechnology is an extremely powerful tool. • involving or done with great force or energy: this weekend's powerful earthquake | the explosion was so powerful that it caused cracks in the concrete dome | he delivered a powerful kick. • (of a person or animal) very strong and muscular: his powerful shoulders bulged under his suit | Lewis is a tall, powerful opponent | although small, it was as powerful as a bear. 3 having a strong effect on people's feelings or thoughts: his determination sends a powerful message to the drug industry | they present a powerful argument to the contrary | the photomontages are powerful antiwar images. • strongly felt: few other topics engender such powerful feelings | resist the powerful urge to take a nap in the middle of the day. adverb [as submodifier] mainly dialect very: walking in this weather is powerful hot work. DERIVATIVES powerfulness | ˈpou(ə)rfəlnəs | noun",
+      "definitionSource" : "macOS 词典 · 未见中文释义",
+      "etymologies" : [
+        {
+          "link" : "https:\/\/en.wiktionary.org\/wiki\/powerful#English",
+          "source" : "维基词典 · CC BY-SA 4.0",
+          "text" : "From Middle English pouerful, powarfull. By surface analysis, power + -ful."
+        }
+      ],
+      "firstLookedUpAt" : "2026-12-19T14:51:59Z",
+      "id" : "13534749-A99C-48C0-8B0C-31403890C3DD",
+      "key" : "powerful",
+      "lastLookedUpAt" : "2026-12-19T14:51:59Z",
+      "lookupCount" : 1,
+      "term" : "powerful",
+      "wiktionaryCheckedAt" : "2026-12-19T14:55:38Z"
+    },
+    {
+      "contexts" : [
+        {
+          "bookTitle" : "BERT",
+          "documentFingerprint" : "5692a5514787a8c6727b4ff3b726a3385798bc68e12138d1d4af83947e2acf6e",
+          "lookedUpAt" : "2026-12-19T14:52:40Z",
+          "pageIndex" : 0,
+          "pageLabel" : "1",
+          "sentence" : "It obtains new state-of-the-art re- sults on eleven natural language processing tasks, including pushing the GLUE score to 80.5% (7.7% point absolute improvement), MultiNLI accuracy to 86.7% (4.6% absolute improvement), SQuAD v1.1 question answering Test F1 to 93.2 (1.5 point absolute improvement) and SQuAD v2.0 Test F…",
+          "surface" : "tasks"
+        },
+        {
+          "bookTitle" : "BERT",
+          "documentFingerprint" : "5692a5514787a8c6727b4ff3b726a3385798bc68e12138d1d4af83947e2acf6e",
+          "lookedUpAt" : "2026-12-19T14:52:21Z",
+          "pageIndex" : 0,
+          "pageLabel" : "1",
+          "sentence" : "As a re- sult, the pre-trained BERT model can be fine- tuned with just one additional output layer to create state-of-the-art models for a wide range of tasks, such as question answering and language inference, without substantial task-specific architecture modifications.",
+          "surface" : "tasks"
+        }
+      ],
+      "definition" : "task | task | noun a piece of work to be done or undertaken. (usually be tasked) verb [with object] assign a piece of work to: NATO troops are tasked with separating the warring parties. • make great demands on (someone's resources or abilities): it tasked his diplomatic skill to effect his departure in safety. PHRASES take someone to task reprimand or criticize someone severely for a fault or mistake: he took some military experts to task for their optimistic predictions. ORIGIN Middle English: from an Old Northern French variant of Old French tasche, from medieval Latin tasca, alteration of taxa, from Latin taxare ‘censure, charge’ (see tax). An early sense of the verb was ‘impose a tax on’.",
+      "definitionSource" : "macOS 词典 · 未见中文释义",
+      "etymologies" : [
+        {
+          "source" : "macOS 词典 · 未见中文释义",
+          "text" : "Middle English: from an Old Northern French variant of Old French tasche, from medieval Latin tasca, alteration of taxa, from Latin taxare ‘censure, charge’ (see tax). An early sense of the verb was ‘impose a tax on’."
+        }
+      ],
+      "firstLookedUpAt" : "2026-12-19T14:52:21Z",
+      "id" : "3E513821-0184-411E-B7F9-60D71CF16D45",
+      "key" : "tasks",
+      "lastLookedUpAt" : "2026-12-19T14:52:40Z",
+      "lookupCount" : 2,
+      "term" : "tasks",
+      "wiktionaryCheckedAt" : "2026-12-19T14:55:37Z"
+    },
+    {
+      "contexts" : [
+        {
+          "bookTitle" : "BERT",
+          "documentFingerprint" : "5692a5514787a8c6727b4ff3b726a3385798bc68e12138d1d4af83947e2acf6e",
+          "lookedUpAt" : "2026-12-19T14:54:19Z",
+          "pageIndex" : 0,
+          "pageLabel" : "1",
+          "sentence" : "As a re- sult, the pre-trained BERT model can be fine- tuned with just one additional output layer to create state-of-the-art models for a wide range of tasks, such as question answering and language inference, without substantial task-specific architecture modifications.",
+          "surface" : "state-of-the-art m"
+        }
+      ],
+      "definition" : "state of the art | ˌstād ə(v) T͟Hə ˈärt | noun the most recent stage in the development of a product, incorporating the newest technology, ideas, and features: the state of the art in 3D printing. adjective belonging or relating to the most recent stage of technological development; having or using the latest techniques or equipment: our scientists work in state-of-the-art facilities | the security system is state of the art | a studio known for its state-of-the-art digital technology.",
+      "definitionSource" : "macOS 词典 · 未见中文释义",
+      "etymologies" : [
+
+      ],
+      "firstLookedUpAt" : "2026-12-19T14:54:19Z",
+      "id" : "A7DDA1A4-05F5-467B-9402-00DCA75B3542",
+      "key" : "state of the art",
+      "lastLookedUpAt" : "2026-12-19T14:54:19Z",
+      "lookupCount" : 1,
+      "term" : "state of the art",
+      "wiktionaryCheckedAt" : "2026-12-19T14:55:36Z"
+    },
+    {
+      "contexts" : [
+        {
+          "bookTitle" : "BERT",
+          "documentFingerprint" : "5692a5514787a8c6727b4ff3b726a3385798bc68e12138d1d4af83947e2acf6e",
+          "lookedUpAt" : "2026-12-19T14:54:45Z",
+          "pageIndex" : 0,
+          "pageLabel" : "1",
+          "sentence" : "As a re- sult, the pre-trained BERT model can be fine- tuned with just one additional output layer to create state-of-the-art models for a wide range of tasks, such as question answering and language inference, without substantial task-specific architecture modifications.",
+          "surface" : "output"
+        }
+      ],
+      "definition" : "output out·put | ˈoutˌpo͝ot | noun 1 the amount of something produced by a person, machine, or industry: efficiency can lead to higher outputs | the diverse range of Liszt's output. • the action or process of producing something: the output of epinephrine. • the power, energy, or other results supplied by a device or system: the quality of the output from the printer is very good. 2 Electronics a place where power or information leaves a system. verb (outputs, outputting; past and past participle output or past and past participle outputted) [with object] produce, deliver, or supply (data) using a computer or other device: you can output the image directly to a video recording system. DERIVATIVES outputter | ˈoutˌpo͝odər | noun",
+      "definitionSource" : "macOS 词典 · 未见中文释义",
+      "etymologies" : [
+        {
+          "link" : "https:\/\/en.wiktionary.org\/wiki\/output#English",
+          "source" : "维基词典 · CC BY-SA 4.0",
+          "text" : "From out + (verb) put; nominalisation of put out."
+        }
+      ],
+      "firstLookedUpAt" : "2026-12-19T14:54:45Z",
+      "id" : "3EA9F6E5-E5DB-43D3-84EE-436D6F20EBDA",
+      "key" : "output",
+      "lastLookedUpAt" : "2026-12-19T14:54:45Z",
+      "lookupCount" : 1,
+      "term" : "output",
+      "wiktionaryCheckedAt" : "2026-12-19T14:55:36Z"
+    },
+    {
+      "contexts" : [
+        {
+          "bookTitle" : "BERT",
+          "documentFingerprint" : "5692a5514787a8c6727b4ff3b726a3385798bc68e12138d1d4af83947e2acf6e",
+          "lookedUpAt" : "2026-12-19T14:55:53Z",
+          "pageIndex" : 0,
+          "pageLabel" : "1",
+          "sentence" : "As a re- sult, the pre-trained BERT model can be fine- tuned with just one additional output layer to create state-of-the-art models for a wide range of tasks, such as question answering and language inference, without substantial task-specific architecture modifications.",
+          "surface" : "layer"
+        }
+      ],
+      "definition" : "layer lay·er | ˈlāər | noun 1 a sheet, quantity, or thickness of material, typically one of several, covering a surface or body: bears depend on a layer of blubber to keep them warm in the water | a larger missile would provide a layer of defense at higher altitudes figurative. • a level of seniority in the hierarchy of an organization: a managerial layer. 2 [in combination] a person or thing that lays something: the worms are prolific egg-layers. 3 a shoot fastened down to take root while attached to the parent plant: they can be increased from cuttings and layers. verb [with object] 1 arrange in a layer or layers: in an ovenproof dish layer the potato and zucchini slices. • cut (hair) in overlapping layers: we layered the hair to give her lots of styling alternatives. 2 propagate (a plant) as a layer. PHRASAL VERBS layer up dress in multiple layers of clothing in order to keep warm: plan how to keep warm by layering up, having hot drinks, and staying active | she layered up in a plaid coat. ORIGIN Middle English (denoting a mason): from lay1 + -er1. The sense ‘stratum of material covering a surface’ (early 17th century) may represent a respelling of an obsolete agricultural use of lair1 denoting quality of soil.",
+      "definitionSource" : "macOS 词典 · 未见中文释义",
+      "etymologies" : [
+        {
+          "source" : "macOS 词典 · 未见中文释义",
+          "text" : "Middle English (denoting a mason): from lay1 + -er1. The sense ‘stratum of material covering a surface’ (early 17th century) may represent a respelling of an obsolete agricultural use of lair1 denoting quality of soil."
+        },
+        {
+          "link" : "https:\/\/en.wiktionary.org\/wiki\/layer#English",
+          "source" : "维基词典 · CC BY-SA 4.0",
+          "text" : "词源 1：Appears at first glance to be from Middle English leyer, leyare (“a layer of stones or bricks”), equivalent to lay + -er. In which case, ultimately identical to etymology 2 below. For the pronunciation compare prayer.\n\nHowever, this word layer (referring to a thickness of a material covering a surface) has also been argued to be from a respelling of an obsolete sense of the word lair that was once used by farmers, which had to do with soil. The connecting sense between the usual meaning of lair and the specialised farming meaning was: an area where cows typically rest, the ground being fertilised by their waste. Related to lie, ledger.\n\n词源 2：Etymology tree\n\nProto-Indo-European *legʰ-\n\nProto-Indo-European *-yeti\nProto-Indo-European *-éyeti\n\nProto-Indo-European *logʰéyeti\nProto-Germanic *lagjaną\nProto-West Germanic *laggjan\nOld English leċġan\nMiddle English leyen\nEnglish lay\n\nProto-Indo-European *-eh₂\n\nProto-Indo-European *-os?\n\nProto-Indo-European *-o-\n\nProto-Indo-European *-so-\n\nProto-Indo-European *-eh₂so-\n\nProto-Indo-European *-is\nProto-Indo-European *-yós\n\nProto-Indo-European *-eh₂s(i)yós\nProto-Italic *-āsijos\nProto-Italic *-āsios\nLatin -āriusnom.\nLatin -āriusbor.\nProto-Germanic *-ārijaz\nProto-West Germanic *-ārī\nOld English -ere\nMiddle English -ere\n\n▲\n\nLatin -ārius\nOld French -ierbor.\nMiddle English -er\n\nEnglish -er\n\nEnglish layer\n\nFrom lay + -er."
+        }
+      ],
+      "firstLookedUpAt" : "2026-12-19T14:55:53Z",
+      "id" : "4F553DC1-01C0-4F63-86B0-E193D16AD01E",
+      "key" : "layer",
+      "lastLookedUpAt" : "2026-12-19T14:55:53Z",
+      "lookupCount" : 1,
+      "term" : "layer",
+      "wiktionaryCheckedAt" : "2026-12-19T14:55:58Z"
+    },
+    {
+      "contexts" : [
+        {
+          "bookTitle" : "BERT",
+          "documentFingerprint" : "5692a5514787a8c6727b4ff3b726a3385798bc68e12138d1d4af83947e2acf6e",
+          "lookedUpAt" : "2026-12-19T19:42:26Z",
+          "pageIndex" : 0,
+          "pageLabel" : "1",
+          "sentence" : "Unlike recent language representation models (Peters et al., 2018a; Radford et al., 2018), BERT is designed to pretrain deep bidirectional representations from unlabeled text by jointly conditioning on both left and right context in all layers.",
+          "surface" : "bidirectional"
+        }
+      ],
+      "definition" : "bidirectional bi·di·rec·tion·al | ˌbīdəˈrekSH(ə)n(ə)l, ˌbīˌdīˈrekSH(ə)n(ə)l | adjective functioning in two directions: most connected devices allow bidirectional communication | the bidirectional charger will allow homeowners to draw electricity from their cars.",
+      "definitionSource" : "macOS 词典 · 未见中文释义",
+      "etymologies" : [
+        {
+          "link" : "https:\/\/en.wiktionary.org\/wiki\/bidirectional#English",
+          "source" : "维基词典 · CC BY-SA 4.0",
+          "text" : "Etymology tree\n\nProto-Indo-European *dwóh₁\nProto-Indo-European *dwi-\nProto-Italic *dwi-\nLatin bi-bor.\nEnglish bi-\n\nEnglish direction\n\nProto-Indo-European *h₂el-\n\nProto-Indo-European *-is\n\nProto-Indo-European *h₂élisder.?\nProto-Italic *-ālis\nLatin -ālislbor.\nOld French -albor.\n\n▲\n\nLatin -ālis\nOld French -elbor.\n\n▲\n\nLatin -ālisbor.\n\nMiddle English -al\nEnglish -al\n\nEnglish directional\n\nEnglish bidirectional\n\nFrom bi- + directional."
+        }
+      ],
+      "firstLookedUpAt" : "2026-12-19T19:42:26Z",
+      "id" : "66E57F82-E831-456C-8D33-319945CCADD5",
+      "key" : "bidirectional",
+      "lastLookedUpAt" : "2026-12-19T19:42:26Z",
+      "lookupCount" : 1,
+      "term" : "bidirectional",
+      "wiktionaryCheckedAt" : "2026-12-19T19:42:36Z"
+    },
+    {
+      "contexts" : [
+        {
+          "bookTitle" : "BERT",
+          "documentFingerprint" : "5692a5514787a8c6727b4ff3b726a3385798bc68e12138d1d4af83947e2acf6e",
+          "lookedUpAt" : "2026-12-19T19:58:45Z",
+          "pageIndex" : 0,
+          "pageLabel" : "1",
+          "sentence" : "As a result, the pre-trained BERT model can be finetuned with just one additional output layer to create state-of-the-art models for a wide range of tasks, such as question answering and language inference, without substantial task-specific architecture modifications.",
+          "surface" : "modifications"
+        }
+      ],
+      "definition" : "modification mod·i·fi·ca·tion | ˌmädəfəˈkāSHən | noun the action of modifying something: the parts supplied should fit with little or no modification. • a change made: there will be a number of modifications to the engines. ORIGIN late 15th century (in Scots law, denoting the assessment of a payment): from French, or from Latin modificatio(n-), from modificare (see modify).",
+      "definitionSource" : "macOS 词典 · 未见中文释义",
+      "etymologies" : [
+        {
+          "source" : "macOS 词典 · 未见中文释义",
+          "text" : "late 15th century (in Scots law, denoting the assessment of a payment): from French, or from Latin modificatio(n-), from modificare (see modify)."
+        }
+      ],
+      "firstLookedUpAt" : "2026-12-19T19:58:45Z",
+      "id" : "8C55B462-D6D3-4F82-894D-95B324989EF2",
+      "key" : "modifications",
+      "lastLookedUpAt" : "2026-12-19T19:58:45Z",
+      "lookupCount" : 1,
+      "term" : "modifications",
+      "wiktionaryCheckedAt" : "2026-12-19T19:58:52Z"
+    }
+  ],
+  "version" : 1
+}
