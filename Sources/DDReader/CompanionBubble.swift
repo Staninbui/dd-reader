@@ -74,7 +74,15 @@ final class ComicBubbleView: NSView {
     }
 
     override func mouseDown(with event: NSEvent) { onClick?() }
-    override func menu(for event: NSEvent) -> NSMenu? { contextMenu?() }
+    override func menu(for event: NSEvent) -> NSMenu? { contextMenu?().map(Self.balloonStyled) }
+
+    /// The balloon is white in light and dark mode alike. A menu in dark appearance is a
+    /// see-through dark material, so over the white balloon it turned mid-gray under white
+    /// text and was hard to read. The menu goes light to match the balloon: black on light.
+    static func balloonStyled(_ menu: NSMenu) -> NSMenu {
+        menu.appearance = NSAppearance(named: .aqua)
+        return menu
+    }
     override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
 }
 
@@ -124,6 +132,9 @@ final class CompanionBubble: NSObject, NSTextFieldDelegate {
         panel.isOpaque = false
         panel.backgroundColor = .clear
         panel.hasShadow = false
+        // Everything on the balloon is drawn for a white background, so the panel stays
+        // in light appearance too: caret, text selection and menus match the balloon.
+        panel.appearance = NSAppearance(named: .aqua)
         panel.isReleasedWhenClosed = false
         panel.hidesOnDeactivate = false
         panel.becomesKeyOnlyIfNeeded = true
