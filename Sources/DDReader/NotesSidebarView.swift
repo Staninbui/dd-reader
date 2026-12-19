@@ -63,6 +63,7 @@ final class NotesSidebarView: NSView, NSTableViewDataSource, NSTableViewDelegate
     let reader: Reader
     let searchField = IsolatedUndoSearchField(frame: .zero)
     let clearSearchButton = IconButton(symbol: "xmark.circle.fill", label: "清除")
+    let exportButton = IconButton(symbol: "square.and.arrow.up", label: "导出到 Obsidian")
     let tableView = NSTableView()
     let scrollView = NSScrollView()
     let emptyLabel = NSTextField(wrappingLabelWithString: "暂无笔记")
@@ -120,6 +121,7 @@ final class NotesSidebarView: NSView, NSTableViewDataSource, NSTableViewDelegate
     var onPreviewNote: ((ReadingNote) -> Void)?
     var onSendNote: ((ReadingNote) -> Void)?
     var onOpenSendQueue: (() -> Void)?
+    var onExportToObsidian: (() -> Void)?
     var confirmLocalOnlyDelete: ((ReadingNote, @escaping () -> Void) -> Void)?
 
     weak var notionSendCoordinator: NotionSendCoordinator? {
@@ -228,6 +230,15 @@ final class NotesSidebarView: NSView, NSTableViewDataSource, NSTableViewDelegate
             searchRow?.stroke = focused ? .controlAccentColor : Theme.cardBorder
             searchRow?.strokeWidth = focused ? 1.5 : 0.5
         }
+        exportButton.target = self
+        exportButton.action = #selector(exportClicked)
+        exportButton.toolTip = "把这本书的笔记存成 Markdown，放进 Obsidian 库（⇧⌘E）"
+        exportButton.setAccessibilityLabel("把这本书的笔记导出到 Obsidian")
+        exportButton.setContentHuggingPriority(.required, for: .horizontal)
+        let searchLine = NSStackView(views: [searchRow, exportButton])
+        searchLine.orientation = .horizontal
+        searchLine.alignment = .centerY
+        searchLine.spacing = 4
 
         // 5. Ambiguous candidate picker (Constraint #1)
         candidatePanel.orientation = .vertical
@@ -346,7 +357,7 @@ final class NotesSidebarView: NSView, NSTableViewDataSource, NSTableViewDelegate
         mainStack.alignment = .leading
         mainStack.spacing = 6
         mainStack.translatesAutoresizingMaskIntoConstraints = false
-        for view in [loadIssueBanner, oldVersionBanner, offlineBanner, notionTargetBanner, searchRow,
+        for view in [loadIssueBanner, oldVersionBanner, offlineBanner, notionTargetBanner, searchLine,
                      candidatePanel, inlineEditorContainer, scrollView] {
             mainStack.addArrangedSubview(view)
             view.widthAnchor.constraint(equalTo: mainStack.widthAnchor).isActive = true
@@ -423,6 +434,7 @@ final class NotesSidebarView: NSView, NSTableViewDataSource, NSTableViewDelegate
 
     func reload() {
         guard let store = reader.notes else {
+            exportButton.isEnabled = false
             displayedNotes = []
             tableView.reloadData()
             onNotesCountChange?(0)
@@ -519,6 +531,7 @@ final class NotesSidebarView: NSView, NSTableViewDataSource, NSTableViewDelegate
         }
 
         guard let fp = activeFingerprint else {
+            exportButton.isEnabled = false
             displayedNotes = []
             emptyLabel.stringValue = "打开 PDF 后即可浏览和管理本书笔记"
             emptyLabel.isHidden = false
@@ -529,6 +542,7 @@ final class NotesSidebarView: NSView, NSTableViewDataSource, NSTableViewDelegate
 
         let allDocNotes = store.notes(for: fp)
         onNotesCountChange?(allDocNotes.count)
+        exportButton.isEnabled = !allDocNotes.isEmpty
         let pageIndices = Set(allDocNotes.map(\.source.pageIndex))
         let layouts = (offlineFingerprint == nil && reader.currentFingerprint == fp)
             ? reader.columnLayouts(forPageIndices: pageIndices)
@@ -730,6 +744,7 @@ final class NotesSidebarView: NSView, NSTableViewDataSource, NSTableViewDelegate
     @objc private func saveEditClicked() { commitActiveEdit() }
     @objc private func cancelEditClicked() { cancelActiveEdit() }
     @objc private func openQueueClicked() { onOpenSendQueue?() }
+    @objc private func exportClicked() { onExportToObsidian?() }
     @objc private func resumeQueueClicked() {
         guard let coord = notionSendCoordinator else { return }
         Task { @MainActor [weak self] in

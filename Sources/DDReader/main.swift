@@ -17,6 +17,7 @@ final class Application: NSObject, NSApplicationDelegate, NSWindowDelegate {
     private var sendQueueWindow: NotionSendQueueWindowController?
     private var aiSettingsWindow: AISettingsWindowController?
     private var live2DPanel: Live2DPanelController?
+    private lazy var obsidianExport = ObsidianExportController(window: window, reader: reader, notes: notes)
     private lazy var reader = Reader(history: history, notes: notes)
     private let hud = ReaderHUD()
     private let lookupGestureMenu = LookupGestureMenu()
@@ -56,6 +57,7 @@ final class Application: NSObject, NSApplicationDelegate, NSWindowDelegate {
         appMenu.addItem(withTitle: "设置…", action: #selector(openSettings), keyEquivalent: ",").target = self
         appMenu.addItem(withTitle: "Notion 发送队列…", action: #selector(openNotionSendQueueMenu), keyEquivalent: "").target = self
         appMenu.addItem(withTitle: "AI 解释设置…", action: #selector(openAISettings(_:)), keyEquivalent: "").target = self
+        appMenu.addItem(withTitle: "Obsidian 导出设置…", action: #selector(chooseObsidianVault), keyEquivalent: "").target = self
         let onlineItem = appMenu.addItem(withTitle: "联网功能", action: nil, keyEquivalent: "")
         let onlineMenu = NSMenu(title: "联网功能")
         onlineItem.submenu = onlineMenu
@@ -74,6 +76,11 @@ final class Application: NSObject, NSApplicationDelegate, NSWindowDelegate {
         file.addItem(withTitle: "打开…", action: #selector(choose), keyEquivalent: "o").target = self
         let recentItem = file.addItem(withTitle: "最近打开", action: nil, keyEquivalent: "")
         recentItem.submenu = recentMenu
+        file.addItem(.separator())
+        let exportBook = file.addItem(withTitle: "导出本书笔记到 Obsidian", action: #selector(exportBookToObsidian), keyEquivalent: "e")
+        exportBook.keyEquivalentModifierMask = [.command, .shift]
+        exportBook.target = self
+        file.addItem(withTitle: "导出全部笔记到 Obsidian", action: #selector(exportAllToObsidian), keyEquivalent: "").target = self
         file.addItem(.separator())
         file.addItem(withTitle: "关闭", action: #selector(NSWindow.performClose(_:)), keyEquivalent: "w")
         let edit = submenu("编辑")
@@ -146,6 +153,9 @@ final class Application: NSObject, NSApplicationDelegate, NSWindowDelegate {
         }
         workspace.notesSidebar.onOpenSendQueue = { [weak self] in
             self?.openNotionSendQueue()
+        }
+        workspace.notesSidebar.onExportToObsidian = { [weak self] in
+            self?.exportBookToObsidian()
         }
         let view = reader.view
         view.registerForDraggedTypes([.fileURL])
@@ -509,6 +519,21 @@ final class Application: NSObject, NSApplicationDelegate, NSWindowDelegate {
             aiSettingsWindow = AISettingsWindowController()
         }
         aiSettingsWindow?.showWindow(self)
+    }
+
+    @objc private func chooseObsidianVault() {
+        obsidianExport.chooseVault()
+    }
+
+    /// The book whose notes the sidebar shows: the open one, or one read offline.
+    @objc private func exportBookToObsidian() {
+        workspace?.notesSidebar.flushPendingEdits()
+        obsidianExport.exportBook(fingerprint: workspace?.notesSidebar.activeFingerprint ?? reader.currentFingerprint)
+    }
+
+    @objc private func exportAllToObsidian() {
+        workspace?.notesSidebar.flushPendingEdits()
+        obsidianExport.exportAll()
     }
 
     /// Prototype: a Live2D character standing on the reading window, from the sample
