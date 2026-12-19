@@ -94,6 +94,13 @@ private actor FakeEtymology: EtymologyService {
                 == "He said \"the throughput is fine.\"")
     }
 
+    @Test func lineEndHyphensJoinWithAnyLineBreak() {
+        #expect(VocabularyContext.clean("the repre-\r\nsentation and re-\nsult, soft\u{AD}\nware") ==
+                "the representation and result, software")
+        // A capital after the break is a name or a new item, not a broken word.
+        #expect(VocabularyContext.clean("Anglo-\nSaxon") == "Anglo- Saxon")
+    }
+
     @Test func blankLineEndsTheSentence() {
         let text = "Chapter 8\n\nOptimization matters here"
         #expect(VocabularyContext.sentence(in: text, around: range(of: "Optimization", in: text))

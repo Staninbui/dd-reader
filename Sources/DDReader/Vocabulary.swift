@@ -124,7 +124,7 @@ enum VocabularyContext {
     /// One line: hyphenation at line ends undone, whitespace collapsed, long sentences
     /// trimmed around the word with an ellipsis.
     static func clean(_ text: String, focus: String? = nil, keepingAround offset: Int? = nil) -> String {
-        var joined = text.replacingOccurrences(of: #"(\p{Ll})[-\u{2010}\u{2011}\u{AD}]\s*\n\s*(\p{Ll})"#,
+        var joined = text.replacingOccurrences(of: #"(\p{Ll})[-\x{2010}\x{2011}\x{AD}][ \t]*\R\s*(\p{Ll})"#,
                                                with: "$1$2", options: .regularExpression)
         joined = joined.replacingOccurrences(of: #"\s+"#, with: " ", options: .regularExpression)
             .trimmingCharacters(in: .whitespaces)
