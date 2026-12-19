@@ -18,6 +18,8 @@ final class Application: NSObject, NSApplicationDelegate, NSWindowDelegate {
     private var aiSettingsWindow: AISettingsWindowController?
     private var live2DPanel: Live2DPanelController?
     private lazy var obsidianExport = ObsidianExportController(window: window, reader: reader, notes: notes)
+    private let vocabulary = VocabularyStore(storageURL: VocabularyStore.defaultStorageURL())
+    private lazy var ankiExport = AnkiExportController(window: window, reader: reader, vocabulary: vocabulary)
     private lazy var reader = Reader(history: history, notes: notes)
     private let hud = ReaderHUD()
     private let lookupGestureMenu = LookupGestureMenu()
@@ -38,6 +40,7 @@ final class Application: NSObject, NSApplicationDelegate, NSWindowDelegate {
         applyFallbackIcon()
         history.load()
         notes.load()
+        vocabulary.load()
         notion.loadSavedState()
         notionSendCoordinator.loadQueueAndReconcileOnLaunch()
         notionSendCoordinator.startMonitoring()
@@ -58,6 +61,7 @@ final class Application: NSObject, NSApplicationDelegate, NSWindowDelegate {
         appMenu.addItem(withTitle: "Notion 发送队列…", action: #selector(openNotionSendQueueMenu), keyEquivalent: "").target = self
         appMenu.addItem(withTitle: "AI 解释设置…", action: #selector(openAISettings(_:)), keyEquivalent: "").target = self
         appMenu.addItem(withTitle: "Obsidian 导出设置…", action: #selector(chooseObsidianVault), keyEquivalent: "").target = self
+        appMenu.addItem(withTitle: "Anki 生词卡设置…", action: #selector(chooseAnkiFolder), keyEquivalent: "").target = self
         let onlineItem = appMenu.addItem(withTitle: "联网功能", action: nil, keyEquivalent: "")
         let onlineMenu = NSMenu(title: "联网功能")
         onlineItem.submenu = onlineMenu
@@ -81,6 +85,10 @@ final class Application: NSObject, NSApplicationDelegate, NSWindowDelegate {
         exportBook.keyEquivalentModifierMask = [.command, .shift]
         exportBook.target = self
         file.addItem(withTitle: "导出全部笔记到 Obsidian", action: #selector(exportAllToObsidian), keyEquivalent: "").target = self
+        let exportWords = file.addItem(withTitle: "导出全部生词卡到 Anki", action: #selector(exportAllToAnki), keyEquivalent: "e")
+        exportWords.keyEquivalentModifierMask = [.command, .option]
+        exportWords.target = self
+        file.addItem(withTitle: "导出本书生词卡到 Anki", action: #selector(exportBookToAnki), keyEquivalent: "").target = self
         file.addItem(.separator())
         file.addItem(withTitle: "关闭", action: #selector(NSWindow.performClose(_:)), keyEquivalent: "w")
         let edit = submenu("编辑")
@@ -139,7 +147,9 @@ final class Application: NSObject, NSApplicationDelegate, NSWindowDelegate {
         window.contentMinSize = NSSize(width: 520, height: 320)
         let content = window.contentView!
         window.reader = reader
-        let workspace = ReadingWorkspace(reader: reader)
+        let dictionary = DictionarySession()
+        dictionary.vocabulary = vocabulary
+        let workspace = ReadingWorkspace(reader: reader, dictionary: dictionary)
         self.workspace = workspace
         workspace.notesSidebar.onRequestRelinkFile = { [weak self] expectedFP in
             self?.chooseFileForOfflineNotes(expectedFingerprint: expectedFP)
@@ -228,6 +238,7 @@ final class Application: NSObject, NSApplicationDelegate, NSWindowDelegate {
         workspace?.notesSidebar.flushPendingEdits()
         history.flushCurrent()
         notes.flushDrafts()
+        vocabulary.flush()
         reader.cleanupTransientAnnotations()
     }
 
@@ -235,6 +246,7 @@ final class Application: NSObject, NSApplicationDelegate, NSWindowDelegate {
         workspace?.notesSidebar.flushPendingEdits()
         history.flushCurrent()
         notes.flushDrafts()
+        vocabulary.flush()
         notionSendCoordinator.stopMonitoring()
     }
 
@@ -534,6 +546,20 @@ final class Application: NSObject, NSApplicationDelegate, NSWindowDelegate {
     @objc private func exportAllToObsidian() {
         workspace?.notesSidebar.flushPendingEdits()
         obsidianExport.exportAll()
+    }
+
+    @objc private func chooseAnkiFolder() {
+        ankiExport.chooseFolder()
+    }
+
+    @objc private func exportAllToAnki() {
+        ankiExport.exportAll()
+    }
+
+    /// The open book's looked-up words.
+    @objc private func exportBookToAnki() {
+        let title = reader.currentURL.map { NotionNoteSendPayload.strippedBookName(from: $0.lastPathComponent) }
+        ankiExport.exportBook(fingerprint: reader.currentFingerprint, title: title)
     }
 
     /// Prototype: a Live2D character standing on the reading window, from the sample

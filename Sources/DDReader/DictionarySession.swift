@@ -23,6 +23,11 @@ final class DictionarySession {
     private(set) var etymologyLoading = false
     var voices: [String] { speaker.voices }
     var onChange: (() -> Void)?
+    /// Where looked-up words are kept for the Anki export. A lookup is kept only when it
+    /// came with a context and the dictionary found it.
+    var vocabulary: VocabularyStore?
+    /// The book, page and sentence of the current lookup; nil for lookups not to keep.
+    private(set) var context: WordContext?
 
     init(service: any DictionaryService = LocalDictionary(), speaker: any Pronouncing = Pronunciation(),
          etymology: (any EtymologyService)? = WiktionaryEtymology(), online: OnlineAccess = .shared,
@@ -43,6 +48,7 @@ final class DictionarySession {
         pending?.cancel()
         pending = nil
         requestedTerm = ""
+        context = nil
         stop()
         term = ""
         choices = []
@@ -53,9 +59,13 @@ final class DictionarySession {
     }
 
     @discardableResult
-    func search(_ text: String) -> Task<Void, Never> {
+    func search(_ text: String, context: WordContext? = nil) -> Task<Void, Never> {
         // Mouse-up can commit the same range that already settled during the hold.
-        if let pending, text == choices.first, requestedTerm == text { return pending }
+        if let pending, text == choices.first, requestedTerm == text {
+            if self.context == nil, let context { self.context = context }
+            return pending
+        }
+        self.context = context
         choices = PhraseCandidates.choices(text)
         return select(choices.first ?? "")
     }
@@ -74,6 +84,8 @@ final class DictionarySession {
             guard !requested.isEmpty, !Task.isCancelled else { return }
             let result = await Self.resolve(requested, using: service)
             guard !Task.isCancelled, let self else { return }
+            // Read after the reply: the context can arrive while the lookup is running.
+            let context = self.context
             if let base = result.base, !choices.contains(base) { choices.append(base) }
             if term != result.match { stop() }
             term = result.match
@@ -84,6 +96,10 @@ final class DictionarySession {
             if !result.source.isEmpty, !result.match.contains(" "),
                let origin = LocalOrigin.extract(from: result.text) {
                 localOrigin = EtymologyEntry(text: origin, source: result.source, link: nil)
+            }
+            if !result.source.isEmpty, let context, let vocabulary {
+                vocabulary.record(term: result.match, definition: result.text, source: result.source, context: context)
+                if let localOrigin { vocabulary.attachEtymology(term: result.match, entries: [localOrigin]) }
             }
             refreshEtymology()
             onChange?()
@@ -188,6 +204,8 @@ final class DictionarySession {
             switch outcome {
             case let .success(.found(entry)):
                 self.etymologyEntries = local + [entry]
+                // Only words already kept get it; a lookup without context stays unrecorded.
+                self.vocabulary?.attachEtymology(term: requested, entries: [entry])
             case .success(.missing):
                 if local.isEmpty { self.etymologyNote = "维基词典没有收录这个词的英语词源。" }
             case .failure:

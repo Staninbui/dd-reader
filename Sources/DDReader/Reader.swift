@@ -63,6 +63,8 @@ final class Reader: NSObject {
     private(set) var previewResult: WordPreview?
     private(set) var sentence: SentenceScope?
     private(set) var needsConfirmation = false
+    /// True while the preview being shown comes from resting the pointer with the hover key.
+    private(set) var previewingHover = false
     var onPreview: ((WordPreview?, String) -> Void)?
     private weak var previewedSelection: PDFSelection?
     weak var querySelection: PDFSelection?
@@ -369,6 +371,8 @@ final class Reader: NSObject {
         dismissPreview()
         view.currentSelection = word
         querySelection = view.currentSelection
+        previewingHover = true
+        defer { previewingHover = false }
         previewSelection()
         return true
     }

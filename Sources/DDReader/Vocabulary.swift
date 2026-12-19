@@ -1,0 +1,386 @@
+import Foundation
+
+// MARK: - Records
+
+/// Where a word was looked up: the book, the page and the sentence around it.
+struct WordContext: Codable, Equatable, Sendable {
+    let documentFingerprint: String
+    /// The book's name without its extension.
+    let bookTitle: String
+    let pageIndex: Int
+    let pageLabel: String?
+    /// The sentence the word was read in, on one line.
+    let sentence: String
+    /// The text as it was selected, e.g. "running" when the dictionary answered with "run".
+    let surface: String
+    let lookedUpAt: Date
+
+    /// "印刷页 42", or "PDF 第 43 页" when the page has no printed label.
+    var pageDisplay: String {
+        if let label = pageLabel?.trimmingCharacters(in: .whitespacesAndNewlines), !label.isEmpty {
+            return "印刷页 \(label)"
+        }
+        return "PDF 第 \(pageIndex + 1) 页"
+    }
+}
+
+/// One etymology kept with a word. The link is a string so the file stays plain JSON.
+struct StoredEtymology: Codable, Equatable, Sendable {
+    let text: String
+    let source: String
+    let link: String?
+
+    init(text: String, source: String, link: String?) {
+        self.text = text
+        self.source = source
+        self.link = link
+    }
+
+    init(_ entry: EtymologyEntry) {
+        self.init(text: entry.text, source: entry.source, link: entry.link?.absoluteString)
+    }
+
+    var isWiktionary: Bool { source == WiktionaryEtymology.sourceLabel }
+}
+
+/// A word or short phrase the reader looked up, once per word however often it was looked up.
+struct VocabularyEntry: Codable, Equatable, Identifiable, Sendable {
+    static let maxContexts = 3
+
+    let id: UUID
+    /// Lowercased, single-spaced headword; one entry per key.
+    let key: String
+    /// The headword as the dictionary answered it.
+    var term: String
+    var definition: String
+    var definitionSource: String
+    var etymologies: [StoredEtymology]
+    /// Newest first, at most `maxContexts`, one per sentence.
+    var contexts: [WordContext]
+    var lookupCount: Int
+    let firstLookedUpAt: Date
+    var lastLookedUpAt: Date
+    /// When Wiktionary was last asked for this word, found or not, so an export does not ask again.
+    var wiktionaryCheckedAt: Date?
+
+    var hasWiktionaryEtymology: Bool { etymologies.contains(where: \.isWiktionary) }
+
+    func appears(in fingerprint: String) -> Bool {
+        contexts.contains { $0.documentFingerprint == fingerprint }
+    }
+}
+
+/// Which looked-up terms are worth keeping, and under what key.
+enum VocabularyKey {
+    static let maxWords = 4
+
+    /// A lowercased, single-spaced key for a word or a phrase of up to four words, or nil
+    /// for anything else (sentences, formulas, identifiers, numbers).
+    static func normalize(_ term: String) -> String? {
+        let words = term.split(whereSeparator: { $0.isWhitespace })
+        guard !words.isEmpty, words.count <= maxWords else { return nil }
+        let joined = words.joined(separator: " ")
+        guard WiktionaryEtymology.isQueryable(joined) else { return nil }
+        return joined.lowercased()
+    }
+}
+
+// MARK: - Sentence around a word
+
+enum VocabularyContext {
+    static let maxSentenceLength = 320
+
+    /// The sentence around `range` in a page's text: back to the previous full stop,
+    /// question or exclamation mark (or a blank line), forward to the next one. Used when
+    /// the column-aware sentence finder cannot place the selection.
+    static func sentence(in text: String, around range: NSRange) -> String {
+        let source = text as NSString
+        guard range.location != NSNotFound, range.location <= source.length else { return "" }
+        let anchor = NSRange(location: range.location, length: min(range.length, source.length - range.location))
+        var start = anchor.location
+        while start > 0 {
+            if isBoundary(source, endingAt: start - 1) { break }
+            start -= 1
+        }
+        var end = NSMaxRange(anchor)
+        while end < source.length {
+            let character = source.character(at: end)
+            end += 1
+            if isTerminator(character) {
+                // Keep a closing quote or bracket with its sentence.
+                var after = end
+                while after < source.length, isCloser(source.character(at: after)) { after += 1 }
+                if after >= source.length || isSpace(source.character(at: after)) {
+                    end = after
+                    break
+                }
+            }
+            if isParagraphBreak(source, at: end - 1) { end -= 1; break }
+        }
+        return clean(source.substring(with: NSRange(location: start, length: end - start)),
+                     focus: source.substring(with: anchor), keepingAround: anchor.location - start)
+    }
+
+    /// One line: hyphenation at line ends undone, whitespace collapsed, long sentences
+    /// trimmed around the word with an ellipsis.
+    static func clean(_ text: String, focus: String? = nil, keepingAround offset: Int? = nil) -> String {
+        var joined = text.replacingOccurrences(of: #"(\p{Ll})[-\u{2010}\u{2011}\u{AD}]\s*\n\s*(\p{Ll})"#,
+                                               with: "$1$2", options: .regularExpression)
+        joined = joined.replacingOccurrences(of: #"\s+"#, with: " ", options: .regularExpression)
+            .trimmingCharacters(in: .whitespaces)
+        guard joined.count > maxSentenceLength else { return joined }
+        let characters = Array(joined)
+        var focusOffset = offset ?? 0
+        if let focus, !focus.isEmpty, let found = joined.range(of: focus, options: .caseInsensitive) {
+            focusOffset = joined.distance(from: joined.startIndex, to: found.lowerBound)
+        }
+        let center = min(max(focusOffset, 0), characters.count - 1)
+        var lower = max(0, center - maxSentenceLength / 2)
+        let upper = min(characters.count, lower + maxSentenceLength)
+        lower = max(0, upper - maxSentenceLength)
+        let slice = String(characters[lower..<upper]).trimmingCharacters(in: .whitespaces)
+        return (lower > 0 ? "…" : "") + slice + (upper < characters.count ? "…" : "")
+    }
+
+    private static func isTerminator(_ c: unichar) -> Bool { c == 0x2E || c == 0x21 || c == 0x3F }
+    private static func isSpace(_ c: unichar) -> Bool {
+        c == 0x20 || c == 0x0A || c == 0x0D || c == 0x09 || c == 0xA0
+    }
+    private static func isCloser(_ c: unichar) -> Bool {
+        [0x22, 0x27, 0x29, 0x5D, 0x201D, 0x2019].contains(c)
+    }
+
+    private static func isParagraphBreak(_ s: NSString, at index: Int) -> Bool {
+        guard index + 1 < s.length else { return false }
+        return s.character(at: index) == 0x0A && s.character(at: index + 1) == 0x0A
+    }
+
+    /// True when the character at `index` ends the sentence before the word.
+    private static func isBoundary(_ s: NSString, endingAt index: Int) -> Bool {
+        let c = s.character(at: index)
+        if c == 0x0A, index > 0, s.character(at: index - 1) == 0x0A { return true }
+        guard isSpace(c), index > 0 else { return false }
+        var back = index - 1
+        while back > 0, isCloser(s.character(at: back)) { back -= 1 }
+        return isTerminator(s.character(at: back))
+    }
+}
+
+// MARK: - Store
+
+/// The words the reader looked up, kept in `vocabulary.json` next to the notes. Nothing
+/// here leaves the Mac unless the reader exports it.
+@MainActor
+final class VocabularyStore {
+    nonisolated static let currentVersion = 1
+
+    private struct Payload: Codable {
+        var version: Int = VocabularyStore.currentVersion
+        var entries: [VocabularyEntry]
+    }
+
+    let storageURL: URL
+    var debounceInterval: TimeInterval
+    private(set) var entries: [VocabularyEntry] = []
+    private(set) var loadFailed = false
+    private(set) var writeCount = 0
+    private var pendingSave: DispatchWorkItem?
+
+    static func defaultStorageURL(environment: [String: String] = ProcessInfo.processInfo.environment) -> URL {
+        if let custom = environment["DDREADER_VOCABULARY_PATH"]?.trimmingCharacters(in: .whitespacesAndNewlines),
+           !custom.isEmpty {
+            return URL(fileURLWithPath: custom)
+        }
+        let base = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first
+            ?? FileManager.default.temporaryDirectory
+        return base.appendingPathComponent("DDReader/vocabulary.json")
+    }
+
+    init(storageURL: URL, debounceInterval: TimeInterval = 0.8) {
+        self.storageURL = storageURL
+        self.debounceInterval = debounceInterval
+    }
+
+    func load() {
+        pendingSave?.cancel()
+        pendingSave = nil
+        loadFailed = false
+        guard let data = try? Data(contentsOf: storageURL) else {
+            entries = []
+            return
+        }
+        let decoder = JSONDecoder()
+        decoder.dateDecodingStrategy = .iso8601
+        if let payload = try? decoder.decode(Payload.self, from: data), payload.version == Self.currentVersion {
+            entries = payload.entries
+        } else {
+            // Keep the unreadable file aside rather than writing over it.
+            let backup = storageURL.deletingPathExtension()
+                .appendingPathExtension("unreadable-\(Int(Date().timeIntervalSince1970)).json")
+            try? FileManager.default.moveItem(at: storageURL, to: backup)
+            entries = []
+            loadFailed = true
+        }
+    }
+
+    func entry(forKey key: String) -> VocabularyEntry? {
+        entries.first { $0.key == key }
+    }
+
+    /// Newest lookups first.
+    func sortedEntries(in fingerprint: String? = nil) -> [VocabularyEntry] {
+        entries
+            .filter { fingerprint == nil || $0.appears(in: fingerprint!) }
+            .sorted { $0.lastLookedUpAt != $1.lastLookedUpAt ? $0.lastLookedUpAt > $1.lastLookedUpAt : $0.key < $1.key }
+    }
+
+    /// Records a successful lookup. A term that is not a word or short phrase is ignored.
+    @discardableResult
+    func record(term: String, definition: String, source: String, context: WordContext) -> VocabularyEntry? {
+        guard let key = VocabularyKey.normalize(term) else { return nil }
+        let display = term.split(whereSeparator: { $0.isWhitespace }).joined(separator: " ")
+        let definition = definition.trimmingCharacters(in: .whitespacesAndNewlines)
+        if let index = entries.firstIndex(where: { $0.key == key }) {
+            var entry = entries[index]
+            entry.term = display
+            if !definition.isEmpty {
+                entry.definition = definition
+                entry.definitionSource = source
+            }
+            entry.contexts.removeAll { $0.sentence == context.sentence && $0.documentFingerprint == context.documentFingerprint }
+            entry.contexts.insert(context, at: 0)
+            if entry.contexts.count > VocabularyEntry.maxContexts {
+                entry.contexts.removeLast(entry.contexts.count - VocabularyEntry.maxContexts)
+            }
+            entry.lookupCount += 1
+            entry.lastLookedUpAt = max(entry.lastLookedUpAt, context.lookedUpAt)
+            entries[index] = entry
+        } else {
+            entries.append(VocabularyEntry(id: UUID(), key: key, term: display, definition: definition,
+                                           definitionSource: source, etymologies: [], contexts: [context],
+                                           lookupCount: 1, firstLookedUpAt: context.lookedUpAt,
+                                           lastLookedUpAt: context.lookedUpAt, wiktionaryCheckedAt: nil))
+        }
+        scheduleSave()
+        return entry(forKey: key)
+    }
+
+    /// Adds or replaces an etymology on a word that was already recorded; one per source.
+    func attachEtymology(term: String, entries newEntries: [EtymologyEntry]) {
+        guard let key = VocabularyKey.normalize(term),
+              let index = entries.firstIndex(where: { $0.key == key }), !newEntries.isEmpty else { return }
+        for item in newEntries {
+            let stored = StoredEtymology(item)
+            guard !stored.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { continue }
+            if let existing = entries[index].etymologies.firstIndex(where: { $0.source == stored.source }) {
+                entries[index].etymologies[existing] = stored
+            } else {
+                entries[index].etymologies.append(stored)
+            }
+            if stored.isWiktionary { entries[index].wiktionaryCheckedAt = Date() }
+        }
+        scheduleSave()
+    }
+
+    /// Notes that Wiktionary was asked and had nothing, so later exports skip the word.
+    func markWiktionaryChecked(key: String, at date: Date = Date()) {
+        guard let index = entries.firstIndex(where: { $0.key == key }) else { return }
+        entries[index].wiktionaryCheckedAt = date
+        scheduleSave()
+    }
+
+    func remove(key: String) {
+        entries.removeAll { $0.key == key }
+        scheduleSave()
+    }
+
+    func removeAll() {
+        entries = []
+        scheduleSave()
+    }
+
+    private func scheduleSave() {
+        pendingSave?.cancel()
+        guard debounceInterval > 0 else {
+            saveNow()
+            return
+        }
+        let work = DispatchWorkItem { [weak self] in
+            MainActor.assumeIsolated { _ = self?.saveNow() }
+        }
+        pendingSave = work
+        DispatchQueue.main.asyncAfter(deadline: .now() + debounceInterval, execute: work)
+    }
+
+    func flush() {
+        guard pendingSave != nil else { return }
+        saveNow()
+    }
+
+    @discardableResult
+    func saveNow() -> Bool {
+        pendingSave?.cancel()
+        pendingSave = nil
+        do {
+            try FileManager.default.createDirectory(at: storageURL.deletingLastPathComponent(),
+                                                    withIntermediateDirectories: true)
+            let encoder = JSONEncoder()
+            encoder.dateEncodingStrategy = .iso8601
+            encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
+            try encoder.encode(Payload(entries: entries)).write(to: storageURL, options: .atomic)
+            writeCount += 1
+            return true
+        } catch {
+            return false
+        }
+    }
+}
+
+// MARK: - Filling in etymologies before an export
+
+/// Asks Wiktionary for the etymology of words that have none from it yet. Only runs when
+/// the reader has switched on Wiktionary etymology; one word at a time, at most `limit`.
+@MainActor
+struct VocabularyEtymologyFiller {
+    struct Outcome: Equatable, Sendable {
+        var found = 0
+        var missing = 0
+        var failed = 0
+        var skipped = 0
+    }
+
+    let service: any EtymologyService
+    var limit = 60
+
+    /// Words that still need asking: no Wiktionary etymology and never asked.
+    static func candidates(_ entries: [VocabularyEntry]) -> [VocabularyEntry] {
+        entries.filter { !$0.hasWiktionaryEtymology && $0.wiktionaryCheckedAt == nil
+            && WiktionaryEtymology.isQueryable($0.term) }
+    }
+
+    func fill(_ entries: [VocabularyEntry], in store: VocabularyStore,
+              progress: ((Int, Int) -> Void)? = nil) async -> Outcome {
+        let pending = Self.candidates(entries)
+        var outcome = Outcome()
+        outcome.skipped = max(0, pending.count - limit)
+        let batch = Array(pending.prefix(limit))
+        for (position, entry) in batch.enumerated() {
+            if Task.isCancelled { break }
+            progress?(position + 1, batch.count)
+            do {
+                switch try await service.etymology(for: entry.term) {
+                case let .found(found):
+                    store.attachEtymology(term: entry.term, entries: [found])
+                    outcome.found += 1
+                case .missing:
+                    store.markWiktionaryChecked(key: entry.key)
+                    outcome.missing += 1
+                }
+            } catch {
+                // Not marked: a later export tries again.
+                outcome.failed += 1
+            }
+        }
+        return outcome
+    }
+}

@@ -14,19 +14,21 @@ struct NoteExportBook: Equatable, Sendable {
 /// What a finished export wrote.
 struct NoteExportResult: Equatable, Sendable {
     let fileURL: URL
+    /// Notes for Obsidian, cards for Anki.
     let noteCount: Int
     /// The file did not exist before this export.
     let created: Bool
 }
 
-/// Somewhere notes can go besides the app's own store. A target writes a whole book at a
-/// time. Notion stays on its own send queue (one note per request, network, retries and
-/// remote status), so it is not one of these; Obsidian, and later Markdown or Anki files,
-/// are local and synchronous and fit here.
+/// Somewhere notes can go besides the app's own store. A target writes a whole batch at a
+/// time: Obsidian a book's notes, Anki the looked-up words. Notion stays on its own send
+/// queue (one note per request, network, retries and remote status), so it is not one of
+/// these; local, synchronous files fit here.
 protocol NoteExportTarget {
+    associatedtype Payload
     /// Shown to the reader, e.g. "Obsidian".
     var name: String { get }
-    func export(_ book: NoteExportBook) throws -> NoteExportResult
+    func export(_ payload: Payload) throws -> NoteExportResult
 }
 
 enum NoteExportError: Error, Equatable, LocalizedError {
