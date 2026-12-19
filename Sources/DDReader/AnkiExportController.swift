@@ -4,7 +4,12 @@ import AppKit
 /// exporting every looked-up word or just this book's, and saying how to import the file.
 @MainActor
 final class AnkiExportController: NSObject {
-    static let ankiBundleIdentifier = "net.ankiweb.dtop"
+    /// Anki's bundle id: newer releases use the first, older ones the second.
+    static let ankiBundleIdentifiers = ["net.ankiweb.anki", "net.ankiweb.dtop"]
+
+    static func installedAnki(workspace: NSWorkspace = .shared) -> URL? {
+        ankiBundleIdentifiers.lazy.compactMap { workspace.urlForApplication(withBundleIdentifier: $0) }.first
+    }
 
     private let window: NSWindow
     private let reader: Reader
@@ -151,7 +156,7 @@ final class AnkiExportController: NSObject {
             }
         }
         alert.informativeText = info
-        let anki = NSWorkspace.shared.urlForApplication(withBundleIdentifier: Self.ankiBundleIdentifier)
+        let anki = Self.installedAnki()
         if anki != nil { alert.addButton(withTitle: "用 Anki 导入") }
         alert.addButton(withTitle: "在访达中显示")
         alert.addButton(withTitle: "好")
