@@ -34,7 +34,7 @@ final class DictionarySession {
     /// The book, page and sentence of the current lookup; nil for lookups not to keep.
     private(set) var context: WordContext?
 
-    init(service: any DictionaryService = LocalDictionary(), speaker: any Pronouncing = Pronunciation(),
+    init(service: any DictionaryService = LocalDictionary.shared, speaker: any Pronouncing = Pronunciation(),
          etymology: (any EtymologyService)? = WiktionaryEtymology(), online: OnlineAccess = .shared,
          etymologyDelay: Duration = .milliseconds(350), languages: TranslationLanguages = .shared) {
         self.service = service

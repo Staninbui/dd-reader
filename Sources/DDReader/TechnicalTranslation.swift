@@ -107,7 +107,7 @@ enum TechnicalTranslation {
         let range = text.startIndex..<text.endIndex
         tagger.setLanguage(.english, range: range)
         let words = tagger.tags(in: range, unit: .word, scheme: .lexicalClass, options: .omitWhitespace)
-        let dictionary = LocalDictionary()
+        let dictionary = LocalDictionary.shared
         let tokens = protected.matches(in: text, range: NSRange(range, in: text))
         var matches: [(Range<String.Index>, String)] = []
         for ((tag, head), (next, tail)) in zip(words, words.dropFirst()) {
