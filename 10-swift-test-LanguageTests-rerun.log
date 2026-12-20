@@ -1,0 +1,49 @@
+Building for debugging...
+[1 / 5]
+Build complete! (0.24 sec)
+◇ Test run started.
+↳ Testing Library Version: 2084
+↳ Target Platform: arm64e-apple-macos14.0
+◇ Suite LanguageTests started.
+◇ Test modelSendsPairToService() started.
+◇ Test voicesFollowLanguage() started.
+◇ Test preferencesPersistAndOverrideDetection() started.
+◇ Test cjkLinesJoinWithoutSpace() started.
+◇ Test sentenceLengthCountsCharactersWithoutSpaces() started.
+◇ Test latinTextUsesRecognizerOrBookLanguage() started.
+◇ Test barTranslatesJapaneseAndSkipsTextAlreadyInTarget() started.
+◇ Test scriptDecidesCJKLanguages() started.
+◇ Test pairLabelAndIdentity() started.
+◇ Test japaneseSelectionOffersWords() started.
+◇ Test codesFallBackSafely() started.
+◇ Test menuChangesLanguages() started.
+◇ Test dictionaryVoicesFollowTermLanguage() started.
+✔ Test voicesFollowLanguage() passed after 0.001 seconds.
+✔ Test japaneseSelectionOffersWords() passed after 0.003 seconds.
+✔ Test preferencesPersistAndOverrideDetection() passed after 0.005 seconds.
+✘ Test scriptDecidesCJKLanguages() recorded an issue at LanguageTests.swift:18:9: Expectation failed: LanguageDetector.detect("Transformer の self-attention は系列全体を見る。") == "ja"
+↳ // English terms inside Japanese prose stay Japanese.
+↳ LanguageDetector.detect("Transformer の self-attention は系列全体を見る。") == "ja" → false
+↳   LanguageDetector.detect("Transformer の self-attention は系列全体を見る。") → "fr"
+✔ Test cjkLinesJoinWithoutSpace() passed after 0.009 seconds.
+✘ Test scriptDecidesCJKLanguages() failed after 0.009 seconds with 1 issue.
+✔ Test pairLabelAndIdentity() passed after 0.009 seconds.
+✔ Test latinTextUsesRecognizerOrBookLanguage() passed after 0.011 seconds.
+✔ Test modelSendsPairToService() passed after 0.011 seconds.
+✔ Test sentenceLengthCountsCharactersWithoutSpaces() passed after 0.012 seconds.
+✔ Test barTranslatesJapaneseAndSkipsTextAlreadyInTarget() passed after 0.090 seconds.
+✘ Test menuChangesLanguages() recorded an issue at LanguageTests.swift:109:9: Expectation failed: languages.target == "zh-Hant" && languages.sourceOverride == "ja"
+↳ languages.target == "zh-Hant" && languages.sourceOverride == "ja" → false
+↳   languages.target == "zh-Hant" → false
+↳   languages.sourceOverride == "ja" → <not evaluated>
+✘ Test menuChangesLanguages() recorded an issue at LanguageTests.swift:110:9: Expectation failed: source.item(withTitle: "日语")?.state == .on && source.item(withTitle: "自动识别")?.state == .off
+↳ source.item(withTitle: "日语")?.state == .on && source.item(withTitle: "自动识别")?.state == .off → false
+↳   source.item(withTitle: "日语")?.state == .on → false
+↳   source.item(withTitle: "自动识别")?.state == .off → <not evaluated>
+✘ Test menuChangesLanguages() failed after 0.207 seconds with 2 issues.
+✔ Test dictionaryVoicesFollowTermLanguage() passed after 0.213 seconds.
+✔ Test codesFallBackSafely() passed after 0.213 seconds.
+✘ Suite LanguageTests failed after 0.213 seconds with 3 issues.
+✘ Test run with 13 tests in 1 suite failed after 0.213 seconds with 3 issues.
+Note: Some test targets reported failures:
+  - DDReaderTests (Swift Testing)
