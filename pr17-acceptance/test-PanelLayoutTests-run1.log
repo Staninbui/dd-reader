@@ -1,0 +1,16 @@
+Building for debugging...
+Build complete! (0.17 sec)
+◇ Test run started.
+↳ Testing Library Version: 2084
+↳ Target Platform: arm64e-apple-macos14.0
+◇ Suite PanelLayoutTests started.
+◇ Test floatingCardGrowsForTheNoteEditor() started.
+◇ Test otherEntriesKeepTheirText() started.
+◇ Test definitionBreaksIntoSensesAndBlocks() started.
+◇ Test noteEditorTakesTheSidebarAndTheEntryStaysFolded() started.
+✔ Test floatingCardGrowsForTheNoteEditor() passed after 0.231 seconds.
+✔ Test otherEntriesKeepTheirText() passed after 0.240 seconds.
+✔ Test noteEditorTakesTheSidebarAndTheEntryStaysFolded() passed after 0.413 seconds.
+✔ Test definitionBreaksIntoSensesAndBlocks() passed after 0.421 seconds.
+✔ Suite PanelLayoutTests passed after 0.422 seconds.
+✔ Test run with 4 tests in 1 suite passed after 0.422 seconds.
