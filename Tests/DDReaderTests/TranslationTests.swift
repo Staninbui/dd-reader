@@ -36,10 +36,11 @@ final class FixtureTranslator: DeviceTranslating {
     var waitForSheet = false
     var sheet: CheckedContinuation<Void, Never>?
     var inputs: [String] = []
+    var pairs: [TranslationPair] = []
     let started = AsyncStream<Void>.makeStream()
     var held: CheckedContinuation<String, Never>?
-    func status() async -> TranslationSupport { availability }
-    func prepare() async throws {
+    func status(_ pair: TranslationPair) async -> TranslationSupport { availability }
+    func prepare(_ pair: TranslationPair) async throws {
         downloads += 1
         if waitForSheet {
             await withCheckedContinuation { sheet = $0; started.continuation.yield(()) }
@@ -47,8 +48,9 @@ final class FixtureTranslator: DeviceTranslating {
         if deny { throw CancellationError() }
         availability = .installed
     }
-    func translate(_ source: String) async throws -> String {
+    func translate(_ source: String, pair: TranslationPair) async throws -> String {
         inputs.append(source)
+        pairs.append(pair)
         if source == "First." { return await withCheckedContinuation { held = $0; started.continuation.yield(()) } }
         return "译：" + source
     }

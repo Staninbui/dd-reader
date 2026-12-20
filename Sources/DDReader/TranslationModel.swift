@@ -4,9 +4,9 @@ enum TranslationSupport { case installed, missing, unsupported }
 
 @MainActor
 protocol DeviceTranslating {
-    func status() async -> TranslationSupport
-    func prepare() async throws
-    func translate(_ source: String) async throws -> String
+    func status(_ pair: TranslationPair) async -> TranslationSupport
+    func prepare(_ pair: TranslationPair) async throws
+    func translate(_ source: String, pair: TranslationPair) async throws -> String
 }
 
 @MainActor
@@ -30,18 +30,19 @@ final class TranslationModel {
     }
 
     @discardableResult
-    func request(_ source: String, download: Bool = false) -> Task<Void, Never> {
+    func request(_ source: String, pair: TranslationPair = .englishToChinese,
+                 download: Bool = false) -> Task<Void, Never> {
         pending?.cancel()
         state = .checking
         let task = Task { [weak self, service] in
             do {
-                var support = await service.status()
+                var support = await service.status(pair)
                 try Task.checkCancellation()
                 if support == .missing && download {
                     self?.state = .preparing
-                    try await service.prepare()
+                    try await service.prepare(pair)
                     try Task.checkCancellation()
-                    support = await service.status()
+                    support = await service.status(pair)
                     try Task.checkCancellation()
                 }
                 switch support {
@@ -49,7 +50,7 @@ final class TranslationModel {
                 case .missing: self?.state = download ? .declined : .missing
                 case .installed:
                     self?.state = .translating
-                    let result = try await service.translate(source)
+                    let result = try await service.translate(source, pair: pair)
                     try Task.checkCancellation()
                     self?.state = result.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
                         ? .failed : .result(result)

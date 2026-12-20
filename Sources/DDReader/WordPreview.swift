@@ -103,7 +103,12 @@ struct WordPreview {
             var separator = ""
             if index + 1 < pieces.count, let next = pieces[index + 1].string {
                 separator = " "
-                if let mark = part.last, "-‐‑\u{AD}".contains(mark) {
+                // Chinese and Japanese wrap lines without spaces: join them back directly.
+                if let last = part.unicodeScalars.last,
+                   let first = next.unicodeScalars.first(where: { !CharacterSet.whitespacesAndNewlines.contains($0) }),
+                   Self.joinsWithoutSpace(last), Self.joinsWithoutSpace(first) {
+                    separator = ""
+                } else if let mark = part.last, "-‐‑\u{AD}".contains(mark) {
                     let left = part.dropLast().split(whereSeparator: { !Self.isWordPart($0) }).last ?? ""
                     let right = next.drop(while: { $0.isWhitespace }).prefix(while: Self.isWordPart)
                     let decision = Self.join(String(left), String(right), mark, page.string ?? "")
@@ -124,6 +129,15 @@ struct WordPreview {
         self.query = query
         self.lines = lines
         needsReview = review
+    }
+
+    /// Han, kana and full-width punctuation. Korean is left out: it puts spaces between words.
+    static func joinsWithoutSpace(_ scalar: Unicode.Scalar) -> Bool {
+        if scalar.properties.isIdeographic || LanguageDetector.isKana(scalar) { return true }
+        switch scalar.value {
+        case 0x3000...0x303F, 0xFF01...0xFF0F, 0xFF1A...0xFF20: return true
+        default: return false
+        }
     }
 
     private static func isWordPart(_ character: Character) -> Bool {

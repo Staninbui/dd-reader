@@ -10,7 +10,7 @@ private struct SilentDict: DictionaryService {
 
 @MainActor
 private final class SilentSpeaker: Pronouncing {
-    var voices: [String] { [] }
+    func voices(for language: String) -> [String] { [] }
     func speak(_ term: String, language: String) {}
     func stop() {}
 }

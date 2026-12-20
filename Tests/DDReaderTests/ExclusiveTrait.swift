@@ -40,7 +40,8 @@ private let temporaryStoreDirectory: URL = {
                              ("DDREADER_NOTES_PATH", "notes.json"),
                              ("DDREADER_HISTORY_PATH", "reading-history.json"),
                              ("DDREADER_ONLINE_ACCESS_PATH", "online-access.json"),
-                             ("DDREADER_AI_CONFIG_PATH", "ai-service.json")] {
+                             ("DDREADER_AI_CONFIG_PATH", "ai-service.json"),
+                             ("DDREADER_TRANSLATION_LANGUAGES_PATH", "translation-languages.json")] {
         setenv(variable, directory.appendingPathComponent(file).path, 1)
     }
     // Never read or write the reader's real AI key.

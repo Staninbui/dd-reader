@@ -23,6 +23,7 @@ final class Application: NSObject, NSApplicationDelegate, NSWindowDelegate {
     private lazy var reader = Reader(history: history, notes: notes)
     private let hud = ReaderHUD()
     private let lookupGestureMenu = LookupGestureMenu()
+    private let translationLanguageMenu = TranslationLanguageMenu()
     private let recentMenu = NSMenu(title: "最近打开")
     private let recentPopover = NSPopover()
     private var popoverList: RecentListView?
@@ -132,6 +133,7 @@ final class Application: NSObject, NSApplicationDelegate, NSWindowDelegate {
         action("记一笔", #selector(ReadingWindow.composeNote), "n", shift: true)
         action("返回正文", #selector(ReadingWindow.returnToText), "\r", shift: true)
         lookupGestureMenu.install(in: lookup)
+        translationLanguageMenu.install(in: lookup)
         let companion = submenu("精灵")
         let live2D = companion.addItem(withTitle: "显示或隐藏精灵（Live2D 原型）", action: #selector(toggleLive2DPrototype), keyEquivalent: "j")
         live2D.keyEquivalentModifierMask = [.command, .shift]

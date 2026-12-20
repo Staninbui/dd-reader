@@ -57,6 +57,10 @@ final class PreviewBar: NSStackView, NSTextFieldDelegate {
         self.dictionary = dictionary
         self.reader = reader
         super.init(frame: .zero)
+        // Short selections take the book's language: a lone kanji word in a Japanese book
+        // is Japanese, and a short Latin word in a German book is German.
+        translationRow.languageHint = { [weak reader] in reader?.documentLanguage }
+        dictionary.languageHint = { [weak reader] in reader?.documentLanguage }
         orientation = .vertical
         alignment = .leading
         spacing = 5
@@ -361,7 +365,7 @@ final class PreviewBar: NSStackView, NSTextFieldDelegate {
         }
         if let result, !pending, !tracking {
             let automatic = !result.needsReview && (scope != nil ||
-                (message.isEmpty && result.query.split(separator: " ").count >= 4))
+                (message.isEmpty && ReadingLanguage.isSentenceLike(result.query)))
             translationRow.show(result.query, automatic: automatic)
         } else {
             translationRow.show(nil)
