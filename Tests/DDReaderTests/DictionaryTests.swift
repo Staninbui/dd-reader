@@ -48,6 +48,7 @@ actor TestDictionary: DictionaryService {
 @MainActor final class Speaker: Pronouncing {
     var voices = ["en-US"]
     var spoken: String?
+    func voices(for language: String) -> [String] { voices }
     func speak(_ term: String, language: String) { spoken = term }
     func stop() { spoken = nil }
 }

@@ -157,7 +157,7 @@ final class LookupGestureMenu: NSObject {
         }
         dragItem.target = self
         dragItem.action = #selector(toggleDrag)
-        dragItem.toolTip = "普通拖选松开鼠标后直接显示查询，四个词以上自动翻译"
+        dragItem.toolTip = "普通拖选松开鼠标后直接显示查询，四个词以上（中日文十个字以上）自动翻译"
         menu.addItem(dragItem)
         refresh()
         gestures.addObserver { [weak self] in self?.refresh() }

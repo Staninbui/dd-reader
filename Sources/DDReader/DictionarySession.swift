@@ -6,6 +6,7 @@ final class DictionarySession {
     private let speaker: any Pronouncing
     private let etymologyService: (any EtymologyService)?
     private let online: OnlineAccess
+    private let languages: TranslationLanguages
     private let etymologyDelay: Duration
     private var pending: Task<Void, Never>?
     private(set) var etymologyTask: Task<Void, Never>?
@@ -21,7 +22,11 @@ final class DictionarySession {
     private(set) var etymologyEntries: [EtymologyEntry] = []
     private(set) var etymologyNote = ""
     private(set) var etymologyLoading = false
-    var voices: [String] { speaker.voices }
+    /// The language of the current term, which picks its pronunciation voices.
+    private(set) var language = ReadingLanguage.english.code
+    /// The open book's language, for terms too short to tell on their own.
+    var languageHint: (@MainActor () -> String?)?
+    var voices: [String] { speaker.voices(for: language) }
     var onChange: (() -> Void)?
     /// Where looked-up words are kept for the Anki export. A lookup is kept only when it
     /// came with a context and the dictionary found it.
@@ -31,8 +36,9 @@ final class DictionarySession {
 
     init(service: any DictionaryService = LocalDictionary(), speaker: any Pronouncing = Pronunciation(),
          etymology: (any EtymologyService)? = WiktionaryEtymology(), online: OnlineAccess = .shared,
-         etymologyDelay: Duration = .milliseconds(350)) {
+         etymologyDelay: Duration = .milliseconds(350), languages: TranslationLanguages = .shared) {
         self.service = service
+        self.languages = languages
         self.speaker = speaker
         self.etymologyService = etymology
         self.online = online
@@ -66,7 +72,8 @@ final class DictionarySession {
             return pending
         }
         self.context = context
-        choices = PhraseCandidates.choices(text)
+        let language = languages.language(of: text, hint: languageHint?())
+        choices = PhraseCandidates.choices(text, language: language)
         return select(choices.first ?? "")
     }
 
@@ -76,13 +83,14 @@ final class DictionarySession {
         stop()
         requestedTerm = requested
         term = requested
+        if !requested.isEmpty { language = languages.language(of: requested, hint: languageHint?()) }
         source = ""
         definition = requested.isEmpty ? "" : "正在查词…"
         resetEtymology()
         onChange?()
-        let task = Task { [weak self, service] in
+        let task = Task { [weak self, service, language] in
             guard !requested.isEmpty, !Task.isCancelled else { return }
-            let result = await Self.resolve(requested, using: service)
+            let result = await Self.resolve(requested, using: service, language: language)
             guard !Task.isCancelled, let self else { return }
             // Read after the reply: the context can arrive while the lookup is running.
             let context = self.context
@@ -110,7 +118,8 @@ final class DictionarySession {
 
     // Resolve text and morphology outside the main actor. A successful original
     // still exposes its lemma as a manual choice, without another dictionary call.
-    private nonisolated static func resolve(_ term: String, using service: any DictionaryService) async
+    private nonisolated static func resolve(_ term: String, using service: any DictionaryService,
+                                            language: String) async
         -> (match: String, base: String?, source: String, text: String) {
         guard term.utf16.count <= 256 else {
             return (term, nil, "", "选区较长，请从菜单选择单词或缩小选区。")
@@ -134,7 +143,9 @@ final class DictionarySession {
                 // Some dictionaries only list the base phrase under its verb.
                 guard sawMismatchedEntry, candidate == base else { continue }
             case .unavailable:
-                return (term, base, "", "未检测到可用英语词典。请在系统「词典」设置中启用英语或英汉词典。")
+                let name = ReadingLanguage.named(language).name
+                let advice = language == "en" ? "英语或英汉词典" : name + "词典"
+                return (term, base, "", "未检测到可用\(name)词典。请在系统「词典」设置中启用\(advice)。")
             }
             guard let head = candidate.split(separator: " ").first, !Task.isCancelled,
                   case let .found(parent, origin) = await service.lookup(String(head)),

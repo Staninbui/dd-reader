@@ -78,9 +78,16 @@ enum PhraseCandidates {
         return String(value)
     }
 
-    static func choices(_ text: String) -> [String] {
+    static func choices(_ text: String, language: String? = nil) -> [String] {
         let words = text.split(whereSeparator: \.isWhitespace)
         guard !words.isEmpty else { return [] }
+        // Chinese and Japanese have no spaces: offer the words the tokenizer finds instead.
+        if words.count == 1, text.unicodeScalars.contains(where: LanguageDetector.isCJK) {
+            let whole = cleaned(String(words[0]))
+            guard !whole.isEmpty else { return [String(words[0])] }
+            let found = LanguageDetector.words(in: whole, language: language ?? LanguageDetector.detect(whole))
+            return [whole] + found.filter { $0 != whole }
+        }
         var result = [words.joined(separator: " ")]
         let phrase = cleaned(result[0])
         if !phrase.isEmpty && phrase != result[0] { result.append(phrase) }

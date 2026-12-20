@@ -14,9 +14,9 @@ struct NoteTests {
             self.support = support
             self.output = output
         }
-        func status() async -> TranslationSupport { support }
-        func prepare() async throws {}
-        func translate(_ source: String) async throws -> String { output }
+        func status(_ pair: TranslationPair) async -> TranslationSupport { support }
+        func prepare(_ pair: TranslationPair) async throws {}
+        func translate(_ source: String, pair: TranslationPair) async throws -> String { output }
     }
 
     private func makeTempDir() throws -> URL {

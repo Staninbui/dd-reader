@@ -351,7 +351,7 @@ final class Reader: NSObject {
             return
         }
         guard let selection = WordPreview.word(at: point, in: view) else {
-            onPreview?(nil, "此处没有可提取的英文词")
+            onPreview?(nil, "此处没有可提取的词")
             return
         }
         view.currentSelection = selection

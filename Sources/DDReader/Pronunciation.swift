@@ -2,7 +2,8 @@ import AVFoundation
 
 @MainActor
 protocol Pronouncing {
-    var voices: [String] { get }
+    /// Installed voice locales that read the language, best first.
+    func voices(for language: String) -> [String]
     func speak(_ term: String, language: String)
     func stop()
 }
@@ -10,18 +11,16 @@ protocol Pronouncing {
 @MainActor
 final class Pronunciation: Pronouncing {
     private let synthesizer = AVSpeechSynthesizer()
-    private let available = AVSpeechSynthesisVoice.speechVoices().filter {
-        $0.language.hasPrefix("en-") && $0.identifier.hasPrefix("com.apple.")
-    }
+    private let available = AVSpeechSynthesisVoice.speechVoices().filter { $0.identifier.hasPrefix("com.apple.") }
 
-    var voices: [String] {
-        let languages = Set(available.map(\.language))
-        let preferred = ["en-US", "en-GB"]
-        return preferred.filter(languages.contains) + languages.subtracting(preferred).sorted()
+    func voices(for language: String) -> [String] {
+        ReadingLanguage.named(language).voices(among: available.map(\.language))
     }
 
     func speak(_ term: String, language: String) {
-        guard let voice = available.first(where: { $0.language == language }) else { return }
+        // Prefer an enhanced or premium voice when the reader has downloaded one.
+        let matching = available.filter { $0.language == language }
+        guard let voice = matching.max(by: { $0.quality.rawValue < $1.quality.rawValue }) else { return }
         stop()
         let utterance = AVSpeechUtterance(string: term)
         utterance.voice = voice

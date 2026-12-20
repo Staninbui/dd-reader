@@ -13,6 +13,9 @@ final class DictionaryBar: NSStackView {
     private let openEntry = IconButton(symbol: "safari", label: "在浏览器中打开词条")
     private let scroll = NSTextView.scrollableTextView()
     private weak var reader: Reader?
+    /// Voice locales and language the 发音 menu currently lists.
+    private var listedVoices: [String]?
+    private var listedLanguage = ""
 
     init(reader: Reader, session: DictionarySession) {
         self.reader = reader
@@ -29,12 +32,6 @@ final class DictionaryBar: NSStackView {
         terms.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
         terms.widthAnchor.constraint(greaterThanOrEqualToConstant: 80).isActive = true
         terms.widthAnchor.constraint(lessThanOrEqualToConstant: 260).isActive = true
-        languages.setAccessibilityLabel("英语语音")
-        for code in session.voices {
-            languages.addItem(withTitle: ["en-US":"美式", "en-GB":"英式"][code] ?? code)
-            languages.lastItem?.representedObject = code
-        }
-        if session.voices.isEmpty { languages.addItem(withTitle: "无语音") }
         languages.target = self
         languages.action = #selector(stopSpeech)
         play.target = self
@@ -88,8 +85,32 @@ final class DictionaryBar: NSStackView {
 
     override func draw(_ dirtyRect: NSRect) { Theme.drawInsetCard(in: bounds) }
 
+    /// The 发音 menu follows the term's language: 美式 and 英式 for English, 日语 for Japanese.
+    private func listVoices() {
+        let voices = session.voices
+        guard voices != listedVoices || session.language != listedLanguage else { return }
+        let kept = languages.selectedItem?.representedObject as? String
+        listedVoices = voices
+        listedLanguage = session.language
+        languages.removeAllItems()
+        let name = ReadingLanguage.named(session.language).name
+        languages.setAccessibilityLabel(name + "语音")
+        for code in voices {
+            languages.addItem(withTitle: ReadingLanguage.voiceTitle(code))
+            languages.lastItem?.representedObject = code
+        }
+        if voices.isEmpty {
+            languages.addItem(withTitle: "无语音")
+            languages.toolTip = "这台 Mac 没有\(name)语音，可以在系统设置「辅助功能 › 朗读内容」里下载"
+        } else {
+            languages.toolTip = name + "发音"
+        }
+        if let kept, let index = voices.firstIndex(of: kept) { languages.selectItem(at: index) }
+    }
+
     private func render() {
         let enabled = !session.term.isEmpty
+        listVoices()
         let titles = enabled ? session.choices : ["本地词典"]
         if terms.itemTitles != titles {
             terms.removeAllItems()
