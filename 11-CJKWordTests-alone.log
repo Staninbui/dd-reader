@@ -1,0 +1,26 @@
+Building for debugging...
+Build complete! (0.17 sec)
+◇ Test run started.
+↳ Testing Library Version: 2084
+↳ Target Platform: arm64e-apple-macos14.0
+◇ Suite CJKWordTests started.
+◇ Test clickSelectsOneJapaneseWord() started.
+◇ Test slideSnapsToJapaneseWords() started.
+◇ Test wordsMapBackAcrossLineBreaks() started.
+◇ Test englishClicksStayTheSame() started.
+◇ Test wrappedLineGeometry() started.
+◇ Test wordWrappedAtLineEndJoinsBothHalves() started.
+◇ Test clickSelectsOneChineseWord() started.
+◇ Test mixedLineKeepsLatinAndJapaneseWords() started.
+◇ Test runCrossesOnlyAllowedLineBreaks() started.
+✔ Test englishClicksStayTheSame() passed after 0.059 seconds.
+✔ Test wordWrappedAtLineEndJoinsBothHalves() passed after 0.065 seconds.
+✔ Test wrappedLineGeometry() passed after 0.065 seconds.
+✔ Test wordsMapBackAcrossLineBreaks() passed after 0.065 seconds.
+✔ Test clickSelectsOneChineseWord() passed after 0.086 seconds.
+✔ Test mixedLineKeepsLatinAndJapaneseWords() passed after 0.089 seconds.
+✔ Test clickSelectsOneJapaneseWord() passed after 0.092 seconds.
+✔ Test slideSnapsToJapaneseWords() passed after 0.095 seconds.
+✔ Test runCrossesOnlyAllowedLineBreaks() passed after 0.095 seconds.
+✔ Suite CJKWordTests passed after 0.095 seconds.
+✔ Test run with 9 tests in 1 suite passed after 0.095 seconds.
