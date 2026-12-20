@@ -1,0 +1,43 @@
+Building for debugging...
+Build complete! (0.19 sec)
+error: Process '/Applications/Xcode.app/Contents/Developer/Toolchains/XcodeDefault.xctoolchain/usr/libexec/swift/pm/swiftpm-testing-helper --test-bundle-path /private/tmp/claude-501/s/935804287523/scratchpad/build-16/out/Products/Debug/DDReaderTests.xctest/Contents/MacOS/DDReaderTests --scratch-path /private/tmp/claude-501/s/935804287523/scratchpad/build-16 --filter ColumnTests /private/tmp/claude-501/s/935804287523/scratchpad/build-16/out/Products/Debug/DDReaderTests.xctest/Contents/MacOS/DDReaderTests --testing-library swift-testing' exited with unexpected signal code 6
+◇ Test run started.
+↳ Testing Library Version: 2084
+↳ Target Platform: arm64e-apple-macos14.0
+◇ Suite ColumnTests started.
+◇ Test phraseSingleColumnAndHyphen() started.
+◇ Test bothDirectionsAndBothColumns(_:) started.
+◇ Test zoomAndScroll() started.
+◇ Test uncertainKeepsManualSelection() started.
+◇ Test uncertainDragDoesNotReusePreviousQuery() started.
+◇ Test spanningLineAndManualPreview() started.
+◇ Test sameColumnFragmentsDoNotTriggerCrossColumnWarning() started.
+◇ Test clampAndFreeSelection() started.
+◇ Test case passing 1 argument sample → .columns to bothDirectionsAndBothColumns(_:) started.
+◇ Test case passing 1 argument sample → .heading to bothDirectionsAndBothColumns(_:) started.
+◇ Test case passing 1 argument sample → .rows to bothDirectionsAndBothColumns(_:) started.
+✔ Test zoomAndScroll() passed after 0.063 seconds.
+✔ Test phraseSingleColumnAndHyphen() passed after 0.073 seconds.
+✔ Test uncertainKeepsManualSelection() passed after 0.079 seconds.
+✔ Test clampAndFreeSelection() passed after 0.085 seconds.
+*** Terminating app due to uncaught exception 'NSRangeException', reason: '*** -[__NSArrayM objectAtIndex:]: index 1 beyond bounds for empty array'
+*** First throw call stack:
+(
+	0   CoreFoundation                      0x000000018dcaa8c0 __exceptionPreprocess + 176
+	1   libobjc.A.dylib                     0x000000018d70860c objc_exception_throw + 88
+	2   CoreFoundation                      0x000000018dbd967c -[NSTaggedPointerString hash] + 0
+	3   DictionaryServices                  0x000000019fde8490 DCSGetTermRangeInStringWithOptions + 344
+	4   DDReaderTests                       0x00000001073ea0cc $s8DDReader15LocalDictionaryC6lookupyAA0C5ReplyOSSFSbSSXEfU0_ + 100
+	5   libswiftCore.dylib                  0x00000001a23d3560 $sSTsE8contains5whereS2b7ElementQzKXE_tKF + 804
+	6   DDReaderTests                       0x00000001073e9e48 $s8DDReader15LocalDictionaryC6lookupyAA0C5ReplyOSSF + 1500
+	7   DDReaderTests                       0x00000001073ea294 $s8DDReader15LocalDictionaryCAA0C7ServiceA2aDP6lookupyAA0C5ReplyOSSYaFTWTY0_ + 56
+	8   DDReaderTests                       0x000000010736679d $s8DDReader17DictionarySessionC7resolve33_4B2982F8FA4854CE1A4864680B39DDC6LL_5using8languageSS5match_SSSg4baseSS6sourceSS4texttSS_AA0B7Service_pSStYaFZTQ1_ + 1
+	9   DDReaderTests                       0x0000000107364bed $s8DDReader17DictionarySessionC6selectyScTyyts5NeverOGSSFyyYacfU_TQ1_ + 1
+	10  DDReaderTests                       0x000000010736ba45 $s8DDReader17DictionarySessionC6selectyScTyyts5NeverOGSSFyyYacfU_TATQ0_ + 1
+	11  DDReaderTests                       0x000000010728abe9 $sxIeAgHr_xs5Error_pIegHrzo_s8SendableRzs5NeverORs_r0_lTRTQ0_ + 1
+	12  DDReaderTests                       0x000000010728ad39 $sxIeAgHr_xs5Error_pIegHrzo_s8SendableRzs5NeverORs_r0_lTRTATQ0_ + 1
+	13  libswift_Concurrency.dylib          0x00000002ba476d41 _ZL23completeTaskWithClosurePN5swift12AsyncContextEPNS_10SwiftErrorE + 1
+)
+libc++abi: terminating due to uncaught exception of type NSException
+Note: Some test targets reported failures:
+  - DDReaderTests (Swift Testing)

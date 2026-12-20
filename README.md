@@ -7,3 +7,7 @@ Not verifiable with the tooling: press-and-hold-then-slide (13 is a plain PDFKit
 ## Round 2 (862d438, files prefixed r2-)
 Build OK; 436 non-Column tests passed x3; ColumnTests 8/8; CJKWordTests 11/11.
 UI: hint for punctuation/blank OK; wrapped word OK; mixed ja/zh: segmentation now right (机制/模型) but voice/dictionary/translation bar still Japanese (07, 08).
+
+## Round 3 (35189bd, r3-)
+Build OK; 437 non-Column pass; CJKWordTests 12/12; ColumnTests 1 crash (NSRangeException in DCSGetTermRangeInStringWithOptions via LocalDictionary.lookup) + 3 passes.
+UI: mixed-doc zh words now putonghua + zhs bar; 模型 still shows Japanese dictionary entry (02).
