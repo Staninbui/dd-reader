@@ -124,6 +124,25 @@ struct CJKWordTests {
         #expect(hit.raw.contains("模型") && !hit.raw.contains("让"))
     }
 
+    @Test func chineseLineInJapaneseBookLooksUpAsChinese() throws {
+        #expect(CJKWords.lineLanguage("注意力机制让模型在长句里也能找到关键的词。") == "zh-Hans")
+        #expect(CJKWords.lineLanguage("注意機構を用いた翻訳モデルは、長い文でも精度が落ちにくい。") == nil)
+        #expect(CJKWords.lineLanguage("注意機構") == nil)
+        let reader = Reader()
+        let doc = try sample(["注意機構を用いた翻訳モデルは、長い文でも精度が落ちにくい。",
+                              "自然言語処理の研究では注意機構が広く使われている。",
+                              "注意力机制让模型在长句里也能找到关键的词。"])
+        reader.view.document = doc
+        let page = try #require(doc.page(at: 0))
+        let text = try #require(page.string as NSString?)
+        #expect(reader.documentLanguage == "ja")
+        reader.view.currentSelection = page.selection(for: text.range(of: "机制"))
+        #expect(reader.selectionLanguageHint == "zh-Hans")
+        #expect(LanguageDetector.detect("机制", hint: reader.selectionLanguageHint) == "zh-Hans")
+        reader.view.currentSelection = page.selection(for: text.range(of: "翻訳"))
+        #expect(reader.selectionLanguageHint == "ja")
+    }
+
     @Test func wordWrappedAtLineEndJoinsBothHalves() throws {
         let reader = Reader()
         let doc = try sample(["自然言語処理の研究では注意機", "構が広く使われている。"])

@@ -33,11 +33,18 @@ enum CJKWords {
         let around = context ?? text
         if text.unicodeScalars.contains(where: LanguageDetector.isKana)
             || around.unicodeScalars.contains(where: LanguageDetector.isKana) { return "ja" }
-        let han = around.unicodeScalars.filter { $0.properties.isIdeographic }.count
-        if han >= 8 { return LanguageDetector.detect(around) }
+        if let chinese = lineLanguage(around) { return chinese }
         // A few kanji alone in a Japanese book are Japanese.
         if let hint, ["ja", "zh-Hans", "zh-Hant"].contains(hint) { return hint }
         return LanguageDetector.detect(text)
+    }
+
+    /// The language a line itself shows, whatever the book is in: a line without kana but
+    /// with many Han characters is Chinese. Nil when the line cannot tell.
+    nonisolated static func lineLanguage(_ line: String) -> String? {
+        guard !line.unicodeScalars.contains(where: LanguageDetector.isKana) else { return nil }
+        let han = line.unicodeScalars.filter { $0.properties.isIdeographic }.count
+        return han >= 8 ? LanguageDetector.detect(line) : nil
     }
 
     // MARK: - Text
