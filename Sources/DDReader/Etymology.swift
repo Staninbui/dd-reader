@@ -157,6 +157,8 @@ enum WiktionaryParser {
         if let heading = body.range(of: #"</h[2-6]>"#, options: [.regularExpression, .caseInsensitive]) {
             body = String(body[heading.upperBound...])
         }
+        // The collapsible "Etymology tree" box flattens into a pile of fragments.
+        body = removingDivs(withClassMatching: #"\b(?:etytree|NavFrame)\b"#, in: body)
         let next = #"<h[2-6][\s>]|<div\b[^>]*class="[^"]*mw-heading"#
         if let boundary = body.range(of: next, options: [.regularExpression, .caseInsensitive]) {
             body = String(body[..<boundary.lowerBound])
@@ -177,6 +179,30 @@ enum WiktionaryParser {
         let joined = result.joined(separator: "\n").trimmingCharacters(in: .whitespacesAndNewlines)
         guard !joined.isEmpty else { return nil }
         return joined.count > 1200 ? String(joined.prefix(1200)) + "…" : joined
+    }
+
+    /// Removes each `<div>` whose class matches `classPattern`, with everything nested in it.
+    static func removingDivs(withClassMatching classPattern: String, in html: String) -> String {
+        guard let opener = try? NSRegularExpression(
+                pattern: #"<div\b[^>]*\bclass\s*=\s*"[^"]*"# + classPattern + #"[^"]*"[^>]*>"#,
+                options: [.caseInsensitive]),
+              let tag = try? NSRegularExpression(pattern: #"<(/?)div\b[^>]*>"#, options: [.caseInsensitive]) else { return html }
+        var text = html as NSString
+        while let start = opener.firstMatch(in: text as String, range: NSRange(location: 0, length: text.length)) {
+            var depth = 0
+            var end = text.length
+            let rest = NSRange(location: start.range.location, length: text.length - start.range.location)
+            for match in tag.matches(in: text as String, range: rest) {
+                depth += match.range(at: 1).length == 0 ? 1 : -1
+                if depth == 0 {
+                    end = NSMaxRange(match.range)
+                    break
+                }
+            }
+            text = text.replacingCharacters(in: NSRange(location: start.range.location, length: end - start.range.location),
+                                            with: "") as NSString
+        }
+        return text as String
     }
 
     static func pageURL(title: String, language: String = "English") -> URL? {

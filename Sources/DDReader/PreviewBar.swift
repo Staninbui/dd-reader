@@ -44,6 +44,8 @@ final class PreviewBar: NSStackView, NSTextFieldDelegate {
                                           trackingMode: .momentary, target: nil, action: nil)
     private weak var reader: Reader?
     private var locationPill: NSView?
+    /// The book, page and sentence of what is on show, for the vocabulary kept for Anki.
+    private var lookupContext: WordContext?
 
     private func syncLocationPill() { locationPill?.isHidden = location.stringValue.isEmpty }
 
@@ -255,12 +257,36 @@ final class PreviewBar: NSStackView, NSTextFieldDelegate {
 
     @objc private func finishEditing() {
         if reader?.previewResult != nil && reader?.needsConfirmation != true {
-            dictionary.search(query.stringValue)
+            dictionary.search(query.stringValue, context: lookupContext)
             translationRow.show(query.stringValue, automatic: reader?.sentence != nil)
             aiRow.show(aiRequest(query.stringValue))
             onLayout?()
         }
         window?.makeFirstResponder(reader?.view)
+    }
+
+    /// The book, page and sentence for a looked-up word, or nil when it is no word or short
+    /// phrase or no book is open. The sentence comes from the same column-aware finder as
+    /// 整句, or from the page text around the word when that cannot place it.
+    private func wordContext(for result: WordPreview) -> WordContext? {
+        guard let reader, let fingerprint = reader.currentFingerprint, let document = reader.view.document,
+              VocabularyKey.normalize(result.query) != nil,
+              let first = result.lines.first, let page = document.page(at: first.pageIndex) else { return nil }
+        var sentence = ""
+        if let selection = reader.view.currentSelection,
+           let scope = SentenceScope(selection, wasQuery: false, document: document),
+           let whole = scope.selection(), let text = WordPreview(whole, document: document)?.query {
+            sentence = VocabularyContext.clean(text, focus: result.query)
+        }
+        if sentence.isEmpty || sentence.count < result.query.count {
+            sentence = VocabularyContext.sentence(in: page.string ?? "", around: first.range)
+        }
+        let name = reader.notes?.documents[fingerprint]?.displayName
+            ?? reader.currentURL?.lastPathComponent ?? "未命名文档"
+        return WordContext(documentFingerprint: fingerprint,
+                           bookTitle: NotionNoteSendPayload.strippedBookName(from: name),
+                           pageIndex: first.pageIndex, pageLabel: page.label, sentence: sentence,
+                           surface: result.query, lookedUpAt: Date())
     }
 
     /// The selection plus a little of the same page around it, from the current preview's lines.
@@ -321,12 +347,18 @@ final class PreviewBar: NSStackView, NSTextFieldDelegate {
                                  forSegment: index)
             }
         }
+        let tracking = (reader?.view.window as? ReadingWindow)?.trackingLookup == true
         if let result, !pending {
-            dictionary.search(result.query)
+            // Kept: double-click, long-press or drag once released, and typed queries. Not kept:
+            // words passed while the button is still held, words under the pointer with the
+            // hover key, and whole sentences.
+            let keep = !tracking && scope == nil && reader?.previewingHover != true
+            lookupContext = keep ? wordContext(for: result) : nil
+            dictionary.search(result.query, context: lookupContext)
         } else {
+            lookupContext = nil
             dictionary.clear()
         }
-        let tracking = (reader?.view.window as? ReadingWindow)?.trackingLookup == true
         if let result, !pending, !tracking {
             let automatic = !result.needsReview && (scope != nil ||
                 (message.isEmpty && result.query.split(separator: " ").count >= 4))

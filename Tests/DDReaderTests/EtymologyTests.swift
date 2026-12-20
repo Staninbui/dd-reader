@@ -123,6 +123,17 @@ struct EtymologyTests {
         #expect(WiktionaryParser.decodeEntities("&#x4E2D;&#25991;&lt;&unknown;") == "中文<&unknown;")
     }
 
+    @Test func etymologyTreeBoxIsLeftOut() {
+        let html = #"<h3>Etymology</h3><div class="NavFrame etytree"><div class="NavHead">Etymology tree</div>"#
+            + #"<div class="NavContent"><div>Latin <i>bi-</i><span>bor.</span></div><div>*h₂élis</div></div></div>"#
+            + #"<p>From <i>bi-</i> + <i>directional</i>.</p>"#
+        #expect(WiktionaryParser.text(fromSectionHTML: html) == "From bi- + directional.")
+        #expect(WiktionaryParser.removingDivs(withClassMatching: #"\betytree\b"#,
+                                              in: #"a<div class="etytree"><div>x</div>"#) == "a")
+        #expect(WiktionaryParser.removingDivs(withClassMatching: #"\betytree\b"#,
+                                              in: #"<div class="tree">kept</div>"#) == #"<div class="tree">kept</div>"#)
+    }
+
     @Test func pageLinkIsEncoded() {
         #expect(WiktionaryParser.pageURL(title: "level off")?.absoluteString == "https://en.wiktionary.org/wiki/level_off#English")
         #expect(WiktionaryParser.pageURL(title: "café")?.absoluteString == "https://en.wiktionary.org/wiki/caf%C3%A9#English")
