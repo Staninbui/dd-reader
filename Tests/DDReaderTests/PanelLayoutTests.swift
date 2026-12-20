@@ -86,7 +86,7 @@ struct PanelLayoutTests {
         // Folded: about five lines, with 展开 offered, and the sidebar's spare height left empty.
         #expect(panel.dictionaryFolded)
         #expect(!panel.stretches)
-        #expect(entry.frame.height < 110)
+        #expect(entry.frame.height < 130)
         #expect(entry.frame.height > 60)
         let expand = try #require(button("展开释义", in: panel))
 
@@ -108,7 +108,7 @@ struct PanelLayoutTests {
         #expect(composer.convert(composer.bounds, to: nil).maxY > entry.convert(entry.bounds, to: nil).maxY)
         try #require(button("收起释义", in: panel)).performClick(nil)
         workspace.layoutSubtreeIfNeeded()
-        #expect(entry.frame.height < 110)
+        #expect(entry.frame.height < 130)
         #expect(composer.scrollView.frame.height > withExpanded + 150)
         #expect(composer.scrollView.frame.height > entry.frame.height * 3)
 

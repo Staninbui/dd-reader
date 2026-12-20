@@ -129,4 +129,20 @@ extension NSScrollView {
         layout.ensureLayout(for: container)
         return ceil(layout.usedRect(for: container).height + text.textContainerInset.height * 2)
     }
+
+    /// The height down to the bottom of the first `count` wrapped lines, or nil without a width.
+    @MainActor func heightOfFirstLines(_ count: Int) -> CGFloat? {
+        guard wrappedTextHeight() != nil, let text = documentView as? NSTextView,
+              let layout = text.layoutManager, let container = text.textContainer else { return nil }
+        let glyphs = layout.glyphRange(for: container)
+        var seen = 0
+        var bottom: CGFloat = 0
+        layout.enumerateLineFragments(forGlyphRange: glyphs) { rect, _, _, _, stop in
+            seen += 1
+            bottom = rect.maxY
+            if seen >= count { stop.pointee = true }
+        }
+        guard seen > 0 else { return nil }
+        return ceil(bottom + text.textContainerInset.height * 2)
+    }
 }

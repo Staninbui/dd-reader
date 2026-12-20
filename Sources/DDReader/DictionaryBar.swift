@@ -23,7 +23,10 @@ final class DictionaryBar: NSStackView {
     /// The text's height: fixed while folded or in the floating card, a minimum while it fills.
     private lazy var fixedHeight = scroll.heightAnchor.constraint(equalToConstant: Self.baseHeight)
     private lazy var minimumHeight = scroll.heightAnchor.constraint(greaterThanOrEqualToConstant: Self.baseHeight)
+    /// While filling, the text starts at its folded height and grows into the spare height, but
+    /// never past its own text: it may only grow, because the stack resists being squeezed.
     private lazy var fillHeight = scroll.heightAnchor.constraint(equalToConstant: Self.baseHeight)
+    private lazy var fillLimit = scroll.heightAnchor.constraint(lessThanOrEqualToConstant: Self.baseHeight)
     private var contentHeight: CGFloat = 0
     private var measuredWidth: CGFloat = 0
     private var shownTerm = ""
@@ -85,6 +88,7 @@ final class DictionaryBar: NSStackView {
         fixedHeight.priority = .init(999)
         fixedHeight.isActive = true
         fillHeight.priority = .init(100)
+        fillLimit.priority = .init(999)
         fold.controlSize = .small
         fold.isBordered = false
         fold.font = .systemFont(ofSize: 12, weight: .medium)
@@ -135,7 +139,10 @@ final class DictionaryBar: NSStackView {
     }
 
     private static let lineHeight = ceil(NSLayoutManager().defaultLineHeight(for: .systemFont(ofSize: 13))) + 2
-    private var foldedHeight: CGFloat { Self.lineHeight * Self.foldedLines + 4 }
+    /// Ends at the bottom of the fifth wrapped line, so the folded text never shows half a line.
+    private var foldedHeight: CGFloat {
+        scroll.heightOfFirstLines(Int(Self.foldedLines)) ?? Self.lineHeight * Self.foldedLines + 4
+    }
 
     private func setPlain(_ text: NSTextView, _ value: String) {
         text.textStorage?.setAttributedString(NSAttributedString(string: value, attributes: [
@@ -152,8 +159,9 @@ final class DictionaryBar: NSStackView {
         let before = extraHeight
         let wasFilling = fills
         contentHeight = measure()
-        let folded = min(max(contentHeight, 38), foldedHeight)
-        let long = contentHeight > foldedHeight + 1
+        let fold5 = foldedHeight
+        let folded = min(max(contentHeight, 38), fold5)
+        let long = contentHeight > fold5 + 1
         fold.isHidden = !long
         fold.title = expanded ? "收起" : "展开"
         fold.image = Theme.symbol(expanded ? "chevron.up" : "chevron.down", fold.title, size: 10)
@@ -163,10 +171,13 @@ final class DictionaryBar: NSStackView {
             fixedHeight.isActive = false
             minimumHeight.constant = folded
             minimumHeight.isActive = true
-            fillHeight.constant = contentHeight
+            fillHeight.constant = folded
             fillHeight.isActive = true
+            fillLimit.constant = contentHeight
+            fillLimit.isActive = true
         } else {
             fillHeight.isActive = false
+            fillLimit.isActive = false
             minimumHeight.isActive = false
             fixedHeight.constant = expanded && long ? min(contentHeight, Self.expandedCardHeight) : folded
             fixedHeight.isActive = true
