@@ -105,6 +105,25 @@ struct CJKWordTests {
         #expect(hit.raw.count <= 4)
     }
 
+    @Test nonisolated func longHanLineInJapaneseBookIsChinese() {
+        #expect(CJKWords.language(of: "模型", context: "注意力机制让模型在长句里也能找到关键的词。", hint: "ja") == "zh-Hans")
+        #expect(CJKWords.language(of: "機構", context: "注意機構を用いた翻訳モデル", hint: "zh-Hans") == "ja")
+        // A few kanji alone follow the book.
+        #expect(CJKWords.language(of: "機構", context: "機構", hint: "ja") == "ja")
+    }
+
+    @Test func chineseLineInJapaneseBookSplitsAsChinese() throws {
+        let reader = Reader()
+        let doc = try sample(["注意機構を用いた翻訳モデルは、長い文でも精度が落ちにくい。",
+                              "自然言語処理の研究では注意機構が広く使われている。",
+                              "注意力机制让模型在长句里也能找到关键的词。"])
+        reader.view.document = doc
+        let page = try #require(doc.page(at: 0))
+        reader.preview(at: try point("模型", on: page, in: reader.view))
+        let hit = try #require(reader.previewResult)
+        #expect(hit.raw.contains("模型") && !hit.raw.contains("让"))
+    }
+
     @Test func wordWrappedAtLineEndJoinsBothHalves() throws {
         let reader = Reader()
         let doc = try sample(["自然言語処理の研究では注意機", "構が広く使われている。"])

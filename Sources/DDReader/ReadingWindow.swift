@@ -105,6 +105,9 @@ final class ReadingWindow: NSWindow {
         }
         guard let word = WordPreview.word(at: start, in: view, column: column) else {
             finish(.cancelled)
+            // Same answer as a click: say why nothing was picked, e.g. on punctuation.
+            reader.dismissPreview()
+            reader.onPreview?(nil, "此处没有可提取的词")
             return
         }
         column.prepareSlide()

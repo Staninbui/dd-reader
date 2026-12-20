@@ -1,4 +1,4 @@
-import NaturalLanguage
+import Foundation
 import PDFKit
 
 /// Word boundaries inside Chinese and Japanese text, which puts no spaces between words.
@@ -17,8 +17,6 @@ enum CJKWords {
         let box: CGRect
     }
 
-    private static let tokenizer = NLTokenizer(unit: .word)
-
     /// Han, kana with the prolonged sound mark, iteration marks, and full-width letters and digits.
     nonisolated static func isWordPart(_ scalar: Unicode.Scalar) -> Bool {
         if scalar.properties.isIdeographic || LanguageDetector.isKana(scalar) { return true }
@@ -28,9 +26,16 @@ enum CJKWords {
         }
     }
 
-    nonisolated static func language(of text: String, hint: String?) -> String {
-        if text.unicodeScalars.contains(where: LanguageDetector.isKana) { return "ja" }
-        // Kanji alone in a Japanese book is Japanese.
+    /// The language to split `text` in. `context` is the line or token around it: a Japanese
+    /// line carries kana somewhere, while a long run of Han alone is Chinese, even inside
+    /// a Japanese book.
+    nonisolated static func language(of text: String, context: String? = nil, hint: String?) -> String {
+        let around = context ?? text
+        if text.unicodeScalars.contains(where: LanguageDetector.isKana)
+            || around.unicodeScalars.contains(where: LanguageDetector.isKana) { return "ja" }
+        let han = around.unicodeScalars.filter { $0.properties.isIdeographic }.count
+        if han >= 8 { return LanguageDetector.detect(around) }
+        // A few kanji alone in a Japanese book are Japanese.
         if let hint, ["ja", "zh-Hans", "zh-Hant"].contains(hint) { return hint }
         return LanguageDetector.detect(text)
     }
@@ -116,23 +121,30 @@ enum CJKWords {
 
     /// Page ranges of the words in `run`. A word may span a line break.
     /// - Parameter latin: also keep Latin words and numbers, not only CJK ones.
-    static func words(in run: Run, hint: String?, latin: Bool = false) -> [NSRange] {
-        guard !run.text.isEmpty else { return [] }
-        tokenizer.string = run.text
-        tokenizer.setLanguage(NLLanguage(rawValue: language(of: run.text, hint: hint)))
+    ///
+    /// Uses CFStringTokenizer: dictionary based, the same answer every time, and a fresh
+    /// tokenizer per call, so nothing is shared between threads.
+    nonisolated static func words(in run: Run, context: String? = nil, hint: String?,
+                                  latin: Bool = false) -> [NSRange] {
+        let text = run.text as NSString
+        guard text.length > 0, text.length == run.offsets.count else { return [] }
+        let locale = Locale(identifier: language(of: run.text, context: context, hint: hint)) as CFLocale
+        guard let tokenizer = CFStringTokenizerCreate(kCFAllocatorDefault, text as CFString,
+                                                      CFRange(location: 0, length: text.length),
+                                                      kCFStringTokenizerUnitWordBoundary, locale) else { return [] }
         var result: [NSRange] = []
-        tokenizer.enumerateTokens(in: run.text.startIndex..<run.text.endIndex) { range, _ in
-            let local = NSRange(range, in: run.text)
-            let scalars = run.text[range].unicodeScalars
+        while CFStringTokenizerAdvanceToNextToken(tokenizer).rawValue != 0 {
+            let token = CFStringTokenizerGetCurrentTokenRange(tokenizer)
+            guard token.location >= 0, token.length > 0, token.location + token.length <= text.length else { continue }
+            let local = NSRange(location: token.location, length: token.length)
+            let scalars = text.substring(with: local).unicodeScalars
             let wanted = latin
                 ? scalars.contains(where: { $0.properties.isAlphabetic || $0.properties.numericType != nil })
                 : scalars.contains(where: isWordPart)
-            if wanted, local.length > 0, NSMaxRange(local) <= run.offsets.count {
-                let start = run.offsets[local.location]
-                let end = run.offsets[NSMaxRange(local) - 1] + 1
-                result.append(NSRange(location: start, length: end - start))
-            }
-            return true
+            guard wanted else { continue }
+            let start = run.offsets[local.location]
+            let end = run.offsets[NSMaxRange(local) - 1] + 1
+            result.append(NSRange(location: start, length: end - start))
         }
         return result
     }
@@ -167,6 +179,8 @@ enum CJKWords {
         let source = text as NSString
         let end = min(NSMaxRange(line), source.length)
         var index = max(0, line.location)
+        guard index < end else { return nil }
+        let context = source.substring(with: NSRange(location: index, length: end - index))
         var near: NSRange?
         while index < end {
             let current = character(in: source, at: index)
@@ -184,7 +198,7 @@ enum CJKWords {
             guard let stretch = run(in: source, around: segment, joins: { continues(page, from: $0, to: $1) }) else {
                 continue
             }
-            for word in words(in: stretch, hint: hint) {
+            for word in words(in: stretch, context: context, hint: hint) {
                 let visible = NSIntersectionRange(word, segment)
                 guard visible.length > 0 else { continue }
                 let box = WordPreview.bounds(of: visible, on: page)
@@ -204,7 +218,7 @@ enum CJKWords {
         let string = source.substring(with: token)
         guard token.length > 1, string.unicodeScalars.contains(where: isWordPart) else { return whole }
         let alone = Run(text: string, offsets: Array(0..<token.length))
-        var starts = words(in: alone, hint: hint, latin: true).map(\.location)
+        var starts = words(in: alone, context: string, hint: hint, latin: true).map(\.location)
         guard !starts.isEmpty else { return whole }
         starts[0] = 0
         starts = Array(Set(starts)).sorted()
