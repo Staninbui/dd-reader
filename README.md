@@ -11,3 +11,6 @@ UI: hint for punctuation/blank OK; wrapped word OK; mixed ja/zh: segmentation no
 ## Round 3 (35189bd, r3-)
 Build OK; 437 non-Column pass; CJKWordTests 12/12; ColumnTests 1 crash (NSRangeException in DCSGetTermRangeInStringWithOptions via LocalDictionary.lookup) + 3 passes.
 UI: mixed-doc zh words now putonghua + zhs bar; 模型 still shows Japanese dictionary entry (02).
+
+## Round 4 (4dae2df, r4-)
+Build OK; 437 non-Column pass; CJKWordTests 12/12; ColumnTests 5/5 runs all 8/8, no crash.

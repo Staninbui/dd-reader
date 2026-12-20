@@ -1,0 +1,33 @@
+Building for debugging...
+[1 / 1]
+Build complete! (0.34 sec)
+◇ Test run started.
+↳ Testing Library Version: 2084
+↳ Target Platform: arm64e-apple-macos14.0
+◇ Suite CJKWordTests started.
+◇ Test wrappedLineGeometry() started.
+◇ Test clickSelectsOneJapaneseWord() started.
+◇ Test mixedLineKeepsLatinAndJapaneseWords() started.
+◇ Test englishClicksStayTheSame() started.
+◇ Test slideSnapsToJapaneseWords() started.
+◇ Test wordWrappedAtLineEndJoinsBothHalves() started.
+◇ Test wordsMapBackAcrossLineBreaks() started.
+◇ Test chineseLineInJapaneseBookLooksUpAsChinese() started.
+◇ Test longHanLineInJapaneseBookIsChinese() started.
+◇ Test chineseLineInJapaneseBookSplitsAsChinese() started.
+◇ Test runCrossesOnlyAllowedLineBreaks() started.
+◇ Test clickSelectsOneChineseWord() started.
+✔ Test mixedLineKeepsLatinAndJapaneseWords() passed after 0.060 seconds.
+✔ Test chineseLineInJapaneseBookSplitsAsChinese() passed after 0.083 seconds.
+✔ Test englishClicksStayTheSame() passed after 0.086 seconds.
+✔ Test longHanLineInJapaneseBookIsChinese() passed after 0.086 seconds.
+✔ Test wrappedLineGeometry() passed after 0.086 seconds.
+✔ Test clickSelectsOneJapaneseWord() passed after 0.090 seconds.
+✔ Test wordsMapBackAcrossLineBreaks() passed after 0.090 seconds.
+✔ Test slideSnapsToJapaneseWords() passed after 0.094 seconds.
+✔ Test wordWrappedAtLineEndJoinsBothHalves() passed after 0.097 seconds.
+✔ Test runCrossesOnlyAllowedLineBreaks() passed after 0.097 seconds.
+✔ Test chineseLineInJapaneseBookLooksUpAsChinese() passed after 0.119 seconds.
+✔ Test clickSelectsOneChineseWord() passed after 0.139 seconds.
+✔ Suite CJKWordTests passed after 0.139 seconds.
+✔ Test run with 12 tests in 1 suite passed after 0.140 seconds.
