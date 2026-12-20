@@ -58,9 +58,10 @@ final class PreviewBar: NSStackView, NSTextFieldDelegate {
         self.reader = reader
         super.init(frame: .zero)
         // Short selections take the book's language: a lone kanji word in a Japanese book
-        // is Japanese, and a short Latin word in a German book is German.
-        translationRow.languageHint = { [weak reader] in reader?.documentLanguage }
-        dictionary.languageHint = { [weak reader] in reader?.documentLanguage }
+        // is Japanese, and a short Latin word in a German book is German. A line of Chinese
+        // inside a Japanese book still counts as Chinese.
+        translationRow.languageHint = { [weak reader] in reader?.selectionLanguageHint }
+        dictionary.languageHint = { [weak reader] in reader?.selectionLanguageHint }
         orientation = .vertical
         alignment = .leading
         spacing = 5

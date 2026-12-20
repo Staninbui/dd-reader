@@ -63,7 +63,7 @@ struct ColumnSelection {
         self.start = start
         self.free = free
         self.manual = manual
-        lines = free ? [] : Self.readLines(page)
+        lines = free ? [] : Self.readLines(page, splitCJK: true)
     }
 
     // Resolve the block and its split-word boundaries once per long press.
@@ -81,9 +81,13 @@ struct ColumnSelection {
         }
     }
 
-    static func readLines(_ page: PDFPage) -> [Line] {
+    /// - Parameter splitCJK: split Chinese and Japanese text, which has no spaces, into its words
+    ///   so a slide snaps word by word.
+    static func readLines(_ page: PDFPage, splitCJK: Bool = false) -> [Line] {
         guard let text = page.string, !text.isEmpty,
               let all = page.selection(for: NSRange(location: 0, length: text.utf16.count)) else { return [] }
+        let source = text as NSString
+        let hint = splitCJK ? DocumentLanguageCache.shared.language(for: page.document) : nil
         var result: [Line] = []
         for line in all.selectionsByLine() {
             for i in 0..<line.numberOfTextRanges(on: page) {
@@ -103,7 +107,13 @@ struct ColumnSelection {
                           !box.isEmpty else { continue }
                     // Some PDFs expose both columns as one text line.
                     if let last = words.last, box.minX - last.box.maxX > 1.4 * box.height { finish() }
-                    words.append(Word(range: token.range, box: box))
+                    if splitCJK {
+                        for piece in CJKWords.pieces(of: token.range, in: source, box: box, hint: hint) {
+                            words.append(Word(range: piece.range, box: piece.box))
+                        }
+                    } else {
+                        words.append(Word(range: token.range, box: box))
+                    }
                 }
                 finish()
             }

@@ -72,7 +72,9 @@ struct WordPreview {
                     return part
                 }
             }
-            return nil
+            // Chinese and Japanese put no spaces between words: ask the tokenizer instead.
+            return CJKWords.word(at: local, line: lineRange, on: page,
+                                 hint: DocumentLanguageCache.shared.language(for: page.document))
         }
         // Fallback only for words whose PDFSelection bounds were invalidated by PDFKit form detection.
         for match in token.matches(in: text, range: NSRange(location: 0, length: source.length)) {

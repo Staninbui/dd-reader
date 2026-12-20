@@ -220,6 +220,18 @@ extension Reader {
     /// The open book's language, from its first pages. Used when a selection is too short
     /// to tell on its own.
     var documentLanguage: String? { DocumentLanguageCache.shared.language(for: view.document) }
+
+    /// The book's language, unless the selection sits on a line that shows its own, such as
+    /// a line of Chinese inside a Japanese book.
+    var selectionLanguageHint: String? {
+        let book = documentLanguage
+        guard let selection = view.currentSelection, let page = selection.pages.first,
+              let first = selection.selectionsByLine().first else { return book }
+        let box = first.bounds(for: page)
+        guard !box.isNull, !box.isEmpty,
+              let line = page.selectionForLine(at: CGPoint(x: box.midX, y: box.midY))?.string else { return book }
+        return CJKWords.lineLanguage(line) ?? book
+    }
 }
 
 /// From which language into which a selection is translated.

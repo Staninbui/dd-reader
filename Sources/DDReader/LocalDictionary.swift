@@ -20,7 +20,11 @@ extension DictionaryService {
 }
 
 // Serialize synchronous Dictionary Services calls away from the PDF event loop.
+// Dictionary Services is not safe to call from two threads at once, so every
+// caller shares one instance and its calls queue up.
 actor LocalDictionary: DictionaryService {
+    static let shared = LocalDictionary()
+
     func definition(for term: String, in text: String, parent: Bool) async -> String? {
         // DCS returns whole entries. Ask it whether the text at each potential
         // heading actually starts a longer expression than the requested one.
