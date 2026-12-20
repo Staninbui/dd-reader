@@ -19,6 +19,9 @@ struct LanguageTests {
         #expect(LanguageDetector.detect("注意力机制让模型在长句里也能找到关键的词。") == "zh-Hans")
         #expect(LanguageDetector.detect("這個模型的注意力機制讓長句裡的關鍵詞更容易被找到。") == "zh-Hant")
         #expect(LanguageDetector.detect("주의 메커니즘은 긴 문장에서도 중요한 단어를 찾는다.") == "ko")
+        #expect(LanguageDetector.detect("Transformer 的自注意力机制") == "zh-Hans")
+        // A Japanese name inside a long English paragraph does not make it Japanese.
+        #expect(LanguageDetector.detect("We thank 山田さん for helpful comments on the attention experiments in this paper.") == "en")
         #expect(LanguageDetector.detect("Механизм внимания помогает модели") == "ru")
     }
 
@@ -99,9 +102,13 @@ struct LanguageTests {
     }
 
     @Test func menuChangesLanguages() throws {
+        _ = NSApplication.shared
         let (languages, _) = temporaryLanguages()
         let menu = NSMenu(title: "查询")
-        TranslationLanguageMenu(languages: languages).install(in: menu)
+        // Menu items hold their target weakly; the app keeps the controller, so must the test.
+        let controller = TranslationLanguageMenu(languages: languages)
+        defer { withExtendedLifetime(controller) {} }
+        controller.install(in: menu)
         let target = try #require(menu.item(withTitle: "翻译成")?.submenu)
         let source = try #require(menu.item(withTitle: "原文语言")?.submenu)
         target.performActionForItem(at: target.indexOfItem(withTitle: "繁体中文"))

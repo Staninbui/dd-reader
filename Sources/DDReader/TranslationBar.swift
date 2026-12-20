@@ -71,7 +71,8 @@ final class TranslationBar: NSStackView {
         self.automatic = automatic
         isHidden = source.isEmpty
         if !isHidden { pair = languages.pair(for: source, hint: languageHint?()) }
-        label.stringValue = "Apple 翻译 · 设备端 · " + pair.label
+        // 简中→简中 reads oddly: name only the language when there is nothing to translate.
+        label.stringValue = "Apple 翻译 · 设备端 · " + (pair.isIdentity ? pair.sourceLanguage.name : pair.label)
         if let text = scroll.documentView as? NSTextView {
             text.setAccessibilityLabel(pair.targetLanguage.name + "译文")
         }

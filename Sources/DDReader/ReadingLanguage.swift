@@ -132,10 +132,11 @@ enum LanguageDetector {
         }
         let hint = hint.map { ReadingLanguage.named($0).code }
         guard kana + hangul + han + latinLetters + cyrillic > 0 else { return hint ?? "en" }
-        // Japanese prose always carries kana, even around English terms.
-        if kana > 0, kana + han >= latinLetters { return "ja" }
-        if hangul > 0, hangul >= latinLetters { return "ko" }
-        if han > 0, han >= latinLetters {
+        // Japanese prose always carries kana, even when English terms outnumber it.
+        // A few CJK characters inside a long English text (an author's name) do not count.
+        if kana > 0, (kana + han) * 4 >= latinLetters { return "ja" }
+        if hangul > 0, hangul * 4 >= latinLetters { return "ko" }
+        if han > 0, han * 4 >= latinLetters {
             // Kanji alone, inside a Japanese book, is Japanese.
             if let hint, ["ja", "zh-Hans", "zh-Hant"].contains(hint) { return hint }
             let recognizer = NLLanguageRecognizer()
