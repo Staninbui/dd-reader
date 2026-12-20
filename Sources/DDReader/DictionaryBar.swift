@@ -12,6 +12,26 @@ final class DictionaryBar: NSStackView {
     private let tabs = NSSegmentedControl(labels: ["释义", "词源"], trackingMode: .selectOne, target: nil, action: nil)
     private let openEntry = IconButton(symbol: "safari", label: "在浏览器中打开词条")
     private let scroll = NSTextView.scrollableTextView()
+    /// 展开 shows the whole entry; folded, it keeps the first few lines so it never crowds out
+    /// the note being written or the translation below it.
+    private let fold = NSButton(title: "展开", target: nil, action: nil)
+    private(set) var expanded = false
+    /// Set by the panel: true while it is pinned to the sidebar and no note is being written,
+    /// so an expanded entry may take the sidebar's spare height.
+    var fillsSpace = false { didSet { if fillsSpace != oldValue { updateHeight() } } }
+    var onLayout: (() -> Void)?
+    /// The text's height: fixed while folded or in the floating card, a minimum while it fills.
+    private lazy var fixedHeight = scroll.heightAnchor.constraint(equalToConstant: Self.baseHeight)
+    private lazy var minimumHeight = scroll.heightAnchor.constraint(greaterThanOrEqualToConstant: Self.baseHeight)
+    private lazy var fillHeight = scroll.heightAnchor.constraint(equalToConstant: Self.baseHeight)
+    private var contentHeight: CGFloat = 0
+    private var measuredWidth: CGFloat = 0
+    private var shownTerm = ""
+    /// The text height the panel's preferred height already counts.
+    static let baseHeight: CGFloat = 64
+    static let foldedLines: CGFloat = 5
+    /// Expanded in the floating card, the entry scrolls inside this height.
+    static let expandedCardHeight: CGFloat = 300
     private weak var reader: Reader?
     /// Voice locales and language the 发音 menu currently lists.
     private var listedVoices: [String]?
@@ -55,16 +75,24 @@ final class DictionaryBar: NSStackView {
         for control in [terms, languages, tabs] as [NSControl] { control.controlSize = .small }
         let row = NSStackView(views: [terms, languages, play, stop])
         // The tab switch sits on the footer row so the top row keeps its width in narrow panels.
-        let attribution = NSStackView(views: [tabs, source, NSView(), openEntry, copyTerm])
+        let attribution = NSStackView(views: [tabs, source, NSView(), fold, openEntry, copyTerm])
 
         row.spacing = 6
         scroll.borderType = .noBorder
         scroll.drawsBackground = false
         scroll.autohidesScrollers = true
         scroll.heightAnchor.constraint(greaterThanOrEqualToConstant: 38).isActive = true
-        let preferred = scroll.heightAnchor.constraint(equalToConstant: 64)
-        preferred.priority = .init(100)
-        preferred.isActive = true
+        fixedHeight.priority = .init(999)
+        fixedHeight.isActive = true
+        fillHeight.priority = .init(100)
+        fold.controlSize = .small
+        fold.isBordered = false
+        fold.font = .systemFont(ofSize: 12, weight: .medium)
+        fold.contentTintColor = .controlAccentColor
+        fold.imagePosition = .imageTrailing
+        fold.target = self
+        fold.action = #selector(toggleFold)
+        fold.isHidden = true
         if let text = scroll.documentView as? NSTextView {
             text.isEditable = false
             text.isSelectable = false
@@ -84,6 +112,79 @@ final class DictionaryBar: NSStackView {
     required init?(coder: NSCoder) { fatalError("Programmatic view") }
 
     override func draw(_ dirtyRect: NSRect) { Theme.drawInsetCard(in: bounds) }
+
+    /// Height the panel adds for this row beyond `baseHeight`, at the smallest the text takes.
+    var extraHeight: CGFloat {
+        guard !isHidden else { return 0 }
+        return (fixedHeight.isActive ? fixedHeight.constant : minimumHeight.constant) - Self.baseHeight
+    }
+
+    /// True when the expanded entry should take the pinned sidebar's spare height.
+    var fills: Bool { !isHidden && expanded && fillsSpace }
+
+    /// True when the entry is longer than the folded height and shows only its first lines.
+    var isFolded: Bool { !expanded && !fold.isHidden }
+
+    override func layout() {
+        super.layout()
+        // The wrapped height depends on the width, known only now. Report a change after this
+        // pass so the panel is not resized in the middle of its own layout.
+        if abs(scroll.contentSize.width - measuredWidth) > 0.5 {
+            updateHeight(deferNotice: true)
+        }
+    }
+
+    private static let lineHeight = ceil(NSLayoutManager().defaultLineHeight(for: .systemFont(ofSize: 13))) + 2
+    private var foldedHeight: CGFloat { Self.lineHeight * Self.foldedLines + 4 }
+
+    private func setPlain(_ text: NSTextView, _ value: String) {
+        text.textStorage?.setAttributedString(NSAttributedString(string: value, attributes: [
+            .font: NSFont.systemFont(ofSize: 13), .foregroundColor: NSColor.labelColor
+        ]))
+    }
+
+    private func measure() -> CGFloat {
+        measuredWidth = scroll.contentSize.width
+        return scroll.wrappedTextHeight() ?? Self.baseHeight
+    }
+
+    func updateHeight(deferNotice: Bool = false) {
+        let before = extraHeight
+        let wasFilling = fills
+        contentHeight = measure()
+        let folded = min(max(contentHeight, 38), foldedHeight)
+        let long = contentHeight > foldedHeight + 1
+        fold.isHidden = !long
+        fold.title = expanded ? "收起" : "展开"
+        fold.image = Theme.symbol(expanded ? "chevron.up" : "chevron.down", fold.title, size: 10)
+        fold.toolTip = expanded ? "只显示前几行释义" : "显示完整释义"
+        fold.setAccessibilityLabel(expanded ? "收起释义" : "展开释义")
+        if expanded && long && fillsSpace {
+            fixedHeight.isActive = false
+            minimumHeight.constant = folded
+            minimumHeight.isActive = true
+            fillHeight.constant = contentHeight
+            fillHeight.isActive = true
+        } else {
+            fillHeight.isActive = false
+            minimumHeight.isActive = false
+            fixedHeight.constant = expanded && long ? min(contentHeight, Self.expandedCardHeight) : folded
+            fixedHeight.isActive = true
+        }
+        guard before != extraHeight || wasFilling != fills else { return }
+        if deferNotice {
+            DispatchQueue.main.async { [weak self] in self?.onLayout?() }
+        } else {
+            onLayout?()
+        }
+    }
+
+    @objc private func toggleFold() {
+        window?.makeFirstResponder(reader?.view)
+        expanded.toggle()
+        updateHeight()
+        if !expanded, let text = scroll.documentView as? NSTextView { text.scrollToBeginningOfDocument(nil) }
+    }
 
     /// The 发音 menu follows the term's language: 美式 and 英式 for English, 日语 for Japanese.
     private func listVoices() {
@@ -127,20 +228,28 @@ final class DictionaryBar: NSStackView {
         let etymology = enabled && tabs.selectedSegment == 1
         openEntry.isHidden = !etymology
         openEntry.isEnabled = etymology && session.etymologyEntries.contains { $0.link != nil }
+        // A new word starts folded: expanding is about the entry on show, not a setting.
+        if session.term != shownTerm {
+            shownTerm = session.term
+            expanded = false
+        }
         if let text = scroll.documentView as? NSTextView {
             if etymology {
-                text.string = etymologyText()
+                setPlain(text, etymologyText())
                 source.stringValue = session.etymologyEntries.map(\.source).joined(separator: " ＋ ")
             } else if let reader, reader.sentence != nil, let sentence = reader.previewResult?.query,
                sentence.contains(" "), session.source.isEmpty,
                reader.needsConfirmation || session.term == sentence {
-                text.string = sentence
+                setPlain(text, sentence)
                 source.stringValue = reader.needsConfirmation ? "候选范围" : "范围预览"
+            } else if session.source.isEmpty {
+                setPlain(text, session.definition)
             } else {
-                text.string = session.definition
+                text.textStorage?.setAttributedString(DefinitionLayout.attributed(session.definition))
             }
             text.scrollToBeginningOfDocument(nil)
         }
+        updateHeight()
     }
 
     private func etymologyText() -> String {
