@@ -1,0 +1,24 @@
+Building for debugging...
+[1 / 3] DDReader
+Build complete! (0.26 sec)
+◇ Test run started.
+↳ Testing Library Version: 2084
+↳ Target Platform: arm64e-apple-macos14.0
+◇ Suite PDFMarkupTests started.
+◇ Test markingRestylingAndUndoOnThePage() started.
+◇ Test menuChoicesTokensAndPreferences() started.
+◇ Test exportWritesStandardAnnotationsAndLeavesTheOriginalAlone() started.
+◇ Test olderLibrariesReadAsYellowHighlightsAndPlainMarksKeepTheOldShape() started.
+◇ Test restylePersistsAndSkipsMarksAlreadyThatWay() started.
+◇ Test contextMenuOffersRestyleWithTheCurrentKindChecked() started.
+◇ Test planGroupsLinesPerPageAndPlacesNotes() started.
+✔ Test restylePersistsAndSkipsMarksAlreadyThatWay() passed after 0.014 seconds.
+✔ Test exportWritesStandardAnnotationsAndLeavesTheOriginalAlone() passed after 0.282 seconds.
+✔ Test olderLibrariesReadAsYellowHighlightsAndPlainMarksKeepTheOldShape() passed after 0.290 seconds.
+✔ Test markingRestylingAndUndoOnThePage() passed after 0.447 seconds.
+✔ Test planGroupsLinesPerPageAndPlacesNotes() passed after 0.448 seconds.
+✔ Test menuChoicesTokensAndPreferences() passed after 0.450 seconds.
+2026-12-21 20:53:09.753 swiftpm-testing-helper[25828:107873930] Drawing a PDFPage when its PDFDocument is nil is unsupported.
+✔ Test contextMenuOffersRestyleWithTheCurrentKindChecked() passed after 0.556 seconds.
+✔ Suite PDFMarkupTests passed after 0.556 seconds.
+✔ Test run with 7 tests in 1 suite passed after 0.556 seconds.

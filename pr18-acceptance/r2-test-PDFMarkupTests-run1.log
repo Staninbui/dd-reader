@@ -1,0 +1,23 @@
+Building for debugging...
+[1 / 1]
+Build complete! (0.29 sec)
+◇ Test run started.
+↳ Testing Library Version: 2084
+↳ Target Platform: arm64e-apple-macos14.0
+◇ Suite PDFMarkupTests started.
+◇ Test olderLibrariesReadAsYellowHighlightsAndPlainMarksKeepTheOldShape() started.
+◇ Test planGroupsLinesPerPageAndPlacesNotes() started.
+◇ Test markingRestylingAndUndoOnThePage() started.
+◇ Test menuChoicesTokensAndPreferences() started.
+◇ Test contextMenuOffersRestyleWithTheCurrentKindChecked() started.
+◇ Test exportWritesStandardAnnotationsAndLeavesTheOriginalAlone() started.
+◇ Test restylePersistsAndSkipsMarksAlreadyThatWay() started.
+✔ Test olderLibrariesReadAsYellowHighlightsAndPlainMarksKeepTheOldShape() passed after 0.001 seconds.
+✔ Test planGroupsLinesPerPageAndPlacesNotes() passed after 0.001 seconds.
+✔ Test contextMenuOffersRestyleWithTheCurrentKindChecked() passed after 0.386 seconds.
+✔ Test markingRestylingAndUndoOnThePage() passed after 0.668 seconds.
+✔ Test menuChoicesTokensAndPreferences() passed after 0.672 seconds.
+✔ Test exportWritesStandardAnnotationsAndLeavesTheOriginalAlone() passed after 0.859 seconds.
+✔ Test restylePersistsAndSkipsMarksAlreadyThatWay() passed after 0.874 seconds.
+✔ Suite PDFMarkupTests passed after 0.874 seconds.
+✔ Test run with 7 tests in 1 suite passed after 0.875 seconds.
