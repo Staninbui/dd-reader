@@ -115,6 +115,8 @@ final class Reader: NSObject {
 
         history?.flushCurrent()
         notes?.flushDrafts()
+        finishPageItemEditing()
+        pendingPageItem = nil
         cleanupTransientAnnotations()
         releaseSecurityScope()
         if adoptSecurityScope {
@@ -153,6 +155,7 @@ final class Reader: NSObject {
         if let notes {
             HighlightRenderer.applyAll(notes.highlights(for: fingerprint), store: notes,
                                        documentFingerprint: fingerprint, to: pdf)
+            drawPageItems()
             refreshPendingOldVersion(url: url, currentFingerprint: fingerprint,
                                      preferredPreviousFingerprint: previousFingerprint)
         }
@@ -506,6 +509,7 @@ final class Reader: NSObject {
     func cleanupTransientAnnotations() {
         if let doc = view.document {
             HighlightRenderer.clearAll(from: doc)
+            PageItemRenderer.clearAll(from: doc)
         }
     }
 
@@ -647,6 +651,11 @@ final class Reader: NSObject {
 
     /// Where the last picked mark kind is kept. Tests swap in their own defaults.
     var markPreferences: MarkPreferences = .shared
+
+    /// A sticky note or text box placed but not yet given text; saved once it has some.
+    var pendingPageItem: PageItem?
+    /// The open sticky note / text box editor.
+    var pageItemEditor: PageItemEditor?
 
     /// Marks the selection with `kind`, or with the last kind the reader picked.
     /// A selection already marked the same way only shows a notice; marked another way, it is restyled.
@@ -1185,6 +1194,10 @@ final class ReadingView: PDFView {
     }
 
     override func rightMouseDown(with event: NSEvent) {
+        if let item = pageItemContextHit(for: event) {
+            NSMenu.popUpContextMenu(pageItemMenu(for: item), with: event, for: self)
+            return
+        }
         if highlightContextHit(for: event) != nil, let menu = self.menu(for: event) {
             NSMenu.popUpContextMenu(menu, with: event, for: self)
             return
@@ -1237,8 +1250,21 @@ final class ReadingView: PDFView {
     }
 
     override func menu(for event: NSEvent) -> NSMenu? {
+        if let item = pageItemContextHit(for: event) { return pageItemMenu(for: item) }
         guard let reader, let hit = highlightContextHit(for: event) else {
-            return super.menu(for: event)
+            // On a bare spot of a page: offer a sticky note or text box right there.
+            let base = super.menu(for: event)
+            guard reader?.notes != nil, let spot = pageSpot(for: event) else { return base }
+            let menu = (base?.copy() as? NSMenu) ?? NSMenu()
+            for idx in stride(from: menu.items.count - 1, through: 0, by: -1)
+            where Self.isPDFKitAnnotationMutationItem(menu.items[idx]) {
+                menu.removeItem(at: idx)
+            }
+            let adds = addPageItemMenuItems(pageIndex: spot.pageIndex, pagePoint: spot.pagePoint)
+            if !menu.items.isEmpty { menu.insertItem(.separator(), at: 0) }
+            for item in adds.reversed() { menu.insertItem(item, at: 0) }
+            Self.normalizeSeparators(in: menu)
+            return menu
         }
         // Preserve selection, preview, composer, and scroll position: PDFView.menu(for:) may otherwise clear selection.
         let savedSelection = currentSelection

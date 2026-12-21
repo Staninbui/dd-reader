@@ -142,6 +142,12 @@ final class Application: NSObject, NSApplicationDelegate, NSWindowDelegate {
         let removeHL = lookup.addItem(withTitle: "移除选区内的高亮", action: #selector(ReadingWindow.removeHighlightsInSelection), keyEquivalent: "")
         removeHL.target = window
         action("记一笔", #selector(ReadingWindow.composeNote), "n", shift: true)
+        for (title, selector, key) in [("加便签", #selector(ReadingWindow.addStickyNote), "n"),
+                                       ("加文本框", #selector(ReadingWindow.addTextBox), "t")] {
+            let item = lookup.addItem(withTitle: title, action: selector, keyEquivalent: key)
+            item.target = window
+            item.keyEquivalentModifierMask = [.command, .option]
+        }
         action("返回正文", #selector(ReadingWindow.returnToText), "\r", shift: true)
         lookupGestureMenu.install(in: lookup)
         translationLanguageMenu.install(in: lookup)

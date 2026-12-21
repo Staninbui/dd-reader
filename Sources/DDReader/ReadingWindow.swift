@@ -23,10 +23,13 @@ final class ReadingWindow: NSWindow {
         // A plain drag handed to PDFKit. Its release opens the preview.
         case native
         case cancelled
+        // A press on a sticky note or text box: a drag moves it, a click opens its editor.
+        // Keeps the item, its page, the press in window coordinates, its frame then, and whether it moved.
+        case pageItem(UUID, Int, CGPoint, CGRect, Bool)
 
         var active: Bool {
             switch self {
-            case .pending, .link, .sliding, .selecting: true
+            case .pending, .link, .sliding, .selecting, .pageItem: true
             case .idle, .native, .cancelled: false
             }
         }
@@ -68,6 +71,8 @@ final class ReadingWindow: NSWindow {
     }
 
     @objc func cancelLookup() {
+        // A sticky note dragged halfway goes back where it was.
+        if case let .pageItem(id, _, _, _, _) = lookup { reader?.redrawPageItem(id: id) }
         // Swallow the rest of an interrupted mouse sequence, including its up.
         if lookup.active { finish(.cancelled) }
         reader?.clearQuery()
@@ -179,6 +184,27 @@ final class ReadingWindow: NSWindow {
                 reader.update(drag, to: point, finished: up)
             } else if up {
                 reader.preview(at: start)
+            }
+        case let .pageItem(id, pageIndex, origin, original, moved):
+            let view = reader.view
+            guard let page = view.document?.page(at: pageIndex), let bounds = reader.pageBounds(pageIndex) else {
+                if up { finish() }
+                return true
+            }
+            let p = event.locationInWindow
+            let start = view.convert(view.convert(origin, from: nil), to: page)
+            let now = view.convert(view.convert(p, from: nil), to: page)
+            let isMoved = moved || hypot(p.x - origin.x, p.y - origin.y) > Self.tolerance
+            let frame = isMoved
+                ? PageItemLayout.clamp(original.offsetBy(dx: now.x - start.x, dy: now.y - start.y), to: bounds)
+                : original
+            if up {
+                finish()
+                if isMoved { reader.movePageItem(id: id, to: frame, undoManager: undoManager) }
+                else { reader.editPageItem(id: id) }
+            } else {
+                lookup = .pageItem(id, pageIndex, origin, original, isMoved)
+                if isMoved { reader.previewPageItemFrame(id: id, frame: frame) }
             }
         case let .sliding(column, word):
             let view = reader.view
@@ -304,7 +330,22 @@ final class ReadingWindow: NSWindow {
         workspace?.panel.openNoteComposer()
     }
 
+    /// 查询 › 加便签 (⌥⌘N): beside the selection, or in the middle of the page on screen.
+    @objc func addStickyNote() {
+        guard let reader, reader.view.document != nil else { return }
+        reader.addPageItemAtDefaultPlace(.sticky)
+    }
+
+    /// 查询 › 加文本框 (⌥⌘T).
+    @objc func addTextBox() {
+        guard let reader, reader.view.document != nil else { return }
+        reader.addPageItemAtDefaultPlace(.textBox)
+    }
+
     override func validateMenuItem(_ menuItem: NSMenuItem) -> Bool {
+        if menuItem.action == #selector(addStickyNote) || menuItem.action == #selector(addTextBox) {
+            return reader?.view.document != nil && reader?.notes != nil
+        }
         if menuItem.action == #selector(removeHighlightsInSelection) {
             return reader?.hasHighlightsInCurrentSelection == true
         }
@@ -406,6 +447,18 @@ final class ReadingWindow: NSWindow {
             if view.document != nil, view.bounds.contains(point),
                hit?.isDescendant(of: view) == true, !(hit is NSScroller) {
                 reader.dismissPreview()
+                // Sticky notes and text boxes sit above the text: pressing one moves or edits it.
+                if event.clickCount <= 2,
+                   event.modifierFlags.intersection([.shift, .control, .command, .option]).isEmpty,
+                   let page = view.page(for: point, nearest: false), let doc = view.document {
+                    let pageIndex = doc.index(for: page)
+                    if pageIndex != NSNotFound,
+                       let item = reader.pageItemHit(pageIndex: pageIndex, pagePoint: view.convert(point, to: page)) {
+                        makeFirstResponder(view)
+                        lookup = .pageItem(item.id, pageIndex, event.locationInWindow, item.frame.cgRect, false)
+                        return
+                    }
+                }
                 if reader.mode != .normal || event.modifierFlags.contains(.option) {
                     makeFirstResponder(view)
                     lookup = .selecting(event.locationInWindow, nil)

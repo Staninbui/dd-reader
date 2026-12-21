@@ -85,6 +85,17 @@ enum Theme {
         }
     }
 
+    /// Sticky note icon color: the full marker hue, so the icon reads on a white page.
+    static func stickyInk(_ color: MarkColor) -> NSColor { hex(markHue(color)) }
+
+    /// Text box paper: the same opaque pastels exported highlights use.
+    static func stickyPaper(_ color: MarkColor) -> NSColor {
+        exportMarkColor(MarkKind(style: .highlight, color: color))
+    }
+
+    /// Text box ink. Pages stay white in both modes, so it is not dynamic.
+    static let stickyText = hex(0x1F2937)
+
     static func symbol(_ name: String, _ description: String, size: CGFloat? = nil,
                        weight: NSFont.Weight = .regular) -> NSImage {
         let image = NSImage(systemSymbolName: name, accessibilityDescription: description) ?? NSImage()
