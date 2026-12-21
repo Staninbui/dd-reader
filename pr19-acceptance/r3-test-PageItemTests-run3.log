@@ -1,0 +1,28 @@
+Building for debugging...
+Build complete! (0.18 sec)
+◇ Test run started.
+↳ Testing Library Version: 2084
+↳ Target Platform: arm64e-apple-macos14.0
+◇ Suite PageItemTests started.
+◇ Test itemsComeBackWhenTheBookIsOpenedAgain() started.
+◇ Test exportWritesStickyNotesAndTextBoxesAsStandardAnnotations() started.
+◇ Test layoutKeepsItemsOnThePageAndTextBoxesGrowDownward() started.
+◇ Test anEmptyNewTextBoxGoesAwayAndAWrittenOneFitsItsText() started.
+◇ Test exportedTextBoxesLookTheSameInTheCopyAsOnTheScreen() started.
+◇ Test addingEditingAndUndoingAStickyNote() started.
+◇ Test draggingMovesAndClickingEdits() started.
+◇ Test olderLibrariesHaveNoPageItemsAndItemsSurviveAReload() started.
+◇ Test contextMenusAddEditRecolorAndDelete() started.
+◇ Test planSkipsEmptyAndOffPageItemsAndSummaryTitleKeepsTheOldWording() started.
+✔ Test exportedTextBoxesLookTheSameInTheCopyAsOnTheScreen() passed after 0.346 seconds.
+✔ Test itemsComeBackWhenTheBookIsOpenedAgain() passed after 0.521 seconds.
+✔ Test exportWritesStickyNotesAndTextBoxesAsStandardAnnotations() passed after 0.614 seconds.
+✔ Test anEmptyNewTextBoxGoesAwayAndAWrittenOneFitsItsText() passed after 0.701 seconds.
+✔ Test contextMenusAddEditRecolorAndDelete() passed after 0.825 seconds.
+✔ Test addingEditingAndUndoingAStickyNote() passed after 0.974 seconds.
+✔ Test draggingMovesAndClickingEdits() passed after 1.078 seconds.
+✔ Test olderLibrariesHaveNoPageItemsAndItemsSurviveAReload() passed after 1.082 seconds.
+✔ Test planSkipsEmptyAndOffPageItemsAndSummaryTitleKeepsTheOldWording() passed after 1.082 seconds.
+✔ Test layoutKeepsItemsOnThePageAndTextBoxesGrowDownward() passed after 1.083 seconds.
+✔ Suite PageItemTests passed after 1.083 seconds.
+✔ Test run with 10 tests in 1 suite passed after 1.083 seconds.

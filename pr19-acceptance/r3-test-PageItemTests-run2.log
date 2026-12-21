@@ -1,0 +1,28 @@
+Building for debugging...
+Build complete! (0.18 sec)
+◇ Test run started.
+↳ Testing Library Version: 2084
+↳ Target Platform: arm64e-apple-macos14.0
+◇ Suite PageItemTests started.
+◇ Test addingEditingAndUndoingAStickyNote() started.
+◇ Test contextMenusAddEditRecolorAndDelete() started.
+◇ Test olderLibrariesHaveNoPageItemsAndItemsSurviveAReload() started.
+◇ Test layoutKeepsItemsOnThePageAndTextBoxesGrowDownward() started.
+◇ Test itemsComeBackWhenTheBookIsOpenedAgain() started.
+◇ Test planSkipsEmptyAndOffPageItemsAndSummaryTitleKeepsTheOldWording() started.
+◇ Test anEmptyNewTextBoxGoesAwayAndAWrittenOneFitsItsText() started.
+◇ Test exportWritesStickyNotesAndTextBoxesAsStandardAnnotations() started.
+◇ Test exportedTextBoxesLookTheSameInTheCopyAsOnTheScreen() started.
+◇ Test draggingMovesAndClickingEdits() started.
+✔ Test contextMenusAddEditRecolorAndDelete() passed after 0.279 seconds.
+✔ Test layoutKeepsItemsOnThePageAndTextBoxesGrowDownward() passed after 0.280 seconds.
+✔ Test olderLibrariesHaveNoPageItemsAndItemsSurviveAReload() passed after 0.282 seconds.
+✔ Test exportWritesStickyNotesAndTextBoxesAsStandardAnnotations() passed after 0.384 seconds.
+✔ Test draggingMovesAndClickingEdits() passed after 0.510 seconds.
+✔ Test itemsComeBackWhenTheBookIsOpenedAgain() passed after 0.671 seconds.
+✔ Test planSkipsEmptyAndOffPageItemsAndSummaryTitleKeepsTheOldWording() passed after 0.678 seconds.
+✔ Test anEmptyNewTextBoxGoesAwayAndAWrittenOneFitsItsText() passed after 0.767 seconds.
+✔ Test addingEditingAndUndoingAStickyNote() passed after 0.908 seconds.
+✔ Test exportedTextBoxesLookTheSameInTheCopyAsOnTheScreen() passed after 1.096 seconds.
+✔ Suite PageItemTests passed after 1.096 seconds.
+✔ Test run with 10 tests in 1 suite passed after 1.096 seconds.
