@@ -274,9 +274,17 @@ final class ReadingWindow: NSWindow {
 
     @objc func highlightSelection() {
         guard let reader, reader.view.document != nil else { return }
-        if reader.highlightCurrentSelection(undoManager: undoManager) != nil {
-            reader.view.showNotice("已高亮选区")
+        if let mark = reader.highlightCurrentSelection(undoManager: undoManager) {
+            reader.view.showNotice(mark.kind.style == .highlight ? "已高亮选区" : "已给选区加\(mark.kind.title)")
         }
+    }
+
+    /// 查询 › 标记选区为 › …: the item's token names the kind.
+    @objc func markSelectionAs(_ sender: NSMenuItem) {
+        guard let reader, reader.view.document != nil,
+              let token = sender.representedObject as? String,
+              let kind = MarkKind(token: token) else { return }
+        reader.markSelection(as: kind, undoManager: undoManager)
     }
 
     @objc func removeHighlightsInSelection() {
@@ -299,6 +307,11 @@ final class ReadingWindow: NSWindow {
     override func validateMenuItem(_ menuItem: NSMenuItem) -> Bool {
         if menuItem.action == #selector(removeHighlightsInSelection) {
             return reader?.hasHighlightsInCurrentSelection == true
+        }
+        if menuItem.action == #selector(markSelectionAs(_:)) {
+            let token = menuItem.representedObject as? String
+            menuItem.state = token == reader?.markPreferences.lastKind.token ? .on : .off
+            return reader?.view.document != nil && reader?.view.currentSelection != nil
         }
         if menuItem.action == #selector(highlightSelection) || menuItem.action == #selector(composeNote) {
             return reader?.view.document != nil && reader?.view.currentSelection != nil

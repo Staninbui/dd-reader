@@ -49,6 +49,42 @@ enum Theme {
         isDark(appearance) ? hex(0xF59E0B, 0.28) : hex(0xFBBF24, 0.30)
     }
 
+    /// Base hue of each marker. Highlights lay it over text at low alpha; lines use it nearly solid.
+    static func markHue(_ color: MarkColor) -> UInt32 {
+        switch color {
+        case .yellow: 0xFBBF24
+        case .green: 0x34C759
+        case .blue: 0x3B82F6
+        case .pink: 0xF0508C
+        case .purple: 0x9B5DE5
+        }
+    }
+
+    /// On-screen color of a mark. Yellow highlights keep the tuned amber of `highlightFill`.
+    static func markColor(_ kind: MarkKind, for appearance: NSAppearance) -> NSColor {
+        let dark = isDark(appearance)
+        switch kind.style {
+        case .highlight:
+            if kind.color == .yellow { return highlightFill(for: appearance) }
+            return hex(markHue(kind.color), dark ? 0.30 : 0.28)
+        case .underline, .strikeout:
+            return hex(markHue(kind.color), dark ? 0.85 : 0.90)
+        }
+    }
+
+    /// Color written into an exported PDF. Viewers multiply highlights over the page,
+    /// so these are opaque pastel tones that print and read the same in every viewer.
+    static func exportMarkColor(_ kind: MarkKind) -> NSColor {
+        guard kind.style == .highlight else { return hex(markHue(kind.color)) }
+        switch kind.color {
+        case .yellow: return hex(0xFDE68A)
+        case .green: return hex(0xBBF7D0)
+        case .blue: return hex(0xBFDBFE)
+        case .pink: return hex(0xFBCFE8)
+        case .purple: return hex(0xDDD6FE)
+        }
+    }
+
     static func symbol(_ name: String, _ description: String, size: CGFloat? = nil,
                        weight: NSFont.Weight = .regular) -> NSImage {
         let image = NSImage(systemSymbolName: name, accessibilityDescription: description) ?? NSImage()

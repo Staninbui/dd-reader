@@ -96,7 +96,8 @@ final class PreviewBar: NSStackView, NSTextFieldDelegate {
         expand.toolTip = "扩展到同栏整句，或恢复最初的选区"
         highlightButton.target = self
         highlightButton.action = #selector(highlightClicked)
-        highlightButton.toolTip = "高亮当前选区 ⇧⌘H"
+        highlightButton.toolTip = "按上次的样式标记选区 ⇧⌘H，右键可换颜色、下划线或删除线"
+        highlightButton.menu = Self.markKindMenu()
         highlightButton.setAccessibilityLabel("高亮")
         noteButton.target = self
         noteButton.action = #selector(noteClicked)
@@ -182,6 +183,17 @@ final class PreviewBar: NSStackView, NSTextFieldDelegate {
         pin.toolTip = label
         pin.setAccessibilityLabel(label)
         pin.image = Theme.symbol(pinned ? "rectangle.on.rectangle" : "sidebar.right", label)
+    }
+
+    /// Right-click menu of the 高亮 button; items go up the responder chain to ReadingWindow.
+    static func markKindMenu() -> NSMenu {
+        let menu = NSMenu(title: "标记选区为")
+        for kind in MarkKind.menuChoices {
+            let item = menu.addItem(withTitle: kind.title, action: #selector(ReadingWindow.markSelectionAs(_:)), keyEquivalent: "")
+            item.representedObject = kind.token
+            item.image = MarkSwatch.image(for: kind)
+        }
+        return menu
     }
 
     @objc private func highlightClicked() {
