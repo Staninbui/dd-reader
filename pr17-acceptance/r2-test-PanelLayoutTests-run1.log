@@ -1,0 +1,22 @@
+Building for debugging...
+Build complete! (0.18 sec)
+◇ Test run started.
+↳ Testing Library Version: 2084
+↳ Target Platform: arm64e-apple-macos14.0
+◇ Suite PanelLayoutTests started.
+◇ Test otherEntriesKeepTheirText() started.
+◇ Test definitionBreaksIntoSensesAndBlocks() started.
+◇ Test noteEditorTakesTheSidebarAndTheEntryStaysFolded() started.
+◇ Test floatingCardGrowsForTheNoteEditor() started.
+✔ Test otherEntriesKeepTheirText() passed after 0.002 seconds.
+✔ Test definitionBreaksIntoSensesAndBlocks() passed after 0.002 seconds.
+✔ Test floatingCardGrowsForTheNoteEditor() passed after 0.252 seconds.
+✘ Test noteEditorTakesTheSidebarAndTheEntryStaysFolded() recorded an issue at PanelLayoutTests.swift:97:9: Expectation failed: entry.frame.height > 300
+↳ entry.frame.height > 300 → false
+↳   entry.frame.height → 94.0
+↳   300 → 300.0
+✘ Test noteEditorTakesTheSidebarAndTheEntryStaysFolded() failed after 0.456 seconds with 1 issue.
+✘ Suite PanelLayoutTests failed after 0.456 seconds with 1 issue.
+✘ Test run with 4 tests in 1 suite failed after 0.456 seconds with 1 issue.
+Note: Some test targets reported failures:
+  - DDReaderTests (Swift Testing)

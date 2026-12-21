@@ -3,3 +3,8 @@
 临时数据 /tmp/ddr-panel/；测试词 people（make-test-pdf-pr17.swift 生成 en.pdf）。
 - before-*：改前；after-*：改后（a 侧栏、b 侧栏+记一笔、c 浮窗+记一笔、d 展开/收起、e 展开+记一笔、f 换词、g 空白处点击）。
 - test-*.log：全量(跳过 ColumnTests) / ColumnTests / PanelLayoutTests×3；*-build.log：编译。
+
+## 第二轮（bb590ec，r2- 前缀）
+同样的临时数据与全屏窗口；本轮 macOS 为浅色外观（上轮深色）。
+- r2-build.log / r2-test-*.log：编译与测试。PanelLayoutTests 3 次均失败：`noteEditorTakesTheSidebarAndTheEntryStaysFolded()` PanelLayoutTests.swift:97:9 `Expectation failed: entry.frame.height > 300`（全量运行同样的 1 项失败，其余通过）。
+- r2-a/b/b2/b3/c/d/d0/e/e2：UI 截图。b / e2 复现：新查词后第一次点「展开」，按钮变「收起」但释义不长高。
