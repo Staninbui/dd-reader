@@ -30,6 +30,10 @@ final class DictionaryBar: NSStackView {
     private var contentHeight: CGFloat = 0
     private var measuredWidth: CGFloat = 0
     private var shownTerm = ""
+    /// What the panel was last told: `expanded` flips before the height is recomputed, so
+    /// whether the row fills is compared with this, not with a value read at the same moment.
+    private var reportedExtra: CGFloat = 0
+    private var reportedFills = false
     /// The text height the panel's preferred height already counts.
     static let baseHeight: CGFloat = 64
     static let foldedLines: CGFloat = 5
@@ -156,8 +160,6 @@ final class DictionaryBar: NSStackView {
     }
 
     func updateHeight(deferNotice: Bool = false) {
-        let before = extraHeight
-        let wasFilling = fills
         contentHeight = measure()
         let fold5 = foldedHeight
         let folded = min(max(contentHeight, 38), fold5)
@@ -182,7 +184,9 @@ final class DictionaryBar: NSStackView {
             fixedHeight.constant = expanded && long ? min(contentHeight, Self.expandedCardHeight) : folded
             fixedHeight.isActive = true
         }
-        guard before != extraHeight || wasFilling != fills else { return }
+        guard reportedExtra != extraHeight || reportedFills != fills else { return }
+        reportedExtra = extraHeight
+        reportedFills = fills
         if deferNotice {
             DispatchQueue.main.async { [weak self] in self?.onLayout?() }
         } else {
