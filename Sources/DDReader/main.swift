@@ -21,6 +21,7 @@ final class Application: NSObject, NSApplicationDelegate, NSWindowDelegate {
     private let vocabulary = VocabularyStore(storageURL: VocabularyStore.defaultStorageURL())
     private lazy var ankiExport = AnkiExportController(window: window, reader: reader, vocabulary: vocabulary)
     private lazy var reader = Reader(history: history, notes: notes)
+    private lazy var annotatedPDFExport = AnnotatedPDFExportController(window: window, reader: reader)
     private let hud = ReaderHUD()
     private let lookupGestureMenu = LookupGestureMenu()
     private let translationLanguageMenu = TranslationLanguageMenu()
@@ -90,6 +91,7 @@ final class Application: NSObject, NSApplicationDelegate, NSWindowDelegate {
         exportWords.keyEquivalentModifierMask = [.command, .option]
         exportWords.target = self
         file.addItem(withTitle: "导出本书生词卡到 Anki", action: #selector(exportBookToAnki), keyEquivalent: "").target = self
+        file.addItem(withTitle: "导出带批注的 PDF…", action: #selector(exportAnnotatedPDF), keyEquivalent: "").target = self
         file.addItem(.separator())
         file.addItem(withTitle: "关闭", action: #selector(NSWindow.performClose(_:)), keyEquivalent: "w")
         let edit = submenu("编辑")
@@ -128,6 +130,15 @@ final class Application: NSObject, NSApplicationDelegate, NSWindowDelegate {
         action("固定 / 浮动", #selector(ReadingWindow.toggleSidebar), "s", shift: true)
         action("显示或隐藏笔记侧栏", #selector(ReadingWindow.toggleNotesSidebar), "l", shift: true)
         action("高亮选区", #selector(ReadingWindow.highlightSelection), "h", shift: true)
+        let markAs = lookup.addItem(withTitle: "标记选区为", action: nil, keyEquivalent: "")
+        let markMenu = NSMenu(title: "标记选区为")
+        for kind in MarkKind.menuChoices {
+            let item = markMenu.addItem(withTitle: kind.title, action: #selector(ReadingWindow.markSelectionAs(_:)), keyEquivalent: "")
+            item.target = window
+            item.representedObject = kind.token
+            item.image = MarkSwatch.image(for: kind)
+        }
+        markAs.submenu = markMenu
         let removeHL = lookup.addItem(withTitle: "移除选区内的高亮", action: #selector(ReadingWindow.removeHighlightsInSelection), keyEquivalent: "")
         removeHL.target = window
         action("记一笔", #selector(ReadingWindow.composeNote), "n", shift: true)
@@ -543,6 +554,11 @@ final class Application: NSObject, NSApplicationDelegate, NSWindowDelegate {
     @objc private func exportBookToObsidian() {
         workspace?.notesSidebar.flushPendingEdits()
         obsidianExport.exportBook(fingerprint: workspace?.notesSidebar.activeFingerprint ?? reader.currentFingerprint)
+    }
+
+    @objc private func exportAnnotatedPDF() {
+        workspace?.notesSidebar.flushPendingEdits()
+        annotatedPDFExport.export()
     }
 
     @objc private func exportAllToObsidian() {

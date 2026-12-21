@@ -279,6 +279,14 @@ final class ReadingWindow: NSWindow {
         }
     }
 
+    /// 查询 › 标记选区为 › …: the item's token names the kind.
+    @objc func markSelectionAs(_ sender: NSMenuItem) {
+        guard let reader, reader.view.document != nil,
+              let token = sender.representedObject as? String,
+              let kind = MarkKind(token: token) else { return }
+        reader.markSelection(as: kind, undoManager: undoManager)
+    }
+
     @objc func removeHighlightsInSelection() {
         guard let reader, reader.view.document != nil else { return }
         _ = reader.removeHighlightsInCurrentSelection(undoManager: undoManager)
@@ -299,6 +307,11 @@ final class ReadingWindow: NSWindow {
     override func validateMenuItem(_ menuItem: NSMenuItem) -> Bool {
         if menuItem.action == #selector(removeHighlightsInSelection) {
             return reader?.hasHighlightsInCurrentSelection == true
+        }
+        if menuItem.action == #selector(markSelectionAs(_:)) {
+            let token = menuItem.representedObject as? String
+            menuItem.state = token == reader?.markPreferences.lastKind.token ? .on : .off
+            return reader?.view.document != nil && reader?.view.currentSelection != nil
         }
         if menuItem.action == #selector(highlightSelection) || menuItem.action == #selector(composeNote) {
             return reader?.view.document != nil && reader?.view.currentSelection != nil

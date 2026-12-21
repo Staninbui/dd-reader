@@ -109,18 +109,109 @@ struct DocumentNoteMeta: Codable, Equatable, Sendable {
     var updatedAt: Date
 }
 
+/// How a mark is drawn on the page. Older libraries have no `style` field and read as `.highlight`.
+enum MarkStyle: String, Codable, CaseIterable, Sendable {
+    case highlight
+    case underline
+    case strikeout
+}
+
+/// Marker colors. Stored by raw value in `Highlight.colorName`; unknown names read as yellow.
+enum MarkColor: String, CaseIterable, Sendable {
+    case yellow, green, blue, pink, purple
+
+    init(name: String) {
+        self = MarkColor(rawValue: name) ?? .yellow
+    }
+
+    var title: String {
+        switch self {
+        case .yellow: "黄色"
+        case .green: "绿色"
+        case .blue: "蓝色"
+        case .pink: "粉色"
+        case .purple: "紫色"
+        }
+    }
+}
+
+/// One choice in the mark menus: a colored highlight, or an underline / strikethrough.
+struct MarkKind: Equatable, Hashable, Sendable {
+    let style: MarkStyle
+    let color: MarkColor
+
+    static let defaultKind = MarkKind(style: .highlight, color: .yellow)
+
+    /// Menu order: five highlight colors, then underline and strikethrough in red-free ink colors.
+    static let menuChoices: [MarkKind] = MarkColor.allCases.map { MarkKind(style: .highlight, color: $0) } + [
+        MarkKind(style: .underline, color: .blue),
+        MarkKind(style: .strikeout, color: .pink),
+    ]
+
+    var title: String {
+        switch style {
+        case .highlight: "\(color.title)高亮"
+        case .underline: "下划线"
+        case .strikeout: "删除线"
+        }
+    }
+
+    var symbolName: String {
+        switch style {
+        case .highlight: "highlighter"
+        case .underline: "underline"
+        case .strikeout: "strikethrough"
+        }
+    }
+
+    /// Stable token for menu items and preferences, e.g. "highlight.green".
+    var token: String { "\(style.rawValue).\(color.rawValue)" }
+
+    init(style: MarkStyle, color: MarkColor) {
+        self.style = style
+        self.color = color
+    }
+
+    init?(token: String) {
+        let parts = token.split(separator: ".", maxSplits: 1).map(String.init)
+        guard parts.count == 2, let style = MarkStyle(rawValue: parts[0]),
+              let color = MarkColor(rawValue: parts[1]) else { return nil }
+        self.init(style: style, color: color)
+    }
+}
+
+/// Remembers the last mark kind the reader picked, so ⌘⇧H repeats it.
+@MainActor
+final class MarkPreferences {
+    static let shared = MarkPreferences()
+    private static let key = "DDReader.lastMarkKind"
+    private let defaults: UserDefaults
+
+    init(defaults: UserDefaults = .standard) {
+        self.defaults = defaults
+    }
+
+    var lastKind: MarkKind {
+        get { defaults.string(forKey: Self.key).flatMap(MarkKind.init(token:)) ?? .defaultKind }
+        set { defaults.set(newValue.token, forKey: Self.key) }
+    }
+}
+
 struct Highlight: Codable, Equatable, Identifiable, Sendable {
     let id: UUID
     let documentFingerprint: String
     let pageIndex: Int
     let lineRects: [CodableRect]
     let pageRegions: [PageRegion]?
-    let colorName: String
+    var colorName: String
     let anchorKey: String
     let createdAt: Date
+    /// nil in libraries written before mark styles existed.
+    var style: MarkStyle?
 
     init(id: UUID, documentFingerprint: String, pageIndex: Int, lineRects: [CodableRect],
-         pageRegions: [PageRegion]? = nil, colorName: String, anchorKey: String, createdAt: Date) {
+         pageRegions: [PageRegion]? = nil, colorName: String, anchorKey: String, createdAt: Date,
+         style: MarkStyle? = nil) {
         self.id = id
         self.documentFingerprint = documentFingerprint
         self.pageIndex = pageIndex
@@ -129,6 +220,11 @@ struct Highlight: Codable, Equatable, Identifiable, Sendable {
         self.colorName = colorName
         self.anchorKey = anchorKey
         self.createdAt = createdAt
+        self.style = style
+    }
+
+    var kind: MarkKind {
+        MarkKind(style: style ?? .highlight, color: MarkColor(name: colorName))
     }
 
     var allPageRegions: [PageRegion] {
@@ -664,7 +760,8 @@ final class NoteStore {
 
     @discardableResult
     func addHighlight(documentFingerprint: String, displayName: String, pageCount: Int, lastPath: String,
-                      source: SelectionSnapshot, colorName: String = "yellow") -> Highlight {
+                      source: SelectionSnapshot, colorName: String = "yellow",
+                      style: MarkStyle? = nil) -> Highlight {
         let regions = source.allPageRegions
         let highlight = Highlight(
             id: UUID(),
@@ -674,7 +771,9 @@ final class NoteStore {
             pageRegions: regions,
             colorName: colorName,
             anchorKey: source.anchorKey,
-            createdAt: Date()
+            createdAt: Date(),
+            // Plain yellow highlights keep the old on-disk shape.
+            style: style == .highlight ? nil : style
         )
         insertHighlight(highlight, displayName: displayName, pageCount: pageCount, lastPath: lastPath)
         return highlight
@@ -695,6 +794,24 @@ final class NoteStore {
         }
         saveNow()
         notifyChange()
+    }
+
+    /// Changes how marks are drawn. Returns each mark's previous kind, for undo.
+    @discardableResult
+    func restyleHighlights(ids: [UUID], to kind: MarkKind) -> [UUID: MarkKind] {
+        let targets = Set(ids)
+        var previous: [UUID: MarkKind] = [:]
+        for idx in highlights.indices where targets.contains(highlights[idx].id) {
+            let old = highlights[idx].kind
+            guard old != kind else { continue }
+            previous[highlights[idx].id] = old
+            highlights[idx].colorName = kind.color.rawValue
+            highlights[idx].style = kind.style == .highlight ? nil : kind.style
+        }
+        guard !previous.isEmpty else { return [:] }
+        saveNow()
+        notifyChange()
+        return previous
     }
 
     @discardableResult
@@ -980,6 +1097,7 @@ final class NoteStore {
 enum HighlightRenderer {
     static let annotationTag = "DDReader.Highlight"
     private static let idKey = PDFAnnotationKey(rawValue: "DDReaderHighlightID")
+    private static let kindKey = PDFAnnotationKey(rawValue: "DDReaderMarkKind")
 
     static func isHighlightAnnotation(_ annotation: PDFAnnotation) -> Bool {
         annotation.userName == annotationTag
@@ -989,34 +1107,64 @@ enum HighlightRenderer {
         annotation.value(forAnnotationKey: idKey) as? String
     }
 
+    static func markKind(for annotation: PDFAnnotation) -> MarkKind {
+        (annotation.value(forAnnotationKey: kindKey) as? String).flatMap(MarkKind.init(token:)) ?? .defaultKind
+    }
+
+    static func subtype(for style: MarkStyle) -> PDFAnnotationSubtype {
+        switch style {
+        case .highlight: .highlight
+        case .underline: .underline
+        case .strikeout: .strikeOut
+        }
+    }
+
+    /// Quad points for one line, relative to the annotation's own origin, in PDFKit's order
+    /// (top-left, top-right, bottom-left, bottom-right).
+    static func quadPoints(for rect: CGRect, relativeTo origin: CGPoint) -> [NSValue] {
+        let minX = rect.minX - origin.x, maxX = rect.maxX - origin.x
+        let minY = rect.minY - origin.y, maxY = rect.maxY - origin.y
+        return [CGPoint(x: minX, y: maxY), CGPoint(x: maxX, y: maxY),
+                CGPoint(x: minX, y: minY), CGPoint(x: maxX, y: minY)].map { NSValue(point: $0) }
+    }
+
     /// Re-colors marks already on screen after a Light / Dark switch.
     @MainActor
     static func retint(_ document: PDFDocument, for appearance: NSAppearance) {
-        let color = Theme.highlightFill(for: appearance)
         for pageIndex in 0..<document.pageCount {
             guard let page = document.page(at: pageIndex) else { continue }
             for annot in page.annotations where annot.userName == annotationTag {
-                annot.color = color
+                annot.color = Theme.markColor(markKind(for: annot), for: appearance)
             }
         }
     }
 
     @MainActor
     static func apply(_ highlight: Highlight, regions: [PageRegion]? = nil, to document: PDFDocument) {
-        let color = Theme.highlightFill(for: NSApplication.shared.effectiveAppearance)
+        let kind = highlight.kind
+        let color = Theme.markColor(kind, for: NSApplication.shared.effectiveAppearance)
         for region in (regions ?? highlight.allPageRegions) {
             guard let page = document.page(at: region.pageIndex) else { continue }
             for rect in region.lineRects {
                 let bounds = rect.cgRect
                 guard !bounds.isNull && !bounds.isEmpty else { continue }
-                let annot = PDFAnnotation(bounds: bounds, forType: .highlight, withProperties: nil)
+                let annot = PDFAnnotation(bounds: bounds, forType: subtype(for: kind.style), withProperties: nil)
+                annot.quadrilateralPoints = quadPoints(for: bounds, relativeTo: bounds.origin)
                 annot.color = color
                 annot.userName = annotationTag
                 annot.setValue(highlight.id.uuidString, forAnnotationKey: idKey)
+                annot.setValue(kind.token, forAnnotationKey: kindKey)
                 annot.shouldPrint = false
                 page.addAnnotation(annot)
             }
         }
+    }
+
+    /// Redraws one mark after its style changed.
+    @MainActor
+    static func replace(_ highlight: Highlight, regions: [PageRegion]? = nil, in document: PDFDocument) {
+        remove(highlightID: highlight.id, from: document)
+        apply(highlight, regions: regions, to: document)
     }
 
     static func remove(highlightID: UUID, from document: PDFDocument) {

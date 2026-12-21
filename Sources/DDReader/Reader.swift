@@ -645,12 +645,23 @@ final class Reader: NSObject {
         )
     }
 
+    /// Where the last picked mark kind is kept. Tests swap in their own defaults.
+    var markPreferences: MarkPreferences = .shared
+
+    /// Marks the selection with `kind`, or with the last kind the reader picked.
+    /// A selection already marked the same way only shows a notice; marked another way, it is restyled.
     @discardableResult
-    func highlightCurrentSelection(undoManager: UndoManager?) -> Highlight? {
+    func highlightCurrentSelection(undoManager: UndoManager?, kind: MarkKind? = nil) -> Highlight? {
         guard let notes, let fingerprint = currentFingerprint, let doc = view.document,
               let snapshot = currentSelectionSnapshot() else { return nil }
-        if notes.hasHighlight(documentFingerprint: fingerprint, anchorKey: snapshot.anchorKey) {
-            view.showNotice("此处已高亮")
+        let kind = kind ?? markPreferences.lastKind
+        let existing = notes.highlights(for: fingerprint).filter { $0.anchorKey == snapshot.anchorKey }
+        if !existing.isEmpty {
+            if existing.allSatisfy({ $0.kind == kind }) {
+                view.showNotice("此处已高亮")
+            } else {
+                restyleHighlights(ids: existing.map(\.id), to: kind, undoManager: undoManager)
+            }
             return nil
         }
         let highlight = notes.addHighlight(
@@ -658,11 +669,106 @@ final class Reader: NSObject {
             displayName: currentDisplayName,
             pageCount: doc.pageCount,
             lastPath: currentURL?.standardizedFileURL.path ?? "",
-            source: snapshot
+            source: snapshot,
+            colorName: kind.color.rawValue,
+            style: kind.style
         )
         HighlightRenderer.apply(highlight, to: doc)
         registerUndoAddHighlight(highlight, undoManager: undoManager)
         return highlight
+    }
+
+    /// Menu action "标记选区为…". A selection on an existing mark (same text, or lying inside it)
+    /// restyles that mark; any other selection gets a new mark. The pick becomes the default for ⌘⇧H.
+    @discardableResult
+    func markSelection(as kind: MarkKind, undoManager: UndoManager?) -> Int {
+        markPreferences.lastKind = kind
+        guard let notes, let fp = currentFingerprint, let snap = currentSelectionSnapshot() else { return 0 }
+        let hits = notes.highlightsIntersecting(documentFingerprint: fp, selection: snap)
+        let onMark = hits.contains { $0.anchorKey == snap.anchorKey }
+            || (!hits.isEmpty && Self.selection(snap, liesInside: hits.flatMap {
+                notes.effectiveRegions(for: $0, inDocument: fp) }))
+        guard onMark else {
+            return highlightCurrentSelection(undoManager: undoManager, kind: kind) == nil ? 0 : 1
+        }
+        let changed = restyleHighlights(ids: hits.map(\.id), to: kind, undoManager: undoManager)
+        if changed == 0 { view.showNotice("此处已是\(kind.title)") }
+        return changed
+    }
+
+    /// True when the middle of every selected line falls on one of the regions' line boxes.
+    nonisolated static func selection(_ snap: SelectionSnapshot, liesInside regions: [PageRegion]) -> Bool {
+        let selRegions = snap.allPageRegions
+        guard !selRegions.isEmpty else { return false }
+        for sr in selRegions {
+            for rect in sr.lineRects {
+                let mid = CGPoint(x: rect.cgRect.midX, y: rect.cgRect.midY)
+                let covered = regions.contains { region in
+                    region.pageIndex == sr.pageIndex && region.lineRects.contains {
+                        $0.cgRect.insetBy(dx: -1, dy: -1).contains(mid)
+                    }
+                }
+                if !covered { return false }
+            }
+        }
+        return true
+    }
+
+    /// Context-menu action on a mark: restyles the newest mark under the click.
+    @discardableResult
+    func restyleMarkAt(pageIndex: Int, pagePoint: CGPoint, to kind: MarkKind, undoManager: UndoManager?) -> Int {
+        guard let notes, let fp = currentFingerprint else { return 0 }
+        let hits = notes.highlightsHit(documentFingerprint: fp, pageIndex: pageIndex, pagePoint: pagePoint)
+        guard let newest = hits.max(by: { $0.createdAt < $1.createdAt }) else { return 0 }
+        markPreferences.lastKind = kind
+        let group = hits.filter { $0.anchorKey == newest.anchorKey }
+        return restyleHighlights(ids: group.map(\.id), to: kind, undoManager: undoManager)
+    }
+
+    /// Kind of the newest mark under a point, for the context menu's check mark.
+    func markKindAt(pageIndex: Int, pagePoint: CGPoint) -> MarkKind? {
+        guard let notes, let fp = currentFingerprint else { return nil }
+        return notes.highlightsHit(documentFingerprint: fp, pageIndex: pageIndex, pagePoint: pagePoint)
+            .max(by: { $0.createdAt < $1.createdAt })?.kind
+    }
+
+    @discardableResult
+    func restyleHighlights(ids: [UUID], to kind: MarkKind, undoManager: UndoManager?) -> Int {
+        guard let notes else { return 0 }
+        let previous = notes.restyleHighlights(ids: ids, to: kind)
+        guard !previous.isEmpty else { return 0 }
+        redrawMarks(ids: Array(previous.keys))
+        undoManager?.registerUndo(withTarget: self) { target in
+            target.restoreMarkKinds(previous, undoManager: undoManager)
+        }
+        if undoManager?.isUndoing != true && undoManager?.isRedoing != true {
+            undoManager?.setActionName("更改标记样式")
+            view.showUndoNotice("已改为\(kind.title)") { [weak undoManager] in undoManager?.undo() }
+        }
+        return previous.count
+    }
+
+    private func restoreMarkKinds(_ kinds: [UUID: MarkKind], undoManager: UndoManager?) {
+        guard let notes else { return }
+        var redo: [UUID: MarkKind] = [:]
+        for (id, kind) in kinds {
+            redo.merge(notes.restyleHighlights(ids: [id], to: kind)) { $1 }
+        }
+        redrawMarks(ids: Array(kinds.keys))
+        undoManager?.registerUndo(withTarget: self) { target in
+            target.restoreMarkKinds(redo, undoManager: undoManager)
+        }
+        if undoManager?.isUndoing != true && undoManager?.isRedoing != true {
+            undoManager?.setActionName("更改标记样式")
+        }
+    }
+
+    private func redrawMarks(ids: [UUID]) {
+        guard let notes, let doc = view.document, let fp = currentFingerprint else { return }
+        let wanted = Set(ids)
+        for hl in notes.highlights(for: fp) where wanted.contains(hl.id) {
+            HighlightRenderer.replace(hl, regions: notes.effectiveRegions(for: hl, inDocument: fp), in: doc)
+        }
     }
 
     func highlightsHit(on page: PDFPage, at pagePoint: CGPoint) -> [Highlight] {
@@ -1146,13 +1252,50 @@ final class ReadingView: PDFView {
         let item = NSMenuItem(title: "移除高亮", action: #selector(removeHighlightFromContextMenu(_:)), keyEquivalent: "")
         item.target = self
         item.representedObject = ContextHighlightHit(pageIndex: hit.pageIndex, pagePoint: hit.pagePoint)
+        let restyle = Self.markStyleMenuItem(
+            current: reader.markKindAt(pageIndex: hit.pageIndex, pagePoint: hit.pagePoint),
+            target: self, action: #selector(restyleMarkFromContextMenu(_:)),
+            hit: ContextHighlightHit(pageIndex: hit.pageIndex, pagePoint: hit.pagePoint))
         if menu.items.isEmpty {
+            menu.addItem(restyle)
             menu.addItem(item)
         } else {
             menu.insertItem(NSMenuItem.separator(), at: 0)
             menu.insertItem(item, at: 0)
+            menu.insertItem(restyle, at: 0)
         }
         return menu
+    }
+
+    /// "改为" submenu on a mark: five highlight colors, underline, strikethrough; the mark's own kind is checked.
+    private static func markStyleMenuItem(current: MarkKind?, target: AnyObject, action: Selector,
+                                          hit: ContextHighlightHit) -> NSMenuItem {
+        let parent = NSMenuItem(title: "改为", action: nil, keyEquivalent: "")
+        let sub = NSMenu(title: "改为")
+        for kind in MarkKind.menuChoices {
+            let choice = sub.addItem(withTitle: kind.title, action: action, keyEquivalent: "")
+            choice.target = target
+            choice.image = MarkSwatch.image(for: kind)
+            choice.state = kind == current ? .on : .off
+            choice.representedObject = ContextMarkChoice(hit: hit, kind: kind)
+        }
+        parent.submenu = sub
+        return parent
+    }
+
+    private final class ContextMarkChoice: NSObject {
+        let hit: ContextHighlightHit
+        let kind: MarkKind
+        init(hit: ContextHighlightHit, kind: MarkKind) {
+            self.hit = hit
+            self.kind = kind
+        }
+    }
+
+    @objc private func restyleMarkFromContextMenu(_ sender: NSMenuItem) {
+        guard let choice = sender.representedObject as? ContextMarkChoice else { return }
+        reader?.restyleMarkAt(pageIndex: choice.hit.pageIndex, pagePoint: choice.hit.pagePoint,
+                              to: choice.kind, undoManager: window?.undoManager)
     }
 
     @objc private func removeHighlightFromContextMenu(_ sender: NSMenuItem) {
