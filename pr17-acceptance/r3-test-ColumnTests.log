@@ -1,0 +1,28 @@
+Building for debugging...
+[1 / 1]
+Build complete! (0.34 sec)
+◇ Test run started.
+↳ Testing Library Version: 2084
+↳ Target Platform: arm64e-apple-macos14.0
+◇ Suite ColumnTests started.
+◇ Test uncertainKeepsManualSelection() started.
+◇ Test uncertainDragDoesNotReusePreviousQuery() started.
+◇ Test zoomAndScroll() started.
+◇ Test sameColumnFragmentsDoNotTriggerCrossColumnWarning() started.
+◇ Test bothDirectionsAndBothColumns(_:) started.
+◇ Test spanningLineAndManualPreview() started.
+◇ Test phraseSingleColumnAndHyphen() started.
+◇ Test clampAndFreeSelection() started.
+◇ Test case passing 1 argument sample → .columns to bothDirectionsAndBothColumns(_:) started.
+◇ Test case passing 1 argument sample → .rows to bothDirectionsAndBothColumns(_:) started.
+◇ Test case passing 1 argument sample → .heading to bothDirectionsAndBothColumns(_:) started.
+✔ Test uncertainKeepsManualSelection() passed after 0.057 seconds.
+✔ Test phraseSingleColumnAndHyphen() passed after 0.071 seconds.
+✔ Test uncertainDragDoesNotReusePreviousQuery() passed after 0.077 seconds.
+✔ Test zoomAndScroll() passed after 0.086 seconds.
+✔ Test spanningLineAndManualPreview() passed after 0.921 seconds.
+✔ Test bothDirectionsAndBothColumns(_:) with 3 test cases passed after 1.274 seconds.
+✔ Test sameColumnFragmentsDoNotTriggerCrossColumnWarning() passed after 1.379 seconds.
+✔ Test clampAndFreeSelection() passed after 1.387 seconds.
+✔ Suite ColumnTests passed after 1.387 seconds.
+✔ Test run with 8 tests in 1 suite passed after 1.388 seconds.

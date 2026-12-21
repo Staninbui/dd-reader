@@ -8,3 +8,7 @@
 同样的临时数据与全屏窗口；本轮 macOS 为浅色外观（上轮深色）。
 - r2-build.log / r2-test-*.log：编译与测试。PanelLayoutTests 3 次均失败：`noteEditorTakesTheSidebarAndTheEntryStaysFolded()` PanelLayoutTests.swift:97:9 `Expectation failed: entry.frame.height > 300`（全量运行同样的 1 项失败，其余通过）。
 - r2-a/b/b2/b3/c/d/d0/e/e2：UI 截图。b / e2 复现：新查词后第一次点「展开」，按钮变「收起」但释义不长高。
+
+## 第三轮（6a5acd6，r3- 前缀）
+同样的临时数据与全屏窗口，浅色外观。r3-build/test 日志：441 项（跳过 ColumnTests）、ColumnTests 8/8、PanelLayoutTests ×3 均 4/4 通过。
+UI：a 首次展开 / b 收起 / c 新词首次展开 / d、d2 展开+笔记 / e、e2 关笔记后铺满，均通过。
