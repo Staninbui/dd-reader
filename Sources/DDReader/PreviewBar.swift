@@ -22,7 +22,10 @@ final class PreviewBar: NSStackView, NSTextFieldDelegate {
     private let dictionaryRow: DictionaryBar
     private let aiRow: AIExplainBar
     let noteComposer = NoteComposerView()
-    var compactTranslation: Bool { pinned && !translationRow.isHidden && translationRow.model.state != .idle }
+    /// True when a row should take the panel's spare height: the note being written, or an
+    /// expanded dictionary entry in the pinned sidebar. Otherwise the rows keep their own heights.
+    var stretches: Bool { !noteComposer.isHidden || dictionaryRow.fills }
+    var dictionaryFolded: Bool { dictionaryRow.isFolded }
     var preparingTranslation: Bool { translationRow.model.state == .preparing }
     var editingQuery: Bool { query.currentEditor() != nil }
     var editingNote: Bool { !noteComposer.isHidden && window?.firstResponder === noteComposer.textView }
@@ -36,6 +39,7 @@ final class PreviewBar: NSStackView, NSTextFieldDelegate {
             + (noteActionRow.isHidden ? 0 : 28)
             + translationRow.extraHeight
             + aiRow.extraHeight
+            + dictionaryRow.extraHeight
             + (edges.isHidden ? 0 : 28)
             + (hint.isHidden ? 0 : 34)
             + noteComposer.extraHeight
@@ -124,16 +128,19 @@ final class PreviewBar: NSStackView, NSTextFieldDelegate {
         noteButton.restyle(symbol: "square.and.pencil")
         askButton.tint = Theme.statusGreen
         askButton.restyle(symbol: "bubble.left.and.text.bubble.right")
-        for row in [sourceRow, hint, queryRow, noteActionRow, rangeRow, dictionaryRow, translationRow, aiRow, noteComposer] {
+        // The note editor opens right under 记一笔, above the reference rows, and takes the
+        // spare height while it is open; the dictionary, translation and AI rows stay below.
+        for row in [sourceRow, hint, queryRow, noteActionRow, noteComposer, rangeRow, dictionaryRow, translationRow, aiRow] {
             addArrangedSubview(row)
             row.widthAnchor.constraint(equalTo: widthAnchor).isActive = true
         }
-        translationRow.onLayout = { [weak self] in self?.onLayout?() }
-        aiRow.onLayout = { [weak self] in self?.onLayout?() }
+        translationRow.onLayout = { [weak self] in self?.relayout() }
+        aiRow.onLayout = { [weak self] in self?.relayout() }
+        dictionaryRow.onLayout = { [weak self] in self?.relayout() }
         translationRow.onTranslationChange = { [weak self] text in
             self?.noteComposer.updateAvailableTranslation(text)
         }
-        noteComposer.onLayout = { [weak self] in self?.onLayout?() }
+        noteComposer.onLayout = { [weak self] in self?.relayout() }
         noteComposer.onDraftChange = { [weak self] snapshot, thought, includeTranslation, translation in
             self?.reader?.updateDraft(for: snapshot, thought: thought,
                                       includeTranslation: includeTranslation, translation: translation)
@@ -162,6 +169,12 @@ final class PreviewBar: NSStackView, NSTextFieldDelegate {
     }
 
     required init?(coder: NSCoder) { fatalError("Programmatic view") }
+
+    /// The dictionary may fill the sidebar only while no note is being written.
+    private func relayout() {
+        dictionaryRow.fillsSpace = pinned && noteComposer.isHidden
+        onLayout?()
+    }
 
     private func updatePin() {
         let label = pinned ? "切换为浮窗" : "固定到右侧栏"
@@ -202,7 +215,7 @@ final class PreviewBar: NSStackView, NSTextFieldDelegate {
             availableTranslation: translationRow.currentTranslatedText
         )
         refreshNoteButtonTitle(for: snapshot)
-        onLayout?()
+        relayout()
         window?.makeFirstResponder(noteComposer.textView)
     }
 
@@ -221,7 +234,7 @@ final class PreviewBar: NSStackView, NSTextFieldDelegate {
         pinned.toggle()
         updatePin()
         isHidden = !pinned && !hasContent
-        onLayout?()
+        relayout()
     }
 
     @objc private func closePanel() {
@@ -257,7 +270,7 @@ final class PreviewBar: NSStackView, NSTextFieldDelegate {
         dictionary.clear()
         translationRow.show(nil)
         aiRow.show(nil)
-        onLayout?()
+        relayout()
     }
 
     @objc private func finishEditing() {
@@ -265,7 +278,7 @@ final class PreviewBar: NSStackView, NSTextFieldDelegate {
             dictionary.search(query.stringValue, context: lookupContext)
             translationRow.show(query.stringValue, automatic: reader?.sentence != nil)
             aiRow.show(aiRequest(query.stringValue))
-            onLayout?()
+            relayout()
         }
         window?.makeFirstResponder(reader?.view)
     }
@@ -316,7 +329,7 @@ final class PreviewBar: NSStackView, NSTextFieldDelegate {
         isHidden = !hasContent && !pinned
         defer {
             syncLocationPill()
-            onLayout?()
+            relayout()
         }
         hint.isHidden = result != nil && message.isEmpty && result?.needsReview != true
         hint.stringValue = message + (result?.needsReview == true ? " 请核对断词" : "")

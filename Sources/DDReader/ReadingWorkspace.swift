@@ -126,8 +126,9 @@ final class ReadingWorkspace: NSView {
         ])
         card.isHidden = true
         panel.onLayout = { [weak self, weak bottom] in
-            // Let the dictionary keep its natural height above a pinned translation.
-            bottom?.priority = .init(self?.panel.compactTranslation == true ? 50 : 180)
+            // Only the note being written, or an expanded entry in the sidebar, takes the spare
+            // height; otherwise every row keeps its own height and the space stays below them.
+            bottom?.priority = .init(self?.panel.stretches == true ? 180 : 50)
             if self?.panel.noteComposer.isHidden != false {
                 self?.card.contentView.scroll(to: .zero)
             }

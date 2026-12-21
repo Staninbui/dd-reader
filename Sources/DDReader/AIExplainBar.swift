@@ -89,7 +89,7 @@ final class AIExplainBar: NSStackView {
         case .ready:
             if let request = model.request {
                 message = model.isLocal
-                    ? "点「AI 解释」后，会把选中文字和同页前后少量原文（共约 \(request.characterCount) 字）交给这台 Mac 上的模型。不出本机，也没有查询费用。"
+                    ? "会把选中文字和前后少量原文（约 \(request.characterCount) 字）交给本机模型，不出本机，不收费。"
                     : "点「AI 解释」后，会把选中文字和同页前后少量原文（共约 \(request.characterCount) 字）发送到 \(model.host)，按服务商价格计费。"
                         + "不会发送文件名、路径、笔记或其他页面。"
             }
@@ -111,16 +111,36 @@ final class AIExplainBar: NSStackView {
         action.title = title
         action.toolTip = model.request.map(Self.preview)
         scroll.isHidden = message.isEmpty
-        if case .result = model.state {
-            scrollHeight.constant = Self.answerHeight
-        } else {
-            scrollHeight.constant = Self.noteHeight
-        }
         if let text = scroll.documentView as? NSTextView {
             text.string = message
             text.scrollToBeginningOfDocument(nil)
         }
+        fitNote()
         if oldHeight != extraHeight { onLayout?() }
+    }
+
+    /// Answers get room to read; notes and errors take only the lines they need.
+    private func fitNote() {
+        measuredWidth = scroll.contentSize.width
+        if case .result = model.state {
+            scrollHeight.constant = Self.answerHeight
+        } else if let height = scroll.wrappedTextHeight() {
+            scrollHeight.constant = min(max(height, 18), Self.noteHeight)
+        } else {
+            scrollHeight.constant = Self.noteHeight
+        }
+    }
+
+    private var measuredWidth: CGFloat = 0
+
+    override func layout() {
+        super.layout()
+        guard abs(scroll.contentSize.width - measuredWidth) > 0.5 else { return }
+        let oldHeight = extraHeight
+        fitNote()
+        if oldHeight != extraHeight {
+            DispatchQueue.main.async { [weak self] in self?.onLayout?() }
+        }
     }
 
     /// Exactly the material that would be sent, for the button's tooltip.

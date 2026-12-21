@@ -91,8 +91,12 @@ final class NoteComposerView: NSStackView, NSTextViewDelegate {
 
     var extraHeight: CGFloat {
         guard !isHidden else { return 0 }
-        return 160 + (attachTranslationCheckbox.isHidden ? 0 : 24)
+        return 82 + Self.editorHeight + (attachTranslationCheckbox.isHidden ? 0 : 24)
     }
+
+    /// The editor's smallest height, about eight lines. In the pinned sidebar it grows into
+    /// whatever height the panel has to spare.
+    static let editorHeight: CGFloat = 140
 
     override init(frame frameRect: NSRect) {
         super.init(frame: frameRect)
@@ -139,7 +143,11 @@ final class NoteComposerView: NSStackView, NSTextViewDelegate {
         scrollView.borderType = .noBorder
         scrollView.drawsBackground = false
         scrollView.translatesAutoresizingMaskIntoConstraints = false
-        scrollView.heightAnchor.constraint(equalToConstant: 78).isActive = true
+        scrollView.heightAnchor.constraint(greaterThanOrEqualToConstant: Self.editorHeight).isActive = true
+        // Weaker than every other height in the panel, so spare height lands here.
+        let grow = scrollView.heightAnchor.constraint(equalToConstant: Self.editorHeight)
+        grow.priority = .init(90)
+        grow.isActive = true
         let inputWell = SurfaceView(fill: Theme.inputSurface, stroke: Theme.cardBorder, radius: 8)
         inputWell.embed(scrollView, insets: NSEdgeInsets(top: 2, left: 2, bottom: 2, right: 2))
         textView.onFocusChange = { [weak inputWell] focused in
@@ -186,6 +194,16 @@ final class NoteComposerView: NSStackView, NSTextViewDelegate {
     }
 
     required init?(coder: NSCoder) { fatalError("Programmatic view") }
+
+    override func layout() {
+        super.layout()
+        // A click anywhere in the grown editor should place the caret, not land on bare clip view.
+        let height = scrollView.contentSize.height
+        if abs(textView.minSize.height - height) > 0.5 {
+            textView.minSize = NSSize(width: 0, height: height)
+            textView.sizeToFit()
+        }
+    }
 
     func open(snapshot: SelectionSnapshot, documentTitle: String, draft: NoteDraft?, availableTranslation: String?) {
         activeSnapshot = snapshot
