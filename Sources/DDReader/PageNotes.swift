@@ -115,6 +115,36 @@ enum PageItemLayout {
 
 // MARK: - Drawing
 
+/// A FreeText annotation that draws its own paper, border and text. PDFKit's built-in FreeText
+/// appearance garbles non-standard fonts such as PingFang when the file is saved (Latin and Chinese
+/// alike come out as the wrong glyphs in 预览), so the box is drawn with Core Text instead, which is
+/// also what gets written as the annotation's appearance in an exported copy.
+final class TextBoxAnnotation: PDFAnnotation {
+    override func draw(with box: PDFDisplayBox, in context: CGContext) {
+        let rect = bounds
+        let text = contents ?? ""
+        context.saveGState()
+        NSGraphicsContext.saveGraphicsState()
+        NSGraphicsContext.current = NSGraphicsContext(cgContext: context, flipped: false)
+        (color.alphaComponent > 0 ? color : NSColor.white).setFill()
+        rect.fill()
+        let edge = NSBezierPath(rect: rect.insetBy(dx: 0.375, dy: 0.375))
+        edge.lineWidth = 0.75
+        (fontColor ?? .black).withAlphaComponent(0.55).setStroke()
+        edge.stroke()
+        let inner = rect.insetBy(dx: PageItemLayout.textInset, dy: PageItemLayout.textInset)
+        let style = NSMutableParagraphStyle()
+        style.lineBreakMode = .byWordWrapping
+        (text as NSString).draw(in: inner, withAttributes: [
+            .font: PageItemLayout.font(for: text),
+            .foregroundColor: fontColor ?? NSColor.black,
+            .paragraphStyle: style,
+        ])
+        NSGraphicsContext.restoreGraphicsState()
+        context.restoreGState()
+    }
+}
+
 enum PageItemRenderer {
     static let annotationTag = "DDReader.PageItem"
     private static let idKey = PDFAnnotationKey(rawValue: "DDReaderPageItemID")
@@ -139,8 +169,11 @@ enum PageItemRenderer {
             annotation.iconType = .note
             annotation.color = Theme.stickyInk(item.color)
         case .textBox:
-            annotation = PDFAnnotation(bounds: bounds, forType: .freeText, withProperties: nil)
-            annotation.font = PageItemLayout.font(for: item.text)
+            annotation = TextBoxAnnotation(bounds: bounds, forType: .freeText, withProperties: nil)
+            // Viewers that rebuild the box from its font setting get a standard font; the drawn
+            // appearance below carries the real glyphs.
+            annotation.font = NSFont(name: "Helvetica", size: PageItemLayout.fontSize)
+                ?? NSFont.systemFont(ofSize: PageItemLayout.fontSize)
             annotation.fontColor = Theme.stickyText
             annotation.color = Theme.stickyPaper(item.color)
             annotation.alignment = .left
@@ -266,9 +299,11 @@ extension Reader {
            let bounds = pageBounds(region.pageIndex) {
             switch kind {
             case .sticky:
-                let icon = AnnotatedPDFExport.noteIconRect(anchor: anchor, pageBounds: bounds,
-                                                           size: PageItemLayout.stickySize)
-                return (region.pageIndex, CGPoint(x: icon.midX, y: icon.midY))
+                // In the margin right of the text block, level with the line, so it covers no words.
+                let column = Self.textExtent(of: doc.page(at: region.pageIndex)) ?? anchor
+                let half = PageItemLayout.stickySize / 2
+                let x = min(max(anchor.maxX, column.maxX) + 6 + half, bounds.maxX - PageItemLayout.margin - half)
+                return (region.pageIndex, CGPoint(x: x, y: anchor.midY))
             case .textBox:
                 return (region.pageIndex, CGPoint(x: anchor.minX, y: anchor.minY - 6))
             }
@@ -284,6 +319,14 @@ extension Reader {
         case .textBox:
             return (index, CGPoint(x: center.x - PageItemLayout.textBoxWidth / 2, y: center.y + 20))
         }
+    }
+
+    /// The box around all text on a page, if it has a text layer.
+    static func textExtent(of page: PDFPage?) -> CGRect? {
+        guard let page, let text = page.string, !text.isEmpty,
+              let all = page.selection(for: NSRange(location: 0, length: (text as NSString).length)) else { return nil }
+        let rect = all.bounds(for: page)
+        return rect.isNull || rect.isEmpty ? nil : rect
     }
 
     @discardableResult

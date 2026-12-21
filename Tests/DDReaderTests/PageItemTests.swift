@@ -200,8 +200,8 @@ struct PageItemTests {
         nextEventTick()
         r.editPageItem(id: saved.id)
         try write("回头查这个公式", in: r)
-        #expect(w.undoManager?.undoActionName == "编辑便签", "still the earlier action")
-        #expect(w.undoManager?.canRedo == true, "no new action cleared the redo stack")
+        #expect(w.undoManager?.undoActionName == "添加便签", "the edit was undone; nothing new on top")
+        #expect(w.undoManager?.redoActionName == "编辑便签", "no new action cleared the redo stack")
 
         // Recolor, then delete by clearing the text; both undo.
         nextEventTick()
