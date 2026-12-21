@@ -1,0 +1,27 @@
+Building for debugging...
+Build complete! (0.18 sec)
+◇ Test run started.
+↳ Testing Library Version: 2084
+↳ Target Platform: arm64e-apple-macos14.0
+◇ Suite PageItemTests started.
+◇ Test addingEditingAndUndoingAStickyNote() started.
+◇ Test itemsComeBackWhenTheBookIsOpenedAgain() started.
+◇ Test layoutKeepsItemsOnThePageAndTextBoxesGrowDownward() started.
+◇ Test planSkipsEmptyAndOffPageItemsAndSummaryTitleKeepsTheOldWording() started.
+◇ Test draggingMovesAndClickingEdits() started.
+◇ Test anEmptyNewTextBoxGoesAwayAndAWrittenOneFitsItsText() started.
+◇ Test olderLibrariesHaveNoPageItemsAndItemsSurviveAReload() started.
+◇ Test contextMenusAddEditRecolorAndDelete() started.
+◇ Test exportWritesStickyNotesAndTextBoxesAsStandardAnnotations() started.
+✔ Test addingEditingAndUndoingAStickyNote() passed after 0.315 seconds.
+✔ Test itemsComeBackWhenTheBookIsOpenedAgain() passed after 0.493 seconds.
+2026-12-21 21:49:21.562 swiftpm-testing-helper[28384:107949831] Drawing a PDFPage when its PDFDocument is nil is unsupported.
+✔ Test planSkipsEmptyAndOffPageItemsAndSummaryTitleKeepsTheOldWording() passed after 0.501 seconds.
+✔ Test draggingMovesAndClickingEdits() passed after 0.605 seconds.
+✔ Test olderLibrariesHaveNoPageItemsAndItemsSurviveAReload() passed after 0.609 seconds.
+✔ Test contextMenusAddEditRecolorAndDelete() passed after 0.724 seconds.
+✔ Test layoutKeepsItemsOnThePageAndTextBoxesGrowDownward() passed after 0.726 seconds.
+✔ Test exportWritesStickyNotesAndTextBoxesAsStandardAnnotations() passed after 0.823 seconds.
+✔ Test anEmptyNewTextBoxGoesAwayAndAWrittenOneFitsItsText() passed after 0.915 seconds.
+✔ Suite PageItemTests passed after 0.915 seconds.
+✔ Test run with 9 tests in 1 suite passed after 0.916 seconds.

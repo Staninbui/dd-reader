@@ -1,0 +1,26 @@
+Building for debugging...
+Build complete! (0.18 sec)
+◇ Test run started.
+↳ Testing Library Version: 2084
+↳ Target Platform: arm64e-apple-macos14.0
+◇ Suite PageItemTests started.
+◇ Test draggingMovesAndClickingEdits() started.
+◇ Test planSkipsEmptyAndOffPageItemsAndSummaryTitleKeepsTheOldWording() started.
+◇ Test exportWritesStickyNotesAndTextBoxesAsStandardAnnotations() started.
+◇ Test contextMenusAddEditRecolorAndDelete() started.
+◇ Test anEmptyNewTextBoxGoesAwayAndAWrittenOneFitsItsText() started.
+◇ Test layoutKeepsItemsOnThePageAndTextBoxesGrowDownward() started.
+◇ Test olderLibrariesHaveNoPageItemsAndItemsSurviveAReload() started.
+◇ Test itemsComeBackWhenTheBookIsOpenedAgain() started.
+◇ Test addingEditingAndUndoingAStickyNote() started.
+✔ Test draggingMovesAndClickingEdits() passed after 0.289 seconds.
+✔ Test exportWritesStickyNotesAndTextBoxesAsStandardAnnotations() passed after 0.393 seconds.
+✔ Test anEmptyNewTextBoxGoesAwayAndAWrittenOneFitsItsText() passed after 0.484 seconds.
+✔ Test layoutKeepsItemsOnThePageAndTextBoxesGrowDownward() passed after 0.485 seconds.
+✔ Test itemsComeBackWhenTheBookIsOpenedAgain() passed after 0.653 seconds.
+✔ Test contextMenusAddEditRecolorAndDelete() passed after 0.778 seconds.
+✔ Test addingEditingAndUndoingAStickyNote() passed after 0.931 seconds.
+✔ Test olderLibrariesHaveNoPageItemsAndItemsSurviveAReload() passed after 0.938 seconds.
+✔ Test planSkipsEmptyAndOffPageItemsAndSummaryTitleKeepsTheOldWording() passed after 0.938 seconds.
+✔ Suite PageItemTests passed after 0.938 seconds.
+✔ Test run with 9 tests in 1 suite passed after 0.938 seconds.
