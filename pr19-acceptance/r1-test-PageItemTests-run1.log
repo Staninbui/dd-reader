@@ -1,0 +1,35 @@
+Building for debugging...
+[1 / 5]
+Build complete! (0.34 sec)
+◇ Test run started.
+↳ Testing Library Version: 2084
+↳ Target Platform: arm64e-apple-macos14.0
+◇ Suite PageItemTests started.
+◇ Test exportWritesStickyNotesAndTextBoxesAsStandardAnnotations() started.
+◇ Test addingEditingAndUndoingAStickyNote() started.
+◇ Test draggingMovesAndClickingEdits() started.
+◇ Test itemsComeBackWhenTheBookIsOpenedAgain() started.
+◇ Test contextMenusAddEditRecolorAndDelete() started.
+◇ Test layoutKeepsItemsOnThePageAndTextBoxesGrowDownward() started.
+◇ Test olderLibrariesHaveNoPageItemsAndItemsSurviveAReload() started.
+◇ Test anEmptyNewTextBoxGoesAwayAndAWrittenOneFitsItsText() started.
+◇ Test planSkipsEmptyAndOffPageItemsAndSummaryTitleKeepsTheOldWording() started.
+✔ Test draggingMovesAndClickingEdits() passed after 0.282 seconds.
+✔ Test contextMenusAddEditRecolorAndDelete() passed after 0.398 seconds.
+✔ Test layoutKeepsItemsOnThePageAndTextBoxesGrowDownward() passed after 0.400 seconds.
+✔ Test planSkipsEmptyAndOffPageItemsAndSummaryTitleKeepsTheOldWording() passed after 0.400 seconds.
+✔ Test itemsComeBackWhenTheBookIsOpenedAgain() passed after 0.569 seconds.
+✔ Test exportWritesStickyNotesAndTextBoxesAsStandardAnnotations() passed after 0.672 seconds.
+✔ Test anEmptyNewTextBoxGoesAwayAndAWrittenOneFitsItsText() passed after 0.770 seconds.
+✘ Test addingEditingAndUndoingAStickyNote() recorded an issue at PageItemTests.swift:203:9: Expectation failed: w.undoManager?.undoActionName == "编辑便签"
+↳ still the earlier action
+↳ w.undoManager?.undoActionName == "编辑便签" → false
+↳   w.undoManager?.undoActionName → "添加便签"
+↳     some → "添加便签"
+↳     some → "编辑便签"
+✘ Test addingEditingAndUndoingAStickyNote() failed after 0.924 seconds with 1 issue.
+✔ Test olderLibrariesHaveNoPageItemsAndItemsSurviveAReload() passed after 0.928 seconds.
+✘ Suite PageItemTests failed after 0.929 seconds with 1 issue.
+✘ Test run with 9 tests in 1 suite failed after 0.929 seconds with 1 issue.
+Note: Some test targets reported failures:
+  - DDReaderTests (Swift Testing)

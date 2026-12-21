@@ -1,0 +1,5 @@
+# PR #19 验收（页面便签和文本框，7a10000）r1-
+- r1-build.log / r1-test-*.log：编译与测试。PageItemTests 9 项中 1 项失败（PageItemTests.swift:203），3 次一致。
+- r1-a…j：界面截图（a 便签；b 文本框；c 点便签编辑；d 拖动与撤销；e 右键菜单、蓝色、删除与撤销；f ⌥⌘N/⌥⌘T；g 空文本框消失；h 重启后仍在；i 导出；j 补验 PR #18）。
+- r1-i3：预览打开导出副本，含中文的文本框显示乱码；r1-i4：PDFKit 读出的注解内容（内容本身正确）。
+- r1-sha-*.txt：原 PDF 导出前后 shasum 一致。

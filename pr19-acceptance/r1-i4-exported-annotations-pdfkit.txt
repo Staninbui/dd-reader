@@ -1,0 +1,5 @@
+FreeText (206.0, 527.1966, 200.0, 26.0) contents= mid box font= Helvetica color= Device RGB colorspace hdrm(1) 0.992157 0.901961 0.541176 1
+Text (295.0, 520.1966, 24.0, 24.0) contents= selection note font= Helvetica color= Device RGB colorspace hdrm(1) 0.984314 0.74902 0.141176 1
+FreeText (358.9537, 373.30510000000004, 200.0, 46.0) contents= Hello box
+中文文本框 font= Helvetica color= Device RGB colorspace hdrm(1) 0.74902 0.858823 0.996078 1
+Text (385.0242, 368.5606, 24.0, 24.0) contents= 测试便签已修改 font= Helvetica color= Device RGB colorspace hdrm(1) 0.984314 0.74902 0.141176 1

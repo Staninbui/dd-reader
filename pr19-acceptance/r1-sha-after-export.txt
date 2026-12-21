@@ -1,0 +1,2 @@
+2ea03a772c4f696552e527046e2d668fda94f86c69175218e132e82469cae25c  /tmp/ddr-notes/book.pdf
+160900fd6ece3e826c0fb35643bfa39d161ccb3ff0bb835ec06bf2ffe4850bb2  /tmp/ddr-notes/out/book-annotated.pdf
