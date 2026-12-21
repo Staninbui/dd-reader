@@ -48,6 +48,8 @@ struct ExportMark: Equatable, Sendable {
         case markup(MarkKind)
         /// A sticky note beside the first line of a reading note.
         case note(String)
+        /// A sticky note or text box the reader placed on the page; `rects` holds its frame.
+        case pageItem(PageItem)
     }
 
     let pageIndex: Int
@@ -65,7 +67,7 @@ enum AnnotatedPDFExportError: LocalizedError, Equatable {
 
     var errorDescription: String? {
         switch self {
-        case .nothingToExport: "这本书还没有标记或笔记。"
+        case .nothingToExport: "这本书还没有标记、笔记、便签或文本框。"
         case .wouldOverwriteOriginal: "不能存到原文件上，原 PDF 保持不变。请换一个文件名。"
         case let .cannotOpen(name): "没能打开「\(name)」，文件可能已被移动或删除。"
         case .locked: "这个 PDF 设了密码，没法写入批注。"
@@ -77,9 +79,19 @@ enum AnnotatedPDFExportError: LocalizedError, Equatable {
 struct AnnotatedPDFExportSummary: Equatable, Sendable {
     let markCount: Int
     let noteCount: Int
+    var stickyCount: Int = 0
+    var textBoxCount: Int = 0
     /// Notes that belong to an older version of the file and have no position in this one.
     let skippedNoteCount: Int
     let fileURL: URL
+
+    /// "已导出 3 处标记、1 条笔记、2 个便签"; sticky notes and text boxes only when there are some.
+    var title: String {
+        var parts = ["\(markCount) 处标记", "\(noteCount) 条笔记"]
+        if stickyCount > 0 { parts.append("\(stickyCount) 个便签") }
+        if textBoxCount > 0 { parts.append("\(textBoxCount) 个文本框") }
+        return "已导出 " + parts.joined(separator: "、")
+    }
 }
 
 enum AnnotatedPDFExport {
@@ -88,7 +100,8 @@ enum AnnotatedPDFExport {
 
     /// Builds the annotations: one markup per mark per page (all its lines as quad points),
     /// then one sticky note per reading note. Regions outside the document are dropped.
-    static func plan(marks: [(Highlight, [PageRegion])], notes: [ReadingNote], pageCount: Int) -> [ExportMark] {
+    static func plan(marks: [(Highlight, [PageRegion])], notes: [ReadingNote], pageItems: [PageItem] = [],
+                     pageCount: Int) -> [ExportMark] {
         var result: [ExportMark] = []
         for (highlight, regions) in marks {
             for region in regions where (0..<pageCount).contains(region.pageIndex) {
@@ -101,6 +114,12 @@ enum AnnotatedPDFExport {
             guard let region = note.source.allPageRegions.first(where: { (0..<pageCount).contains($0.pageIndex) }),
                   let anchor = region.lineRects.map(\.cgRect).first(where: { !$0.isNull && !$0.isEmpty }) else { continue }
             result.append(ExportMark(pageIndex: region.pageIndex, content: .note(noteText(note)), rects: [anchor]))
+        }
+        for item in pageItems where (0..<pageCount).contains(item.pageIndex) {
+            let frame = item.frame.cgRect
+            guard !frame.isNull, !frame.isEmpty,
+                  !item.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { continue }
+            result.append(ExportMark(pageIndex: item.pageIndex, content: .pageItem(item), rects: [frame]))
         }
         return result.sorted { lhs, rhs in
             if lhs.pageIndex != rhs.pageIndex { return lhs.pageIndex < rhs.pageIndex }
@@ -155,7 +174,7 @@ enum AnnotatedPDFExport {
         guard !document.isLocked else { throw AnnotatedPDFExportError.locked }
 
         let now = Date()
-        var markCount = 0, noteCount = 0
+        var markCount = 0, noteCount = 0, stickyCount = 0, textBoxCount = 0
         for mark in marks {
             guard let page = document.page(at: mark.pageIndex) else { continue }
             switch mark.content {
@@ -168,6 +187,16 @@ enum AnnotatedPDFExport {
                 let bounds = noteIconRect(anchor: anchor, pageBounds: page.bounds(for: .cropBox))
                 page.addAnnotation(noteAnnotation(text: text, bounds: bounds, date: now))
                 noteCount += 1
+            case let .pageItem(item):
+                var placed = item
+                if let frame = mark.rects.first {
+                    placed.frame = CodableRect(PageItemLayout.clamp(frame, to: page.bounds(for: .cropBox)))
+                }
+                page.addAnnotation(PageItemRenderer.annotation(for: placed, export: now))
+                switch item.kind {
+                case .sticky: stickyCount += 1
+                case .textBox: textBoxCount += 1
+                }
             }
         }
 
@@ -189,6 +218,7 @@ enum AnnotatedPDFExport {
             throw AnnotatedPDFExportError.writeFailed(dst.lastPathComponent)
         }
         return AnnotatedPDFExportSummary(markCount: markCount, noteCount: noteCount,
+                                         stickyCount: stickyCount, textBoxCount: textBoxCount,
                                          skippedNoteCount: skippedNoteCount, fileURL: dst)
     }
 
@@ -229,12 +259,15 @@ extension Reader {
         let marks = notes.highlights(for: fp).map { ($0, notes.effectiveRegions(for: $0, inDocument: fp)) }
         let direct = notes.directNotes(for: fp)
         let skipped = notes.notes(for: fp).count - direct.count
-        return (AnnotatedPDFExport.plan(marks: marks, notes: direct, pageCount: doc.pageCount), skipped)
+        return (AnnotatedPDFExport.plan(marks: marks, notes: direct, pageItems: notes.pageItems(for: fp),
+                                        pageCount: doc.pageCount), skipped)
     }
 
     @discardableResult
     func exportAnnotatedCopy(to destination: URL) throws -> AnnotatedPDFExportSummary {
         guard let url = currentURL else { throw AnnotatedPDFExportError.nothingToExport }
+        // Text still in an open sticky note editor belongs in the copy.
+        finishPageItemEditing()
         let plan = annotatedExportPlan()
         return try AnnotatedPDFExport.write(source: url, marks: plan.marks, to: destination,
                                             skippedNoteCount: plan.skippedNotes)
@@ -254,10 +287,11 @@ final class AnnotatedPDFExportController: NSObject {
 
     func export() {
         guard let url = reader.currentURL, reader.view.document != nil else { return }
+        reader.finishPageItemEditing()
         guard !reader.annotatedExportPlan().marks.isEmpty else {
             let alert = NSAlert()
             alert.messageText = "这本书还没有标记或笔记"
-            alert.informativeText = "先高亮、划线或记一笔，再导出带批注的 PDF。"
+            alert.informativeText = "先高亮、划线、记一笔或加个便签，再导出带批注的 PDF。"
             alert.beginSheetModal(for: window)
             return
         }
@@ -267,7 +301,7 @@ final class AnnotatedPDFExportController: NSObject {
         panel.directoryURL = url.deletingLastPathComponent()
         panel.nameFieldStringValue = AnnotatedPDFExport.suggestedFileName(for: url)
         panel.prompt = "导出"
-        panel.message = "另存一份带高亮、划线和笔记的 PDF，预览、Acrobat 等都能看到。原文件不会改动。"
+        panel.message = "另存一份带高亮、划线、笔记、便签和文本框的 PDF，预览、Acrobat 等都能看到。原文件不会改动。"
         panel.beginSheetModal(for: window) { [weak self] response in
             guard let self, response == .OK, let destination = panel.url else { return }
             // The save panel's sheet must be gone before the next sheet can show.
@@ -281,7 +315,7 @@ final class AnnotatedPDFExportController: NSObject {
         do {
             let summary = try reader.exportAnnotatedCopy(to: destination)
             let alert = NSAlert()
-            alert.messageText = "已导出 \(summary.markCount) 处标记、\(summary.noteCount) 条笔记"
+            alert.messageText = summary.title
             var info = "存成了「\(summary.fileURL.lastPathComponent)」，原文件没有改动。"
             if summary.skippedNoteCount > 0 {
                 info += "\n\n另有 \(summary.skippedNoteCount) 条笔记来自这本书的旧版本，在新版里找不到准确位置，没有放进去。"

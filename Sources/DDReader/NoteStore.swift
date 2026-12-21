@@ -368,6 +368,8 @@ private struct NotesPayload: Codable {
     var notes: [ReadingNote]
     var drafts: [NoteDraft]
     var documentLinks: [DocumentVersionLink]?
+    /// Sticky notes and text boxes placed on pages. Absent in older libraries.
+    var pageItems: [PageItem]?
 }
 
 private struct VersionProbe: Codable {
@@ -405,6 +407,8 @@ final class NoteStore {
     private(set) var notes: [ReadingNote] = []
     private(set) var drafts: [NoteDraft] = []
     private(set) var documentLinks: [DocumentVersionLink] = []
+    /// Sticky notes and text boxes, in the order they were placed (later ones draw on top).
+    private(set) var pageItems: [PageItem] = []
     private(set) var lastLoadIssue: LoadIssue?
     private(set) var writeCount = 0
     var onChange: (() -> Void)?
@@ -450,6 +454,7 @@ final class NoteStore {
             notes = []
             drafts = []
             documentLinks = []
+            pageItems = []
             notifyChange()
             return
         }
@@ -467,6 +472,7 @@ final class NoteStore {
                 notes = []
                 drafts = []
                 documentLinks = []
+                pageItems = []
                 notifyChange()
                 return
             }
@@ -479,6 +485,7 @@ final class NoteStore {
                 notes = []
                 drafts = []
                 documentLinks = []
+                pageItems = []
                 notifyChange()
                 return
             }
@@ -496,6 +503,7 @@ final class NoteStore {
             notes = loadedNotes
             drafts = payload.drafts
             documentLinks = payload.documentLinks ?? []
+            pageItems = payload.pageItems ?? []
             if reconciledSending {
                 saveNow()
             }
@@ -508,6 +516,7 @@ final class NoteStore {
             notes = []
             drafts = []
             documentLinks = []
+            pageItems = []
             notifyChange()
         }
     }
@@ -550,7 +559,8 @@ final class NoteStore {
                 highlights: highlights,
                 notes: notes,
                 drafts: drafts,
-                documentLinks: documentLinks.isEmpty ? nil : documentLinks
+                documentLinks: documentLinks.isEmpty ? nil : documentLinks,
+                pageItems: pageItems.isEmpty ? nil : pageItems
             )
             let data = try encoder.encode(payload)
             try data.write(to: storageURL, options: .atomic)
@@ -1091,6 +1101,48 @@ final class NoteStore {
         guard drafts.count != before else { return }
         saveNow()
         notifyChange()
+    }
+}
+
+// MARK: - Page items
+
+extension NoteStore {
+    /// Sticky notes and text boxes of this exact file. They sit at page coordinates, so they are
+    /// not carried over to another version of the book the way text-anchored marks are.
+    func pageItems(for fingerprint: String) -> [PageItem] {
+        pageItems.filter { $0.documentFingerprint == fingerprint }
+    }
+
+    func pageItem(id: UUID) -> (item: PageItem, index: Int)? {
+        guard let index = pageItems.firstIndex(where: { $0.id == id }) else { return nil }
+        return (pageItems[index], index)
+    }
+
+    /// Puts `item` in place of the item with its id, or inserts it at `index` (the end when nil).
+    func upsertPageItem(_ item: PageItem, at index: Int? = nil,
+                        displayName: String? = nil, pageCount: Int? = nil, lastPath: String? = nil) {
+        if let existing = pageItems.firstIndex(where: { $0.id == item.id }) {
+            pageItems[existing] = item
+        } else if let index, index >= 0, index <= pageItems.count {
+            pageItems.insert(item, at: index)
+        } else {
+            pageItems.append(item)
+        }
+        if let displayName, let pageCount, let lastPath {
+            touchMeta(fingerprint: item.documentFingerprint, displayName: displayName,
+                      pageCount: pageCount, lastPath: lastPath)
+        }
+        saveNow()
+        notifyChange()
+    }
+
+    @discardableResult
+    func removePageItem(id: UUID) -> (item: PageItem, index: Int)? {
+        guard let index = pageItems.firstIndex(where: { $0.id == id }) else { return nil }
+        let removed = pageItems.remove(at: index)
+        saveNow()
+        notifyChange()
+        return (removed, index)
     }
 }
 
