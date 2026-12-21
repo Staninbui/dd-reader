@@ -1,0 +1,34 @@
+Building for debugging...
+Build complete! (0.18 sec)
+◇ Test run started.
+↳ Testing Library Version: 2084
+↳ Target Platform: arm64e-apple-macos14.0
+◇ Suite PDFMarkupTests started.
+◇ Test menuChoicesTokensAndPreferences() started.
+◇ Test exportWritesStandardAnnotationsAndLeavesTheOriginalAlone() started.
+◇ Test contextMenuOffersRestyleWithTheCurrentKindChecked() started.
+◇ Test olderLibrariesReadAsYellowHighlightsAndPlainMarksKeepTheOldShape() started.
+◇ Test markingRestylingAndUndoOnThePage() started.
+◇ Test restylePersistsAndSkipsMarksAlreadyThatWay() started.
+◇ Test planGroupsLinesPerPageAndPlacesNotes() started.
+✔ Test contextMenuOffersRestyleWithTheCurrentKindChecked() passed after 0.262 seconds.
+✔ Test olderLibrariesReadAsYellowHighlightsAndPlainMarksKeepTheOldShape() passed after 0.273 seconds.
+✘ Test markingRestylingAndUndoOnThePage() recorded an issue at PDFMarkupTests.swift:159:9: Expectation failed: marks(on: page).allSatisfy { $0.type == PDFAnnotationSubtype.underline.rawValue }
+↳ marks(on: page).allSatisfy { $0.type == PDFAnnotationSubtype.underline.rawValue } → <not evaluated>
+✘ Test markingRestylingAndUndoOnThePage() recorded an issue at PDFMarkupTests.swift:182:9: Expectation failed: firstMarks.allSatisfy { $0.type == PDFAnnotationSubtype.highlight.rawValue }
+↳ firstMarks.allSatisfy { $0.type == PDFAnnotationSubtype.highlight.rawValue } → <not evaluated>
+✘ Test markingRestylingAndUndoOnThePage() recorded an issue at PDFMarkupTests.swift:188:9: Expectation failed: store.highlights.first?.kind.style == .underline
+↳ store.highlights.first?.kind.style == .underline → false
+↳   store.highlights.first?.kind.style → nil
+↳     some → .underline
+✘ Test markingRestylingAndUndoOnThePage() failed after 0.396 seconds with 3 issues.
+✔ Test planGroupsLinesPerPageAndPlacesNotes() passed after 0.397 seconds.
+✔ Test menuChoicesTokensAndPreferences() passed after 0.403 seconds.
+✘ Test exportWritesStandardAnnotationsAndLeavesTheOriginalAlone() recorded an issue at PDFMarkupTests.swift:329:29: Expectation failed: annots0.first { $0.type == PDFAnnotationSubtype.highlight.rawValue }
+↳ annots0.first { $0.type == PDFAnnotationSubtype.highlight.rawValue } → nil
+✘ Test exportWritesStandardAnnotationsAndLeavesTheOriginalAlone() failed after 0.538 seconds with 1 issue.
+✔ Test restylePersistsAndSkipsMarksAlreadyThatWay() passed after 0.547 seconds.
+✘ Suite PDFMarkupTests failed after 0.547 seconds with 4 issues.
+✘ Test run with 7 tests in 1 suite failed after 0.547 seconds with 4 issues.
+Note: Some test targets reported failures:
+  - DDReaderTests (Swift Testing)

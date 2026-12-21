@@ -1,0 +1,2 @@
+f617c5253676b1f87e9b4876bcc5b044aabf4fab9e1d335bba78f11801a30622  /tmp/ddr-markup/book.pdf
+ec8203ced48aca877f5fb5d70ea9755b98c72b214a4e04a00534360866e5dbf6  /tmp/ddr-markup/out/book-annotated.pdf
