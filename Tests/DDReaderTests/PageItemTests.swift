@@ -421,6 +421,58 @@ struct PageItemTests {
                 "screen copies are not what gets written")
     }
 
+    /// Draws one annotation into a white bitmap at 3x; returns RGBA bytes.
+    private func render(_ annotation: PDFAnnotation, scale: CGFloat = 3) throws -> [UInt8] {
+        let b = annotation.bounds
+        let width = Int((b.width * scale).rounded(.up)), height = Int((b.height * scale).rounded(.up))
+        let ctx = try #require(CGContext(data: nil, width: width, height: height, bitsPerComponent: 8,
+                                         bytesPerRow: width * 4, space: CGColorSpaceCreateDeviceRGB(),
+                                         bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue))
+        ctx.setFillColor(CGColor(gray: 1, alpha: 1))
+        ctx.fill(CGRect(x: 0, y: 0, width: width, height: height))
+        ctx.scaleBy(x: scale, y: scale)
+        ctx.translateBy(x: -b.minX, y: -b.minY)
+        annotation.draw(with: .cropBox, in: ctx)
+        let data = try #require(ctx.data)
+        return Array(UnsafeBufferPointer(start: data.assumingMemoryBound(to: UInt8.self), count: width * height * 4))
+    }
+
+    /// Pixels darker than the box's pastel paper: the text (and border).
+    private func inkCount(_ pixels: [UInt8]) -> Int {
+        stride(from: 0, to: pixels.count, by: 4).filter { Int(pixels[$0]) + Int(pixels[$0 + 1]) + Int(pixels[$0 + 2]) < 300 }.count
+    }
+
+    @Test func exportedTextBoxesLookTheSameInTheCopyAsOnTheScreen() throws {
+        let dir = try makeTempDir()
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let (r, _, store, pdfURL) = try openBook(dir)
+        for (point, text) in [(CGPoint(x: 300, y: 500), "Hello box\n中文文本框"),
+                              (CGPoint(x: 60, y: 300), "Plain English only box")] {
+            r.beginNewPageItem(.textBox, pageIndex: 0, at: point)
+            try write(text, in: r)
+        }
+        let out = dir.appendingPathComponent("copy.pdf")
+        try r.exportAnnotatedCopy(to: out)
+        let copy = try #require(PDFDocument(url: out)?.page(at: 0))
+
+        for item in store.pageItems {
+            // What the reader saw on screen, drawn by the app...
+            let drawn = try render(PageItemRenderer.annotation(for: item))
+            // ...against what the saved copy draws, the way 预览 or another PDFKit reader would.
+            let saved = try #require(copy.annotations.first { Self.isType($0, .freeText) && $0.contents == item.text })
+            let reread = try render(saved)
+            #expect(drawn.count == reread.count)
+            let ink = inkCount(drawn)
+            #expect(ink > 200, "the box has visible text")
+            var different = 0
+            for i in stride(from: 0, to: min(drawn.count, reread.count), by: 4) {
+                let delta = (0..<3).map { abs(Int(drawn[i + $0]) - Int(reread[i + $0])) }.max() ?? 0
+                if delta > 60 { different += 1 }
+            }
+            #expect(different < ink / 10, "\(item.text): \(different) of \(ink) ink pixels differ in the saved copy")
+        }
+    }
+
     @Test func planSkipsEmptyAndOffPageItemsAndSummaryTitleKeepsTheOldWording() {
         let fp = "fp"
         let ok = PageItem(documentFingerprint: fp, pageIndex: 1, kind: .textBox,

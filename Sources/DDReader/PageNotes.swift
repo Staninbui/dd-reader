@@ -1,4 +1,5 @@
 import AppKit
+import CoreText
 import PDFKit
 
 // MARK: - Model
@@ -115,32 +116,69 @@ enum PageItemLayout {
 
 // MARK: - Drawing
 
-/// A FreeText annotation that draws its own paper, border and text. PDFKit's built-in FreeText
-/// appearance garbles non-standard fonts such as PingFang when the file is saved (Latin and Chinese
-/// alike come out as the wrong glyphs in 预览), so the box is drawn with Core Text instead, which is
-/// also what gets written as the annotation's appearance in an exported copy.
+/// A FreeText annotation that draws its own paper, border and text. PDFKit garbles embedded
+/// fonts such as PingFang when it writes an annotation's appearance into a saved file (in 预览
+/// "Hello box" came out as "J gmq"dqz", Chinese as other characters), whether the FreeText is
+/// drawn by PDFKit or by a draw override with real text. So the text is drawn as glyph outlines:
+/// the saved appearance holds no font at all and looks the same in every viewer. The words
+/// themselves stay in the annotation's contents, where viewers read and search them.
 final class TextBoxAnnotation: PDFAnnotation {
     override func draw(with box: PDFDisplayBox, in context: CGContext) {
         let rect = bounds
-        let text = contents ?? ""
         context.saveGState()
-        NSGraphicsContext.saveGraphicsState()
-        NSGraphicsContext.current = NSGraphicsContext(cgContext: context, flipped: false)
-        (color.alphaComponent > 0 ? color : NSColor.white).setFill()
-        rect.fill()
-        let edge = NSBezierPath(rect: rect.insetBy(dx: 0.375, dy: 0.375))
-        edge.lineWidth = 0.75
-        (fontColor ?? .black).withAlphaComponent(0.55).setStroke()
-        edge.stroke()
-        let inner = rect.insetBy(dx: PageItemLayout.textInset, dy: PageItemLayout.textInset)
+        context.setFillColor((color.alphaComponent > 0 ? color : NSColor.white).cgColor)
+        context.fill(rect)
+        context.setStrokeColor((fontColor ?? .black).withAlphaComponent(0.55).cgColor)
+        context.setLineWidth(0.75)
+        context.stroke(rect.insetBy(dx: 0.375, dy: 0.375))
+        PageItemLayout.drawOutlinedText(contents ?? "", in: rect.insetBy(dx: PageItemLayout.textInset,
+                                                                         dy: PageItemLayout.textInset),
+                                        color: fontColor ?? .black, context: context)
+        context.restoreGState()
+    }
+}
+
+extension PageItemLayout {
+    /// Lays `text` out from the top of `rect` like the box's height measurement does, and fills
+    /// each glyph's outline. Lines that do not fit continue below the box rather than vanish.
+    static func drawOutlinedText(_ text: String, in rect: CGRect, color: NSColor, context: CGContext) {
+        guard !text.isEmpty, rect.width > 0 else { return }
+        let font = font(for: text)
         let style = NSMutableParagraphStyle()
         style.lineBreakMode = .byWordWrapping
-        (text as NSString).draw(in: inner, withAttributes: [
-            .font: PageItemLayout.font(for: text),
-            .foregroundColor: fontColor ?? NSColor.black,
-            .paragraphStyle: style,
-        ])
-        NSGraphicsContext.restoreGraphicsState()
+        let string = NSAttributedString(string: text, attributes: [.font: font, .paragraphStyle: style])
+        let framesetter = CTFramesetterCreateWithAttributedString(string)
+        let overflow: CGFloat = 400
+        let area = CGRect(x: rect.minX, y: rect.minY - overflow, width: rect.width, height: rect.height + overflow)
+        let frame = CTFramesetterCreateFrame(framesetter, CFRange(location: 0, length: 0),
+                                             CGPath(rect: area, transform: nil), nil)
+        guard let lines = CTFrameGetLines(frame) as? [CTLine], !lines.isEmpty else { return }
+        var origins = [CGPoint](repeating: .zero, count: lines.count)
+        CTFrameGetLineOrigins(frame, CFRange(location: 0, length: 0), &origins)
+        let outlines = CGMutablePath()
+        for (line, origin) in zip(lines, origins) {
+            guard let runs = CTLineGetGlyphRuns(line) as? [CTRun] else { continue }
+            for run in runs {
+                let attributes = CTRunGetAttributes(run) as NSDictionary
+                let runFont = (attributes[NSAttributedString.Key.font] as? NSFont) ?? font
+                let count = CTRunGetGlyphCount(run)
+                guard count > 0 else { continue }
+                var glyphs = [CGGlyph](repeating: 0, count: count)
+                var positions = [CGPoint](repeating: .zero, count: count)
+                CTRunGetGlyphs(run, CFRange(location: 0, length: 0), &glyphs)
+                CTRunGetPositions(run, CFRange(location: 0, length: 0), &positions)
+                for index in 0..<count {
+                    guard let glyph = CTFontCreatePathForGlyph(runFont as CTFont, glyphs[index], nil) else { continue }
+                    let place = CGAffineTransform(translationX: area.minX + origin.x + positions[index].x,
+                                                  y: area.minY + origin.y + positions[index].y)
+                    outlines.addPath(glyph, transform: place)
+                }
+            }
+        }
+        context.saveGState()
+        context.setFillColor(color.cgColor)
+        context.addPath(outlines)
+        context.fillPath()
         context.restoreGState()
     }
 }
