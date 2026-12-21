@@ -682,6 +682,7 @@ final class Reader: NSObject {
     /// restyles that mark; any other selection gets a new mark. The pick becomes the default for ⌘⇧H.
     @discardableResult
     func markSelection(as kind: MarkKind, undoManager: UndoManager?) -> Int {
+        let preferenceBefore = markPreferences.lastKind
         markPreferences.lastKind = kind
         guard let notes, let fp = currentFingerprint, let snap = currentSelectionSnapshot() else { return 0 }
         let hits = notes.highlightsIntersecting(documentFingerprint: fp, selection: snap)
@@ -691,7 +692,8 @@ final class Reader: NSObject {
         guard onMark else {
             return highlightCurrentSelection(undoManager: undoManager, kind: kind) == nil ? 0 : 1
         }
-        let changed = restyleHighlights(ids: hits.map(\.id), to: kind, undoManager: undoManager)
+        let changed = restyleHighlights(ids: hits.map(\.id), to: kind, undoManager: undoManager,
+                                        preferenceBefore: preferenceBefore)
         if changed == 0 { view.showNotice("此处已是\(kind.title)") }
         return changed
     }
@@ -720,9 +722,11 @@ final class Reader: NSObject {
         guard let notes, let fp = currentFingerprint else { return 0 }
         let hits = notes.highlightsHit(documentFingerprint: fp, pageIndex: pageIndex, pagePoint: pagePoint)
         guard let newest = hits.max(by: { $0.createdAt < $1.createdAt }) else { return 0 }
+        let preferenceBefore = markPreferences.lastKind
         markPreferences.lastKind = kind
         let group = hits.filter { $0.anchorKey == newest.anchorKey }
-        return restyleHighlights(ids: group.map(\.id), to: kind, undoManager: undoManager)
+        return restyleHighlights(ids: group.map(\.id), to: kind, undoManager: undoManager,
+                                 preferenceBefore: preferenceBefore)
     }
 
     /// Kind of the newest mark under a point, for the context menu's check mark.
@@ -732,14 +736,18 @@ final class Reader: NSObject {
             .max(by: { $0.createdAt < $1.createdAt })?.kind
     }
 
+    /// `preferenceBefore` is the default style before this change picked `kind`; undo puts it back too,
+    /// so ⇧⌘H after an undo repeats what it did before.
     @discardableResult
-    func restyleHighlights(ids: [UUID], to kind: MarkKind, undoManager: UndoManager?) -> Int {
+    func restyleHighlights(ids: [UUID], to kind: MarkKind, undoManager: UndoManager?,
+                           preferenceBefore: MarkKind? = nil) -> Int {
         guard let notes else { return 0 }
         let previous = notes.restyleHighlights(ids: ids, to: kind)
         guard !previous.isEmpty else { return 0 }
         redrawMarks(ids: Array(previous.keys))
+        let preference = preferenceBefore.map { MarkPreferenceSwap(restore: $0, redo: kind) }
         undoManager?.registerUndo(withTarget: self) { target in
-            target.restoreMarkKinds(previous, undoManager: undoManager)
+            target.restoreMarkKinds(previous, preference: preference, undoManager: undoManager)
         }
         if undoManager?.isUndoing != true && undoManager?.isRedoing != true {
             undoManager?.setActionName("更改标记样式")
@@ -748,15 +756,23 @@ final class Reader: NSObject {
         return previous.count
     }
 
-    private func restoreMarkKinds(_ kinds: [UUID: MarkKind], undoManager: UndoManager?) {
+    private struct MarkPreferenceSwap: Sendable {
+        let restore: MarkKind
+        let redo: MarkKind
+    }
+
+    private func restoreMarkKinds(_ kinds: [UUID: MarkKind], preference: MarkPreferenceSwap?,
+                                  undoManager: UndoManager?) {
         guard let notes else { return }
         var redo: [UUID: MarkKind] = [:]
         for (id, kind) in kinds {
             redo.merge(notes.restyleHighlights(ids: [id], to: kind)) { $1 }
         }
         redrawMarks(ids: Array(kinds.keys))
+        if let preference { markPreferences.lastKind = preference.restore }
+        let flipped = preference.map { MarkPreferenceSwap(restore: $0.redo, redo: $0.restore) }
         undoManager?.registerUndo(withTarget: self) { target in
-            target.restoreMarkKinds(redo, undoManager: undoManager)
+            target.restoreMarkKinds(redo, preference: flipped, undoManager: undoManager)
         }
         if undoManager?.isUndoing != true && undoManager?.isRedoing != true {
             undoManager?.setActionName("更改标记样式")

@@ -274,8 +274,8 @@ final class ReadingWindow: NSWindow {
 
     @objc func highlightSelection() {
         guard let reader, reader.view.document != nil else { return }
-        if reader.highlightCurrentSelection(undoManager: undoManager) != nil {
-            reader.view.showNotice("已高亮选区")
+        if let mark = reader.highlightCurrentSelection(undoManager: undoManager) {
+            reader.view.showNotice(mark.kind.style == .highlight ? "已高亮选区" : "已给选区加\(mark.kind.title)")
         }
     }
 

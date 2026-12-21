@@ -63,6 +63,17 @@ struct PDFMarkupTests {
         reader.previewSelection()
     }
 
+    /// `PDFAnnotation.type` reads "Underline" while the subtype's raw value is "/Underline".
+    private static func isType(_ annotation: PDFAnnotation, _ subtype: PDFAnnotationSubtype) -> Bool {
+        func bare(_ name: String?) -> String { (name ?? "").trimmingCharacters(in: CharacterSet(charactersIn: "/")) }
+        return bare(annotation.type) == bare(subtype.rawValue)
+    }
+
+    /// Ends the current undo group, as the next event would in the app.
+    private func nextEventTick() {
+        RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.005))
+    }
+
     private func marks(on page: PDFPage) -> [PDFAnnotation] {
         page.annotations.filter { HighlightRenderer.isHighlightAnnotation($0) }
     }
@@ -156,7 +167,7 @@ struct PDFMarkupTests {
         #expect(r.markSelection(as: MarkKind(style: .underline, color: .blue), undoManager: w.undoManager) == 1)
         #expect(store.highlights.count == 1)
         #expect(store.highlights.first?.kind.style == .underline)
-        #expect(marks(on: page).allSatisfy { $0.type == PDFAnnotationSubtype.underline.rawValue })
+        #expect(marks(on: page).allSatisfy { Self.isType($0, .underline) })
         #expect(!marks(on: page).isEmpty)
         #expect(r.markPreferences.lastKind.style == .underline)
 
@@ -171,6 +182,7 @@ struct PDFMarkupTests {
         #expect(store.highlights.count == 2)
 
         // Right-click restyle turns the first mark into a green highlight, drawn as one.
+        nextEventTick()
         let first = try #require(store.highlights.first)
         let rect = first.lineRects[0].cgRect
         let point = CGPoint(x: rect.midX, y: rect.midY)
@@ -179,17 +191,20 @@ struct PDFMarkupTests {
         #expect(r.markKindAt(pageIndex: 0, pagePoint: point) == green)
         let firstMarks = marks(on: page).filter { HighlightRenderer.highlightID(for: $0) == first.id.uuidString }
         #expect(!firstMarks.isEmpty)
-        #expect(firstMarks.allSatisfy { $0.type == PDFAnnotationSubtype.highlight.rawValue })
+        #expect(firstMarks.allSatisfy { Self.isType($0, .highlight) })
         #expect(firstMarks.allSatisfy { HighlightRenderer.markKind(for: $0) == green })
         #expect(w.undoManager?.undoActionName == "更改标记样式")
 
-        // Undo brings the underline back, redo the green highlight.
+        // Undo brings the underline back, and the default style with it; redo the green highlight.
+        nextEventTick()
         w.undoManager?.undo()
         #expect(store.highlights.first?.kind.style == .underline)
+        #expect(r.markPreferences.lastKind.style == .underline)
         #expect(marks(on: page).filter { HighlightRenderer.highlightID(for: $0) == first.id.uuidString }
-            .allSatisfy { $0.type == PDFAnnotationSubtype.underline.rawValue })
+            .allSatisfy { Self.isType($0, .underline) })
         w.undoManager?.redo()
         #expect(store.highlights.first?.kind == green)
+        #expect(r.markPreferences.lastKind == green)
 
         // Re-picking a kind for text inside an existing mark restyles it instead of stacking a new one.
         try select("all you", on: page, in: r)
@@ -326,9 +341,9 @@ struct PDFMarkupTests {
         let copy = try #require(PDFDocument(url: out))
         let annots0 = try #require(copy.page(at: 0)).annotations
         let annots1 = try #require(copy.page(at: 1)).annotations
-        let highlight = try #require(annots0.first { $0.type == PDFAnnotationSubtype.highlight.rawValue })
-        let strike = try #require(annots0.first { $0.type == PDFAnnotationSubtype.strikeOut.rawValue })
-        let sticky = try #require(annots1.first { $0.type == PDFAnnotationSubtype.text.rawValue })
+        let highlight = try #require(annots0.first { Self.isType($0, .highlight) })
+        let strike = try #require(annots0.first { Self.isType($0, .strikeOut) })
+        let sticky = try #require(annots1.first { Self.isType($0, .text) })
         #expect(highlight.userName == AnnotatedPDFExport.author)
         #expect((highlight.quadrilateralPoints?.count ?? 0) >= 4)
         #expect(strike.userName == AnnotatedPDFExport.author)
