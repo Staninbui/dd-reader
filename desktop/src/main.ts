@@ -54,6 +54,7 @@ const panel = new LookupPanel({
 });
 const notesTab = new NotesTab({
   jump: (a) => { reader.scrollToRect(a.pageIndex, a.rects[0]); },
+  openAt: (a, path) => void openPath(path).then(() => { if (state.book?.fingerprint === a.fingerprint) reader.scrollToRect(a.pageIndex, a.rects[0]); }),
   exportObsidian: () => void exportObsidian(false),
   exportMarkdown: () => void exportMarkdown(),
   exportPdf: () => void exportPdf(),
@@ -74,6 +75,7 @@ const sidebar = h('aside', { class: 'sidebar', 'aria-label': '侧栏' },
 
 app.append(toolbar, h('div', { class: 'body' }, outlineEl, readerHost, sidebar), welcomeHost, dropHint);
 const reader = new Reader(readerHost);
+reader.askPassword = (again) => prompt(again ? '密码不对，再试一次' : '这个 PDF 有密码', '输入打开密码（只用来打开这个文件，不会保存）', '', true);
 let currentFile: OpenedFile | null = null;
 
 function showTab(tab: keyof typeof tabButtons): void {
@@ -157,7 +159,8 @@ async function openPath(path: string, isSample = false): Promise<void> {
     if (!state.settings.seenGuide) { void state.updateSettings({ seenGuide: true }); showGuide(); }
     void checkTextLayer();
   } catch (e) {
-    toast(`打不开这个文件：${errorText(e)}`, { kind: 'error' });
+    const msg = errorText(e);
+    toast(/destroy|PasswordException|password/i.test(msg) ? '没有输入密码，文件没有打开' : `打不开这个文件：${msg}`, { kind: 'error' });
     if (!currentFile) void goHome();
   } finally {
     opening = false;
@@ -258,6 +261,36 @@ reader.container.addEventListener('dblclick', () => {
   if (!state.settings.lookupOnDoubleClick) return;
   setTimeout(() => void lookUpSelection(), 0);
 });
+// Hold Ctrl and point at a word to look it up without clicking (like ⌥ on the Mac app).
+let hoverWord = '';
+let hoverTimer = 0;
+let lastWheel = 0;
+reader.container.addEventListener('wheel', () => { lastWheel = Date.now(); }, { passive: true });
+reader.container.addEventListener('mousemove', (e) => {
+  if (!e.ctrlKey || !state.settings.lookupOnHover || e.buttons || Date.now() - lastWheel < 600) { hoverWord = ''; return; }
+  clearTimeout(hoverTimer);
+  hoverTimer = window.setTimeout(() => {
+    const pos = (document as any).caretRangeFromPoint?.(e.clientX, e.clientY) as Range | null;
+    const node = pos?.startContainer;
+    if (!pos || !node || node.nodeType !== Node.TEXT_NODE || !(node.parentElement?.closest('.textLayer'))) return;
+    const text = (node as Text).data;
+    let a = pos.startOffset, b = pos.startOffset;
+    while (a > 0 && /[\p{L}'’-]/u.test(text[a - 1]!)) a--;
+    while (b < text.length && /[\p{L}'’-]/u.test(text[b]!)) b++;
+    const word = text.slice(a, b).replace(/^['’-]+|['’-]+$/g, '');
+    if (!word || word === hoverWord) return;
+    hoverWord = word;
+    const range = document.createRange();
+    range.setStart(node, a);
+    range.setEnd(node, b);
+    const sel = window.getSelection()!;
+    sel.removeAllRanges();
+    sel.addRange(range);
+    void lookUpSelection();
+  }, 60);
+});
+document.addEventListener('keyup', (e) => { if (e.key === 'Control') hoverWord = ''; });
+
 let downAt = { x: 0, y: 0, t: 0 };
 reader.container.addEventListener('mousedown', (e) => { downAt = { x: e.clientX, y: e.clientY, t: Date.now() }; });
 reader.container.addEventListener('mouseup', (e) => {
@@ -338,7 +371,12 @@ async function exportPdf(): Promise<void> {
   if (!currentFile || !state.book) return;
   if (!state.notes.length) { toast('这本书还没有标记'); return; }
   try {
-    const { bytes, written } = await annotatedCopy(currentFile.data.slice(), state.notes);
+    let result: Awaited<ReturnType<typeof annotatedCopy>>;
+    try { result = await annotatedCopy(currentFile.data.slice(), state.notes); } catch (e) {
+      if (/encrypt/i.test(errorText(e))) { toast('这个 PDF 有密码保护，不能另存带批注的副本。可以导出到 Obsidian 或 Markdown。', { kind: 'error' }); return; }
+      throw e;
+    }
+    const { bytes, written } = result;
     const r = await api.savePdf(`${state.book.title}（批注）.pdf`, bytes, currentFile.path);
     if (r) toast(`已导出带 ${written} 处标记的 PDF，原文件没有改动`, { kind: 'ok', action: '在文件夹中显示', onAction: () => void api.showItem(r.file) });
   } catch (e) { toast(`导出失败：${errorText(e)}`, { kind: 'error' }); }

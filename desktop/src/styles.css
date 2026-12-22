@@ -144,12 +144,13 @@ details.section summary { cursor: pointer; color: var(--muted); font-weight: 600
 /* notes & words */
 .notes-head { display: flex; gap: 6px; padding: 10px 12px 4px; }
 .notes-head input { flex: 1; min-width: 0; }
-.notes-head select { flex: none; width: 7.5em; }
+.notes-head select { flex: none; width: 6.6em; }
 .notes > .muted { padding: 0 14px; font-size: .85em; }
 .words > p { padding: 0 14px; margin: 4px 0; }
 .note-list, .word-list { flex: 1; overflow: auto; padding: 6px 12px 12px; display: flex; flex-direction: column; gap: 10px; }
 .note { border: 1px solid var(--border); border-left: 4px solid var(--line-yellow); border-radius: 8px; padding: 8px 10px; background: var(--panel); }
 .note.green { border-left-color: var(--line-green); } .note.blue { border-left-color: var(--line-blue); } .note.pink { border-left-color: var(--line-pink); } .note.purple { border-left-color: var(--line-purple); }
+.note-book { font-weight: 600; font-size: .88em; margin-bottom: 2px; }
 .note-meta { display: flex; align-items: center; gap: 6px; font-size: .85em; }
 .note-meta .chapter { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .note-quote { margin: 6px 0; line-height: 1.55; cursor: pointer; display: -webkit-box; -webkit-line-clamp: 4; -webkit-box-orient: vertical; overflow: hidden; }

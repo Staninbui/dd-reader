@@ -48,9 +48,9 @@ export function modal(title: string, body: Node, opts: { wide?: boolean; onClose
   return close;
 }
 
-export function prompt(title: string, label: string, value = ''): Promise<string | null> {
+export function prompt(title: string, label: string, value = '', secret = false): Promise<string | null> {
   return new Promise((resolve) => {
-    const input = h('input', { type: 'text', value, 'aria-label': label });
+    const input = h('input', { type: secret ? 'password' : 'text', value, 'aria-label': label, autocomplete: 'off' });
     let done = false;
     const close = modal(title, h('label', { class: 'field' }, h('span', {}, label), input), {
       onClose: () => { if (!done) resolve(null); },

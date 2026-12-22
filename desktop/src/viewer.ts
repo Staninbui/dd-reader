@@ -63,6 +63,9 @@ export class Reader {
     }, { passive: false });
   }
 
+  /** Asks for a password; null cancels. `again` is true after a wrong one. */
+  askPassword: (again: boolean) => Promise<string | null> = async () => null;
+
   async open(data: Uint8Array): Promise<void> {
     const m = await loadViewer();
     this.close();
@@ -90,6 +93,11 @@ export class Reader {
       data, cMapUrl: './pdfjs/cmaps/', cMapPacked: true, standardFontDataUrl: './pdfjs/standard_fonts/',
       enableXfa: false,
     });
+    task.onPassword = (update: (pw: string) => void, reason: number) => {
+      void this.askPassword(reason === pdfjsLib.PasswordResponses.INCORRECT_PASSWORD).then((pw) => {
+        if (pw === null) void task.destroy(); else update(pw);
+      });
+    };
     this.doc = await task.promise;
     const ready = new Promise<void>((resolve) => this.eventBus!.on('pagesinit', () => resolve(), { once: true }));
     this.viewer.setDocument(this.doc);

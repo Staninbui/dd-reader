@@ -2,6 +2,7 @@
 import type { Annotation, MarkColor, MarkKind } from '../shared/types';
 import { sortForReading } from '../shared/obsidian';
 import { clear, h, modKey, toast } from './dom';
+import { api } from './api';
 import { state } from './state';
 
 const colors: MarkColor[] = ['yellow', 'green', 'blue', 'pink', 'purple'];
@@ -10,6 +11,8 @@ const kindNames: Record<MarkKind, string> = { highlight: '高亮', underline: '�
 
 export interface NotesActions {
   jump(a: Annotation): void;
+  /** Opens another book at a note. */
+  openAt(a: Annotation, path: string): void;
   exportObsidian(): void;
   exportMarkdown(): void;
   exportPdf(): void;
@@ -28,38 +31,64 @@ export class NotesTab {
   private search: HTMLInputElement;
   private count: HTMLElement;
   private filter: 'all' | 'thoughts' = 'all';
+  private scope: 'book' | 'all' = 'book';
+  private allNotes: Annotation[] = [];
+  private books = new Map<string, { title: string; path: string; exists: boolean }>();
 
   constructor(private actions: NotesActions) {
     this.search = h('input', { type: 'search', placeholder: '搜索笔记', 'aria-label': '搜索笔记', oninput: () => this.render() });
     this.count = h('span', { class: 'muted' });
     const filterSel = h('select', { 'aria-label': '筛选', onchange: () => { this.filter = filterSel.value as 'all' | 'thoughts'; this.render(); } },
       h('option', { value: 'all' }, '全部'), h('option', { value: 'thoughts' }, '只看写了想法的'));
+    const scopeSel = h('select', { 'aria-label': '范围', onchange: () => { this.scope = scopeSel.value as 'book' | 'all'; void this.refreshAll(); } },
+      h('option', { value: 'book' }, '这本书'), h('option', { value: 'all' }, '全部书'));
     this.list = h('div', { class: 'note-list' });
     const exportBar = h('div', { class: 'export-bar' },
       h('button', { title: `${modKey}+Shift+E`, onclick: () => actions.exportObsidian() }, '导出到 Obsidian'),
       h('button', { onclick: () => actions.exportMarkdown() }, '存为 Markdown'),
       h('button', { onclick: () => actions.exportPdf() }, '带批注的 PDF'));
-    this.el = h('section', { class: 'notes', 'aria-label': '笔记' }, h('div', { class: 'notes-head' }, this.search, filterSel), this.count, this.list, exportBar);
-    state.on('notes', () => this.render());
+    this.el = h('section', { class: 'notes', 'aria-label': '笔记' }, h('div', { class: 'notes-head' }, this.search, scopeSel, filterSel), this.count, this.list, exportBar);
+    state.on('notes', () => void this.refreshAll());
     this.render();
   }
 
   focusSearch(): void { this.search.focus(); }
 
+  /** Loads every book's notes, for searching across a whole reading list. */
+  async refreshAll(): Promise<void> {
+    if (this.scope === 'all') {
+      const [notes, books] = await Promise.all([api.listNotes(), api.listBooks()]);
+      this.allNotes = notes;
+      this.books = new Map(books.map((b) => [b.fingerprint, { title: b.title, path: b.path, exists: b.exists }]));
+    }
+    this.render();
+  }
+
   render(): void {
     clear(this.list);
     const q = this.search.value.trim().toLowerCase();
-    let notes = sortForReading(state.notes);
+    const all = this.scope === 'all';
+    const source = all ? this.allNotes : state.notes;
+    let notes = all
+      ? [...source].sort((a, b) => (this.books.get(a.fingerprint)?.title ?? '').localeCompare(this.books.get(b.fingerprint)?.title ?? '') || a.pageIndex - b.pageIndex)
+      : sortForReading(source);
     if (this.filter === 'thoughts') notes = notes.filter((n) => n.thought.trim());
     if (q) notes = notes.filter((n) => (n.quote + '\n' + n.thought + '\n' + (n.translation ?? '')).toLowerCase().includes(q));
-    this.count.textContent = state.notes.length ? `${notes.length} / ${state.notes.length} 条` : '';
-    if (!state.notes.length) {
+    this.count.textContent = source.length ? `${notes.length} / ${source.length} 条` : '';
+    if (!source.length) {
       this.list.append(h('div', { class: 'empty' }, h('div', { class: 'empty-title' }, '还没有笔记'),
         h('p', {}, '在页面上选中一段文字，点「高亮」或「记一笔」。'), h('p', { class: 'muted' }, '笔记只存在这台电脑上，原 PDF 不会被改动。')));
       return;
     }
     if (!notes.length) { this.list.append(h('p', { class: 'muted pad' }, '没有符合的笔记。')); return; }
     for (const n of notes) this.list.append(this.item(n));
+  }
+
+  private jump(n: Annotation): void {
+    if (n.fingerprint === state.book?.fingerprint) { this.actions.jump(n); return; }
+    const book = this.books.get(n.fingerprint);
+    if (!book?.exists) { toast('这本书的文件找不到了，重新打开它就能接上笔记'); return; }
+    this.actions.openAt(n, book.path);
   }
 
   private item(n: Annotation): HTMLElement {
@@ -74,12 +103,13 @@ export class NotesTab {
       thought.replaceWith(area);
       area.focus();
     };
-    return h('article', { class: `note ${n.color}`, tabIndex: 0, onkeydown: (e: KeyboardEvent) => { if (e.key === 'Enter' && e.target === e.currentTarget) this.actions.jump(n); } },
+    return h('article', { class: `note ${n.color}`, tabIndex: 0, onkeydown: (e: KeyboardEvent) => { if (e.key === 'Enter' && e.target === e.currentTarget) this.jump(n); } },
+      this.scope === 'all' ? h('div', { class: 'note-book' }, this.books.get(n.fingerprint)?.title ?? '未命名文档') : null,
       h('div', { class: 'note-meta' },
         h('span', { class: `swatch ${n.color} ${n.kind}` }),
-        h('button', { class: 'link', title: '回到原文', onclick: () => this.actions.jump(n) }, state.pageDisplay(n.pageIndex, n.pageLabel)),
+        h('button', { class: 'link', title: '回到原文', onclick: () => this.jump(n) }, state.pageDisplay(n.pageIndex, n.pageLabel)),
         n.chapter ? h('span', { class: 'muted chapter' }, n.chapter) : null),
-      h('blockquote', { class: 'note-quote', onclick: () => this.actions.jump(n), title: '回到原文' }, n.quote),
+      h('blockquote', { class: 'note-quote', onclick: () => this.jump(n), title: '回到原文' }, n.quote),
       thought,
       n.translation ? h('div', { class: 'note-tr muted' }, `译文：${n.translation}`) : null,
       h('div', { class: 'note-actions' },
