@@ -1,0 +1,5 @@
+.build/release-dist/DD Reader.app: replacing existing signature
+DD Reader 1.0.0 (Apple 芯片和 Intel):
+-rw-r--r--@ 1 stanyang  staff   5.1M Dec 22 21:14 .build/release-dist/DD-Reader-1.0.0-mac.dmg
+-rw-r--r--@ 1 stanyang  staff   4.5M Dec 22 21:14 .build/release-dist/DD-Reader-1.0.0-mac.zip
+x86_64 arm64

@@ -1,0 +1,1132 @@
+Building for debugging...
+Build complete! (0.17 sec)
+◇ Test run started.
+↳ Testing Library Version: 2084
+↳ Target Platform: arm64e-apple-macos14.0
+◇ Suite NotionTests started.
+◇ Suite ObsidianExportStoreTests started.
+◇ Suite TranslationTests started.
+◇ Suite EtymologyTests started.
+◇ Suite HistoryTests started.
+◇ Suite VocabularyEtymologyFillerTests started.
+◇ Suite SelectionRegressionTests started.
+◇ Suite ObsidianExporterTests started.
+◇ Suite NoteSidebarTests started.
+◇ Suite Live2DTests started.
+◇ Suite ToolbarTests started.
+◇ Suite VocabularyStoreTests started.
+◇ Suite ThemeContrastTests started.
+◇ Suite PanelLayoutTests started.
+◇ Suite SlideTests started.
+◇ Suite CJKWordTests started.
+◇ Suite NavigationTests started.
+◇ Suite NoteTests started.
+◇ Suite WordTests started.
+◇ Suite VocabularyKeyTests started.
+◇ Suite CompanionStreamTests started.
+◇ Suite PDFMarkupTests started.
+◇ Suite LanguageTests started.
+◇ Suite PhraseContrastTests started.
+◇ Suite NotionF16Tests started.
+◇ Suite PageItemTests started.
+◇ Suite AIExplanationTests started.
+◇ Suite CompanionVoiceTests started.
+◇ Suite AnkiExporterTests started.
+◇ Suite SearchTests started.
+◇ Suite VocabularyRecordingTests started.
+◇ Suite CompanionChatTests started.
+◇ Suite PixelCompanionTests started.
+◇ Suite ObsidianMarkdownTests started.
+◇ Suite CompanionBubbleMenuTests started.
+◇ Suite AnkiCardsTests started.
+◇ Suite SentenceTests started.
+◇ Suite VocabularyContextTests started.
+◇ Suite GestureTests started.
+◇ Suite QueryPanelTests started.
+◇ Suite ReaderTests started.
+◇ Suite ObsidianPageItemTests started.
+◇ Suite DictionaryTests started.
+◇ Suite HelpTests started.
+◇ Suite NotionF15Tests started.
+◇ Test bookCarriedToANewVersionIsExportedOnceAsTheNewVersion() started.
+◇ Test settingsStoreRoundTrips() started.
+◇ Test selectionOffersTranslationWithoutChangingPDF() started.
+◇ Test staleEtymologyIsDroppedAndPhrasesSkipLocalOrigin() started.
+◇ Test pageLinkIsEncoded() started.
+◇ Test staleReply(replace:) started.
+◇ Test sectionsKeepOnlyTheEnglishEtymologies() started.
+◇ Test missingPageAndMalformedReplies() started.
+◇ Test technicalSpansSurviveDamagedTranslation() started.
+◇ Test ordinaryProseIsNotACommand(_:) started.
+◇ Test downloadSheetKeepsQueryUntilRefusal() started.
+◇ Test identifiersAndFormulasNeverLeaveTheMac() started.
+◇ Test packageOnlyOnRequest() started.
+◇ Test pinnedTranslationStaysNearOriginal() started.
+◇ Test etymologyTreeBoxIsLeftOut() started.
+◇ Test networkFailureIsNotCached() started.
+◇ Test sectionHTMLBecomesPlainEtymologyText() started.
+◇ Test offlineSessionShowsLocalOriginAndNeverAsks() started.
+◇ Test commandKeepsSurroundingContext() started.
+◇ Test ordinaryCommandContextsRemainProse(_:) started.
+◇ Test equationsAndStandaloneVariables() started.
+◇ Test fetchesCachesAndFallsBackToLowercase() started.
+◇ Test localOriginTakesTheLastUppercaseMarker() started.
+◇ Test technicalRangeChangesAndConfirmation() started.
+◇ Test onlineSessionAsksOnlyWhileTheTabIsShown() started.
+◇ Test onlineAccessIsOffByDefaultAndPersists() started.
+◇ Test inlineCodeSurvivesTranslation(_:_:) started.
+◇ Test recentListViewDisambiguatesNamesAndManagesRecords() started.
+◇ Test asksOnlyWordsWithoutWiktionaryAndRemembersMisses() started.
+◇ Test stopsAtTheLimit() started.
+◇ Test originalSampleBreaks() started.
+◇ Test commandContextProtectsOnlyTheInvocation(_:_:) started.
+◇ Test numericPrefixIsNotAnExactMatch() started.
+◇ Test localAndWiktionarySitSideBySide() started.
+◇ Test endpointBaseURLValidationAndCorruptConfigNeverOverwrites() started.
+◇ Test popoverFirstShowDisplaysAllRowsWithoutManualFrame() started.
+◇ Test writesOneFilePerBookAndUpdatesItInPlace() started.
+◇ Test rightColumnZoomAndWindowResizeResumeAcrossReload() started.
+◇ Test reselectAfterMultilineEdit() started.
+◇ Test sameFilenameDifferentContentIsolatedAndReadOnly() started.
+◇ Test paragraphGapIsNotRepeatedLeading() started.
+◇ Test separatedColumnQuote() started.
+◇ Test modifiedDocumentAnchorVerificationAndAmbiguousWarning() started.
+◇ Test refusesWithoutVaultOrNotes() started.
+◇ Test consecutiveClicksOnUncertainWord() started.
+◇ Test renamedBookKeepsItsFile() started.
+◇ Test contentChangedOldVersionMigrationIsExplicitUndoableAndSelectiveForHighlights() started.
+◇ Test twoBooksWithTheSameTitleGetTwoFiles() started.
+◇ Test emptyFolderIsNotInstalled() started.
+◇ Test fileMoveRenameMissingAuthorizationAndRelinkCancel() started.
+◇ Test leavesTheReadersOwnFileWithTheSameNameAlone() started.
+◇ Test debouncedWritesAndRecentManagementPreserveFiles() started.
+◇ Test identicalSentencesJumpToRespectiveOccurrencesAndFallbackReturnsCandidates() started.
+◇ Test searchLookupAndSidebarsDoNotCorruptSavedProgress() started.
+◇ Test mimeTypes() started.
+◇ Test jumpToSourceUnobstructedAt200PercentRightColumnBackHistoryAndTransientEmphasis() started.
+◇ Test sidebarTabSwitchPreservesPDFGeometryAndHandles500Notes() started.
+◇ Test recognisesAVault() started.
+◇ Test crossPageNoteEmphasisAndPopoverNotedDocumentsIndependentOfHistory() started.
+◇ Test missingFileOfflineReadingNotedDocumentsAndNonDestructiveCorruptBackups() started.
+◇ Test modeSegmentsFollowReaderModes() started.
+◇ Test itemsFollowDocumentState() started.
+◇ Test highlightRemovalContextMenuDeduplicationCrossPageLegacyAndUndoOrder() started.
+◇ Test highlightContextMenuExcludesPDFKitAnnotationMutatorsAndStaysConsistent() started.
+◇ Test jsStringEscapes() started.
+◇ Test mixedUndoRedoSequenceAndSidebarSearchEditIsolation() started.
+◇ Test readingOrderPureFunctionSortsTwoColumnSingleColumnAndCrossPageStably() started.
+◇ Test requestPathsStayInsideTheFolder() started.
+◇ Test shortcutsStayInTooltips() started.
+◇ Test everySymbolExists() started.
+◇ Test notesButtonShowsCountAndState() started.
+◇ Test docksToTheReadersLowerRightCorner() started.
+◇ Test reactionMotionPrefersTapGroups() started.
+◇ Test defaultItemsKeepTheirOrderAndAreAllAllowed() started.
+◇ Test monoSamplesFromInt16() started.
+◇ Test lookDirection() started.
+◇ Test paletteCopiesDoNotReplaceLiveItems() started.
+◇ Test whiteOnPrimaryButtonMeetsAA(dark:) started.
+◇ Test searchWarningMeetsAA(dark:) started.
+◇ Test floatingCardGrowsForTheNoteEditor() started.
+◇ Test everyItemHasLabelTooltipAndPaletteName() started.
+◇ Test labeledModeReservesMoreRoomThanIconsOnly() started.
+◇ Test sentencesAreNotKept() started.
+◇ Test environmentOverridesTheFolder() started.
+◇ Test usesLabeledCustomizableToolbar() started.
+◇ Test secondaryTextMeetsAA(dark:) started.
+◇ Test findsModelsAndTheirSize() started.
+◇ Test sameWordStaysOneEntryWithNewestSentencesFirst() started.
+◇ Test etymologyIsOnePerSourceAndOnlyForKeptWords() started.
+◇ Test fixedQueriesCancelOnEscapeAcrossModes() started.
+◇ Test secondaryTextStaysBelowPrimary(dark:) started.
+◇ Test loudnessEnvelope() started.
+◇ Test savesAndLoadsAgain() started.
+◇ Test slideSnapsToJapaneseWords() started.
+◇ Test modeSelectionSurvivesToolbarRearranging() started.
+◇ Test cancellationAndReplacement() started.
+◇ Test otherEntriesKeepTheirText() started.
+◇ Test reverseAcrossLinesAndLock() started.
+◇ Test translateOnlyCommittedRange() started.
+◇ Test emptyDefinitionKeepsTheEarlierOne() started.
+◇ Test unreadableFileIsSetAside() started.
+◇ Test clickSelectsOneJapaneseWord() started.
+◇ Test storagePathCanBeSetByEnvironment() started.
+◇ Test definitionBreaksIntoSensesAndBlocks() started.
+◇ Test mixedLineKeepsLatinAndJapaneseWords() started.
+◇ Test switchingAwayKeepsLongPressDoubleClickAndNativeSelections() started.
+◇ Test dictionaryFollowsSettledSelectionOnly() started.
+◇ Test entriesOfOneBookNewestFirst() started.
+◇ Test preserveWholeSplitWordAndWideLeading() started.
+◇ Test chineseLineInJapaneseBookLooksUpAsChinese() started.
+◇ Test ordinaryScrollAndFailedJumpKeepFuture() started.
+◇ Test hoverKeyLooksUpWordUnderPointer() started.
+◇ Test cancelledDragCannotCommitOnRelease() started.
+◇ Test noteEditorTakesTheSidebarAndTheEntryStaysFolded() started.
+◇ Test wrappedLineGeometry() started.
+◇ Test pageEvidenceAndManualSelectionReset() started.
+◇ Test chapterMatcherPureFunctionAndSharedAnchorMatching() started.
+◇ Test wordsMapBackAcrossLineBreaks() started.
+◇ Test persistenceUndoZoomStabilityAndReadOnlyOriginalPDF() started.
+◇ Test nativeGoToActionUsesReaderHistory() started.
+◇ Test englishClicksStayTheSame() started.
+◇ Test optionalTranslationShownOnlyWhenAvailableAndDoesNotBlockSaving() started.
+◇ Test fixedQueriesSurviveSwitchingAway() started.
+◇ Test scanHoldMatchesOptionClickAndRecovers() started.
+◇ Test chineseLineInJapaneseBookSplitsAsChinese() started.
+◇ Test corruptFileAndUnsupportedVersionBackedUpBeforeContinuing() started.
+◇ Test hoverWaitsForPressedLookups() started.
+◇ Test composerRealWindowLayoutFloatingAndPinnedAndEscPreservesDraft() started.
+◇ Test slideAndSettle(_:) started.
+◇ Test longHanLineInJapaneseBookIsChinese() started.
+◇ Test runCrossesOnlyAllowedLineBreaks() started.
+◇ Test viewOnlyTextIsNotSourceText() started.
+◇ Test temporaryMarkerExpires() started.
+◇ Test oldMouseUpCannotQueryReplacement() started.
+◇ Test crossPageSelectionHighlightsAllPagesPersistsAcrossReopenAndUndoesAtomically() started.
+◇ Test wordsAndShortPhrasesAreKept() started.
+◇ Test highlightThenTypeNonEmptyNoteAndSavePreservesHighlightUndo() started.
+◇ Test escapeAfterClickOutsidePDF() started.
+◇ Test wordWrappedAtLineEndJoinsBothHalves() started.
+◇ Test clickSelectsOneChineseWord() started.
+◇ Test twoColumns() started.
+◇ Test singleColumnAndStaleWork() started.
+◇ Test selectionAndUncertainty() started.
+◇ Test aFullBalloonStopsTheFetch() started.
+◇ Test plainDragReleaseOpensPreviewAndTranslates() started.
+◇ Test compoundBreakWithoutPageEvidence() started.
+◇ Test highlightAndNoteOnSampleAPhraseStayScopedAndLeaveMissingChapterEmpty() started.
+◇ Test thinkingStaysHiddenUntilItCloses() started.
+◇ Test imeCompositionBlocksSaveAndCommandReturnSavesOnceAndRestoresFocus() started.
+◇ Test aScannedPageOrNoBookIsSaidToo() started.
+◇ Test repeatedBackForwardPreservesLinkMarkerTenTimes() started.
+◇ Test sentencesFormulasAndIdentifiersAreNot() started.
+◇ Test eventLinesBecomeTextFinishAndDone() started.
+◇ Test notesIndependentFromReadingHistoryAndSameNameDifferentContentIsolated() started.
+◇ Test draftPersistsAcrossPageSwitchCollapseDocumentSwitchAndReload() started.
+◇ Test wordBreaksAndEmptyStarts() started.
+◇ Test theReplyArrivesPieceByPiece() started.
+◇ Test plainDragReleaseCanBeTurnedOff() started.
+◇ Test fastDragAndShortClickReturnToPDFKit() started.
+◇ Test compoundAcrossEitherBreak() started.
+◇ Test servicesGoByTheirOwnName() started.
+◇ Test twoLevelChainRepeatedRoundTrips() started.
+◇ Test nestedDestinationWithBothSidebars(width:) started.
+◇ Test plainDragOverBlankStaysQuiet() started.
+◇ Test preferencesPersistAndOverrideDetection() started.
+◇ Test restylePersistsAndSkipsMarksAlreadyThatWay() started.
+◇ Test labelsAndInvalidTarget() started.
+◇ Test planGroupsLinesPerPageAndPlacesNotes() started.
+◇ Test aNoteKeepsTheQuestionAndHerName() started.
+◇ Test contextMenuOffersRestyleWithTheCurrentKindChecked() started.
+◇ Test outlineAndTranslationLayout() started.
+◇ Test badRequestRetriesWithoutExtraFieldsAndStillStreams() started.
+◇ Test thePreviewNamesTheSelectionAndEarlierTalk() started.
+◇ Test aServiceThatIgnoresStreamingStillAnswers() started.
+◇ Test scrollAndZoomKeepSourceCoordinates() started.
+◇ Test positionsAndInvalidation() started.
+◇ Test sentenceLengthCountsCharactersWithoutSpaces() started.
+◇ Test onlyThinkingIsEmptyOrOutOfRoom() started.
+◇ Test thePreviewSaysWhatGoesAndWhere() started.
+◇ Test olderLibrariesReadAsYellowHighlightsAndPlainMarksKeepTheOldShape() started.
+◇ Test menuChoicesTokensAndPreferences() started.
+◇ Test steadyRangeAndEscapeAfterRelease() started.
+◇ Test scriptDecidesCJKLanguages() started.
+◇ Test codesFallBackSafely() started.
+◇ Test barTranslatesJapaneseAndSkipsTextAlreadyInTarget() started.
+◇ Test latinTextUsesRecognizerOrBookLanguage() started.
+◇ Test aLineWithVoiceStaysUpUntilTheVoiceEnds() started.
+◇ Test cjkLinesJoinWithoutSpace() started.
+◇ Test userScrollZoomAndSelectionInvalidateExpiredAnchor() started.
+◇ Test doubleClickLooksUpAtOnceAndCanSlide() started.
+◇ Test aPageWithoutSelectionIsQuotedFromItsFirstSentence() started.
+◇ Test pageChangeClearsPreviewedSelection() started.
+◇ Test tenReturns() started.
+◇ Test thinkingInItsOwnFieldIsNotShown() started.
+◇ Test lastLineAfterMultipleBreaks() started.
+◇ Test markingRestylingAndUndoOnThePage() started.
+◇ Test anErrorInTheStreamOrBrokenJSONIsAnError() started.
+◇ Test menuChangesLanguages() started.
+◇ Test aHalfArrivedTagIsNotShown() started.
+◇ Test matchingBilingualHeadwordStillWins() started.
+◇ Test chainedLinksAndBranching() started.
+◇ Test foreignHeadwordFallsBackWithoutChangingSelectionCandidate() started.
+◇ Test twoColumnRepeatedRoundTripsAcrossZoomScales() started.
+◇ Test exportWritesStandardAnnotationsAndLeavesTheOriginalAlone() started.
+◇ Test addingEditingAndUndoingAStickyNote() started.
+◇ Test pairLabelAndIdentity() started.
+◇ Test dictionaryVoicesFollowTermLanguage() started.
+◇ Test markerExpirationStillPreservesLinkAnchor() started.
+◇ Test itemsComeBackWhenTheBookIsOpenedAgain() started.
+◇ Test modelSendsPairToService() started.
+◇ Test aRefusedKeyIsSaidPlainly() started.
+◇ Test longerEntriesAloneDoNotQualify() started.
+◇ Test splitWordsMapBothHalves() started.
+◇ Test exportWritesStickyNotesAndTextBoxesAsStandardAnnotations() started.
+◇ Test exportedTextBoxesLookTheSameInTheCopyAsOnTheScreen() started.
+◇ Test pageJumpRestoresScaleAndLine() started.
+◇ Test voicevoxRequestsEncodeTheTextAndSpeed() started.
+◇ Test explainSendsOnceAndShowsTheResult() started.
+◇ Test summaryEndsBeforeNextLongerHeading() started.
+◇ Test wiktionaryEtymologyShownInThePanelIsKept() started.
+◇ Test endpointRefusesPlainHTTPToOtherHostsAndOddAddresses() started.
+◇ Test closeRestoresPositionScaleAndSelection() started.
+◇ Test japaneseModeAsksForJapaneseReplies() started.
+◇ Test preferIndependentEntryOverLongerExpressions() started.
+◇ Test japaneseSelectionOffersWords() started.
+◇ Test voicesFollowLanguage() started.
+◇ Test offlineEnqueueRestartRecoverExactlyOnceWithSnapshot() started.
+◇ Test chineseLinesWithoutGPTSoVITSUseTheSystemVoice() started.
+◇ Test foundWordWithContextIsKeptWithItsLocalOrigin() started.
+◇ Test notAWAVIsRefused() started.
+◇ Test templateRoundTripsAndCharactersMatchAnyCase() started.
+◇ Test characterBoundsFallbackRecoversWordBoundsWhenSelectionBoundsNull() started.
+◇ Test highlightsSeparateFromSelectionAndLookup() started.
+◇ Test contextMenusAddEditRecolorAndDelete() started.
+◇ Test preparingASelectionNeverSends() started.
+◇ Test emptyNoMatchesAndNoTextLayerStates() started.
+◇ Test planSkipsEmptyAndOffPageItemsAndSummaryTitleKeepsTheOldWording() started.
+◇ Test lookupsWithoutContextOrWithoutAnswerAreNotKept() started.
+◇ Test bookFileNameIsSafe() started.
+◇ Test balloonKeepsPaceWithTheVoice() started.
+◇ Test streamingSizesReadWhatIsThere() started.
+◇ Test planPutsHerOwnVoiceFirstAndTheSystemVoiceLast() started.
+◇ Test choosingAnotherTermKeepsTheSameSentence() started.
+◇ Test theMouthClosesOnPunctuation() started.
+◇ Test settingsFileIsCreatedFromTheTemplate() started.
+◇ Test draggingMovesAndClickingEdits() started.
+◇ Test progressiveSearchCancellationAndDocumentSwitch() started.
+◇ Test twoColumnWrappedPhraseAndZoomedNavigation() started.
+◇ Test kanaMeansJapanese() started.
+◇ Test crossPageSearchPreservesNavigationAnchorTenTimes() started.
+◇ Test writesThenReplacesTheSameFile() started.
+◇ Test commandFFocusesSearchWithoutStealingActiveNoteInput() started.
+◇ Test offlineLinesNeedNoModel() started.
+◇ Test missingOrBrokenFileMeansDefaults() started.
+◇ Test stereoIsMixedDownAndOtherChunksAreSkipped() started.
+◇ Test enginesAreReachedOnlyOnThisMac() started.
+◇ Test systemVoiceDurationGrowsWithTheLine() started.
+◇ Test layoutKeepsItemsOnThePageAndTextBoxesGrowDownward() started.
+◇ Test searchBarLayoutAndQueryEditingProtection() started.
+◇ Test anEmptyNewTextBoxGoesAwayAndAWrittenOneFitsItsText() started.
+◇ Test japaneseLinesUseVoicevoxWithItsCredit() started.
+◇ Test floatingCardDoesNotObscureCurrentMatchAcrossWidths(width:) started.
+◇ Test crossPageSearchPreservesTwoLevelAndTwoColumnAnchors() started.
+◇ Test aMissingEngineFallsBackToTheSystemVoiceAndRests() started.
+◇ Test repeatedSentenceCountNavigationAndWrap() started.
+◇ Test settingsRoundTrip() started.
+◇ Test keyAccountIsPerHostAndPort() started.
+◇ Test olderOllamaFallsBackToItsOwnList() started.
+◇ Test unreadableDataIsNoSheet() started.
+◇ Test gptSoVITSRequestNamesTheReferenceVoice() started.
+◇ Test olderLibrariesHaveNoPageItemsAndItemsSurviveAReload() started.
+◇ Test searchDoesNotPolluteNavigationHistoryAndSyncsOutline() started.
+◇ Test voicevoxStyleFallsBackSensibly() started.
+◇ Test cloudModelListSendsTheKeyOnlyThereAndReportsRefusals() started.
+◇ Test sheetLayouts() started.
+◇ Test pageTextCannotCloseItsTags() started.
+◇ Test reExportReplacesOnlyTheOwnedBlock() started.
+◇ Test oneRowSheetIsMirroredForLeft() started.
+◇ Test sheGreetsFirstAndNotWhenOff() started.
+◇ Test refocusingSearchReengagesFloatingCardAvoidance(width:) started.
+◇ Test sheStaysQuietWhenNobodyIsThere() started.
+◇ Test localModelNeedsNeitherTheOnlineSwitchNorAKey() started.
+◇ Test cloudServiceStaysOffUntilTheSwitchIsOn() started.
+◇ Test sixteenBitMonoIsRead() started.
+◇ Test aCloudServiceGetsLessOfThePage() started.
+◇ Test catAndDogHaveTheirOwnPersonaAndVoice() started.
+◇ Test ownSheetsReplaceThePlaceholderAndAddCharacters() started.
+◇ Test turningPagesQuicklyIsNoticed() started.
+◇ Test aSelectionLeftAloneGetsAWord() started.
+◇ Test refusesWithoutFolderOrWords() started.
+◇ Test gptSoVITSLoadsHerWeightsOnceThenSpeaks() started.
+◇ Test translationLeftOutWhenSwitchedOff() started.
+◇ Test fileNamesAreSafe() started.
+◇ Test aLanguageWithNoVoiceIsNotReadByAnotherLanguage() started.
+◇ Test outOfRangeOffsetsAreClamped() started.
+◇ Test pixelRootFollowsTheEnvironment() started.
+◇ Test builtInCatAndDogUsePlaceholders() started.
+◇ Test animatorPlaysAndReturnsToIdle() started.
+◇ Test detectsOnlyServersThatAreRunningOnThisMac() started.
+◇ Test nothingIsSentWhileTheFeatureIsOff() started.
+◇ Test noMenuStaysNoMenu() started.
+◇ Test subfolderCannotLeaveTheVault() started.
+◇ Test twoRowSheetKeepsItsOwnLeftRow() started.
+◇ Test anEmptyReplyIsAnError() started.
+◇ Test pageWithoutPrintedLabelUsesPDFPage() started.
+◇ Test settingsMissingFieldsTakeDefaults() started.
+◇ Test answerCutAtTheLengthLimitSaysSo() started.
+◇ Test technicalSentences() started.
+◇ Test spriteScalesByWholePixels() started.
+◇ Test characterKeys() started.
+◇ Test newFileHasFrontMatterTitleAndOwnedBlock() started.
+◇ Test requestWithoutPageTextHasNoContext() started.
+◇ Test fileHasHeadersAndOneLinePerWord() started.
+◇ Test escapingKeepsFieldsOnOneSafeLine() started.
+◇ Test sampleModelsHaveTheirOwnPersonas() started.
+◇ Test middleSentenceOnly() started.
+◇ Test ownerFingerprintIsReadFromTheStartMarker() started.
+◇ Test pageNotificationWhileReviewingVisibleCandidate() started.
+◇ Test messagesPutHistoryBeforeTheScreenAndTheNewLine() started.
+◇ Test systemPromptTreatsThePageAsMaterialOnly() started.
+◇ Test originalSplitWordSamples() started.
+◇ Test bubbleMenuIsLightToMatchTheWhiteBalloon() started.
+◇ Test terminalVariablesAndAbbreviations() started.
+◇ Test cornersAndGutter() started.
+◇ Test navigationAndReplacement() started.
+◇ Test pinOversizedSentenceKeepsAnchorAndAllowsScrolling() started.
+◇ Test tagsPerBook() started.
+◇ Test blankLineEndsTheSentence() started.
+◇ Test modelThatOnlyThoughtGetsAClearMessage() started.
+◇ Test pinAndKeyboardReturn() started.
+◇ Test clientSendsOnlyTheRequestMaterialWithBearerKey() started.
+◇ Test candidateRequiresConfirmation() started.
+◇ Test replacementClearsOldSelection() started.
+◇ Test uncertainAcronymRequiresConfirmation() started.
+◇ Test thinkingBlocksAreRemoved() started.
+◇ Test variablesInitialsAndAcronyms() started.
+◇ Test expandAndRestore(_:) started.
+◇ Test titleWithQuotesIsEscapedInFrontMatter() started.
+◇ Test badRangeGivesEmpty() started.
+◇ Test repeatedTextAndInvalidation() started.
+◇ Test guidIsStablePerWordAndDiffersBetweenWords() started.
+◇ Test clientSendsTheChatAndReturnsTheLine() started.
+◇ Test sheMentionsALongStayOncePerPage() started.
+◇ Test nativeSelectionAndFormulaAdjustment() started.
+◇ Test crossingColumnsOrPagesDoesNotExtend() started.
+◇ Test rejectedOpenPreservesReading() started.
+◇ Test settingsPersistWithoutTheKey() started.
+◇ Test adjustBothEdgesAndReturnToWord() started.
+◇ Test narrowPinKeepsRightColumnReadable() started.
+◇ Test backHasMeaningEtymologyWithCreditAndSource() started.
+◇ Test pinKeepsEveryLineVisible(width:) started.
+◇ Test firstAndLastSentence() started.
+◇ Test endpointAcceptsCommonBaseAddresses() started.
+◇ Test transientCardAndClose() started.
+◇ Test aScannedPageSaysItHasNoText() started.
+◇ Test fitWidthPinRoundTrip() started.
+◇ Test frontHasWordAndSentence() started.
+◇ Test wordIsBoldInItsSentence() started.
+◇ Test lateReplyAfterChangeCloseOrOpen() started.
+◇ Test longSentenceIsTrimmedAroundTheWord() started.
+◇ Test hoverKeyMustBeHeldAlone() started.
+◇ Test escapeFromSentencePreservesNativeCopy() started.
+◇ Test choicesPersistAndDefaultSafely() started.
+◇ Test lineEndHyphensJoinWithAnyLineBreak() started.
+◇ Test closingQuoteStaysAndLinesJoin() started.
+◇ Test badRequestRetriesWithoutExtraFields() started.
+◇ Test requestKeepsSelectionAndNearbyTextOfTheSamePageOnly() started.
+◇ Test onlineFeatureForAIIsOffByDefault() started.
+◇ Test defaultStorageHonorsOverride() started.
+◇ Test badRequestRetriesOnceWithBareFields() started.
+◇ Test onlyReadableDragsAreLookedUp() started.
+◇ Test aNudgeReplacesTheUserLine() started.
+◇ Test stickyNotesAndTextBoxesFollowTheNotesInPageOrder() started.
+◇ Test aLineStaysUpLongEnoughToRead() started.
+◇ Test staleRepliesAfterSwitchAndCancel() started.
+◇ Test sheWaitsTheGapBetweenLines() started.
+◇ Test modelListIsSortedWithoutEmbeddingModels() started.
+◇ Test phraseDoesNotBorrowHeadwordTranslation() started.
+◇ Test phraseMenuKeepsOriginalSelection() started.
+◇ Test adjacentTranslationsStayInTheirOwnSense() started.
+◇ Test aBookWithOnlyStickyNotesCanBeExported() started.
+◇ Test modelListAddressesFollowTheChatAddress() started.
+◇ Test linkThatIsNotHttpsIsLeftOut() started.
+◇ Test companionChatIsItsOwnSwitchAndSaysWhatItSends() started.
+◇ Test tidyDropsNamePrefixQuotesAndThinking() started.
+◇ Test localModelGetsRoomToThinkAndNoKey() started.
+◇ Test phraseExcerptAndBilingualText() started.
+◇ Test deckNameIsCleaned() started.
+◇ Test semicolonSeparatesAdjacentPhrasesButNotChineseGlosses() started.
+◇ Test punctuationThenLemmaKeepsMeaningfulMarks() started.
+◇ Test originalBeforeLemma() started.
+◇ Test statusCodesBecomeFixedMessagesWithoutServerText() started.
+◇ Test joinedNounsRequireAnActualPhraseEntry() started.
+◇ Test theBalloonGrowsWithItsText() started.
+◇ Test clearingTheServiceForgetsItButKeepsTheKey() started.
+◇ Test systemPromptTreatsMaterialAsReadingTextOnly() started.
+◇ Test quickStartCoversTheFourFirstSteps() started.
+◇ Test quickStartIsShownOnceAndCanBeSkipped() started.
+◇ Test missingSetupOrKeyStopsBeforeSending() started.
+◇ Test materialCannotEscapeItsTags() started.
+◇ Test dottedSenseNumbersPreserveFirstExplanation() started.
+◇ Test joinedInflectionCanUseLemmaParentWithoutDirectPhraseHit() started.
+◇ Test sampleDocumentIsFoundAndHasText() started.
+◇ Test case passing 1 argument replace → true to staleReply(replace:) started.
+◇ Test localServiceThatIsNotRunningSaysSo() started.
+◇ Test case passing 1 argument replace → false to staleReply(replace:) started.
+◇ Test case passing 1 argument text → "Run daily to improve your health." to ordinaryProseIsNotACommand(_:) started.
+◇ Test case passing 1 argument text → "Run the tests to confirm the changes." to ordinaryProseIsNotACommand(_:) started.
+◇ Test repeatedPreviewAndNoVoice() started.
+◇ Test case passing 1 argument text → "Type your full name in the box." to ordinaryProseIsNotACommand(_:) started.
+◇ Test case passing 1 argument text → "Execute a simple plan before lunch." to ordinaryProseIsNotACommand(_:) started.
+◇ Test numberedAndFlattenedBilingualSenses() started.
+◇ Test case passing 1 argument text → "Use the current status to decide." to ordinaryProseIsNotACommand(_:) started.
+◇ Test absentAndUnknown() started.
+◇ Test localServiceWorksWithoutKey() started.
+◇ Test aNewSelectionCancelsAndDropsTheOldReply() started.
+◇ Test case passing 1 argument source → "Use git repositories to share changes." to ordinaryCommandContextsRemainProse(_:) started.
+◇ Test phrasesAndSpeech() started.
+◇ Test case passing 1 argument text → "We run local checks every day." to ordinaryProseIsNotACommand(_:) started.
+◇ Test cancelReturnsToReady() started.
+◇ Test aKeySavedForOneHostIsNotSentToAnother() started.
+◇ Test thinkingCutOffOrWithoutItsOpeningTagIsNeverShown() started.
+◇ Test accentedJoinedEntryFallsBackToVerbPhrase() started.
+◇ Test case passing 2 arguments source → "The assignment total += value updates the sum.", literal → "total += value" to inlineCodeSurvivesTranslation(_:_:) started.
+◇ Test case passing 2 arguments source → "Run git status to view local changes.", literal → "git status" to inlineCodeSurvivesTranslation(_:_:) started.
+◇ Test case passing 1 argument source → "The status command shows local changes." to ordinaryCommandContextsRemainProse(_:) started.
+◇ Test case passing 1 argument source → "Use python code to sort the list." to ordinaryCommandContextsRemainProse(_:) started.
+◇ Test case passing 2 arguments source → "Run git commit -m "Fix broken tests" to record the changes.", literal → "git commit -m "Fix broken tests"" to inlineCodeSurvivesTranslation(_:_:) started.
+◇ Test case passing 1 argument source → "Use go as a verb." to ordinaryCommandContextsRemainProse(_:) started.
+◇ Test case passing 1 argument source → "The chain of command is clear." to ordinaryCommandContextsRemainProse(_:) started.
+◇ Test case passing 2 arguments source → "Execute npm run build --silent before shipping.", literal → "npm run build --silent" to inlineCodeSurvivesTranslation(_:_:) started.
+◇ Test case passing 1 argument source → "The cargo ship needs a command." to ordinaryCommandContextsRemainProse(_:) started.
+◇ Test turningTheFeatureOffStopsAndHides() started.
+◇ Test case passing 1 argument source → "The cargo ship is in port." to ordinaryCommandContextsRemainProse(_:) started.
+◇ Test case passing 1 argument source → "Use the current status to plan our next steps." to ordinaryCommandContextsRemainProse(_:) started.
+◇ Test case passing 2 arguments source → "Use git status to view local changes.", literal → "git status" to commandContextProtectsOnlyTheInvocation(_:_:) started.
+◇ Test case passing 2 arguments source → "Type python3 tools/check.py --name 'Test suite' in the terminal.", literal → "python3 tools/check.py --name 'Test suite'" to inlineCodeSurvivesTranslation(_:_:) started.
+◇ Test barStaysHiddenUntilEnabledAndPreviewsWhatWouldBeSent() started.
+◇ Test case passing 2 arguments source → "Run git log --oneline, then inspect the output.", literal → "git log --oneline" to inlineCodeSurvivesTranslation(_:_:) started.
+◇ Test case passing 2 arguments source → "The git status command shows local changes.", literal → "git status" to commandContextProtectsOnlyTheInvocation(_:_:) started.
+◇ Test emptyOrOverlongSelectionIsNotPrepared() started.
+◇ Test case passing 2 arguments source → "Run ./verify --label=“Local changes” and inspect the report.", literal → "./verify --label=“Local changes”" to inlineCodeSurvivesTranslation(_:_:) started.
+◇ Test case passing 1 argument source → "The digital status command is available." to ordinaryCommandContextsRemainProse(_:) started.
+◇ Test case passing 2 arguments source → "Use counter-=step to adjust the count.", literal → "counter-=step" to inlineCodeSurvivesTranslation(_:_:) started.
+◇ Test case passing 2 arguments source → "The operation ratio *= scale(x) changes the result.", literal → "ratio *= scale(x)" to inlineCodeSurvivesTranslation(_:_:) started.
+◇ Test case passing 2 arguments source → "The git log --oneline command lists commits.", literal → "git log --oneline" to commandContextProtectsOnlyTheInvocation(_:_:) started.
+◇ Test case passing 2 arguments source → "Apply mask <<= 2 before storing it.", literal → "mask <<= 2" to inlineCodeSurvivesTranslation(_:_:) started.
+◇ Test clientSendsNoAuthorizationWithoutKey() started.
+◇ Test case passing 1 argument source → "Use swift action to regain command." to ordinaryCommandContextsRemainProse(_:) started.
+◇ Test case passing 2 arguments source → "Use git commit -m "Update the docs" to save changes.", literal → "git commit -m "Update the docs"" to commandContextProtectsOnlyTheInvocation(_:_:) started.
+◇ Test case passing 2 arguments source → "Use npm run build --silent before shipping.", literal → "npm run build --silent" to commandContextProtectsOnlyTheInvocation(_:_:) started.
+◇ Test case passing 2 arguments source → "The cargo test command checks the crate.", literal → "cargo test" to commandContextProtectsOnlyTheInvocation(_:_:) started.
+◇ Test case passing 2 arguments source → "Use python3 tools/check.py --verbose to check the files.", literal → "python3 tools/check.py --verbose" to commandContextProtectsOnlyTheInvocation(_:_:) started.
+◇ Test case passing 2 arguments source → "Use ./verify --quiet to check the files.", literal → "./verify --quiet" to commandContextProtectsOnlyTheInvocation(_:_:) started.
+◇ Test case passing 2 arguments source → "After git diff, inspect the files.", literal → "git diff" to commandContextProtectsOnlyTheInvocation(_:_:) started.
+◇ Test case passing 2 arguments source → "Use git status every morning.", literal → "git status" to commandContextProtectsOnlyTheInvocation(_:_:) started.
+◇ Test case passing 2 arguments source → "The git rebase command rewrites history.", literal → "git rebase" to commandContextProtectsOnlyTheInvocation(_:_:) started.
+◇ Test case passing 2 arguments source → "Use kubectl apply -f deployment.yaml to update the service.", literal → "kubectl apply -f deployment.yaml" to commandContextProtectsOnlyTheInvocation(_:_:) started.
+◇ Test case passing 2 arguments source → "Use docker ps --all to list containers.", literal → "docker ps --all" to commandContextProtectsOnlyTheInvocation(_:_:) started.
+◇ Test case passing 2 arguments source → "Run the git status command before editing.", literal → "git status" to commandContextProtectsOnlyTheInvocation(_:_:) started.
+◇ Test case passing 1 argument dark → false to whiteOnPrimaryButtonMeetsAA(dark:) started.
+◇ Test case passing 1 argument dark → true to whiteOnPrimaryButtonMeetsAA(dark:) started.
+◇ Test case passing 1 argument dark → false to searchWarningMeetsAA(dark:) started.
+◇ Test case passing 1 argument dark → true to searchWarningMeetsAA(dark:) started.
+◇ Test case passing 1 argument dark → false to secondaryTextMeetsAA(dark:) started.
+◇ Test case passing 1 argument dark → true to secondaryTextMeetsAA(dark:) started.
+◇ Test case passing 1 argument dark → false to secondaryTextStaysBelowPrimary(dark:) started.
+◇ Test case passing 1 argument dark → true to secondaryTextStaysBelowPrimary(dark:) started.
+◇ Test case passing 1 argument sample → .rows to slideAndSettle(_:) started.
+◇ Test case passing 1 argument sample → .heading to slideAndSettle(_:) started.
+◇ Test case passing 1 argument sample → .columns to slideAndSettle(_:) started.
+◇ Test writeChannelWhitelistAndReadClientIsolation() started.
+◇ Test case passing 1 argument width → 520 to nestedDestinationWithBothSidebars(width:) started.
+◇ Test case passing 1 argument width → 940 to nestedDestinationWithBothSidebars(width:) started.
+◇ Test case passing 1 argument width → 520 to floatingCardDoesNotObscureCurrentMatchAcrossWidths(width:) started.
+◇ Test case passing 1 argument width → 720 to floatingCardDoesNotObscureCurrentMatchAcrossWidths(width:) started.
+◇ Test case passing 1 argument width → 940 to floatingCardDoesNotObscureCurrentMatchAcrossWidths(width:) started.
+◇ Test case passing 1 argument width → 520 to refocusingSearchReengagesFloatingCardAvoidance(width:) started.
+◇ Test case passing 1 argument width → 940 to refocusingSearchReengagesFloatingCardAvoidance(width:) started.
+◇ Test case passing 1 argument width → 720 to refocusingSearchReengagesFloatingCardAvoidance(width:) started.
+◇ Test case passing 1 argument sample → .columns to expandAndRestore(_:) started.
+◇ Test case passing 1 argument sample → .rows to expandAndRestore(_:) started.
+◇ Test case passing 1 argument sample → .heading to expandAndRestore(_:) started.
+◇ Test case passing 1 argument width → 520 to pinKeepsEveryLineVisible(width:) started.
+◇ Test case passing 1 argument width → 560 to pinKeepsEveryLineVisible(width:) started.
+◇ Test case passing 1 argument width → 600 to pinKeepsEveryLineVisible(width:) started.
+◇ Test case passing 1 argument width → 940 to pinKeepsEveryLineVisible(width:) started.
+✔ Test jsStringEscapes() passed after 0.013 seconds.
+✔ Test emptyFolderIsNotInstalled() passed after 0.013 seconds.
+✔ Test refusesWithoutVaultOrNotes() passed after 0.013 seconds.
+✔ Test mimeTypes() passed after 0.013 seconds.
+✔ Test lookDirection() passed after 0.013 seconds.
+✔ Test docksToTheReadersLowerRightCorner() passed after 0.013 seconds.
+✔ Test reactionMotionPrefersTapGroups() passed after 0.013 seconds.
+✔ Test loudnessEnvelope() passed after 0.012 seconds.
+✔ Test requestPathsStayInsideTheFolder() passed after 0.013 seconds.
+✔ Test recognisesAVault() passed after 0.013 seconds.
+✔ Test wordsAndShortPhrasesAreKept() passed after 0.012 seconds.
+✔ Test sentencesFormulasAndIdentifiersAreNot() passed after 0.012 seconds.
+✔ Test leavesTheReadersOwnFileWithTheSameNameAlone() passed after 0.013 seconds.
+✔ Test environmentOverridesTheFolder() passed after 0.013 seconds.
+✔ Test servicesGoByTheirOwnName() passed after 0.012 seconds.
+✔ Test eventLinesBecomeTextFinishAndDone() passed after 0.012 seconds.
+✔ Test aNoteKeepsTheQuestionAndHerName() passed after 0.012 seconds.
+✔ Test aScannedPageOrNoBookIsSaidToo() passed after 0.012 seconds.
+✔ Test aFullBalloonStopsTheFetch() passed after 0.012 seconds.
+✔ Test thinkingStaysHiddenUntilItCloses() passed after 0.012 seconds.
+✔ Test thePreviewNamesTheSelectionAndEarlierTalk() passed after 0.012 seconds.
+✔ Test renamedBookKeepsItsFile() passed after 0.013 seconds.
+✔ Test thePreviewSaysWhatGoesAndWhere() passed after 0.012 seconds.
+✔ Test aLineWithVoiceStaysUpUntilTheVoiceEnds() passed after 0.012 seconds.
+✔ Test writesOneFilePerBookAndUpdatesItInPlace() passed after 0.013 seconds.
+✔ Test thinkingInItsOwnFieldIsNotShown() passed after 0.012 seconds.
+✔ Test aPageWithoutSelectionIsQuotedFromItsFirstSentence() passed after 0.012 seconds.
+✔ Test aHalfArrivedTagIsNotShown() passed after 0.012 seconds.
+✔ Test anErrorInTheStreamOrBrokenJSONIsAnError() passed after 0.012 seconds.
+✔ Test notAWAVIsRefused() passed after 0.012 seconds.
+✔ Test findsModelsAndTheirSize() passed after 0.013 seconds.
+✔ Test japaneseModeAsksForJapaneseReplies() passed after 0.012 seconds.
+✔ Test bookFileNameIsSafe() passed after 0.012 seconds.
+✔ Test balloonKeepsPaceWithTheVoice() passed after 0.011 seconds.
+✔ Test planPutsHerOwnVoiceFirstAndTheSystemVoiceLast() passed after 0.011 seconds.
+✔ Test twoBooksWithTheSameTitleGetTwoFiles() passed after 0.013 seconds.
+✔ Test theMouthClosesOnPunctuation() passed after 0.011 seconds.
+✔ Test kanaMeansJapanese() passed after 0.011 seconds.
+✔ Test templateRoundTripsAndCharactersMatchAnyCase() passed after 0.012 seconds.
+✔ Test offlineLinesNeedNoModel() passed after 0.011 seconds.
+✔ Test missingOrBrokenFileMeansDefaults() passed after 0.011 seconds.
+✔ Test systemVoiceDurationGrowsWithTheLine() passed after 0.011 seconds.
+✔ Test enginesAreReachedOnlyOnThisMac() passed after 0.011 seconds.
+✔ Test monoSamplesFromInt16() passed after 0.013 seconds.
+✔ Test streamingSizesReadWhatIsThere() passed after 0.012 seconds.
+✔ Test voicevoxRequestsEncodeTheTextAndSpeed() passed after 0.012 seconds.
+✔ Test sheetLayouts() passed after 0.011 seconds.
+✔ Test stereoIsMixedDownAndOtherChunksAreSkipped() passed after 0.011 seconds.
+✔ Test voicevoxStyleFallsBackSensibly() passed after 0.011 seconds.
+✔ Test gptSoVITSRequestNamesTheReferenceVoice() passed after 0.011 seconds.
+✔ Test reExportReplacesOnlyTheOwnedBlock() passed after 0.011 seconds.
+✔ Test sheGreetsFirstAndNotWhenOff() passed after 0.011 seconds.
+✔ Test sheStaysQuietWhenNobodyIsThere() passed after 0.011 seconds.
+✔ Test pageTextCannotCloseItsTags() passed after 0.011 seconds.
+✔ Test sixteenBitMonoIsRead() passed after 0.011 seconds.
+✔ Test catAndDogHaveTheirOwnPersonaAndVoice() passed after 0.011 seconds.
+✔ Test writesThenReplacesTheSameFile() passed after 0.012 seconds.
+✔ Test oneRowSheetIsMirroredForLeft() passed after 0.011 seconds.
+✔ Test translationLeftOutWhenSwitchedOff() passed after 0.011 seconds.
+✔ Test aSelectionLeftAloneGetsAWord() passed after 0.011 seconds.
+✔ Test refusesWithoutFolderOrWords() passed after 0.012 seconds.
+✔ Test fileNamesAreSafe() passed after 0.011 seconds.
+✔ Test unreadableDataIsNoSheet() passed after 0.011 seconds.
+✔ Test animatorPlaysAndReturnsToIdle() passed after 0.011 seconds.
+✔ Test pixelRootFollowsTheEnvironment() passed after 0.011 seconds.
+✔ Test subfolderCannotLeaveTheVault() passed after 0.011 seconds.
+✔ Test aCloudServiceGetsLessOfThePage() passed after 0.011 seconds.
+✔ Test turningPagesQuicklyIsNoticed() passed after 0.011 seconds.
+✔ Test pageWithoutPrintedLabelUsesPDFPage() passed after 0.011 seconds.
+✔ Test spriteScalesByWholePixels() passed after 0.011 seconds.
+✔ Test newFileHasFrontMatterTitleAndOwnedBlock() passed after 0.011 seconds.
+✔ Test escapingKeepsFieldsOnOneSafeLine() passed after 0.011 seconds.
+✔ Test settingsMissingFieldsTakeDefaults() passed after 0.011 seconds.
+✔ Test characterKeys() passed after 0.011 seconds.
+✔ Test ownerFingerprintIsReadFromTheStartMarker() passed after 0.011 seconds.
+✔ Test middleSentenceOnly() passed after 0.011 seconds.
+✔ Test sampleModelsHaveTheirOwnPersonas() passed after 0.011 seconds.
+✔ Test systemPromptTreatsThePageAsMaterialOnly() passed after 0.011 seconds.
+✔ Test tagsPerBook() passed after 0.011 seconds.
+✔ Test blankLineEndsTheSentence() passed after 0.011 seconds.
+✔ Test messagesPutHistoryBeforeTheScreenAndTheNewLine() passed after 0.011 seconds.
+✔ Test titleWithQuotesIsEscapedInFrontMatter() passed after 0.011 seconds.
+✔ Test badRangeGivesEmpty() passed after 0.011 seconds.
+✔ Test anEmptyReplyIsAnError() passed after 0.011 seconds.
+✔ Test guidIsStablePerWordAndDiffersBetweenWords() passed after 0.011 seconds.
+✔ Test aScannedPageSaysItHasNoText() passed after 0.011 seconds.
+✔ Test firstAndLastSentence() passed after 0.011 seconds.
+✔ Test clientSendsTheChatAndReturnsTheLine() passed after 0.011 seconds.
+✔ Test sheMentionsALongStayOncePerPage() passed after 0.011 seconds.
+✔ Test lineEndHyphensJoinWithAnyLineBreak() passed after 0.011 seconds.
+✔ Test longSentenceIsTrimmedAroundTheWord() passed after 0.011 seconds.
+✔ Test closingQuoteStaysAndLinesJoin() passed after 0.011 seconds.
+✔ Test ownSheetsReplaceThePlaceholderAndAddCharacters() passed after 0.011 seconds.
+✔ Test badRequestRetriesWithoutExtraFields() passed after 0.011 seconds.
+✔ Test aLineStaysUpLongEnoughToRead() passed after 0.011 seconds.
+✔ Test stickyNotesAndTextBoxesFollowTheNotesInPageOrder() passed after 0.011 seconds.
+✔ Test sheWaitsTheGapBetweenLines() passed after 0.011 seconds.
+✔ Test aNudgeReplacesTheUserLine() passed after 0.011 seconds.
+✔ Test twoRowSheetKeepsItsOwnLeftRow() passed after 0.011 seconds.
+✔ Test linkThatIsNotHttpsIsLeftOut() passed after 0.011 seconds.
+✔ Test deckNameIsCleaned() passed after 0.011 seconds.
+✔ Test backHasMeaningEtymologyWithCreditAndSource() passed after 0.011 seconds.
+✔ Test frontHasWordAndSentence() passed after 0.011 seconds.
+✔ Test localModelGetsRoomToThinkAndNoKey() passed after 0.011 seconds.
+✔ Test builtInCatAndDogUsePlaceholders() passed after 0.011 seconds.
+✔ Test tidyDropsNamePrefixQuotesAndThinking() passed after 0.011 seconds.
+✔ Test wordIsBoldInItsSentence() passed after 0.011 seconds.
+✔ Test settingsFileIsCreatedFromTheTemplate() passed after 0.012 seconds.
+✔ Test chineseLinesWithoutGPTSoVITSUseTheSystemVoice() passed after 0.012 seconds.
+✔ Test aBookWithOnlyStickyNotesCanBeExported() passed after 0.011 seconds.
+✔ Test settingsRoundTrip() passed after 0.012 seconds.
+✔ Test fileHasHeadersAndOneLinePerWord() passed after 0.011 seconds.
+✔ Suite Live2DTests passed after 0.015 seconds.
+✔ Suite VocabularyKeyTests passed after 0.015 seconds.
+✔ Suite ObsidianExporterTests passed after 0.015 seconds.
+✔ Suite ObsidianMarkdownTests passed after 0.015 seconds.
+✔ Suite PixelCompanionTests passed after 0.015 seconds.
+✔ Test aServiceThatIgnoresStreamingStillAnswers() passed after 0.013 seconds.
+✔ Suite VocabularyContextTests passed after 0.015 seconds.
+✔ Suite ObsidianPageItemTests passed after 0.015 seconds.
+✔ Test badRequestRetriesWithoutExtraFieldsAndStillStreams() passed after 0.013 seconds.
+✔ Test theReplyArrivesPieceByPiece() passed after 0.013 seconds.
+✔ Test aRefusedKeyIsSaidPlainly() passed after 0.013 seconds.
+✔ Suite AnkiCardsTests passed after 0.015 seconds.
+✔ Suite AnkiExporterTests passed after 0.015 seconds.
+✔ Test onlyThinkingIsEmptyOrOutOfRoom() passed after 0.013 seconds.
+✔ Suite CompanionStreamTests passed after 0.015 seconds.
+✔ Test companionChatIsItsOwnSwitchAndSaysWhatItSends() passed after 0.012 seconds.
+✔ Test theBalloonGrowsWithItsText() passed after 0.046 seconds.
+✔ Suite CompanionChatTests passed after 0.050 seconds.
+2026-12-22 21:13:28.423 swiftpm-testing-helper[46142:108528340] Companion voice voicevox: unreachable
+✔ Test bookCarriedToANewVersionIsExportedOnceAsTheNewVersion() passed after 0.057 seconds.
+✔ Test settingsStoreRoundTrips() passed after 0.057 seconds.
+✔ Suite ObsidianExportStoreTests passed after 0.058 seconds.
+✔ Test sentencesAreNotKept() passed after 0.066 seconds.
+✔ Test sameWordStaysOneEntryWithNewestSentencesFirst() passed after 0.066 seconds.
+✔ Test emptyDefinitionKeepsTheEarlierOne() passed after 0.066 seconds.
+✔ Test etymologyIsOnePerSourceAndOnlyForKeptWords() passed after 0.066 seconds.
+✔ Test savesAndLoadsAgain() passed after 0.066 seconds.
+✔ Test storagePathCanBeSetByEnvironment() passed after 0.066 seconds.
+✔ Test unreadableFileIsSetAside() passed after 0.066 seconds.
+✔ Test entriesOfOneBookNewestFirst() passed after 0.066 seconds.
+✔ Test aMissingEngineFallsBackToTheSystemVoiceAndRests() passed after 0.065 seconds.
+✔ Suite VocabularyStoreTests passed after 0.068 seconds.
+✔ Test noMenuStaysNoMenu() passed after 0.064 seconds.
+✔ Test bubbleMenuIsLightToMatchTheWhiteBalloon() passed after 0.064 seconds.
+✔ Test onlyReadableDragsAreLookedUp() passed after 0.064 seconds.
+✔ Test defaultStorageHonorsOverride() passed after 0.064 seconds.
+✔ Test choicesPersistAndDefaultSafely() passed after 0.064 seconds.
+✔ Test quickStartIsShownOnceAndCanBeSkipped() passed after 0.064 seconds.
+✔ Test quickStartCoversTheFourFirstSteps() passed after 0.064 seconds.
+✔ Suite CompanionBubbleMenuTests passed after 0.067 seconds.
+✔ Test hoverKeyMustBeHeldAlone() passed after 0.064 seconds.
+✔ Test sampleDocumentIsFoundAndHasText() passed after 0.064 seconds.
+✔ Suite GestureTests passed after 0.068 seconds.
+✔ Suite HelpTests passed after 0.067 seconds.
+✔ Test japaneseLinesUseVoicevoxWithItsCredit() passed after 0.065 seconds.
+✔ Test stopsAtTheLimit() passed after 0.067 seconds.
+✔ Test asksOnlyWordsWithoutWiktionaryAndRemembersMisses() passed after 0.067 seconds.
+✔ Test gptSoVITSLoadsHerWeightsOnceThenSpeaks() passed after 0.065 seconds.
+✔ Suite VocabularyEtymologyFillerTests passed after 0.068 seconds.
+✔ Test staleEtymologyIsDroppedAndPhrasesSkipLocalOrigin() passed after 0.068 seconds.
+✔ Test sectionsKeepOnlyTheEnglishEtymologies() passed after 0.068 seconds.
+✔ Test identifiersAndFormulasNeverLeaveTheMac() passed after 0.069 seconds.
+✔ Test pageLinkIsEncoded() passed after 0.069 seconds.
+✔ Test staleReply(replace:) with 2 test cases passed after 0.069 seconds.
+✔ Test technicalSpansSurviveDamagedTranslation() passed after 0.070 seconds.
+✔ Test aLanguageWithNoVoiceIsNotReadByAnotherLanguage() passed after 0.128 seconds.
+✔ Suite CompanionVoiceTests passed after 0.131 seconds.
+✔ Test selectionOffersTranslationWithoutChangingPDF() passed after 0.194 seconds.
+✔ Test missingPageAndMalformedReplies() passed after 0.194 seconds.
+✔ Test downloadSheetKeepsQueryUntilRefusal() passed after 0.975 seconds.
+✔ Test networkFailureIsNotCached() passed after 0.980 seconds.
+✔ Test pinnedTranslationStaysNearOriginal() passed after 1.147 seconds.
+✔ Test sectionHTMLBecomesPlainEtymologyText() passed after 1.163 seconds.
+✔ Test commandKeepsSurroundingContext() passed after 1.164 seconds.
+✔ Test equationsAndStandaloneVariables() passed after 1.164 seconds.
+✔ Test etymologyTreeBoxIsLeftOut() passed after 1.165 seconds.
+✔ Test ordinaryProseIsNotACommand(_:) with 6 test cases passed after 1.165 seconds.
+✔ Test onlineSessionAsksOnlyWhileTheTabIsShown() passed after 1.167 seconds.
+✔ Test technicalRangeChangesAndConfirmation() passed after 1.253 seconds.
+✔ Test localOriginTakesTheLastUppercaseMarker() passed after 1.255 seconds.
+✔ Test fetchesCachesAndFallsBackToLowercase() passed after 1.256 seconds.
+✔ Test packageOnlyOnRequest() passed after 1.256 seconds.
+✔ Test offlineSessionShowsLocalOriginAndNeverAsks() passed after 1.256 seconds.
+✔ Test originalSampleBreaks() passed after 1.886 seconds.
+✔ Test onlineAccessIsOffByDefaultAndPersists() passed after 1.897 seconds.
+✔ Test numericPrefixIsNotAnExactMatch() passed after 1.897 seconds.
+✔ Test recentListViewDisambiguatesNamesAndManagesRecords() passed after 1.994 seconds.
+✔ Test popoverFirstShowDisplaysAllRowsWithoutManualFrame() passed after 2.201 seconds.
+✔ Test endpointBaseURLValidationAndCorruptConfigNeverOverwrites() passed after 2.203 seconds.
+◇ Test readOnlyEndpointWhitelistAcrossConnectSelectPreviewAndDisconnect() started.
+✔ Test reselectAfterMultilineEdit() passed after 2.378 seconds.
+✔ Test localAndWiktionarySitSideBySide() passed after 2.381 seconds.
+✔ Suite EtymologyTests passed after 2.383 seconds.
+2026-12-22 21:13:30.756 swiftpm-testing-helper[46142:108528340] attributedStringScaled count: 1
+2026-12-22 21:13:30.756 swiftpm-testing-helper[46142:108528340] attributedStringScaled i: 0
+2026-12-22 21:13:30.757 swiftpm-testing-helper[46142:108528340] attributedStringScaled count: 1
+2026-12-22 21:13:30.757 swiftpm-testing-helper[46142:108528340] attributedStringScaled i: 0
+2026-12-22 21:13:30.757 swiftpm-testing-helper[46142:108528340] attributedStringScaled count: 1
+2026-12-22 21:13:30.757 swiftpm-testing-helper[46142:108528340] attributedStringScaled i: 0
+2026-12-22 21:13:30.757 swiftpm-testing-helper[46142:108528340] attributedStringScaled count: 1
+2026-12-22 21:13:30.757 swiftpm-testing-helper[46142:108528340] attributedStringScaled i: 0
+2026-12-22 21:13:30.757 swiftpm-testing-helper[46142:108528340] attributedStringScaled count: 1
+2026-12-22 21:13:30.757 swiftpm-testing-helper[46142:108528340] attributedStringScaled i: 0
+2026-12-22 21:13:30.757 swiftpm-testing-helper[46142:108528340] attributedStringScaled count: 1
+2026-12-22 21:13:30.757 swiftpm-testing-helper[46142:108528340] attributedStringScaled i: 0
+2026-12-22 21:13:30.758 swiftpm-testing-helper[46142:108528340] attributedStringScaled count: 1
+2026-12-22 21:13:30.758 swiftpm-testing-helper[46142:108528340] attributedStringScaled i: 0
+2026-12-22 21:13:30.758 swiftpm-testing-helper[46142:108528340] attributedStringScaled count: 1
+2026-12-22 21:13:30.758 swiftpm-testing-helper[46142:108528340] attributedStringScaled i: 0
+2026-12-22 21:13:30.759 swiftpm-testing-helper[46142:108528340] attributedStringScaled count: 1
+2026-12-22 21:13:30.759 swiftpm-testing-helper[46142:108528340] attributedStringScaled i: 0
+2026-12-22 21:13:30.759 swiftpm-testing-helper[46142:108528340] attributedStringScaled count: 1
+2026-12-22 21:13:30.759 swiftpm-testing-helper[46142:108528340] attributedStringScaled i: 0
+2026-12-22 21:13:30.759 swiftpm-testing-helper[46142:108528340] attributedStringScaled count: 1
+2026-12-22 21:13:30.759 swiftpm-testing-helper[46142:108528340] attributedStringScaled i: 0
+2026-12-22 21:13:30.759 swiftpm-testing-helper[46142:108528340] attributedStringScaled count: 1
+2026-12-22 21:13:30.759 swiftpm-testing-helper[46142:108528340] attributedStringScaled i: 0
+2026-12-22 21:13:30.760 swiftpm-testing-helper[46142:108528340] attributedStringScaled count: 1
+2026-12-22 21:13:30.760 swiftpm-testing-helper[46142:108528340] attributedStringScaled i: 0
+2026-12-22 21:13:30.760 swiftpm-testing-helper[46142:108528340] attributedStringScaled count: 1
+2026-12-22 21:13:30.760 swiftpm-testing-helper[46142:108528340] attributedStringScaled i: 0
+2026-12-22 21:13:30.760 swiftpm-testing-helper[46142:108528340] attributedStringScaled count: 1
+2026-12-22 21:13:30.760 swiftpm-testing-helper[46142:108528340] attributedStringScaled i: 0
+2026-12-22 21:13:30.760 swiftpm-testing-helper[46142:108528340] attributedStringScaled count: 1
+2026-12-22 21:13:30.760 swiftpm-testing-helper[46142:108528340] attributedStringScaled i: 0
+✔ Test separatedColumnQuote() passed after 2.392 seconds.
+✔ Test rightColumnZoomAndWindowResizeResumeAcrossReload() passed after 2.633 seconds.
+✔ Test paragraphGapIsNotRepeatedLeading() passed after 2.639 seconds.
+✔ Test modifiedDocumentAnchorVerificationAndAmbiguousWarning() passed after 3.160 seconds.
+✔ Test sameFilenameDifferentContentIsolatedAndReadOnly() passed after 3.349 seconds.
+✔ Test inlineCodeSurvivesTranslation(_:_:) with 10 test cases passed after 3.354 seconds.
+✔ Test ordinaryCommandContextsRemainProse(_:) with 10 test cases passed after 3.355 seconds.
+✔ Test consecutiveClicksOnUncertainWord() passed after 3.484 seconds.
+✔ Suite SelectionRegressionTests passed after 3.485 seconds.
+✔ Test fileMoveRenameMissingAuthorizationAndRelinkCancel() passed after 3.732 seconds.
+✔ Test contentChangedOldVersionMigrationIsExplicitUndoableAndSelectiveForHighlights() passed after 3.872 seconds.
+✔ Test identicalSentencesJumpToRespectiveOccurrencesAndFallbackReturnsCandidates() passed after 4.071 seconds.
+2026-12-22 21:13:32.480 swiftpm-testing-helper[46142:108528527] Drawing a PDFPage when its PDFDocument is nil is unsupported.
+✔ Test debouncedWritesAndRecentManagementPreserveFiles() passed after 4.431 seconds.
+✔ Test jumpToSourceUnobstructedAt200PercentRightColumnBackHistoryAndTransientEmphasis() passed after 4.560 seconds.
+✔ Test searchLookupAndSidebarsDoNotCorruptSavedProgress() passed after 4.942 seconds.
+✔ Suite HistoryTests passed after 4.943 seconds.
+✔ Test sidebarTabSwitchPreservesPDFGeometryAndHandles500Notes() passed after 6.364 seconds.
+✔ Test crossPageNoteEmphasisAndPopoverNotedDocumentsIndependentOfHistory() passed after 6.464 seconds.
+✔ Test missingFileOfflineReadingNotedDocumentsAndNonDestructiveCorruptBackups() passed after 6.682 seconds.
+✔ Test itemsFollowDocumentState() passed after 6.696 seconds.
+✔ Test modeSegmentsFollowReaderModes() passed after 6.702 seconds.
+✔ Test highlightRemovalContextMenuDeduplicationCrossPageLegacyAndUndoOrder() passed after 6.923 seconds.
+✔ Test highlightContextMenuExcludesPDFKitAnnotationMutatorsAndStaysConsistent() passed after 7.163 seconds.
+✔ Test mixedUndoRedoSequenceAndSidebarSearchEditIsolation() passed after 7.369 seconds.
+✔ Test readingOrderPureFunctionSortsTwoColumnSingleColumnAndCrossPageStably() passed after 7.376 seconds.
+✔ Suite NoteSidebarTests passed after 7.378 seconds.
+✔ Test shortcutsStayInTooltips() passed after 7.381 seconds.
+✔ Test everySymbolExists() passed after 7.381 seconds.
+✔ Test notesButtonShowsCountAndState() passed after 7.382 seconds.
+✔ Test defaultItemsKeepTheirOrderAndAreAllAllowed() passed after 7.384 seconds.
+✔ Test commandContextProtectsOnlyTheInvocation(_:_:) with 14 test cases passed after 7.384 seconds.
+✔ Suite TranslationTests passed after 7.386 seconds.
+✔ Test whiteOnPrimaryButtonMeetsAA(dark:) with 2 test cases passed after 7.384 seconds.
+✔ Test floatingCardGrowsForTheNoteEditor() passed after 7.516 seconds.
+✔ Test everyItemHasLabelTooltipAndPaletteName() passed after 7.530 seconds.
+✔ Test paletteCopiesDoNotReplaceLiveItems() passed after 7.531 seconds.
+✔ Test searchWarningMeetsAA(dark:) with 2 test cases passed after 7.531 seconds.
+✔ Test labeledModeReservesMoreRoomThanIconsOnly() passed after 7.531 seconds.
+✔ Test usesLabeledCustomizableToolbar() passed after 7.531 seconds.
+✔ Test secondaryTextMeetsAA(dark:) with 2 test cases passed after 7.531 seconds.
+✔ Test fixedQueriesCancelOnEscapeAcrossModes() passed after 7.557 seconds.
+✔ Test slideSnapsToJapaneseWords() passed after 7.562 seconds.
+✔ Test secondaryTextStaysBelowPrimary(dark:) with 2 test cases passed after 7.562 seconds.
+✔ Suite ThemeContrastTests passed after 7.564 seconds.
+✔ Test otherEntriesKeepTheirText() passed after 7.562 seconds.
+✔ Test cancellationAndReplacement() passed after 7.580 seconds.
+✔ Test modeSelectionSurvivesToolbarRearranging() passed after 7.585 seconds.
+✔ Suite ToolbarTests passed after 7.587 seconds.
+✔ Test reverseAcrossLinesAndLock() passed after 7.597 seconds.
+✔ Test translateOnlyCommittedRange() passed after 7.682 seconds.
+✔ Test clickSelectsOneJapaneseWord() passed after 7.692 seconds.
+✔ Test mixedLineKeepsLatinAndJapaneseWords() passed after 7.697 seconds.
+✔ Test definitionBreaksIntoSensesAndBlocks() passed after 7.701 seconds.
+✔ Test switchingAwayKeepsLongPressDoubleClickAndNativeSelections() passed after 7.711 seconds.
+✔ Test dictionaryFollowsSettledSelectionOnly() passed after 7.737 seconds.
+✔ Test preserveWholeSplitWordAndWideLeading() passed after 7.751 seconds.
+✔ Test chineseLineInJapaneseBookLooksUpAsChinese() passed after 7.775 seconds.
+✔ Test ordinaryScrollAndFailedJumpKeepFuture() passed after 7.911 seconds.
+✔ Test hoverKeyLooksUpWordUnderPointer() passed after 7.926 seconds.
+✔ Test cancelledDragCannotCommitOnRelease() passed after 7.978 seconds.
+✔ Test wrappedLineGeometry() passed after 7.978 seconds.
+✔ Test noteEditorTakesTheSidebarAndTheEntryStaysFolded() passed after 8.192 seconds.
+✔ Suite PanelLayoutTests passed after 8.194 seconds.
+✔ Test pageEvidenceAndManualSelectionReset() passed after 8.204 seconds.
+✔ Test wordsMapBackAcrossLineBreaks() passed after 8.204 seconds.
+✔ Test chapterMatcherPureFunctionAndSharedAnchorMatching() passed after 8.209 seconds.
+✔ Test persistenceUndoZoomStabilityAndReadOnlyOriginalPDF() passed after 8.449 seconds.
+✔ Test optionalTranslationShownOnlyWhenAvailableAndDoesNotBlockSaving() passed after 8.690 seconds.
+✔ Test nativeGoToActionUsesReaderHistory() passed after 8.732 seconds.
+✔ Test englishClicksStayTheSame() passed after 8.736 seconds.
+✔ Test fixedQueriesSurviveSwitchingAway() passed after 8.783 seconds.
+✔ Test scanHoldMatchesOptionClickAndRecovers() passed after 8.798 seconds.
+✔ Test chineseLineInJapaneseBookSplitsAsChinese() passed after 8.835 seconds.
+✔ Test corruptFileAndUnsupportedVersionBackedUpBeforeContinuing() passed after 8.836 seconds.
+✔ Test hoverWaitsForPressedLookups() passed after 8.844 seconds.
+✔ Test longHanLineInJapaneseBookIsChinese() passed after 8.845 seconds.
+✔ Test runCrossesOnlyAllowedLineBreaks() passed after 8.845 seconds.
+✔ Test composerRealWindowLayoutFloatingAndPinnedAndEscPreservesDraft() passed after 8.986 seconds.
+✔ Test temporaryMarkerExpires() passed after 10.706 seconds.
+✔ Test viewOnlyTextIsNotSourceText() passed after 10.722 seconds.
+✔ Test oldMouseUpCannotQueryReplacement() passed after 10.793 seconds.
+✔ Test slideAndSettle(_:) with 3 test cases passed after 10.803 seconds.
+✔ Test highlightThenTypeNonEmptyNoteAndSavePreservesHighlightUndo() passed after 10.953 seconds.
+✔ Test crossPageSelectionHighlightsAllPagesPersistsAcrossReopenAndUndoesAtomically() passed after 11.146 seconds.
+✔ Test escapeAfterClickOutsidePDF() passed after 11.168 seconds.
+✔ Test wordWrappedAtLineEndJoinsBothHalves() passed after 11.173 seconds.
+✔ Test clickSelectsOneChineseWord() passed after 11.196 seconds.
+✔ Suite CJKWordTests passed after 11.198 seconds.
+✔ Test twoColumns() passed after 11.338 seconds.
+✔ Test singleColumnAndStaleWork() passed after 11.358 seconds.
+✔ Test selectionAndUncertainty() passed after 11.364 seconds.
+✔ Test plainDragReleaseOpensPreviewAndTranslates() passed after 11.454 seconds.
+✔ Test compoundBreakWithoutPageEvidence() passed after 11.468 seconds.
+✔ Test highlightAndNoteOnSampleAPhraseStayScopedAndLeaveMissingChapterEmpty() passed after 11.580 seconds.
+✔ Test imeCompositionBlocksSaveAndCommandReturnSavesOnceAndRestoresFocus() passed after 11.697 seconds.
+✔ Test repeatedBackForwardPreservesLinkMarkerTenTimes() passed after 11.850 seconds.
+✔ Test draftPersistsAcrossPageSwitchCollapseDocumentSwitchAndReload() passed after 12.127 seconds.
+✔ Test notesIndependentFromReadingHistoryAndSameNameDifferentContentIsolated() passed after 12.281 seconds.
+✔ Suite NoteTests passed after 12.283 seconds.
+✔ Test wordBreaksAndEmptyStarts() passed after 12.327 seconds.
+✔ Test plainDragReleaseCanBeTurnedOff() passed after 12.341 seconds.
+✔ Test compoundAcrossEitherBreak() passed after 12.347 seconds.
+✔ Test fastDragAndShortClickReturnToPDFKit() passed after 12.357 seconds.
+✔ Test twoLevelChainRepeatedRoundTrips() passed after 12.520 seconds.
+✔ Test plainDragOverBlankStaysQuiet() passed after 12.531 seconds.
+✔ Test preferencesPersistAndOverrideDetection() passed after 12.533 seconds.
+✔ Test restylePersistsAndSkipsMarksAlreadyThatWay() passed after 12.534 seconds.
+2026-12-22 21:13:40.931 swiftpm-testing-helper[46142:108528441] addTextFromVisionDocument: numWordQuads = 4, elapsedTime = 0.00238204 secs
+✔ Test labelsAndInvalidTarget() passed after 12.823 seconds.
+2026-12-22 21:13:41.243 swiftpm-testing-helper[46142:108528443] addTextFromVisionDocument: numWordQuads = 10, elapsedTime = 0.000460029 secs
+✔ Test nestedDestinationWithBothSidebars(width:) with 2 test cases passed after 12.974 seconds.
+✔ Test planGroupsLinesPerPageAndPlacesNotes() passed after 12.978 seconds.
+2026-12-22 21:13:41.380 swiftpm-testing-helper[46142:108528349] addTextFromVisionDocument: numWordQuads = 10, elapsedTime = 0.000451088 secs
+✔ Test outlineAndTranslationLayout() passed after 13.138 seconds.
+✔ Test contextMenuOffersRestyleWithTheCurrentKindChecked() passed after 13.247 seconds.
+✔ Test positionsAndInvalidation() passed after 13.261 seconds.
+✔ Test scrollAndZoomKeepSourceCoordinates() passed after 13.266 seconds.
+✔ Test sentenceLengthCountsCharactersWithoutSpaces() passed after 13.267 seconds.
+✔ Test olderLibrariesReadAsYellowHighlightsAndPlainMarksKeepTheOldShape() passed after 13.267 seconds.
+✔ Test menuChoicesTokensAndPreferences() passed after 13.269 seconds.
+✔ Test steadyRangeAndEscapeAfterRelease() passed after 13.276 seconds.
+✔ Test scriptDecidesCJKLanguages() passed after 13.280 seconds.
+✔ Test codesFallBackSafely() passed after 13.280 seconds.
+✔ Test latinTextUsesRecognizerOrBookLanguage() passed after 13.282 seconds.
+✔ Test barTranslatesJapaneseAndSkipsTextAlreadyInTarget() passed after 13.292 seconds.
+✔ Test cjkLinesJoinWithoutSpace() passed after 13.293 seconds.
+2026-12-22 21:13:41.718 swiftpm-testing-helper[46142:108528526] addTextFromVisionDocument: numWordQuads = 10, elapsedTime = 0.000437975 secs
+✔ Test userScrollZoomAndSelectionInvalidateExpiredAnchor() passed after 13.812 seconds.
+✔ Test doubleClickLooksUpAtOnceAndCanSlide() passed after 13.834 seconds.
+✔ Suite SlideTests passed after 13.836 seconds.
+✔ Test pageChangeClearsPreviewedSelection() passed after 13.837 seconds.
+✔ Test lastLineAfterMultipleBreaks() passed after 13.841 seconds.
+✔ Test tenReturns() passed after 13.993 seconds.
+✔ Test markingRestylingAndUndoOnThePage() passed after 14.139 seconds.
+✔ Test menuChangesLanguages() passed after 14.293 seconds.
+✔ Test matchingBilingualHeadwordStillWins() passed after 14.297 seconds.
+CoreGraphics PDF has logged an error. Set environment variable "CG_PDF_VERBOSE" to learn more.
+✔ Test chainedLinksAndBranching() passed after 14.436 seconds.
+✔ Test foreignHeadwordFallsBackWithoutChangingSelectionCandidate() passed after 14.442 seconds.
+✔ Test twoColumnRepeatedRoundTripsAcrossZoomScales() passed after 14.833 seconds.
+✔ Test exportWritesStandardAnnotationsAndLeavesTheOriginalAlone() passed after 14.943 seconds.
+✔ Suite PDFMarkupTests passed after 14.945 seconds.
+✔ Test addingEditingAndUndoingAStickyNote() passed after 15.098 seconds.
+✔ Test dictionaryVoicesFollowTermLanguage() passed after 15.101 seconds.
+✔ Test pairLabelAndIdentity() passed after 15.101 seconds.
+✔ Test markerExpirationStillPreservesLinkAnchor() passed after 16.889 seconds.
+✔ Test itemsComeBackWhenTheBookIsOpenedAgain() passed after 17.105 seconds.
+✔ Test modelSendsPairToService() passed after 17.106 seconds.
+✔ Test longerEntriesAloneDoNotQualify() passed after 17.110 seconds.
+✔ Test splitWordsMapBothHalves() passed after 17.113 seconds.
+✔ Suite WordTests passed after 17.116 seconds.
+✔ Test exportWritesStickyNotesAndTextBoxesAsStandardAnnotations() passed after 17.203 seconds.
+✔ Test exportedTextBoxesLookTheSameInTheCopyAsOnTheScreen() passed after 17.388 seconds.
+✔ Test pageJumpRestoresScaleAndLine() passed after 17.400 seconds.
+✔ Suite NavigationTests passed after 17.403 seconds.
+✔ Test explainSendsOnceAndShowsTheResult() passed after 17.403 seconds.
+✔ Test summaryEndsBeforeNextLongerHeading() passed after 17.404 seconds.
+✔ Test endpointRefusesPlainHTTPToOtherHostsAndOddAddresses() passed after 17.404 seconds.
+✔ Test closeRestoresPositionScaleAndSelection() passed after 17.620 seconds.
+✔ Test wiktionaryEtymologyShownInThePanelIsKept() passed after 17.639 seconds.
+✔ Test preferIndependentEntryOverLongerExpressions() passed after 17.641 seconds.
+✔ Suite PhraseContrastTests passed after 17.643 seconds.
+✔ Test voicesFollowLanguage() passed after 17.641 seconds.
+✔ Test foundWordWithContextIsKeptWithItsLocalOrigin() passed after 17.642 seconds.
+✔ Test japaneseSelectionOffersWords() passed after 17.642 seconds.
+✔ Suite LanguageTests passed after 17.645 seconds.
+✔ Test offlineEnqueueRestartRecoverExactlyOnceWithSnapshot() passed after 17.753 seconds.
+◇ Test timeoutWithRemoteWriteReconcilesToSentWithinOrAfterWindowWithoutSecondPost() started.
+✔ Test characterBoundsFallbackRecoversWordBoundsWhenSelectionBoundsNull() passed after 17.766 seconds.
+✔ Test highlightsSeparateFromSelectionAndLookup() passed after 17.863 seconds.
+✔ Test contextMenusAddEditRecolorAndDelete() passed after 17.997 seconds.
+✔ Test preparingASelectionNeverSends() passed after 18.053 seconds.
+✔ Test planSkipsEmptyAndOffPageItemsAndSummaryTitleKeepsTheOldWording() passed after 18.053 seconds.
+✔ Test emptyNoMatchesAndNoTextLayerStates() passed after 18.198 seconds.
+✔ Test lookupsWithoutContextOrWithoutAnswerAreNotKept() passed after 18.211 seconds.
+✔ Test choosingAnotherTermKeepsTheSameSentence() passed after 18.213 seconds.
+✔ Suite VocabularyRecordingTests passed after 18.215 seconds.
+✔ Test draggingMovesAndClickingEdits() passed after 18.328 seconds.
+✔ Test progressiveSearchCancellationAndDocumentSwitch() passed after 18.511 seconds.
+✔ Test twoColumnWrappedPhraseAndZoomedNavigation() passed after 18.625 seconds.
+✔ Test crossPageSearchPreservesNavigationAnchorTenTimes() passed after 20.591 seconds.
+✔ Test commandFFocusesSearchWithoutStealingActiveNoteInput() passed after 20.688 seconds.
+✔ Test layoutKeepsItemsOnThePageAndTextBoxesGrowDownward() passed after 20.705 seconds.
+✔ Test searchBarLayoutAndQueryEditingProtection() passed after 20.838 seconds.
+✔ Test anEmptyNewTextBoxGoesAwayAndAWrittenOneFitsItsText() passed after 20.945 seconds.
+✔ Test crossPageSearchPreservesTwoLevelAndTwoColumnAnchors() passed after 21.267 seconds.
+✔ Test floatingCardDoesNotObscureCurrentMatchAcrossWidths(width:) with 3 test cases passed after 21.774 seconds.
+✔ Test repeatedSentenceCountNavigationAndWrap() passed after 21.882 seconds.
+✔ Test keyAccountIsPerHostAndPort() passed after 21.904 seconds.
+✔ Test olderOllamaFallsBackToItsOwnList() passed after 21.906 seconds.
+✔ Test olderLibrariesHaveNoPageItemsAndItemsSurviveAReload() passed after 21.908 seconds.
+✔ Suite PageItemTests passed after 21.911 seconds.
+✔ Test searchDoesNotPolluteNavigationHistoryAndSyncsOutline() passed after 22.008 seconds.
+✔ Test cloudModelListSendsTheKeyOnlyThereAndReportsRefusals() passed after 22.030 seconds.
+✔ Test localModelNeedsNeitherTheOnlineSwitchNorAKey() passed after 22.309 seconds.
+✔ Test cloudServiceStaysOffUntilTheSwitchIsOn() passed after 22.309 seconds.
+✔ Test refocusingSearchReengagesFloatingCardAvoidance(width:) with 3 test cases passed after 22.427 seconds.
+✔ Suite SearchTests passed after 22.430 seconds.
+✔ Test outOfRangeOffsetsAreClamped() passed after 22.446 seconds.
+✔ Test detectsOnlyServersThatAreRunningOnThisMac() passed after 22.446 seconds.
+✔ Test nothingIsSentWhileTheFeatureIsOff() passed after 22.447 seconds.
+✔ Test answerCutAtTheLengthLimitSaysSo() passed after 22.448 seconds.
+✔ Test technicalSentences() passed after 22.503 seconds.
+✔ Test requestWithoutPageTextHasNoContext() passed after 22.504 seconds.
+✔ Test pageNotificationWhileReviewingVisibleCandidate() passed after 22.555 seconds.
+✔ Test originalSplitWordSamples() passed after 22.572 seconds.
+✔ Test terminalVariablesAndAbbreviations() passed after 22.921 seconds.
+✔ Test navigationAndReplacement() passed after 23.110 seconds.
+✔ Test pinOversizedSentenceKeepsAnchorAndAllowsScrolling() passed after 23.328 seconds.
+✔ Test cornersAndGutter() passed after 23.341 seconds.
+✔ Test modelThatOnlyThoughtGetsAClearMessage() passed after 23.341 seconds.
+✔ Test pinAndKeyboardReturn() passed after 23.500 seconds.
+✔ Test clientSendsOnlyTheRequestMaterialWithBearerKey() passed after 23.519 seconds.
+✔ Test replacementClearsOldSelection() passed after 23.526 seconds.
+✔ Test uncertainAcronymRequiresConfirmation() passed after 23.889 seconds.
+✔ Test thinkingBlocksAreRemoved() passed after 23.892 seconds.
+✔ Test variablesInitialsAndAcronyms() passed after 23.900 seconds.
+✔ Test candidateRequiresConfirmation() passed after 23.934 seconds.
+✔ Test repeatedTextAndInvalidation() passed after 23.944 seconds.
+✔ Test expandAndRestore(_:) with 3 test cases passed after 24.084 seconds.
+✔ Test rejectedOpenPreservesReading() passed after 24.105 seconds.
+✔ Suite ReaderTests passed after 24.109 seconds.
+✔ Test nativeSelectionAndFormulaAdjustment() passed after 24.112 seconds.
+✔ Test settingsPersistWithoutTheKey() passed after 24.113 seconds.
+✔ Test crossingColumnsOrPagesDoesNotExtend() passed after 24.121 seconds.
+✔ Test adjustBothEdgesAndReturnToWord() passed after 24.196 seconds.
+✔ Suite SentenceTests passed after 24.200 seconds.
+✔ Test narrowPinKeepsRightColumnReadable() passed after 24.483 seconds.
+✔ Test pinKeepsEveryLineVisible(width:) with 4 test cases passed after 25.594 seconds.
+✔ Test transientCardAndClose() passed after 25.653 seconds.
+✔ Test endpointAcceptsCommonBaseAddresses() passed after 25.654 seconds.
+✔ Test fitWidthPinRoundTrip() passed after 25.823 seconds.
+✔ Test lateReplyAfterChangeCloseOrOpen() passed after 26.058 seconds.
+✔ Test escapeFromSentencePreservesNativeCopy() passed after 26.195 seconds.
+✔ Suite QueryPanelTests passed after 26.198 seconds.
+✔ Test onlineFeatureForAIIsOffByDefault() passed after 26.196 seconds.
+✔ Test requestKeepsSelectionAndNearbyTextOfTheSamePageOnly() passed after 26.196 seconds.
+✔ Test badRequestRetriesOnceWithBareFields() passed after 26.203 seconds.
+✔ Test staleRepliesAfterSwitchAndCancel() passed after 26.204 seconds.
+✔ Test modelListIsSortedWithoutEmbeddingModels() passed after 26.204 seconds.
+✔ Test phraseDoesNotBorrowHeadwordTranslation() passed after 26.205 seconds.
+✔ Test phraseMenuKeepsOriginalSelection() passed after 26.273 seconds.
+✔ Test adjacentTranslationsStayInTheirOwnSense() passed after 26.276 seconds.
+✔ Test modelListAddressesFollowTheChatAddress() passed after 26.276 seconds.
+✔ Test phraseExcerptAndBilingualText() passed after 26.277 seconds.
+✔ Test punctuationThenLemmaKeepsMeaningfulMarks() passed after 26.278 seconds.
+✔ Test semicolonSeparatesAdjacentPhrasesButNotChineseGlosses() passed after 26.279 seconds.
+✔ Test originalBeforeLemma() passed after 26.280 seconds.
+✔ Test joinedNounsRequireAnActualPhraseEntry() passed after 26.282 seconds.
+✔ Test statusCodesBecomeFixedMessagesWithoutServerText() passed after 26.283 seconds.
+✔ Test systemPromptTreatsMaterialAsReadingTextOnly() passed after 26.283 seconds.
+✔ Test missingSetupOrKeyStopsBeforeSending() passed after 26.284 seconds.
+✔ Test materialCannotEscapeItsTags() passed after 26.284 seconds.
+✔ Test dottedSenseNumbersPreserveFirstExplanation() passed after 26.285 seconds.
+✔ Test joinedInflectionCanUseLemmaParentWithoutDirectPhraseHit() passed after 26.285 seconds.
+✔ Test localServiceThatIsNotRunningSaysSo() passed after 26.286 seconds.
+✔ Test repeatedPreviewAndNoVoice() passed after 26.285 seconds.
+✔ Test numberedAndFlattenedBilingualSenses() passed after 26.285 seconds.
+✔ Test clearingTheServiceForgetsItButKeepsTheKey() passed after 26.287 seconds.
+✔ Test absentAndUnknown() passed after 26.287 seconds.
+✔ Test localServiceWorksWithoutKey() passed after 26.287 seconds.
+✔ Test phrasesAndSpeech() passed after 26.288 seconds.
+✔ Test aKeySavedForOneHostIsNotSentToAnother() passed after 26.289 seconds.
+✔ Test aNewSelectionCancelsAndDropsTheOldReply() passed after 26.345 seconds.
+✔ Test thinkingCutOffOrWithoutItsOpeningTagIsNeverShown() passed after 26.345 seconds.
+✔ Test turningTheFeatureOffStopsAndHides() passed after 26.346 seconds.
+✔ Test cancelReturnsToReady() passed after 26.346 seconds.
+✔ Test accentedJoinedEntryFallsBackToVerbPhrase() passed after 26.348 seconds.
+✔ Suite DictionaryTests passed after 26.353 seconds.
+✔ Test barStaysHiddenUntilEnabledAndPreviewsWhatWouldBeSent() passed after 26.354 seconds.
+✔ Test emptyOrOverlongSelectionIsNotPrepared() passed after 26.354 seconds.
+✔ Test clientSendsNoAuthorizationWithoutKey() passed after 26.354 seconds.
+✔ Suite AIExplanationTests passed after 26.360 seconds.
+✔ Test writeChannelWhitelistAndReadClientIsolation() passed after 26.353 seconds.
+◇ Test sidebarBannerFitsItsContent(state:) started.
+◇ Test case passing 1 argument state → "page" to sidebarBannerFitsItsContent(state:) started.
+✔ Test readOnlyEndpointWhitelistAcrossConnectSelectPreviewAndDisconnect() passed after 24.160 seconds.
+◇ Test errorClassificationMappingAndNoTokenSavedOnFailure() started.
+✔ Test timeoutWithRemoteWriteReconcilesToSentWithinOrAfterWindowWithoutSecondPost() passed after 8.612 seconds.
+◇ Test unmappedLocalIDAndQueryFailureStayUnconfirmedWithoutSecondPost() started.
+◇ Test case passing 1 argument state → "paused" to sidebarBannerFitsItsContent(state:) started.
+✔ Test errorClassificationMappingAndNoTokenSavedOnFailure() passed after 0.047 seconds.
+◇ Test raceConditionsNeverWriteStaleTokenOrRevertState() started.
+✔ Test unmappedLocalIDAndQueryFailureStayUnconfirmedWithoutSecondPost() passed after 0.139 seconds.
+◇ Test launchConvertsSendingTaskToUnconfirmedAndReconcilesFirst() started.
+◇ Test case passing 1 argument state → "rateLimited" to sidebarBannerFitsItsContent(state:) started.
+✔ Test raceConditionsNeverWriteStaleTokenOrRevertState() passed after 0.157 seconds.
+◇ Test hangingNetworkDoesNotBlockReadingHighlightingSavingOrPageTurn() started.
+✔ Test launchConvertsSendingTaskToUnconfirmedAndReconcilesFirst() passed after 0.064 seconds.
+◇ Test rateLimit429WithAndWithoutRetryAfterPersistedAcrossRestart() started.
+✔ Test sidebarBannerFitsItsContent(state:) with 3 test cases passed after 0.248 seconds.
+◇ Test pageTargetDisablesSendWithOptionBExplanation() started.
+✔ Test hangingNetworkDoesNotBlockReadingHighlightingSavingOrPageTurn() passed after 0.133 seconds.
+◇ Test previewPayloadBothFormsTranslationToggleAndCanaryExclusion() started.
+✔ Test rateLimit429WithAndWithoutRetryAfterPersistedAcrossRestart() passed after 0.150 seconds.
+◇ Test unauthorized401PausesWholeQueueAndResumeVerifiesWorkspaceAndTargets() started.
+✔ Test pageTargetDisablesSendWithOptionBExplanation() passed after 0.132 seconds.
+◇ Test autoMatchAndManualMappingPersistedByPropertyID() started.
+✔ Test previewPayloadBothFormsTranslationToggleAndCanaryExclusion() passed after 0.042 seconds.
+◇ Test settingsAndPreviewWindowsBehaveAsNonModalAuxiliaryWindows() started.
+✔ Test unauthorized401PausesWholeQueueAndResumeVerifiesWorkspaceAndTargets() passed after 0.033 seconds.
+◇ Test switchingOrDisconnectingCurrentTargetDoesNotRedirectQueuedTask() started.
+✔ Test autoMatchAndManualMappingPersistedByPropertyID() passed after 0.021 seconds.
+◇ Test typeMismatchAndInvalidSelectRejectedWithoutPost() started.
+✔ Test settingsAndPreviewWindowsBehaveAsNonModalAuxiliaryWindows() passed after 0.102 seconds.
+◇ Test realKeychainRoundTripWhenExplicitlyEnabled() started.
+✔ Test switchingOrDisconnectingCurrentTargetDoesNotRedirectQueuedTask() passed after 0.120 seconds.
+◇ Test cancelPendingImmediateAndCancelInFlightReconcilesBeforeCancelling() started.
+✔ Test typeMismatchAndInvalidSelectRejectedWithoutPost() passed after 0.117 seconds.
+◇ Test richText2000CharEmojiBoundaryAndArrayLimit() started.
+✔ Test realKeychainRoundTripWhenExplicitlyEnabled() passed after 0.030 seconds.
+◇ Test blockingKeychainDoesNotBlockStartupWindowReadingHighlightingOrSaving() started.
+✔ Test cancelPendingImmediateAndCancelInFlightReconcilesBeforeCancelling() passed after 0.020 seconds.
+◇ Test deletingNoteCancelsPendingAndRetainsUnconfirmedUntilReconciled() started.
+✔ Test richText2000CharEmojiBoundaryAndArrayLimit() passed after 0.023 seconds.
+◇ Test missingChapterAndEmptyThoughtOmittedAndBookExtensionStripped() started.
+✔ Test blockingKeychainDoesNotBlockStartupWindowReadingHighlightingOrSaving() passed after 0.181 seconds.
+◇ Test savedTokenRecheck401UpdatesStateWithoutUnsavedWordingAndSuccessClearsErrorBanner() started.
+✔ Test deletingNoteCancelsPendingAndRetainsUnconfirmedUntilReconciled() passed after 0.181 seconds.
+◇ Test whitelistsDedupAndSchemaIncompatibilityNeedsAction() started.
+✔ Test missingChapterAndEmptyThoughtOmittedAndBookExtensionStripped() passed after 0.177 seconds.
+◇ Test sendOneOfThreeNotesMatchesPreviewAndExcludesCanaries() started.
+✔ Test savedTokenRecheck401UpdatesStateWithoutUnsavedWordingAndSuccessClearsErrorBanner() passed after 0.021 seconds.
+✔ Suite NotionTests passed after 27.082 seconds.
+✔ Test whitelistsDedupAndSchemaIncompatibilityNeedsAction() passed after 0.006 seconds.
+◇ Test backgroundKeychainFailurePausesQueueWithoutLooping() started.
+✔ Test sendOneOfThreeNotesMatchesPreviewAndExcludesCanaries() passed after 0.053 seconds.
+◇ Test cancelConfirmationEmitsZeroWriteRequests() started.
+✔ Test backgroundKeychainFailurePausesQueueWithoutLooping() passed after 0.312 seconds.
+◇ Test queuePathEnvOverrideCorruptBackupAndManualRetryUnconfirmed() started.
+✔ Test cancelConfirmationEmitsZeroWriteRequests() passed after 0.346 seconds.
+◇ Test rapidDuplicateTriggersProduceSinglePostAndPersistSendingFirst() started.
+✔ Test queuePathEnvOverrideCorruptBackupAndManualRetryUnconfirmed() passed after 0.107 seconds.
+◇ Test queueWindowAndSidebarControlsRenderBoundTargetAndActions() started.
+✔ Test rapidDuplicateTriggersProduceSinglePostAndPersistSendingFirst() passed after 0.081 seconds.
+◇ Test errorStatusClassification401403429AndUnconfirmedDisablesResend() started.
+✔ Test queueWindowAndSidebarControlsRenderBoundTargetAndActions() passed after 0.111 seconds.
+◇ Test f16_03a_queueWideRateLimitBlocksNewSendsQueriesAndSurvivesRestart() started.
+✔ Test errorStatusClassification401403429AndUnconfirmedDisablesResend() passed after 0.077 seconds.
+◇ Test restartConvertsLeftoverSendingToUnconfirmed() started.
+✔ Test f16_03a_queueWideRateLimitBlocksNewSendsQueriesAndSurvivesRestart() passed after 0.037 seconds.
+◇ Test f16_03b_preWriteFailuresIncrementAttemptsBackoffWithCapAndResetOnRecovery() started.
+✔ Test restartConvertsLeftoverSendingToUnconfirmed() passed after 0.013 seconds.
+◇ Test inFlightRequestSurvivesDisconnectWindowCloseAndTargetSwitch() started.
+✔ Test f16_03b_preWriteFailuresIncrementAttemptsBackoffWithCapAndResetOnRecovery() passed after 0.062 seconds.
+◇ Test f16_04_readOnlyQueueDirSurfacesErrorsBlocksPreSendingPostAndProtectsPostSending() started.
+✔ Test inFlightRequestSurvivesDisconnectWindowCloseAndTargetSwitch() passed after 0.141 seconds.
+◇ Test legacyV1NoteFileCompatibilityAndNewFieldsRoundTrip() started.
+✔ Test f16_04_readOnlyQueueDirSurfacesErrorsBlocksPreSendingPostAndProtectsPostSending() passed after 0.085 seconds.
+✔ Suite NotionF16Tests passed after 27.802 seconds.
+✔ Test legacyV1NoteFileCompatibilityAndNewFieldsRoundTrip() passed after 0.006 seconds.
+◇ Test sentNoteReclickModifiedAfterSendRemoteCheckAndURLValidation() started.
+✔ Test sentNoteReclickModifiedAfterSendRemoteCheckAndURLValidation() passed after 0.205 seconds.
+◇ Test confirmClickUsesFreshSchemaNotCache() started.
+✔ Test confirmClickUsesFreshSchemaNotCache() passed after 0.005 seconds.
+◇ Test uiConfirmationWindowSidebarControlsAndWriteSecurityGuards() started.
+✔ Test uiConfirmationWindowSidebarControlsAndWriteSecurityGuards() passed after 0.266 seconds.
+◇ Test previewMismatchOnTargetSwitchRejectsSendAndRequiresRepreview() started.
+✔ Test previewMismatchOnTargetSwitchRejectsSendAndRequiresRepreview() passed after 0.123 seconds.
+◇ Test previewMismatchOnLocalThoughtEditRejectsStaleSendAndRefreshesPreview() started.
+✔ Test previewMismatchOnLocalThoughtEditRejectsStaleSendAndRefreshesPreview() passed after 0.088 seconds.
+◇ Test previewMismatchWhenRemoteAddsChapterColumnRejectsPostAndRefreshesPreview() started.
+✔ Test previewMismatchWhenRemoteAddsChapterColumnRejectsPostAndRefreshesPreview() passed after 0.092 seconds.
+◇ Test f14PreviewAndF15WriteShareNotionNoteSendPayloadSingleSource() started.
+✔ Test f14PreviewAndF15WriteShareNotionNoteSendPayloadSingleSource() passed after 0.003 seconds.
+✔ Suite NotionF15Tests passed after 28.589 seconds.
+✔ Test run with 463 tests in 45 suites passed after 28.590 seconds.

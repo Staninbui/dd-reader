@@ -1,0 +1,27 @@
+Building for debugging...
+[2 / 12] DDReader
+[4 / 14] DDReader
+[5 / 15] DDReader
+[13 / 19] DDReaderTests-product
+[15 / 21] DDReaderTests-product
+[19 / 25] DDReaderTests-product
+/Users/stanyang/Projects/dd-reader/.claude/worktrees/interesting-jepsen-7aa6ec/Tests/DDReaderTests/PDFMarkupTests.swift:62:53: [1;33mwarning: [1;39m'#require(_:_:)' is redundant because 'page.selection(for: range)' never equals 'nil' (from macro 'require')[0;0m
+ [0;36m60 |[0;0m         let range = str.range(of: needle)
+ [0;36m61 |[0;0m         try #require(range.location != NSNotFound)
+ [0;36m62 |[0;0m         reader.view.currentSelection = try #require([4;39mpage.selection(for: range)[0;0m)
+    [0;36m|[0;0m                                                     `- [1;33mwarning: [1;39m'#require(_:_:)' is redundant because 'page.selection(for: range)' never equals 'nil' (from macro 'require')[0;0m
+ [0;36m63 |[0;0m         reader.previewSelection()
+ [0;36m64 |[0;0m     }
+[23 / 27] DDReaderTests-product
+[25 / 27] DDReaderTests-product
+Build complete! (4.99 sec)
+◇ Test run started.
+↳ Testing Library Version: 2084
+↳ Target Platform: arm64e-apple-macos14.0
+◇ Suite ObsidianPageItemTests started.
+◇ Test aBookWithOnlyStickyNotesCanBeExported() started.
+◇ Test stickyNotesAndTextBoxesFollowTheNotesInPageOrder() started.
+✔ Test stickyNotesAndTextBoxesFollowTheNotesInPageOrder() passed after 0.001 seconds.
+✔ Test aBookWithOnlyStickyNotesCanBeExported() passed after 0.001 seconds.
+✔ Suite ObsidianPageItemTests passed after 0.001 seconds.
+✔ Test run with 2 tests in 1 suite passed after 0.001 seconds.

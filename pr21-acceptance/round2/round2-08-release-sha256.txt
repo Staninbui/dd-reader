@@ -1,0 +1,2 @@
+02a59ad57b9afb363a328da1fa9ec7932afead4687eba7f793c02f6edf1f7a19  .build/release-dist/DD-Reader-1.0.0-mac.dmg
+e3a44419d53a79cafc3dd3dfb1094242628402fe1e6fd79475768adc743db8a8  .build/release-dist/DD-Reader-1.0.0-mac.zip
