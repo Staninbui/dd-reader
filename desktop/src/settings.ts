@@ -28,6 +28,7 @@ export function openSettings(section?: string): void {
   const tabs: Record<string, [string, () => HTMLElement]> = {
     lookup: ['查词', () => h('div', {},
       check('双击单词就查', s.lookupOnDoubleClick, (v) => save({ lookupOnDoubleClick: v })),
+      check('按住 Ctrl 把指针停在单词上就查', s.lookupOnHover, (v) => save({ lookupOnHover: v }), '不用点击，适合连着查很多词。'),
       check('拖选文字松开鼠标就查询', s.lookupOnSelect, (v) => save({ lookupOnSelect: v }), '选一句话会显示翻译和难词。关掉后可以用 Ctrl+D 手动查。'),
       field('翻译成', select(['zh-Hans', '简体中文'], ['zh-Hant', '繁體中文'], ['ja', '日本語'], ['en', 'English'])(s.translateTo, (v) => save({ translateTo: v as Settings['translateTo'] }))),
       h('p', { class: 'muted small' }, '单词释义来自随软件附带的 ECDICT 英汉词典，不联网也能用。'))],

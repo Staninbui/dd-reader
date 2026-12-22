@@ -103,6 +103,7 @@ export interface Settings {
   ankiDeck: string;
   lookupOnDoubleClick: boolean;
   lookupOnSelect: boolean;
+  lookupOnHover: boolean;
   theme: 'system' | 'light' | 'dark';
   nightPages: boolean;
   uiScale: number;
@@ -123,6 +124,7 @@ export const defaultSettings: Settings = {
   ankiDeck: 'DD Reader 生词',
   lookupOnDoubleClick: true,
   lookupOnSelect: true,
+  lookupOnHover: true,
   theme: 'system',
   nightPages: false,
   uiScale: 1,
