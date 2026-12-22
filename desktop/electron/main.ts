@@ -230,6 +230,22 @@ function registerIPC() {
   });
   ipcMain.handle('ai:stop', (_e, id: string) => { running.get(id)?.abort(); });
 
+  ipcMain.handle('audio:pronounce', async (_e, word: string) => {
+    if (!store.getSettings().onlinePronunciation) throw new Error('联网发音没有打开');
+    const w = word.trim().toLowerCase();
+    if (!/^[a-z][a-z'-]{0,40}$/.test(w)) return null;
+    const res = await net.fetch(`https://api.dictionaryapi.dev/api/v2/entries/en/${encodeURIComponent(w)}`);
+    if (!res.ok) return null;
+    const body = (await res.json()) as { phonetics?: { audio?: string }[] }[];
+    const urls = body.flatMap((e) => e.phonetics ?? []).map((p) => p.audio ?? '').filter((u) => /^https:\/\//.test(u));
+    const url = urls.find((u) => /-us\.mp3$/.test(u)) ?? urls[0];
+    if (!url) return null;
+    const host = new URL(url).hostname;
+    if (!/(^|\.)(wikimedia\.org|dictionaryapi\.dev)$/.test(host)) return null;
+    const audio = await net.fetch(url);
+    if (!audio.ok) return null;
+    return { data: new Uint8Array(await audio.arrayBuffer()), credit: 'dictionaryapi.dev · Wikimedia Commons' };
+  });
   ipcMain.handle('wiktionary:etymology', async (_e, term: string) => {
     if (!store.getSettings().onlineWiktionary) throw new Error('联网查词源没有打开');
     const t = term.trim();

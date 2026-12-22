@@ -36,6 +36,7 @@ const api = {
   aiStart: invoke('ai:start'),
   aiStop: invoke('ai:stop'),
   etymology: invoke('wiktionary:etymology'),
+  pronounce: invoke('audio:pronounce'),
   on: (channel: 'menu' | 'open-path' | 'ai:chunk' | 'ai:done', fn: (...args: any[]) => void) => {
     const listener = (_e: unknown, ...args: unknown[]) => fn(...args);
     ipcRenderer.on(channel, listener);

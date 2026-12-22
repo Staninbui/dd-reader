@@ -95,6 +95,7 @@ export interface Settings {
   ai: AISettings;
   translateTo: 'zh-Hans' | 'zh-Hant' | 'ja' | 'en';
   onlineWiktionary: boolean;
+  onlinePronunciation: boolean;
   obsidianVault: string;
   obsidianSubfolder: string;
   obsidianIncludeTranslation: boolean;
@@ -114,6 +115,7 @@ export const defaultSettings: Settings = {
   ai: { mode: 'off', baseURL: '', model: '' },
   translateTo: 'zh-Hans',
   onlineWiktionary: false,
+  onlinePronunciation: false,
   obsidianVault: '',
   obsidianSubfolder: 'DD Reader',
   obsidianIncludeTranslation: true,

@@ -13,6 +13,9 @@ import { openSettings } from './settings';
 import { renderWelcome } from './welcome';
 import { showAbout, showGuide, showShortcuts } from './guide';
 import { annotatedCopy } from './pdfexport';
+import { icons } from './icons';
+
+const ico = (name: keyof typeof icons) => h('span', { class: 'ico', html: icons[name] });
 
 // ---------- layout ----------
 const app = document.getElementById('app')!;
@@ -24,19 +27,19 @@ const findCount = h('span', { class: 'muted small find-count' });
 const titleEl = h('div', { class: 'doc-title' });
 
 const toolbar = h('header', { class: 'toolbar' },
-  h('button', { class: 'tb', title: `目录（${modKey}+T）`, 'aria-label': '目录', onclick: () => toggleOutline() }, h('span', { class: 'ico' }, '☰'), h('span', { class: 'lbl' }, '目录')),
-  h('button', { class: 'tb', title: `打开 PDF（${modKey}+O）`, onclick: () => void openDialog() }, h('span', { class: 'ico' }, '📂'), h('span', { class: 'lbl' }, '打开')),
-  h('button', { class: 'tb', title: '回到首页', onclick: () => void goHome() }, h('span', { class: 'ico' }, '⌂'), h('span', { class: 'lbl' }, '首页')),
+  h('button', { class: 'tb', title: `目录（${modKey}+T）`, 'aria-label': '目录', onclick: () => toggleOutline() }, ico('outline'), h('span', { class: 'lbl' }, '目录')),
+  h('button', { class: 'tb', title: `打开 PDF（${modKey}+O）`, onclick: () => void openDialog() }, ico('open'), h('span', { class: 'lbl' }, '打开')),
+  h('button', { class: 'tb', title: '回到首页', onclick: () => void goHome() }, ico('home'), h('span', { class: 'lbl' }, '首页')),
   h('div', { class: 'sep' }),
   h('div', { class: 'pager doc-only' }, pageInput, pageTotal),
   h('div', { class: 'zoom doc-only' },
-    h('button', { class: 'tb small', title: `缩小（${modKey}+-）`, 'aria-label': '缩小', onclick: () => reader.zoomBy(1 / 1.15) }, '−'),
+    h('button', { class: 'tb small', title: `缩小（${modKey}+-）`, 'aria-label': '缩小', onclick: () => reader.zoomBy(1 / 1.15), html: icons.minus }),
     zoomLabel,
-    h('button', { class: 'tb small', title: `放大（${modKey}+=）`, 'aria-label': '放大', onclick: () => reader.zoomBy(1.15) }, '+')),
+    h('button', { class: 'tb small', title: `放大（${modKey}+=）`, 'aria-label': '放大', onclick: () => reader.zoomBy(1.15), html: icons.plus })),
   titleEl,
   h('div', { class: 'find doc-only' }, findInput, findCount),
-  h('button', { class: 'tb', title: `设置（${modKey}+,）`, onclick: () => openSettings() }, h('span', { class: 'ico' }, '⚙'), h('span', { class: 'lbl' }, '设置')),
-  h('button', { class: 'tb', title: '帮助（F1）', onclick: () => showGuide() }, h('span', { class: 'ico' }, '?'), h('span', { class: 'lbl' }, '帮助')),
+  h('button', { class: 'tb', title: `设置（${modKey}+,）`, onclick: () => openSettings() }, ico('settings'), h('span', { class: 'lbl' }, '设置')),
+  h('button', { class: 'tb', title: '帮助（F1）', onclick: () => showGuide() }, ico('help'), h('span', { class: 'lbl' }, '帮助')),
 );
 
 const outlineEl = h('aside', { class: 'outline hidden', 'aria-label': '目录' });
@@ -188,7 +191,7 @@ reader.onPageChange = (page) => { if (document.activeElement !== pageInput) page
 reader.onScaleChange = (scale) => { zoomLabel.textContent = `${Math.round(scale * 100)}%`; };
 reader.onMarkClick = (a, x, y) => markMenu(a, x, y, (n) => editThought(n));
 pageInput.addEventListener('keydown', (e) => {
-  if (e.key !== 'Enter') return;
+  if (e.key !== 'Enter' || !reader.doc || opening) return;
   const p = reader.resolvePage(pageInput.value);
   if (p) { reader.goToPage(p); reader.container.focus(); } else toast(`没有「${pageInput.value}」这一页`);
 });

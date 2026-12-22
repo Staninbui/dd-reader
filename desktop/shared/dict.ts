@@ -98,36 +98,68 @@ export function stemGuesses(word: string): string[] {
   return out;
 }
 
-/** An in-memory dictionary over sorted ECDICT lines. */
+/** Line starts of a sorted, newline-separated table, searched by its first column. */
+class SortedTable {
+  private starts: Int32Array;
+  constructor(private text: string, from: number, to: number) {
+    const list: number[] = [];
+    let i = from;
+    while (i < to) {
+      list.push(i);
+      const nl = text.indexOf('\n', i);
+      if (nl < 0 || nl >= to) break;
+      i = nl + 1;
+    }
+    this.starts = Int32Array.from(list.filter((s) => s < to && text[s] !== '\n'));
+  }
+  get size(): number { return this.starts.length; }
+  private key(k: number): string {
+    const s = this.starts[k]!;
+    return this.text.slice(s, this.text.indexOf('\t', s)).toLowerCase();
+  }
+  private line(k: number): string {
+    const s = this.starts[k]!;
+    const e = this.text.indexOf('\n', s);
+    return this.text.slice(s, e < 0 ? undefined : e);
+  }
+  /** The first line whose key equals `key`, or null. Keys are compared lowercased. */
+  find(key: string): string | null {
+    let lo = 0, hi = this.starts.length - 1, hit = -1;
+    while (lo <= hi) {
+      const mid = (lo + hi) >> 1;
+      const k = this.key(mid);
+      if (k < key) lo = mid + 1;
+      else { if (k === key) hit = mid; hi = mid - 1; }
+    }
+    return hit < 0 ? null : this.line(hit);
+  }
+}
+
+/**
+ * The dictionary, kept as one string with an index of line starts: about 40 MB in memory
+ * and ready in a fraction of a second, instead of hundreds of thousands of small objects.
+ */
 export class Dictionary {
-  private index = new Map<string, number>();
-  private lemmaOf = new Map<string, string>();
-  private rows: string[];
+  private entries: SortedTable;
+  private forms: SortedTable;
 
   constructor(text: string) {
-    this.rows = text.split('\n').filter(Boolean);
-    this.rows.forEach((line, i) => {
-      const tab = line.indexOf('\t');
-      const key = line.slice(0, tab).toLowerCase();
-      if (!this.index.has(key)) this.index.set(key, i);
-    });
-    for (const line of this.rows) {
-      const raw = parseLine(line);
-      const base = raw.word.toLowerCase();
-      for (const x of parseExchange(raw.exchange)) {
-        if (formNames[x.type]) {
-          const form = x.form.toLowerCase();
-          if (form !== base && !this.lemmaOf.has(form)) this.lemmaOf.set(form, base);
-        }
-      }
-    }
+    const split = text.indexOf('\n\f\n');
+    const end = split < 0 ? text.length : split + 1;
+    this.entries = new SortedTable(text, 0, end);
+    this.forms = new SortedTable(text, split < 0 ? text.length : split + 3, text.length);
   }
 
-  get size(): number { return this.rows.length; }
+  get size(): number { return this.entries.size; }
 
   private raw(key: string): RawEntry | null {
-    const i = this.index.get(key);
-    return i === undefined ? null : parseLine(this.rows[i]!);
+    const line = this.entries.find(key);
+    return line ? parseLine(line) : null;
+  }
+
+  private lemmaOf(key: string): string | undefined {
+    const line = this.forms.find(key);
+    return line ? line.slice(line.indexOf('\t') + 1) : undefined;
   }
 
   lookup(term: string): DictEntry | null {
@@ -136,7 +168,7 @@ export class Dictionary {
     const key = word.toLowerCase();
     const exact = this.raw(key);
     // An inflected form ("ran") usually has a thin entry pointing at its lemma; show the lemma.
-    const lemma = this.lemmaOf.get(key) ?? (exact ? parseExchange(exact.exchange).find((x) => x.type === '0')?.form.toLowerCase() : undefined);
+    const lemma = this.lemmaOf(key) ?? (exact ? parseExchange(exact.exchange).find((x) => x.type === '0')?.form.toLowerCase() : undefined);
     if (lemma && lemma !== key) {
       const base = this.raw(lemma);
       if (base && (!exact || exact.translation.length < 40 || /的(过去|现在分词|复数|第三人称|比较|最高)/.test(exact.translation))) {

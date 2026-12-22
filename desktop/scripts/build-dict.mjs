@@ -85,8 +85,24 @@ for (const r of rows(csv.toString('utf8'))) {
   out.push([word.toLowerCase(), [word, clean(e.phonetic), clean(e.translation), clean(e.definition), e.exchange.trim(),
     e.tag.trim(), num(e.collins), num(e.oxford), num(e.frq), num(e.bnc)].join('\t')]);
 }
-out.sort((a, b) => (a[0] < b[0] ? -1 : a[0] > b[0] ? 1 : 0));
-const body = out.map((x) => x[1]).join('\n') + '\n';
+const byKey = (a, b) => (a[0] < b[0] ? -1 : a[0] > b[0] ? 1 : 0);
+out.sort(byKey);
+// Inflected forms → dictionary word ("ran" → "run"), so the app never builds this at start-up.
+const formTypes = new Set(['p', 'd', 'i', '3', 'r', 't', 's']);
+const kept = new Set(out.map((x) => x[0]));
+const forms = new Map();
+for (const [key, line] of out) {
+  const exchange = line.split('\t')[4] ?? '';
+  for (const part of exchange.split('/')) {
+    const i = part.indexOf(':');
+    if (i <= 0 || !formTypes.has(part.slice(0, i))) continue;
+    const form = part.slice(i + 1).toLowerCase().trim();
+    if (form && form !== key && !forms.has(form)) forms.set(form, key);
+  }
+}
+const formLines = [...forms].filter(([, lemma]) => kept.has(lemma)).sort(byKey).map(([f, l]) => `${f}\t${l}`);
+// One file: entries, a line with a single form feed, then the form table.
+const body = out.map((x) => x[1]).join('\n') + '\n\f\n' + formLines.join('\n') + '\n';
 const gz = gzipSync(Buffer.from(body, 'utf8'), { level: 9 });
 writeFileSync(join(outDir, 'ecdict.tsv.gz'), gz);
-console.log(`${out.length} entries, ${(gz.length / 1e6).toFixed(1)} MB`);
+console.log(`${out.length} entries, ${formLines.length} forms, ${(gz.length / 1e6).toFixed(1)} MB`);

@@ -38,6 +38,7 @@ export interface Api {
   aiStart(id: string, kind: 'translate' | 'explain-simple' | 'explain-expert' | 'chat', payload: { text: string; context?: string }): Promise<boolean>;
   aiStop(id: string): Promise<void>;
   etymology(term: string): Promise<Ety | null>;
+  pronounce(word: string): Promise<{ data: Uint8Array; credit: string } | null>;
   on(channel: 'menu' | 'open-path' | 'ai:chunk' | 'ai:done', fn: (...args: any[]) => void): () => void;
 }
 

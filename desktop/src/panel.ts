@@ -4,6 +4,7 @@ import { candidateWords, cleanPdfText, wordCount } from '../shared/sentence';
 import { api, errorText, streamAI } from './api';
 import { clear, h, modKey, toast } from './dom';
 import { state } from './state';
+import { icons } from './icons';
 
 export interface LookupTarget {
   text: string;
@@ -28,13 +29,30 @@ let voices: SpeechSynthesisVoice[] = [];
 const loadVoices = () => { voices = speechSynthesis.getVoices().filter((v) => v.lang.toLowerCase().startsWith('en')); };
 if ('speechSynthesis' in window) { loadVoices(); speechSynthesis.addEventListener('voiceschanged', loadVoices); }
 
-function speak(text: string) {
-  if (!voices.length) { toast('这台电脑没有英文朗读声音。Windows 可在「设置 › 时间和语言 › 语音」里添加，Linux 需要安装 speech-dispatcher 和英文语音。'); return; }
-  speechSynthesis.cancel();
-  const u = new SpeechSynthesisUtterance(text);
-  u.voice = voices.find((v) => /en-US/i.test(v.lang)) ?? voices[0]!;
-  u.rate = 0.9;
-  speechSynthesis.speak(u);
+async function speak(text: string): Promise<void> {
+  if (voices.length) {
+    speechSynthesis.cancel();
+    const u = new SpeechSynthesisUtterance(text);
+    u.voice = voices.find((v) => /en-US/i.test(v.lang)) ?? voices[0]!;
+    u.rate = 0.9;
+    speechSynthesis.speak(u);
+    return;
+  }
+  if (state.settings.onlinePronunciation) {
+    try {
+      const r = await api.pronounce(text);
+      if (!r) { toast(`没找到「${text}」的读音`); return; }
+      const url = URL.createObjectURL(new Blob([r.data as BlobPart], { type: 'audio/mpeg' }));
+      const audio = new Audio(url);
+      audio.onended = () => URL.revokeObjectURL(url);
+      await audio.play();
+    } catch (e) { toast(`读音没取到：${errorText(e)}`, { kind: 'error' }); }
+    return;
+  }
+  toast('这台电脑没有英文朗读声音。可以联网取单词读音（只发送这个单词）。', {
+    action: '打开联网发音', ms: 10000,
+    onAction: () => void state.updateSettings({ onlinePronunciation: true }).then(() => speak(text)),
+  });
 }
 
 export class LookupPanel {
@@ -92,7 +110,7 @@ export class LookupPanel {
     const head = h('div', { class: 'word-head' },
       h('div', { class: 'word' }, entry?.word ?? text),
       entry?.phonetic ? h('div', { class: 'phonetic' }, `/${entry.phonetic}/`) : null,
-      h('button', { class: 'icon-btn', title: '朗读', 'aria-label': '朗读', onclick: () => speak(entry?.word ?? text) }, '🔊'),
+      h('button', { class: 'icon-btn', title: '朗读', 'aria-label': '朗读', onclick: () => void speak(entry?.word ?? text), html: icons.speaker }),
     );
     this.body.append(head);
     if (entry?.from && entry.from.toLowerCase() !== entry.word.toLowerCase()) {
@@ -201,9 +219,11 @@ export class LookupPanel {
     clear(box);
     const list = glosses
       .map((g, i) => (g ? { ...g, surface: words[i]! } : null))
-      .filter((g): g is NonNullable<typeof g> => !!g && g.commonness < 5);
+      .filter((g): g is NonNullable<typeof g> => !!g && g.commonness < 5)
+      // Rarest first: 0 means no frequency data at all, which usually means rare or technical.
+      .sort((a, b) => (a.commonness || 0.5) - (b.commonness || 0.5));
     if (!list.length) { box.append(h('span', { class: 'muted' }, '没有生僻词，都是常用词。')); return; }
-    for (const g of list.slice(0, 12)) {
+    for (const g of list.slice(0, 10)) {
       box.append(h('button', { class: 'hard', title: '点击看详细释义', onclick: () => this.show({ ...target, text: g.surface, sentence: text }) },
         h('b', {}, g.word), h('span', {}, g.meaning)));
     }
