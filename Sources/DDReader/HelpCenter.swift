@@ -1,0 +1,67 @@
+import AppKit
+
+/// Help for people new to DD Reader: the quick start shown on first launch, the shortcut
+/// list, the sample document and the project page.
+@MainActor
+enum HelpCenter {
+    static let seenQuickStartKey = "DDReader.seenQuickStart"
+    static let homepage = URL(string: "https://github.com/Staninbui/dd-reader")!
+
+    static let quickStartSteps: [(title: String, text: String)] = [
+        ("双击一个单词", "右边显示系统词典的释义，可以发音。查过的词会记下来，可以导出成 Anki 生词卡。"),
+        ("拖选一句话再松开", "显示整句翻译（用 Mac 自带的设备端翻译，不联网）。选一个词后按 ⇧⌘D 扩到整句。"),
+        ("高亮、记一笔", "选中后点「高亮」或「记一笔」写想法。点页面上的标记可以换颜色、删除，都能撤销。"),
+        ("笔记带走", "⇧⌘L 打开笔记侧栏；⇧⌘E 导出到 Obsidian；⌥⌘E 导出生词卡到 Anki；「文件 › 导出带批注的 PDF」另存一份。")
+    ]
+
+    static var quickStartText: String {
+        quickStartSteps.enumerated().map { index, step in
+            "\(index + 1). \(step.title)\n\(step.text)"
+        }.joined(separator: "\n\n") + "\n\n随时可以在「帮助 › 快速上手」再看这页。读到哪里会自动记住。"
+    }
+
+    static let shortcuts: [(String, String)] = [
+        ("打开 PDF", "⌘O"), ("查找 / 下一处", "⌘F / ⌥⌘G"), ("后退 / 前进", "⌘[ / ⌘]"), ("目录", "⌘T"), ("前往页", "⌘G"),
+        ("查询选区 / 整句", "⌘D / ⇧⌘D"), ("高亮选区", "⇧⌘H"), ("记一笔", "⇧⌘N"), ("加便签 / 文本框", "⌥⌘N / ⌥⌘T"),
+        ("笔记侧栏", "⇧⌘L"), ("导出本书笔记到 Obsidian", "⇧⌘E"), ("导出全部生词卡到 Anki", "⌥⌘E"),
+        ("保存笔记", "⌘↩"), ("设置", "⌘,")
+    ]
+
+    static var shortcutText: String {
+        shortcuts.map { "\($0.0)：\($0.1)" }.joined(separator: "\n")
+    }
+
+    /// The sample PDF: inside the app bundle, or in the source tree when run with `swift run`.
+    static func sampleURL(bundle: Bundle = .main, sourceFile: String = #filePath) -> URL? {
+        if let url = bundle.url(forResource: "welcome", withExtension: "pdf", subdirectory: "Sample") { return url }
+        let repo = URL(fileURLWithPath: sourceFile)
+            .deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
+        let url = repo.appendingPathComponent("Resources/Sample/welcome.pdf")
+        return FileManager.default.fileExists(atPath: url.path) ? url : nil
+    }
+
+    static func shouldShowQuickStart(defaults: UserDefaults = .standard,
+                                     environment: [String: String] = ProcessInfo.processInfo.environment) -> Bool {
+        environment["DDREADER_SKIP_QUICK_START"] == nil && !defaults.bool(forKey: seenQuickStartKey)
+    }
+
+    static func markQuickStartSeen(defaults: UserDefaults = .standard) {
+        defaults.set(true, forKey: seenQuickStartKey)
+    }
+
+    static func showQuickStart(in window: NSWindow?) {
+        let alert = NSAlert()
+        alert.messageText = "快速上手"
+        alert.informativeText = quickStartText
+        alert.addButton(withTitle: "开始阅读")
+        if let window, window.isVisible { alert.beginSheetModal(for: window) } else { alert.runModal() }
+    }
+
+    static func showShortcuts(in window: NSWindow?) {
+        let alert = NSAlert()
+        alert.messageText = "快捷键"
+        alert.informativeText = shortcutText
+        alert.addButton(withTitle: "好")
+        if let window, window.isVisible { alert.beginSheetModal(for: window) } else { alert.runModal() }
+    }
+}

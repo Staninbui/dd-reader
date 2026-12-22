@@ -23,3 +23,6 @@ notion-send-queue.json
 
 # Editor / agent local settings
 .claude/
+
+# The sample document shipped with the app
+!Resources/Sample/welcome.pdf

@@ -13,7 +13,7 @@ final class WelcomeView: NSView {
     private static let idleCaption = "将 PDF 文件拖放到此处即可直接开始阅读"
     private static let hoverCaption = "松开鼠标即可打开该 PDF 文档"
 
-    init(openTarget: AnyObject, openAction: Selector) {
+    init(openTarget: AnyObject, openAction: Selector, sampleAction: Selector? = nil) {
         super.init(frame: .zero)
         registerForDraggedTypes([.fileURL])
 
@@ -40,7 +40,17 @@ final class WelcomeView: NSView {
         caption.lineBreakMode = .byTruncatingTail
         caption.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
 
-        let dropStack = NSStackView(views: [openButton, caption])
+        var dropViews: [NSView] = [openButton]
+        if let sampleAction {
+            // For a first look without a PDF at hand: a short easy page and a short paper page.
+            let sampleButton = PillButton(title: "先用示例试试", target: openTarget, action: sampleAction)
+            sampleButton.controlSize = .large
+            sampleButton.restyle(symbol: "book")
+            sampleButton.setAccessibilityLabel("打开示例文档")
+            dropViews.append(sampleButton)
+        }
+        dropViews.append(caption)
+        let dropStack = NSStackView(views: dropViews)
         dropStack.orientation = .vertical
         dropStack.alignment = .centerX
         dropStack.spacing = 8

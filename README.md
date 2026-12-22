@@ -4,7 +4,7 @@
 
 A native macOS PDF reader for English technical papers and books, with in-place lookup, translation and notes. The interface is in Simplified Chinese.
 
-> 个人项目,仍在早期试用阶段。没有签名或公证过的安装包,需要从源码构建。
+> 个人项目,1.0 版。Mac 版的安装包没有经过苹果公证,第一次打开要在系统设置里允许一次(见下面「安装」)。Windows 和 Linux 见 [desktop/](desktop/README.md)。
 
 ## Windows 和 Linux
 
@@ -25,6 +25,16 @@ Windows 和 Linux 用 [desktop/](desktop/README.md) 里的跨平台版本:查词
 - **Notion(可选)**:把选中的单条笔记写入指定数据库,支持离线排队、限流重试和重复写入保护。
 
 目前只支持带文字层的 PDF。扫描件可以浏览,但不能查词。EPUB、OCR 等见 [docs/feature-prompts.md](docs/feature-prompts.md) 里的 M3、M4。
+
+## 安装(Mac)
+
+1. 下载 `DD-Reader-版本-mac.dmg`,双击打开,把「DD Reader」拖到「应用程序」文件夹。同时支持 Apple 芯片和 Intel 芯片的 Mac,需要 macOS 15 或更新。
+2. 第一次打开时,macOS 会提示「无法验证开发者」或「已阻止打开」,因为这个应用没有经过苹果公证。点「完成」,然后打开「系统设置 › 隐私与安全性」,往下找到「已阻止打开 DD Reader」,点「仍要打开」,输入开机密码。之后就能正常打开了。
+3. 打开后点「先用示例试试」,或按 `⌘O` 打开自己的 PDF。第一次会显示「快速上手」,以后在「帮助 › 快速上手」再看。
+
+熟悉终端的话,也可以用 `xattr -dr com.apple.quarantine "/Applications/DD Reader.app"` 代替第 2 步。
+
+自己打安装包:`sh Scripts/make-release.sh`,在 `.build/release-dist/` 生成 `.dmg` 和 `.zip`(有 Xcode 时是同时支持两种芯片的通用版)。
 
 ## 环境要求
 
