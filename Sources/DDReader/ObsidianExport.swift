@@ -9,6 +9,15 @@ struct NoteExportBook: Equatable, Sendable {
     let title: String
     let pageCount: Int
     let notes: [ReadingNote]
+    /// Sticky notes and text boxes placed on the pages; written after the notes.
+    var pageItems: [PageItem] = []
+
+    /// Page items with text, by page and then top to bottom.
+    var writtenPageItems: [PageItem] {
+        pageItems
+            .filter { !$0.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
+            .sorted { $0.pageIndex != $1.pageIndex ? $0.pageIndex < $1.pageIndex : $0.frame.y + $0.frame.height > $1.frame.y + $1.frame.height }
+    }
 }
 
 /// What a finished export wrote.
@@ -225,6 +234,17 @@ enum ObsidianMarkdown {
             lines.append(contentsOf: noteLines(note, includeTranslation: includeTranslation))
             lines.append("")
         }
+        let items = book.writtenPageItems
+        if !items.isEmpty {
+            lines.append("### 便签和文本框")
+            lines.append("")
+            for item in items {
+                let text = item.text.components(separatedBy: .newlines)
+                    .map { $0.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty }.joined(separator: " ")
+                lines.append("- PDF 第 \(item.pageIndex + 1) 页 · \(item.kind.title)：\(text)")
+            }
+            lines.append("")
+        }
         lines.append(endMarker)
         return lines.joined(separator: "\n")
     }
@@ -308,7 +328,7 @@ struct ObsidianExporter: NoteExportTarget {
     }
 
     func export(_ book: NoteExportBook) throws -> NoteExportResult {
-        guard !book.notes.isEmpty else { throw NoteExportError.nothingToExport }
+        guard !book.notes.isEmpty || !book.writtenPageItems.isEmpty else { throw NoteExportError.nothingToExport }
         guard let vault = settings.vaultURL, let folder = settings.folderURL else { throw NoteExportError.noFolderChosen }
         var isDirectory: ObjCBool = false
         guard fileManager.fileExists(atPath: vault.path, isDirectory: &isDirectory), isDirectory.boolValue else {
@@ -327,7 +347,7 @@ struct ObsidianExporter: NoteExportTarget {
         } catch {
             throw NoteExportError.writeFailed(error.localizedDescription)
         }
-        return NoteExportResult(fileURL: url, noteCount: book.notes.count, created: existing == nil)
+        return NoteExportResult(fileURL: url, noteCount: book.notes.count + book.writtenPageItems.count, created: existing == nil)
     }
 
     /// The file this book goes to and its current text. A file DD Reader already wrote for
@@ -359,6 +379,7 @@ extension NoteStore {
     func exportBooks() -> [NoteExportBook] {
         let sources = Set(documentLinks.map(\.sourceFingerprint))
         var fingerprints = Set(notes.map(\.documentFingerprint))
+        fingerprints.formUnion(pageItems.filter { !$0.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }.map(\.documentFingerprint))
         fingerprints.formUnion(documentLinks.map(\.targetFingerprint))
         fingerprints.subtract(sources)
         return fingerprints.sorted().compactMap { exportBook(for: $0, pageLayouts: [:]) }
@@ -368,12 +389,14 @@ extension NoteStore {
     /// the open PDF; without it two-column pages sort top to bottom.
     func exportBook(for fingerprint: String, pageLayouts: [Int: PageColumnLayout]) -> NoteExportBook? {
         let bookNotes = notes(for: fingerprint)
-        guard !bookNotes.isEmpty else { return nil }
+        let items = pageItems(for: fingerprint)
+        guard !bookNotes.isEmpty || items.contains(where: { !$0.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }) else { return nil }
         let meta = documents[fingerprint]
         let rawTitle = meta?.displayName ?? bookNotes.first?.documentTitle ?? "未命名文档"
         return NoteExportBook(fingerprint: fingerprint,
                               title: NotionNoteSendPayload.strippedBookName(from: rawTitle),
                               pageCount: meta?.pageCount ?? bookNotes.first?.pageCount ?? 1,
-                              notes: NoteOrdering.sortNotes(bookNotes, pageLayouts: pageLayouts))
+                              notes: NoteOrdering.sortNotes(bookNotes, pageLayouts: pageLayouts),
+                              pageItems: items)
     }
 }
