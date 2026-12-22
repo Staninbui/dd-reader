@@ -69,7 +69,7 @@ const tabButtons = {
   notes: h('button', { role: 'tab', onclick: () => showTab('notes') }, '笔记'),
   words: h('button', { role: 'tab', onclick: () => showTab('words') }, '生词本'),
 };
-const sidebar = h('aside', { class: 'sidebar', 'aria-label': '侧栏' },
+const sidebar = h('aside', { class: 'dd-sidebar', 'aria-label': '侧栏' },
   h('div', { class: 'tabs', role: 'tablist' }, tabButtons.lookup, tabButtons.notes, tabButtons.words),
   h('div', { class: 'tab-body' }, panel.el, notesTab.el, wordsTab.el));
 

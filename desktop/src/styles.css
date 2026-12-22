@@ -88,8 +88,8 @@ body:not(.has-doc) .doc-only { visibility: hidden; }
 @keyframes flash { 0% { opacity: 1; transform: scale(1.06); } 70% { opacity: 1; transform: scale(1); } 100% { opacity: 0; } }
 
 /* sidebar */
-.sidebar { width: calc(360px * var(--ui-scale)); max-width: 46vw; background: var(--panel); border-left: 1px solid var(--border); display: flex; flex-direction: column; min-height: 0; }
-body:not(.has-doc) .sidebar, body:not(.has-doc) .outline { display: none; }
+.dd-sidebar { width: calc(360px * var(--ui-scale)); max-width: 46vw; background: var(--panel); border-left: 1px solid var(--border); display: flex; flex-direction: column; min-height: 0; }
+body:not(.has-doc) .dd-sidebar, body:not(.has-doc) .outline { display: none; }
 .tabs { display: flex; border-bottom: 1px solid var(--border); }
 .tabs button { flex: 1; border: none; border-radius: 0; background: none; padding: 10px 0; color: var(--muted); border-bottom: 2px solid transparent; }
 .tabs button[aria-selected="true"] { color: var(--text); font-weight: 600; border-bottom-color: var(--accent); }
