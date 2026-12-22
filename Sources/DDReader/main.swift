@@ -34,7 +34,7 @@ final class Application: NSObject, NSApplicationDelegate, NSWindowDelegate {
         recent: #selector(toggleRecentPopover), open: #selector(choose), mode: #selector(changeMode),
         window: window, find: #selector(ReadingWindow.openSearch),
         notes: #selector(ReadingWindow.toggleNotesSidebar)))
-    private lazy var welcome = WelcomeView(openTarget: self, openAction: #selector(choose))
+    private lazy var welcome = WelcomeView(openTarget: self, openAction: #selector(choose), sampleAction: #selector(openSample))
     private var notesCount = 0
     private var workspace: ReadingWorkspace?
 
@@ -59,6 +59,8 @@ final class Application: NSObject, NSApplicationDelegate, NSWindowDelegate {
             return sub
         }
         let appMenu = submenu("DD Reader")
+        appMenu.addItem(withTitle: "关于 DD Reader", action: #selector(NSApplication.orderFrontStandardAboutPanel(_:)), keyEquivalent: "")
+        appMenu.addItem(.separator())
         appMenu.addItem(withTitle: "设置…", action: #selector(openSettings), keyEquivalent: ",").target = self
         appMenu.addItem(withTitle: "Notion 发送队列…", action: #selector(openNotionSendQueueMenu), keyEquivalent: "").target = self
         appMenu.addItem(withTitle: "AI 解释设置…", action: #selector(openAISettings(_:)), keyEquivalent: "").target = self
@@ -158,6 +160,13 @@ final class Application: NSObject, NSApplicationDelegate, NSWindowDelegate {
         let talk = companion.addItem(withTitle: "和精灵说话…", action: #selector(talkToCompanion), keyEquivalent: "k")
         talk.keyEquivalentModifierMask = [.command, .shift]
         talk.target = self
+        let help = submenu("帮助")
+        help.addItem(withTitle: "快速上手", action: #selector(showQuickStart), keyEquivalent: "").target = self
+        help.addItem(withTitle: "打开示例文档", action: #selector(openSample), keyEquivalent: "").target = self
+        help.addItem(withTitle: "快捷键一览", action: #selector(showShortcuts), keyEquivalent: "").target = self
+        help.addItem(.separator())
+        help.addItem(withTitle: "DD Reader 项目主页", action: #selector(openHomepage), keyEquivalent: "").target = self
+        NSApp.helpMenu = help
         NSApp.mainMenu = menu
 
         window.title = "DD Reader"
@@ -245,6 +254,33 @@ final class Application: NSObject, NSApplicationDelegate, NSWindowDelegate {
         if let path = ProcessInfo.processInfo.environment["DDREADER_OPEN_PATH"], !path.isEmpty {
             open(URL(fileURLWithPath: path))
         }
+        if HelpCenter.shouldShowQuickStart() {
+            HelpCenter.markQuickStartSeen()
+            HelpCenter.showQuickStart(in: window)
+        }
+    }
+
+    @objc func showQuickStart() {
+        HelpCenter.showQuickStart(in: window)
+    }
+
+    @objc func showShortcuts() {
+        HelpCenter.showShortcuts(in: window)
+    }
+
+    @objc func openHomepage() {
+        NSWorkspace.shared.open(HelpCenter.homepage)
+    }
+
+    @objc func openSample() {
+        guard let url = HelpCenter.sampleURL() else {
+            let alert = NSAlert()
+            alert.messageText = "找不到示例文档"
+            alert.informativeText = "这个版本没有带示例 PDF。可以打开任意一个带文字的英文 PDF 试试。"
+            alert.beginSheetModal(for: window)
+            return
+        }
+        open(url)
     }
 
     func application(_ application: NSApplication, open urls: [URL]) {

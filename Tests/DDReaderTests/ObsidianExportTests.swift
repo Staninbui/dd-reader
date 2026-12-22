@@ -255,3 +255,31 @@ private func tempDir() throws -> URL {
         #expect(view.menu(for: event) == nil)
     }
 }
+
+@Suite struct ObsidianPageItemTests {
+    private func item(_ text: String, page: Int, y: CGFloat, kind: PageItemKind = .sticky) -> PageItem {
+        PageItem(documentFingerprint: "fp-a", pageIndex: page, kind: kind,
+                 frame: CGRect(x: 40, y: y, width: 22, height: 22), text: text,
+                 createdAt: Date(timeIntervalSince1970: 1_800_000_000))
+    }
+
+    @Test func stickyNotesAndTextBoxesFollowTheNotesInPageOrder() {
+        var b = book([note("Quote")])
+        b.pageItems = [item("second page", page: 1, y: 500, kind: .textBox), item("lower", page: 0, y: 100),
+                       item("upper\nline two", page: 0, y: 600), item("   ", page: 0, y: 300)]
+        let text = ObsidianMarkdown.document(existing: nil, book: b, includeTranslation: true)
+        #expect(text.contains("### 便签和文本框\n\n- PDF 第 1 页 · 便签：upper line two\n- PDF 第 1 页 · 便签：lower\n- PDF 第 2 页 · 文本框：second page\n\n<!-- dd-reader:end -->"))
+        #expect(b.writtenPageItems.count == 3)
+    }
+
+    @Test func aBookWithOnlyStickyNotesCanBeExported() throws {
+        let dir = try tempDir()
+        defer { try? FileManager.default.removeItem(at: dir) }
+        var b = book([])
+        b.pageItems = [item("only this", page: 2, y: 300)]
+        let result = try ObsidianExporter(settings: ObsidianExportSettings(vaultPath: dir.path)).export(b)
+        #expect(result.noteCount == 1)
+        let text = try String(contentsOf: result.fileURL, encoding: .utf8)
+        #expect(text.contains("- PDF 第 3 页 · 便签：only this"))
+    }
+}
