@@ -1,0 +1,10 @@
+node_modules/
+dist/
+dist-electron/
+release/
+.cache/
+test-results/
+playwright-report/
+public/pdfjs/
+resources/dict/ecdict.tsv.gz
+resources/sample/welcome.pdf

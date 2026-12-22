@@ -6,6 +6,10 @@ A native macOS PDF reader for English technical papers and books, with in-place 
 
 > 个人项目,仍在早期试用阶段。没有签名或公证过的安装包,需要从源码构建。
 
+## Windows 和 Linux
+
+Windows 和 Linux 用 [desktop/](desktop/README.md) 里的跨平台版本:查词、整句翻译、高亮笔记、生词本、导出到 Obsidian 和 Anki 都有,离线英汉词典随软件附带。导出的 Obsidian 笔记文件和 Anki 卡片和 Mac 版格式相同。
+
 ## 功能
 
 - **查词**:双击单词直接查;长按左键滑查,松开固定;按住 `⌥` 把指针停在词上即可查词,不用点击;`⌥` 单击取词或在同栏拖选。悬停用的键可以在「查询 › 悬停查词」里换成 `⌃`、`fn` 或关闭。使用 macOS 系统词典,可发音。

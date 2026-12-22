@@ -1,0 +1,148 @@
+{
+  "name": "dd-reader-desktop",
+  "productName": "DD Reader",
+  "version": "1.0.0",
+  "description": "DD Reader for Windows and Linux: read English PDFs with in-place lookup, translation and notes.",
+  "author": {
+    "name": "Staninbui",
+    "email": "staninbui@users.noreply.github.com"
+  },
+  "license": "MIT",
+  "homepage": "https://github.com/Staninbui/dd-reader",
+  "main": "dist-electron/electron/main.js",
+  "type": "commonjs",
+  "scripts": {
+    "dict": "node scripts/build-dict.mjs",
+    "build:renderer": "node scripts/copy-pdfjs-assets.mjs && vite build",
+    "build:electron": "tsc -p tsconfig.electron.json",
+    "build": "npm run assets && npm run build:renderer && npm run build:electron",
+    "start": "npm run build && electron .",
+    "typecheck": "tsc -p tsconfig.json --noEmit && tsc -p tsconfig.electron.json --noEmit",
+    "test": "vitest run",
+    "e2e": "npm run build && playwright test",
+    "dist:linux": "npm run build && electron-builder --linux AppImage deb --x64 --publish never",
+    "dist:win": "sh scripts/make-win-installer.sh",
+    "assets": "node scripts/build-dict.mjs --if-missing && node scripts/make-sample.mjs"
+  },
+  "devDependencies": {
+    "@playwright/test": "^1.66.1",
+    "@types/node": "^22.20.8",
+    "electron": "^45.8.2",
+    "electron-builder": "^26.18.0",
+    "pdf-lib": "^1.17.1",
+    "pdfjs-dist": "^5.7.284",
+    "typescript": "^7.1.2",
+    "vite": "^8.4.5",
+    "vitest": "^5.1.2"
+  },
+  "build": {
+    "appId": "io.github.staninbui.ddreader",
+    "productName": "DD Reader",
+    "copyright": "Copyright © 2026 Staninbui",
+    "artifactName": "DD-Reader-${version}-${os}-${arch}.${ext}",
+    "directories": {
+      "output": "release",
+      "buildResources": "build"
+    },
+    "files": [
+      "dist/**",
+      "dist-electron/**",
+      "package.json"
+    ],
+    "extraResources": [
+      {
+        "from": "resources/dict",
+        "to": "dict"
+      },
+      {
+        "from": "resources/sample",
+        "to": "sample"
+      },
+      {
+        "from": "resources/icon.png",
+        "to": "icon.png"
+      },
+      {
+        "from": "LICENSES.txt",
+        "to": "LICENSES.txt"
+      }
+    ],
+    "asar": true,
+    "electronLanguages": [
+      "zh-CN",
+      "zh-TW",
+      "en-US",
+      "ja"
+    ],
+    "fileAssociations": [
+      {
+        "ext": "pdf",
+        "name": "PDF Document",
+        "description": "PDF 文档",
+        "mimeType": "application/pdf",
+        "role": "Viewer"
+      }
+    ],
+    "linux": {
+      "target": [
+        "AppImage",
+        "deb"
+      ],
+      "category": "Office",
+      "icon": "resources/icon.png",
+      "synopsis": "读英文 PDF：查词、翻译、笔记",
+      "description": "DD Reader: read English PDFs with offline English–Chinese lookup, AI translation and notes exported to Obsidian and Anki.",
+      "executableName": "dd-reader",
+      "desktop": {
+        "entry": {
+          "Name": "DD Reader",
+          "Comment": "读英文 PDF：查词、翻译、笔记",
+          "Keywords": "pdf;reader;dictionary;"
+        }
+      },
+      "syncDesktopName": true
+    },
+    "deb": {
+      "depends": [
+        "libgtk-3-0",
+        "libnotify4",
+        "libnss3",
+        "libxss1",
+        "libxtst6",
+        "xdg-utils",
+        "libatspi2.0-0",
+        "libuuid1",
+        "libsecret-1-0"
+      ]
+    },
+    "win": {
+      "target": [
+        "dir",
+        "zip"
+      ],
+      "icon": "resources/icon.png"
+    },
+    "nsis": {
+      "oneClick": false,
+      "perMachine": false,
+      "allowToChangeInstallationDirectory": true,
+      "createDesktopShortcut": true,
+      "shortcutName": "DD Reader",
+      "installerLanguages": [
+        "zh_CN",
+        "en_US"
+      ],
+      "language": "2052",
+      "deleteAppDataOnUninstall": false
+    },
+    "publish": [
+      {
+        "provider": "github",
+        "owner": "Staninbui",
+        "repo": "dd-reader",
+        "releaseType": "draft"
+      }
+    ]
+  },
+  "desktopName": "dd-reader.desktop"
+}
