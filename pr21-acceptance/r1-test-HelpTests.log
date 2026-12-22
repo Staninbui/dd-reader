@@ -1,0 +1,51 @@
+Building for debugging...
+[Planning deferred tasks]
+[22 / 61]
+[24 / 55] ColumnSamples
+[36 / 69] ColumnSamples
+[44 / 69] DDReader
+[45 / 69] DDReader
+[54 / 69] DDReader
+[59 / 70] DDReaderTests-product
+[60 / 85]
+[74 / 85] DDReaderTests-product
+[75 / 85] DDReaderTests-product
+[79 / 85] DDReaderTests-product
+/Users/stanyang/Projects/dd-reader/.claude/worktrees/interesting-jepsen-7aa6ec/Tests/DDReaderTests/PageItemTests.swift:354:46: [1;33mwarning: [1;39m'#require(_:_:)' is redundant because 'page.selection(for: str.range(of: "all you need"))' never equals 'nil' (from macro 'require')[0;0m
+[0;36m352 |[0;0m         // The menu bar command places a sticky note beside the selection.
+[0;36m353 |[0;0m         let str = try #require(page.string) as NSString
+[0;36m354 |[0;0m         view.currentSelection = try #require([4;39mpage.selection(for: str.range(of: "all you need"))[0;0m)
+    [0;36m|[0;0m                                              `- [1;33mwarning: [1;39m'#require(_:_:)' is redundant because 'page.selection(for: str.range(of: "all you need"))' never equals 'nil' (from macro 'require')[0;0m
+[0;36m355 |[0;0m         w.addStickyNote()
+[0;36m356 |[0;0m         let beside = try #require(r.pendingPageItem)
+
+/Users/stanyang/Projects/dd-reader/.claude/worktrees/interesting-jepsen-7aa6ec/Tests/DDReaderTests/PageItemTests.swift:448:27: [1;33mwarning: [1;39mimmutable value 'pdfURL' was never used; consider replacing with '_' or removing it[0;0m [#]8;;https://docs.swift.org/compiler/documentation/diagnostics/no-usage\NoUsage]8;;\]
+[0;36m446 |[0;0m         let dir = try makeTempDir()
+[0;36m447 |[0;0m         defer { try? FileManager.default.removeItem(at: dir) }
+[0;36m448 |[0;0m         let (r, _, store, pdfURL) = try openBook(dir)
+    [0;36m|[0;0m                           `- [1;33mwarning: [1;39mimmutable value 'pdfURL' was never used; consider replacing with '_' or removing it[0;0m [#]8;;https://docs.swift.org/compiler/documentation/diagnostics/no-usage\NoUsage]8;;\]
+[0;36m449 |[0;0m         for (point, text) in [(CGPoint(x: 300, y: 500), "Hello box\n中文文本框"),
+[0;36m450 |[0;0m                               (CGPoint(x: 60, y: 300), "Plain English only box")] {
+
+[#NoUsage]: <https://docs.swift.org/compiler/documentation/diagnostics/no-usage>
+/Users/stanyang/Projects/dd-reader/.claude/worktrees/interesting-jepsen-7aa6ec/Tests/DDReaderTests/PDFMarkupTests.swift:62:53: [1;33mwarning: [1;39m'#require(_:_:)' is redundant because 'page.selection(for: range)' never equals 'nil' (from macro 'require')[0;0m
+ [0;36m60 |[0;0m         let range = str.range(of: needle)
+ [0;36m61 |[0;0m         try #require(range.location != NSNotFound)
+ [0;36m62 |[0;0m         reader.view.currentSelection = try #require([4;39mpage.selection(for: range)[0;0m)
+    [0;36m|[0;0m                                                     `- [1;33mwarning: [1;39m'#require(_:_:)' is redundant because 'page.selection(for: range)' never equals 'nil' (from macro 'require')[0;0m
+ [0;36m63 |[0;0m         reader.previewSelection()
+ [0;36m64 |[0;0m     }
+[81 / 85] DDReaderTests-product
+Build complete! (14.92 sec)
+◇ Test run started.
+↳ Testing Library Version: 2084
+↳ Target Platform: arm64e-apple-macos14.0
+◇ Suite HelpTests started.
+◇ Test quickStartIsShownOnceAndCanBeSkipped() started.
+◇ Test sampleDocumentIsFoundAndHasText() started.
+◇ Test quickStartCoversTheFourFirstSteps() started.
+✔ Test quickStartIsShownOnceAndCanBeSkipped() passed after 0.035 seconds.
+✔ Test sampleDocumentIsFoundAndHasText() passed after 0.035 seconds.
+✔ Test quickStartCoversTheFourFirstSteps() passed after 0.035 seconds.
+✔ Suite HelpTests passed after 0.035 seconds.
+✔ Test run with 3 tests in 1 suite passed after 0.035 seconds.

@@ -1,0 +1,4 @@
+total 19608
+drwxr-xr-x@ 3 stanyang  staff       96 Dec 22 15:50 DD Reader.app
+-rw-r--r--@ 1 stanyang  staff  5306424 Dec 22 15:50 DD-Reader-1.0.0-mac.dmg
+-rw-r--r--@ 1 stanyang  staff  4729788 Dec 22 15:50 DD-Reader-1.0.0-mac.zip

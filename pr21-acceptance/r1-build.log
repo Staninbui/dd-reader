@@ -1,0 +1,25 @@
+Building for debugging...
+[Planning deferred tasks]
+[26 / 36]
+[28 / 38] ColumnSamples-product
+[39 / 135]
+[49 / 135]
+[52 / 135]
+[59 / 135]
+[64 / 135]
+[70 / 135]
+[75 / 135]
+[76 / 135]
+[94 / 135]
+[96 / 135]
+[103 / 135]
+[106 / 135]
+[111 / 135]
+[122 / 135] DDReader-product
+[123 / 135] ColumnSamples-product
+[125 / 135] DDReader-product
+[128 / 135] ColumnSamples-product
+[129 / 135] DDReader-product
+[131 / 135] DDReader-product
+[133 / 135] DDReader-product
+Build complete! (8.80 sec)
