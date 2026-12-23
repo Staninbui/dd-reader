@@ -406,11 +406,12 @@ struct FormFillingTests {
         }
     }
 
-    /// The state PDFKit leaves out of a button it switched is put back, and nothing else changes.
+    /// A button PDFKit switched gets both its pictures and its state back, and nothing else changes.
     @Test func switchedButtonsGetTheirNamedState() throws {
         let written = SampleForm.data(SampleForm.objects.map {
             $0.replacingOccurrences(of: "/N << /On 14 0 R /Off 15 0 R >>", with: "/N 14 0 R /D << /Off 15 0 R /O#6e 14 0 R >>")
                 .replacingOccurrences(of: "/N << /B 14 0 R /Off 15 0 R >>", with: "/N 14 0 R")
+                .replacingOccurrences(of: "/T (kind) /V /Off", with: "/T (kind) /V (B)")
         })
         var buttons = [FormButtonRepair.Button?](repeating: nil, count: 8)
         buttons[4] = FormButtonRepair.Button(isOn: true, name: "Yes")
@@ -418,8 +419,8 @@ struct FormFillingTests {
         buttons[6] = FormButtonRepair.Button(isOn: true, name: "B")
         let update = try #require(FormButtonRepair.addition(to: written, buttons: [buttons]))
         let text = String(decoding: update, as: UTF8.self)
-        #expect(text.contains("/N << /O#6e 14 0 R >>") && text.contains("/AS /O#6e"), "the form's own spelling")
-        #expect(text.contains("/N << /B 14 0 R >>") && text.contains("/AS /B"))
+        #expect(text.contains("/N << /O#6e 14 0 R /Off 15 0 R >>") && text.contains("/AS /O#6e"), "the form's own spelling")
+        #expect(text.contains("/N << /B 14 0 R /Off 15 0 R >>") && text.contains("/AS /B"))
         #expect(!text.contains("11 0 obj"), "a button PDFKit left alone stays as it is")
         #expect(FormButtonRepair.addition(to: written, buttons: [[buttons[4]]]) == nil, "fields that don't line up are not touched")
         #expect(FormButtonRepair.addition(to: written + update, buttons: [buttons]) == nil)
@@ -427,9 +428,29 @@ struct FormFillingTests {
         let copy = try #require(PDFDocument(data: written + update))
         #expect(try radios(in: copy).map(\.buttonWidgetState) == [.offState, .onState])
 
+        // Switched off: "on" comes from the pressed look, from the rest of the group, or is drawn anew.
+        buttons[4] = FormButtonRepair.Button(isOn: false, name: "Yes")
         buttons[6] = FormButtonRepair.Button(isOn: false, name: "B")
-        let off = try #require(FormButtonRepair.addition(to: written, buttons: [buttons]))
-        #expect(String(decoding: off, as: UTF8.self).contains("/N << /Off 14 0 R >>"))
+        let off = String(decoding: try #require(FormButtonRepair.addition(to: written, buttons: [buttons])), as: UTF8.self)
+        #expect(off.contains("/N << /O#6e 14 0 R /Off 14 0 R >>") && off.contains("/N << /B 14 0 R /Off 14 0 R >>"))
+        #expect(!off.contains("18 0 obj"))
+
+        let lone = SampleForm.data(SampleForm.objects.map {
+            $0.replacingOccurrences(of: "/N << /On 14 0 R /Off 15 0 R >>", with: "/N 15 0 R")
+        })
+        buttons[4] = FormButtonRepair.Button(isOn: false, name: "On")
+        let drawn = try #require(FormButtonRepair.addition(to: lone, buttons: [buttons]))
+        let drawnText = String(decoding: drawn, as: UTF8.self)
+        #expect(drawnText.contains("/N << /On 18 0 R /Off 15 0 R >>") && drawnText.contains("18 0 obj") && drawnText.contains("/Size 19"))
+        let blank = try #require(PDFDocument(data: lone + drawn)), page = try #require(blank.page(at: 0))
+        let agree = try field("agree", in: blank)
+        #expect(agree.buttonWidgetState == .offState)
+        #expect(try ink(page, in: agree.bounds) < 100)
+        // As if another program had switched it on: same length, so the file stays valid.
+        let switched = drawnText.replacingOccurrences(of: "/V /Off /AS /Off", with: "/V /On  /AS /On ")
+        #expect(switched != drawnText)
+        let marked = try #require(PDFDocument(data: lone + Data(switched.utf8))?.page(at: 0))
+        #expect(try ink(marked, in: agree.bounds) > 100)
     }
 
     @Test func theSavedCopyShowsTheKatakanaInOtherReadersToo() throws {
