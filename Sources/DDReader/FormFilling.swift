@@ -9,6 +9,8 @@ import UniformTypeIdentifiers
 final class FormDocumentDelegate: NSObject, PDFDocumentDelegate {
     /// Set before any page is drawn; pages may be drawn off the main thread.
     fileprivate(set) var isJapanese = false
+    /// Drawing now goes into a file, not onto the page the reader looks at.
+    fileprivate(set) var isWriting = false
 
     func `class`(forAnnotationType annotationType: String) -> AnyClass {
         annotationType.trimmingCharacters(in: CharacterSet(charactersIn: "/")) == "Widget"
@@ -22,7 +24,7 @@ final class FormDocumentDelegate: NSObject, PDFDocumentDelegate {
         let delegate = FormDocumentDelegate()
         document.delegate = delegate
         delegate.isJapanese = document.page(at: 0)?.string.map(FormFilling.hasKana) ?? false
-        FormFilling.restoreText(in: document)
+        FormFilling.restoreValues(in: document)
         return delegate
     }
 }
@@ -34,7 +36,7 @@ final class FormDocumentDelegate: NSObject, PDFDocumentDelegate {
 ///
 /// PDFKit creates these itself, so the class must not have stored properties.
 final class FormFieldAnnotation: PDFAnnotation {
-    /// Marks a written copy's text that is kept beside the field. See `FormFilling.keepText`.
+    /// Marks what a written copy keeps beside a field. See `FormFilling.keepValues`.
     static let keptPrefix = "DD Reader："
 
     private var characteristics: PDFAppearanceCharacteristics? {
@@ -76,8 +78,9 @@ final class FormFieldAnnotation: PDFAnnotation {
         let isOnScreen = ctm.a * ctm.d - ctm.b * ctm.c < 0
         let value = FormFilling.text(of: self)
         let isBlank = value.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-        if widgetFieldType == .choice, isBlank, isOnScreen {
-            // The arrow that says "there is a menu here" is PDFKit's.
+        if widgetFieldType == .choice, isBlank,
+           (page?.document?.delegate as? FormDocumentDelegate)?.isWriting != true {
+            // The arrow that says "there is a menu here" is PDFKit's. A file leaves it to its reader.
             super.draw(with: box, in: context)
             return
         }
@@ -213,9 +216,16 @@ enum FormFilling {
     /// What the reader sees in a text field: its value, or in a written copy the text kept beside it.
     static func text(of field: PDFAnnotation) -> String {
         if let value = field.widgetStringValue, !value.isEmpty { return value }
-        guard field.widgetFieldType == .text, let kept = field.contents,
-              kept.hasPrefix(FormFieldAnnotation.keptPrefix) else { return "" }
-        return String(kept.dropFirst(FormFieldAnnotation.keptPrefix.count))
+        return field.widgetFieldType == .text ? keptNote(beside: field) ?? "" : ""
+    }
+
+    private static func keptNote(beside field: PDFAnnotation) -> String? {
+        guard let contents = field.contents, contents.hasPrefix(FormFieldAnnotation.keptPrefix) else { return nil }
+        return String(contents.dropFirst(FormFieldAnnotation.keptPrefix.count))
+    }
+
+    private static func isSwitch(_ field: PDFAnnotation) -> Bool {
+        field.widgetFieldType == .button && field.widgetControlType != .pushButtonControl
     }
 
     static func values(of document: PDFDocument) -> FormValues {
@@ -223,7 +233,7 @@ enum FormFilling {
         for (key, field) in fields(of: document) {
             switch field.widgetFieldType {
             case .text, .choice: result[key] = .text(text(of: field))
-            case .button where field.widgetControlType != .pushButtonControl:
+            case .button where isSwitch(field):
                 result[key] = .button(field.buttonWidgetState.rawValue)
             default: break
             }
@@ -257,36 +267,60 @@ enum FormFilling {
                 if state == .onState { buttonsOn.append(field) } else { field.buttonWidgetState = state }
             }
         }
-        for field in buttonsOn {
-            // Changing the state can also rename it, and then the button reads as off once saved.
-            let name = field.buttonWidgetStateString
-            field.buttonWidgetState = .onState
-            if !name.isEmpty { field.buttonWidgetStateString = name }
-        }
+        for field in buttonsOn { switchOn(field, name: field.buttonWidgetStateString) }
     }
 
-    /// Call before writing a document. PDFKit, and so 预览, draws a text field's saved appearance and
-    /// then its value once more in its own layout: every entry shows twice, and short boxes cut the
-    /// second one off. No font setting keeps it from doing so. So a written copy shows each entry
-    /// through the appearance alone, which every reader draws alike, and keeps the words in the
-    /// field's description, from where `restoreText` makes it an ordinary value again.
-    static func keepText(in document: PDFDocument) {
-        let filled = fields(of: document).compactMap { entry -> FormFieldAnnotation? in
-            guard let field = entry.field as? FormFieldAnnotation, field.widgetFieldType == .text, field.drawsOwnText,
-                  field.widgetStringValue?.isEmpty == false else { return nil }
-            return field
+    /// Changing the state can also rename the button, and then it reads as off once saved.
+    private static func switchOn(_ field: PDFAnnotation, name: String) {
+        if !name.isEmpty, field.buttonWidgetStateString != name { field.buttonWidgetStateString = name }
+        field.buttonWidgetState = .onState
+        if !name.isEmpty { field.buttonWidgetStateString = name }
+    }
+
+    /// Call before writing a document. Two things don't survive PDFKit's writing by themselves, so
+    /// they are kept in the field's description, from where `restoreValues` takes them.
+    ///
+    /// Text: PDFKit, and so 预览, draws a text field's saved appearance and then its value once more
+    /// in its own layout: every entry shows twice, and short boxes cut the second one off. No font
+    /// setting keeps it from doing so. So a written copy shows each entry through the appearance
+    /// alone, which every reader draws alike.
+    ///
+    /// The name of a button that is on: PDFKit writes its new appearance without that name. Unless
+    /// the form also has a pressed look for it, the button is called "Yes" when read again, no
+    /// longer matches its own value, and reads as off.
+    static func keepValues(in document: PDFDocument) {
+        (document.delegate as? FormDocumentDelegate)?.isWriting = true
+        let all = fields(of: document).map { $0.field }
+        for field in all where isSwitch(field) && field.buttonWidgetState == .onState {
+            let name = field.buttonWidgetStateString
+            if !name.isEmpty { field.contents = FormFieldAnnotation.keptPrefix + name }
+        }
+        let filled = all.compactMap { $0 as? FormFieldAnnotation }.filter {
+            $0.widgetFieldType == .text && $0.drawsOwnText && $0.widgetStringValue?.isEmpty == false
         }
         // Emptying one field empties every field of that name, so the words are put away first.
         for field in filled { field.contents = FormFieldAnnotation.keptPrefix + (field.widgetStringValue ?? "") }
         for field in filled { field.widgetStringValue = "" }
     }
 
-    static func restoreText(in document: PDFDocument) {
-        for (_, field) in fields(of: document)
-        where field.widgetFieldType == .text && field.contents?.hasPrefix(FormFieldAnnotation.keptPrefix) == true {
-            field.widgetStringValue = text(of: field)
-            field.contents = nil
+    static func restoreValues(in document: PDFDocument) {
+        var buttonsOn: [(field: PDFAnnotation, name: String)] = []
+        for (_, field) in fields(of: document) {
+            guard let kept = keptNote(beside: field) else { continue }
+            if field.widgetFieldType == .text {
+                field.widgetStringValue = text(of: field)
+                field.contents = nil
+            } else if isSwitch(field), field.buttonWidgetState != .onState {
+                // The description stays, for when the button is switched off and on again later.
+                // Another program may have switched it since, so the value decides.
+                if field.widgetStringValue == kept {
+                    buttonsOn.append((field, kept))
+                } else {
+                    field.buttonWidgetStateString = kept
+                }
+            }
         }
+        for (field, name) in buttonsOn { switchOn(field, name: name) }
     }
 
     /// "Form（已填写）.pdf" next to the original, numbered when that is the open file itself.
@@ -313,10 +347,11 @@ enum FormFilling {
         let delegate = FormDocumentDelegate.attach(to: document)
         try withExtendedLifetime(delegate) {
             apply(values, to: document)
-            keepText(in: document)
+            keepValues(in: document)
             do {
                 try PDFFileWriter.write(document, to: dst) { written in
                     guard let copy = PDFDocument(url: written) else { return false }
+                    restoreValues(in: copy)
                     let saved = Self.values(of: copy)
                     return values.allSatisfy { same(saved[$0.key], $0.value) }
                 }

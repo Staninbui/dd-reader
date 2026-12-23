@@ -5,17 +5,17 @@ import Testing
 
 /// A small form shaped like the 年末調整 ones: a furigana box one character tall, a name box that
 /// overlaps it and is painted white, a number split into cells, an address of several lines, a
-/// check box and a pair of radio buttons. Fonts are the ones such forms name without embedding.
+/// check box, a pair of radio buttons and a menu. Fonts are the ones such forms name without embedding.
 enum SampleForm {
     static let objects: [String] = [
         """
-        << /Type /Catalog /Pages 2 0 R /AcroForm << /Fields [5 0 R 6 0 R 7 0 R 8 0 R 9 0 R 10 0 R] /DR << /Font << /Mincho 13 0 R /Helv 4 0 R >> >> /DA (/Helv 0 Tf 0 g) >> >>
+        << /Type /Catalog /Pages 2 0 R /AcroForm << /Fields [5 0 R 6 0 R 7 0 R 8 0 R 9 0 R 10 0 R 17 0 R] /DR << /Font << /Mincho 13 0 R /Helv 4 0 R >> >> /DA (/Helv 0 Tf 0 g) >> >>
         """,
         """
         << /Type /Pages /Kids [3 0 R] /Count 1 >>
         """,
         """
-        << /Type /Page /Parent 2 0 R /MediaBox [0 0 400 300] /Resources << /Font << /Mincho 13 0 R /Helv 4 0 R >> >> /Contents 16 0 R /Annots [5 0 R 6 0 R 7 0 R 8 0 R 9 0 R 11 0 R 12 0 R] >>
+        << /Type /Page /Parent 2 0 R /MediaBox [0 0 400 300] /Resources << /Font << /Mincho 13 0 R /Helv 4 0 R >> >> /Contents 16 0 R /Annots [5 0 R 6 0 R 7 0 R 8 0 R 9 0 R 11 0 R 12 0 R 17 0 R] >>
         """,
         """
         << /Type /Font /Subtype /Type1 /BaseFont /Helvetica /Encoding /WinAnsiEncoding >>
@@ -33,7 +33,7 @@ enum SampleForm {
         << /Type /Annot /Subtype /Widget /FT /Tx /T (address) /P 3 0 R /F 4 /Ff 4096 /Rect [100 130 220 160] /DA (/Mincho 10 Tf 0 g) >>
         """,
         """
-        << /Type /Annot /Subtype /Widget /FT /Btn /T (agree) /P 3 0 R /F 4 /Rect [100 100 114 114] /V /Off /AS /Off /MK << /CA (4) >> /AP << /N << /Yes 14 0 R /Off 15 0 R >> >> >>
+        << /Type /Annot /Subtype /Widget /FT /Btn /T (agree) /P 3 0 R /F 4 /Rect [100 100 114 114] /V /Off /AS /Off /MK << /CA (4) >> /AP << /N << /On 14 0 R /Off 15 0 R >> >> >>
         """,
         """
         << /FT /Btn /Ff 49152 /T (kind) /V /Off /Kids [11 0 R 12 0 R] >>
@@ -64,13 +64,20 @@ enum SampleForm {
         stream
         BT /Mincho 9 Tf 20 241 Td <8374838A834B8369> Tj ET                 
         endstream
+        """,
+        """
+        << /Type /Annot /Subtype /Widget /FT /Ch /T (menu) /P 3 0 R /F 4 /Ff 131072 /Opt [(A) (B)] /Rect [300 180 340 196] /DA (/Helv 0 Tf 0 g) >>
         """
     ]
 
-    static func data() -> Data {
+    /// Without `overlapping` the name box ends below the furigana box. PDFKit paints a field's
+    /// background by itself, so in other readers the white box covers whatever lies under it.
+    static func data(overlapping: Bool = true) -> Data {
         var out = "%PDF-1.7\n"
         var offsets: [Int] = []
-        for (index, object) in objects.enumerated() {
+        for (index, original) in objects.enumerated() {
+            let object = overlapping ? original
+                : original.replacingOccurrences(of: "/Rect [100 214 260 245]", with: "/Rect [100 214 260 239]")
             offsets.append(out.utf8.count)
             out += "\(index + 1) 0 obj\n\(object)\nendobj\n"
         }
@@ -96,9 +103,9 @@ struct FormFillingTests {
         try body(dir)
     }
 
-    private func form(in dir: URL) throws -> URL {
+    private func form(in dir: URL, overlapping: Bool = true) throws -> URL {
         let url = dir.appendingPathComponent("申告書.pdf")
-        try SampleForm.data().write(to: url)
+        try SampleForm.data(overlapping: overlapping).write(to: url)
         return url
     }
 
@@ -112,11 +119,11 @@ struct FormFillingTests {
     }
 
     /// Dark pixels of a page's `area` as PDFKit draws the page, fields included.
-    private func ink(_ page: PDFPage, in area: CGRect) throws -> Int {
+    private func ink(_ page: PDFPage, in area: CGRect, darkerThan limit: Int = 300) throws -> Int {
         let context = try #require(Self.bitmap(area.size, scale: Self.scale))
         context.translateBy(x: -area.minX, y: -area.minY)
         page.draw(with: .mediaBox, to: context)
-        return Self.darkPixels(context)
+        return Self.darkPixels(context, darkerThan: limit)
     }
 
     static func bitmap(_ size: CGSize, scale: CGFloat) -> CGContext? {
@@ -130,10 +137,10 @@ struct FormFillingTests {
         return context
     }
 
-    static func darkPixels(_ context: CGContext) -> Int {
+    static func darkPixels(_ context: CGContext, darkerThan limit: Int = 300) -> Int {
         guard let data = context.data?.assumingMemoryBound(to: UInt8.self) else { return 0 }
         return stride(from: 0, to: context.width * context.height * 4, by: 4)
-            .count { Int(data[$0]) + Int(data[$0 + 1]) + Int(data[$0 + 2]) < 300 }
+            .count { Int(data[$0]) + Int(data[$0 + 1]) + Int(data[$0 + 2]) < limit }
     }
 
     /// What `text` looks like when nothing hides any of it.
@@ -240,6 +247,18 @@ struct FormFillingTests {
         }
     }
 
+    @Test func anEmptyMenuShowsItsArrowAndACopyLeavesTheArrowToItsReader() throws {
+        try inTempDir { dir in
+            let reader = Reader()
+            try reader.open(form(in: dir))
+            let document = try #require(reader.view.document), page = try #require(document.page(at: 0))
+            let menu = try field("menu", in: document)
+            #expect(try ink(page, in: menu.bounds, darkerThan: 700) > 100, "the grey arrow")
+            FormFilling.keepValues(in: document)
+            #expect(try ink(page, in: menu.bounds, darkerThan: 700) == 0)
+        }
+    }
+
     // MARK: Typing
 
     private func host(_ reader: Reader) -> ReadingWindow {
@@ -329,6 +348,7 @@ struct FormFillingTests {
             try field("address", in: document).widgetStringValue = "埼玉県川口市\n一丁目二番三号"
             try field("agree", in: document).buttonWidgetState = .onState
             try radios(in: document)[1].buttonWidgetState = .onState
+            try field("menu", in: document).widgetStringValue = "B"
             #expect(reader.hasUnsavedForm())
 
             #expect(throws: FormSaveError.wouldOverwriteOriginal) { try reader.saveForm(to: url) }
@@ -346,8 +366,27 @@ struct FormFillingTests {
             #expect(FormFilling.text(of: try field("number", in: copy)) == "123456789012")
             #expect(FormFilling.same(.text(FormFilling.text(of: try field("address", in: copy))),
                                      .text("埼玉県川口市\n一丁目二番三号")))
-            #expect(try field("agree", in: copy).buttonWidgetState == .onState)
-            #expect(try radios(in: copy).map(\.buttonWidgetState) == [.offState, .onState])
+            #expect(try field("menu", in: copy).widgetStringValue == "B")
+            #expect(try radios(in: copy)[1].widgetStringValue == "B")
+            let page = try #require(copy.page(at: 0)), pair = try radios(in: copy).map(\.bounds)
+            let marked = try ink(page, in: pair[1]), unmarked = try ink(page, in: pair[0])
+            #expect(marked > unmarked + 100, "the mark shows")
+            #expect(try ink(page, in: field("agree", in: copy).bounds) > 100)
+
+            // Opened here again, the buttons are on, and can be switched and saved once more.
+            let again = Reader()
+            try again.open(copyURL)
+            #expect(!again.hasUnsavedForm())
+            let reopened = again.view.document
+            #expect(try field("agree", in: reopened).buttonWidgetState == .onState)
+            #expect(try radios(in: reopened).map(\.buttonWidgetState) == [.offState, .onState])
+            try radios(in: reopened)[0].buttonWidgetState = .onState
+            try radios(in: reopened)[1].buttonWidgetState = .offState
+            try radios(in: reopened)[0].buttonWidgetState = .onState
+            let secondURL = dir.appendingPathComponent("second.pdf")
+            try again.saveForm(to: secondURL)
+            try again.open(secondURL)
+            #expect(try radios(in: again.view.document).map(\.buttonWidgetState) == [.onState, .offState])
 
             // Changing it again and saving again updates the same copy.
             try field("kana", in: document).widgetStringValue = "タナカ"
@@ -359,7 +398,7 @@ struct FormFillingTests {
 
     @Test func theSavedCopyShowsTheKatakanaInOtherReadersToo() throws {
         try inTempDir { dir in
-            let url = try form(in: dir)
+            let url = try form(in: dir, overlapping: false)
             let reader = Reader()
             try reader.open(url)
             let kana = try #require(field("kana", in: reader.view.document) as? FormFieldAnnotation)
@@ -528,10 +567,12 @@ struct FormReportTests {
         // Written without the check that would throw the file away, so a loss can be looked at.
         let saved = folder.appendingPathComponent("saved.pdf")
         let wanted = FormFilling.values(of: ours)
-        FormFilling.keepText(in: ours)
+        FormFilling.keepValues(in: ours)
         try PDFFileWriter.write(ours, to: saved)
         let reread = try #require(PDFDocument(url: saved))
-        let kept = FormFilling.values(of: reread)
+        let reopened = try #require(PDFDocument(url: saved))
+        FormFilling.restoreValues(in: reopened)
+        let kept = FormFilling.values(of: reopened)
         let lost = wanted.filter { !FormFilling.same(kept[$0.key], $0.value) }
         let losses = lost.map { "\($0.key.page + 1)#\($0.key.index) wanted \($0.value) kept \(String(describing: kept[$0.key]))" }
         try (["lost \(lost.count)"] + losses.sorted()).joined(separator: "\n")
@@ -554,7 +595,7 @@ struct FormReportTests {
         let folder = URL(fileURLWithPath: (try #require(Self.output) as NSString).expandingTildeInPath, isDirectory: true)
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
         let blank = folder.appendingPathComponent("made-up-form.pdf")
-        try SampleForm.data().write(to: blank)
+        try SampleForm.data(overlapping: false).write(to: blank)
         var lines: [String] = []
 
         @MainActor func buttons(_ document: PDFDocument) -> [PDFAnnotation] {
@@ -593,9 +634,28 @@ struct FormReportTests {
             lines.append("radio \(way.0): before \(before) after \(after)")
         }
 
+        for keeping in [false, true] {
+            let document = try #require(PDFDocument(url: blank))
+            let delegate = FormDocumentDelegate.attach(to: document)
+            defer { withExtendedLifetime(delegate) {} }
+            @MainActor func both(_ document: PDFDocument) -> [PDFAnnotation] {
+                [buttons(document)[1]] + (document.page(at: 0)?.annotations ?? []).filter { $0.fieldName == "agree" }
+            }
+            both(document).forEach { $0.buttonWidgetState = .onState }
+            if keeping { FormFilling.keepValues(in: document) }
+            let url = folder.appendingPathComponent("buttons-\(keeping ? "kept" : "plain").pdf")
+            try #require(document.write(to: url))
+            let copy = try #require(PDFDocument(url: url))
+            for step in ["read", "restored"] {
+                if step == "restored" { FormFilling.restoreValues(in: copy) }
+                let states = both(copy).map { "\($0.buttonWidgetState.rawValue) \($0.buttonWidgetStateString) [\($0.widgetStringValue ?? "nil")]" }
+                lines.append("buttons, names kept \(keeping), \(step): radio and check box \(states)")
+            }
+        }
+
         let textWays: [(String, (PDFDocument, PDFAnnotation) -> Void)] = [
             ("value left as it is", { _, _ in }),
-            ("text kept in the description", { document, _ in FormFilling.keepText(in: document) }),
+            ("text kept in the description", { document, _ in FormFilling.keepValues(in: document) }),
             ("font 1 pt", { _, field in field.font = field.font.flatMap { NSFont(name: $0.fontName, size: 1) } }),
             ("font 0.5 pt", { _, field in field.font = field.font.flatMap { NSFont(name: $0.fontName, size: 0.5) } })
         ]

@@ -177,7 +177,7 @@ enum AnnotatedPDFExport {
         defer { withExtendedLifetime(formDelegate) {} }
         if formDelegate != nil {
             FormFilling.apply(formValues, to: document)
-            FormFilling.keepText(in: document)
+            FormFilling.keepValues(in: document)
         }
 
         let now = Date()
