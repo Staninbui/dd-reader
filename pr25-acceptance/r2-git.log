@@ -1,0 +1,17 @@
+ * branch            feature/form-filling -> FETCH_HEAD
+   45f29f2..6a54596  feature/form-filling -> origin/feature/form-filling
+HEAD is now at 6a54596 半角转换只动数字
+6a54596 半角转换只动数字
+7152c07 表单改用自己的输入框，勾选标记自己画，修正屏幕上倒置的字
+45f29f2 存出的表单不再有重影，明朝体照原样，测量更细
+49c8369 测试：真实表单的测量报告
+6151398 Mac 版：能填写并保存 PDF 表单，矮格子里的字完整显示
+ README.md                                  |   4 +-
+ Sources/DDReader/FormFieldText.swift       |  31 ++--
+ Sources/DDReader/FormFilling.swift         | 159 ++++++++++++++---
+ Sources/DDReader/FormTextEditor.swift      | 271 +++++++++++++++++++++++++++++
+ Sources/DDReader/PDFMarkup.swift           |   5 +-
+ Sources/DDReader/Reader.swift              |   5 +
+ Sources/DDReader/ReadingWindow.swift       |  20 +++
+ Tests/DDReaderTests/FormFillingTests.swift | 211 +++++++++++++++++++++-
+ 8 files changed, 666 insertions(+), 40 deletions(-)

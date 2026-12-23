@@ -1,0 +1,9 @@
+radio state: before [0, 1] after ["0 A [B]", "0 Yes [B]"]
+radio state, others off: before [0, 0] after ["0 Yes []", "0 Yes []"]
+radio string: before [0, 1] after ["0 A [B]", "0 Yes [B]"]
+radio string on all: before [0, 1] after ["0 Yes [B]", "0 Yes [B]"]
+radio state and string: before [0, 1] after ["0 A [B]", "0 Yes [B]"]
+radio state and string on all: before [0, 1] after ["0 Yes [B]", "0 Yes [B]"]
+text-0 is PDFKit alone
+text-1 is app drawing
+text-2 is app drawing, read-only

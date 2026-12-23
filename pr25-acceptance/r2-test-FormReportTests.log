@@ -1,0 +1,14 @@
+Building for debugging...
+Build complete! (0.18 sec)
+◇ Test run started.
+↳ Testing Library Version: 2084
+↳ Target Platform: arm64e-apple-macos14.0
+◇ Suite FormReportTests started.
+◇ Test waysOfWriting() started.
+◇ Test report() started.
+CoreGraphics PDF has logged an error. Set environment variable "CG_PDF_VERBOSE" to learn more.
+2026-12-23 11:36:54.847 swiftpm-testing-helper[34844:109353299] Drawing a PDFPage when its PDFDocument is nil is unsupported.
+✔ Test waysOfWriting() passed after 0.072 seconds.
+✔ Test report() passed after 1.516 seconds.
+✔ Suite FormReportTests passed after 1.516 seconds.
+✔ Test run with 2 tests in 1 suite passed after 1.516 seconds.

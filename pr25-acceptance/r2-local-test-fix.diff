@@ -1,0 +1,13 @@
+diff --git a/Tests/DDReaderTests/FormFillingTests.swift b/Tests/DDReaderTests/FormFillingTests.swift
+index 65c405b..5436260 100644
+--- a/Tests/DDReaderTests/FormFillingTests.swift
++++ b/Tests/DDReaderTests/FormFillingTests.swift
+@@ -222,7 +222,7 @@ struct FormFillingTests {
+             let kana = try #require(field("kana", in: reader.view.document) as? FormFieldAnnotation)
+             kana.widgetStringValue = Self.kana
+             let area = kana.bounds
+-            func pixels(mirrored: Bool) throws -> [Bool] {
++            @MainActor func pixels(mirrored: Bool) throws -> [Bool] {
+                 let context = try #require(Self.bitmap(area.size, scale: Self.scale))
+                 if mirrored {
+                     context.translateBy(x: 0, y: area.height)

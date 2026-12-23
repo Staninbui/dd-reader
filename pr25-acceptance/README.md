@@ -14,3 +14,16 @@
    临时加打印得知:单选钮(page 0 index 6)写 1 读回 0(r1-diag-valuesLost.log)。
 
 通过:编译;⌘S 对应的菜单项存盘,读回的值正确,空白原表未改;关窗口前会问要不要存。
+
+---
+
+# 第 2 轮(提交 6a54596,macOS 27.0.1,Swift 6.4)
+
+## 结论:不通过
+界面里的问题都修好了(a–f、i 通过)。**存出的 PDF 里文字格仍然是两层字**(g、h 不通过):
+r2-g3、r2-h5、r2-report/saved-page1.png、text-1.png、text-2.png。勾选框和下拉只有一层。
+
+- 测试目标编译不过(FormFillingTests.swift:226,主线程隔离),本地加 `@MainActor` 后跑(r2-local-test-fix.diff),没有推代码。
+- 修正后 477 个(不含 ColumnTests)有 3 项失败、共 5 处;ColumnTests 8 个通过。
+- ways.txt:各种写单选钮的方式,存盘后读回都没有保住选中状态(示例表单);真实空白表的 lost.txt 是 lost 0。
+- 文件:r2-a*…r2-i 对应验收步骤;r2-saved-1/2.pdf 是两次存盘结果。

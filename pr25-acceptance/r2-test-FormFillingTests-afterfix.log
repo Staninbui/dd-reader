@@ -1,0 +1,94 @@
+Building for debugging...
+[2 / 8] DDReaderTests-product
+[13 / 19] DDReaderTests-product
+[14 / 19] DDReaderTests-product
+[18 / 22] DDReaderTests-product
+~/Projects/dd-reader/.claude/worktrees/interesting-jepsen-7aa6ec/Tests/DDReaderTests/PageItemTests.swift:354:46: [1;33mwarning: [1;39m'#require(_:_:)' is redundant because 'page.selection(for: str.range(of: "all you need"))' never equals 'nil' (from macro 'require')[0;0m
+[0;36m352 |[0;0m         // The menu bar command places a sticky note beside the selection.
+[0;36m353 |[0;0m         let str = try #require(page.string) as NSString
+[0;36m354 |[0;0m         view.currentSelection = try #require([4;39mpage.selection(for: str.range(of: "all you need"))[0;0m)
+    [0;36m|[0;0m                                              `- [1;33mwarning: [1;39m'#require(_:_:)' is redundant because 'page.selection(for: str.range(of: "all you need"))' never equals 'nil' (from macro 'require')[0;0m
+[0;36m355 |[0;0m         w.addStickyNote()
+[0;36m356 |[0;0m         let beside = try #require(r.pendingPageItem)
+
+~/Projects/dd-reader/.claude/worktrees/interesting-jepsen-7aa6ec/Tests/DDReaderTests/PageItemTests.swift:448:27: [1;33mwarning: [1;39mimmutable value 'pdfURL' was never used; consider replacing with '_' or removing it[0;0m [#]8;;https://docs.swift.org/compiler/documentation/diagnostics/no-usage\NoUsage]8;;\]
+[0;36m446 |[0;0m         let dir = try makeTempDir()
+[0;36m447 |[0;0m         defer { try? FileManager.default.removeItem(at: dir) }
+[0;36m448 |[0;0m         let (r, _, store, pdfURL) = try openBook(dir)
+    [0;36m|[0;0m                           `- [1;33mwarning: [1;39mimmutable value 'pdfURL' was never used; consider replacing with '_' or removing it[0;0m [#]8;;https://docs.swift.org/compiler/documentation/diagnostics/no-usage\NoUsage]8;;\]
+[0;36m449 |[0;0m         for (point, text) in [(CGPoint(x: 300, y: 500), "Hello box\n中文文本框"),
+[0;36m450 |[0;0m                               (CGPoint(x: 60, y: 300), "Plain English only box")] {
+
+[#NoUsage]: <https://docs.swift.org/compiler/documentation/diagnostics/no-usage>
+~/Projects/dd-reader/.claude/worktrees/interesting-jepsen-7aa6ec/Tests/DDReaderTests/PDFMarkupTests.swift:62:53: [1;33mwarning: [1;39m'#require(_:_:)' is redundant because 'page.selection(for: range)' never equals 'nil' (from macro 'require')[0;0m
+ [0;36m60 |[0;0m         let range = str.range(of: needle)
+ [0;36m61 |[0;0m         try #require(range.location != NSNotFound)
+ [0;36m62 |[0;0m         reader.view.currentSelection = try #require([4;39mpage.selection(for: range)[0;0m)
+    [0;36m|[0;0m                                                     `- [1;33mwarning: [1;39m'#require(_:_:)' is redundant because 'page.selection(for: range)' never equals 'nil' (from macro 'require')[0;0m
+ [0;36m63 |[0;0m         reader.previewSelection()
+ [0;36m64 |[0;0m     }
+[20 / 22] DDReaderTests-product
+Build complete! (9.89 sec)
+◇ Test run started.
+↳ Testing Library Version: 2084
+↳ Target Platform: arm64e-apple-macos14.0
+◇ Suite FormFillingTests started.
+◇ Suite FormReportTests started.
+◇ Test theSavedCopyShowsTheKatakanaInOtherReadersToo() started.
+◇ Test onlyWholeNumbersTurnHalfWidth() started.
+◇ Test typingHappensInABoxThatShowsAllOfItAndTabGoesOn() started.
+◇ Test fontsFollowTheForm() started.
+◇ Test aBookWithoutAFormIsLeftToPDFKitAndCopyNamesCountUp() started.
+◇ Test textStandsUprightWhenPDFKitHandsOverAMirroredContext() started.
+◇ Test everythingTypedStaysInsideTheBox() started.
+◇ Test savingWritesACopyThatHoldsEveryValueAndLeavesTheFormAlone() started.
+◇ Test katakanaInAShortBoxIsNotCoveredByTheFieldBelow() started.
+◇ Test anAnnotatedCopyKeepsWhatWasTyped() started.
+➜ Test report() skipped.
+➜ Test waysOfWriting() skipped.
+◇ Test aRoomyFieldKeepsTheFormsOwnSizeAndACellHoldsOneCharacter() started.
+◇ Test anEntryCanBeUndone() started.
+✔ Suite FormReportTests passed after 0.001 seconds.
+✔ Test fontsFollowTheForm() passed after 0.005 seconds.
+CoreGraphics PDF has logged an error. Set environment variable "CG_PDF_VERBOSE" to learn more.
+2026-12-23 11:36:17.523 swiftpm-testing-helper[34232:109347845] Drawing a PDFPage when its PDFDocument is nil is unsupported.
+✘ Test theSavedCopyShowsTheKatakanaInOtherReadersToo() recorded an issue at FormFillingTests.swift:373:13: Expectation failed: Double(shown) < Double(whole) * 1.08
+↳ 3010 ink pixels for 1835: the text is drawn twice
+↳ Double(shown) < Double(whole) * 1.08 → false
+↳   Double(shown) → 3010.0
+↳   Double(whole) * 1.08 → 1981.8000000000002
+✘ Test theSavedCopyShowsTheKatakanaInOtherReadersToo() recorded an issue at FormFillingTests.swift:379:13: Expectation failed: reopened.font?.pointSize == kana.font?.pointSize
+↳ reopened.font?.pointSize == kana.font?.pointSize → false
+↳   reopened.font?.pointSize → 12.0
+↳     some → 12.0
+↳   kana.font?.pointSize → 11.0
+↳     some → 11.0
+✘ Test theSavedCopyShowsTheKatakanaInOtherReadersToo() recorded an issue at FormFillingTests.swift:386:13: Expectation failed: Double(shownAgain) > Double(whole) * 0.9 && Double(shownAgain) < Double(whole) * 1.08
+↳ 4391 ink pixels for 1835
+↳ Double(shownAgain) > Double(whole) * 0.9 && Double(shownAgain) < Double(whole) * 1.08 → false
+↳   Double(shownAgain) > Double(whole) * 0.9 → true
+↳   Double(shownAgain) < Double(whole) * 1.08 → false
+✘ Test theSavedCopyShowsTheKatakanaInOtherReadersToo() failed after 0.104 seconds with 3 issues.
+✔ Test everythingTypedStaysInsideTheBox() passed after 0.107 seconds.
+✔ Test anAnnotatedCopyKeepsWhatWasTyped() passed after 0.158 seconds.
+✘ Test typingHappensInABoxThatShowsAllOfItAndTabGoesOn() recorded an issue at FormFillingTests.swift:266:13: Expectation failed: reader.formTextField(at: middle) == FormFieldKey(page: 0, index: 0)
+↳ reader.formTextField(at: middle) == FormFieldKey(page: 0, index: 0) → false
+↳   reader.formTextField(at: middle) → FormFieldKey(page: 0, index: 1)
+↳     some → FormFieldKey(page: 0, index: 1)
+↳       page → 0
+↳       index → 1
+↳     page → 0
+↳     index → 0
+✘ Test typingHappensInABoxThatShowsAllOfItAndTabGoesOn() failed after 0.306 seconds with 1 issue.
+✔ Test onlyWholeNumbersTurnHalfWidth() passed after 0.319 seconds.
+✔ Test katakanaInAShortBoxIsNotCoveredByTheFieldBelow() passed after 0.353 seconds.
+✘ Test savingWritesACopyThatHoldsEveryValueAndLeavesTheFormAlone() recorded an issue at FormFillingTests.swift:316:6: Caught error: .valuesLost
+✘ Test savingWritesACopyThatHoldsEveryValueAndLeavesTheFormAlone() failed after 0.365 seconds with 1 issue.
+✔ Test aBookWithoutAFormIsLeftToPDFKitAndCopyNamesCountUp() passed after 0.370 seconds.
+✔ Test textStandsUprightWhenPDFKitHandsOverAMirroredContext() passed after 0.398 seconds.
+✔ Test aRoomyFieldKeepsTheFormsOwnSizeAndACellHoldsOneCharacter() passed after 0.399 seconds.
+✔ Test anEntryCanBeUndone() passed after 0.405 seconds.
+✘ Suite FormFillingTests failed after 0.405 seconds with 5 issues.
+✘ Test run with 14 tests in 2 suites failed after 0.405 seconds with 5 issues.
+Note: Some test targets reported failures:
+  - DDReaderTests (Swift Testing)
