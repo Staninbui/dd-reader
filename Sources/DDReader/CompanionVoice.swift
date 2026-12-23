@@ -79,8 +79,8 @@ struct CompanionVoiceProfile: Equatable, Sendable {
         case "hiyori": CompanionVoiceProfile(voicevoxSpeaker: "春日部つむぎ", voicevoxStyle: "ノーマル", pitch: 1.35, rate: 0.53)
         case "mao": CompanionVoiceProfile(voicevoxSpeaker: "四国めたん", voicevoxStyle: "ツンツン", pitch: 1.25, rate: 0.5)
         case "haru": CompanionVoiceProfile(voicevoxSpeaker: "冥鳴ひまり", voicevoxStyle: "ノーマル", pitch: 1.1, rate: 0.46)
-        case "cat": CompanionVoiceProfile(voicevoxSpeaker: "猫使ビィ", voicevoxStyle: "ノーマル", pitch: 1.4, rate: 0.5)
-        case "dog": CompanionVoiceProfile(voicevoxSpeaker: "雨晴はう", voicevoxStyle: "ノーマル", pitch: 1.3, rate: 0.54)
+        case "cat", "catgirl": CompanionVoiceProfile(voicevoxSpeaker: "猫使ビィ", voicevoxStyle: "ノーマル", pitch: 1.4, rate: 0.5)
+        case "dog", "doggirl": CompanionVoiceProfile(voicevoxSpeaker: "雨晴はう", voicevoxStyle: "ノーマル", pitch: 1.3, rate: 0.54)
         default: CompanionVoiceProfile(voicevoxSpeaker: "ずんだもん", voicevoxStyle: "ノーマル", pitch: 1.2, rate: 0.5)
         }
     }
