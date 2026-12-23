@@ -5,12 +5,18 @@ import PDFKit
 enum PDFFileWriter {
     enum Failure: Error { case notWritten, checkFailed }
 
-    /// `check` sees the finished file before it takes its place.
-    static func write(_ document: PDFDocument, to destination: URL,
+    /// `finish` may still change the written file; `check` sees it before it takes its place.
+    static func write(_ document: PDFDocument, to destination: URL, finish: ((URL) throws -> Void)? = nil,
                       check: ((URL) -> Bool)? = nil) throws {
         let staging = destination.deletingLastPathComponent()
             .appendingPathComponent(".\(destination.lastPathComponent).ddreader-\(UUID().uuidString)")
         guard document.write(to: staging) else {
+            try? FileManager.default.removeItem(at: staging)
+            throw Failure.notWritten
+        }
+        do {
+            try finish?(staging)
+        } catch {
             try? FileManager.default.removeItem(at: staging)
             throw Failure.notWritten
         }

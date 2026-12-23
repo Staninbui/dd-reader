@@ -73,11 +73,15 @@ enum SampleForm {
     /// Without `overlapping` the name box ends below the furigana box. PDFKit paints a field's
     /// background by itself, so in other readers the white box covers whatever lies under it.
     static func data(overlapping: Bool = true) -> Data {
+        data(objects.map {
+            overlapping ? $0 : $0.replacingOccurrences(of: "/Rect [100 214 260 245]", with: "/Rect [100 214 260 239]")
+        })
+    }
+
+    static func data(_ objects: [String]) -> Data {
         var out = "%PDF-1.7\n"
         var offsets: [Int] = []
-        for (index, original) in objects.enumerated() {
-            let object = overlapping ? original
-                : original.replacingOccurrences(of: "/Rect [100 214 260 245]", with: "/Rect [100 214 260 239]")
+        for (index, object) in objects.enumerated() {
             offsets.append(out.utf8.count)
             out += "\(index + 1) 0 obj\n\(object)\nendobj\n"
         }
@@ -367,6 +371,8 @@ struct FormFillingTests {
             #expect(FormFilling.same(.text(FormFilling.text(of: try field("address", in: copy))),
                                      .text("埼玉県川口市\n一丁目二番三号")))
             #expect(try field("menu", in: copy).widgetStringValue == "B")
+            #expect(try field("agree", in: copy).buttonWidgetState == .onState)
+            #expect(try radios(in: copy).map(\.buttonWidgetState) == [.offState, .onState])
             #expect(try radios(in: copy)[1].widgetStringValue == "B")
             let page = try #require(copy.page(at: 0)), pair = try radios(in: copy).map(\.bounds)
             let marked = try ink(page, in: pair[1]), unmarked = try ink(page, in: pair[0])
@@ -385,6 +391,10 @@ struct FormFillingTests {
             try radios(in: reopened)[0].buttonWidgetState = .onState
             let secondURL = dir.appendingPathComponent("second.pdf")
             try again.saveForm(to: secondURL)
+            let second = try #require(PDFDocument(url: secondURL))
+            #expect(try radios(in: second).map(\.buttonWidgetState) == [.onState, .offState])
+            let secondPage = try #require(second.page(at: 0))
+            #expect(try ink(secondPage, in: pair[1]) < 100, "no mark is left behind")
             try again.open(secondURL)
             #expect(try radios(in: again.view.document).map(\.buttonWidgetState) == [.onState, .offState])
 
@@ -394,6 +404,32 @@ struct FormFillingTests {
             try reader.saveForm(to: copyURL)
             #expect(FormFilling.text(of: try field("kana", in: PDFDocument(url: copyURL))) == "タナカ")
         }
+    }
+
+    /// The state PDFKit leaves out of a button it switched is put back, and nothing else changes.
+    @Test func switchedButtonsGetTheirNamedState() throws {
+        let written = SampleForm.data(SampleForm.objects.map {
+            $0.replacingOccurrences(of: "/N << /On 14 0 R /Off 15 0 R >>", with: "/N 14 0 R /D << /Off 15 0 R /O#6e 14 0 R >>")
+                .replacingOccurrences(of: "/N << /B 14 0 R /Off 15 0 R >>", with: "/N 14 0 R")
+        })
+        var buttons = [FormButtonRepair.Button?](repeating: nil, count: 8)
+        buttons[4] = FormButtonRepair.Button(isOn: true, name: "Yes")
+        buttons[5] = FormButtonRepair.Button(isOn: false, name: "A")
+        buttons[6] = FormButtonRepair.Button(isOn: true, name: "B")
+        let update = try #require(FormButtonRepair.addition(to: written, buttons: [buttons]))
+        let text = String(decoding: update, as: UTF8.self)
+        #expect(text.contains("/N << /O#6e 14 0 R >>") && text.contains("/AS /O#6e"), "the form's own spelling")
+        #expect(text.contains("/N << /B 14 0 R >>") && text.contains("/AS /B"))
+        #expect(!text.contains("11 0 obj"), "a button PDFKit left alone stays as it is")
+        #expect(FormButtonRepair.addition(to: written, buttons: [[buttons[4]]]) == nil, "fields that don't line up are not touched")
+        #expect(FormButtonRepair.addition(to: written + update, buttons: [buttons]) == nil)
+
+        let copy = try #require(PDFDocument(data: written + update))
+        #expect(try radios(in: copy).map(\.buttonWidgetState) == [.offState, .onState])
+
+        buttons[6] = FormButtonRepair.Button(isOn: false, name: "B")
+        let off = try #require(FormButtonRepair.addition(to: written, buttons: [buttons]))
+        #expect(String(decoding: off, as: UTF8.self).contains("/N << /Off 14 0 R >>"))
     }
 
     @Test func theSavedCopyShowsTheKatakanaInOtherReadersToo() throws {
@@ -568,7 +604,8 @@ struct FormReportTests {
         let saved = folder.appendingPathComponent("saved.pdf")
         let wanted = FormFilling.values(of: ours)
         FormFilling.keepValues(in: ours)
-        try PDFFileWriter.write(ours, to: saved)
+        let pageButtons = FormFilling.buttons(of: ours)
+        try PDFFileWriter.write(ours, to: saved, finish: { try FormButtonRepair.repair($0, buttons: pageButtons) })
         let reread = try #require(PDFDocument(url: saved))
         let reopened = try #require(PDFDocument(url: saved))
         FormFilling.restoreValues(in: reopened)
@@ -643,13 +680,15 @@ struct FormReportTests {
             }
             both(document).forEach { $0.buttonWidgetState = .onState }
             if keeping { FormFilling.keepValues(in: document) }
-            let url = folder.appendingPathComponent("buttons-\(keeping ? "kept" : "plain").pdf")
+            let pageButtons = FormFilling.buttons(of: document)
+            let url = folder.appendingPathComponent("buttons-\(keeping ? "repaired" : "plain").pdf")
             try #require(document.write(to: url))
+            if keeping { try FormButtonRepair.repair(url, buttons: pageButtons) }
             let copy = try #require(PDFDocument(url: url))
             for step in ["read", "restored"] {
                 if step == "restored" { FormFilling.restoreValues(in: copy) }
                 let states = both(copy).map { "\($0.buttonWidgetState.rawValue) \($0.buttonWidgetStateString) [\($0.widgetStringValue ?? "nil")]" }
-                lines.append("buttons, names kept \(keeping), \(step): radio and check box \(states)")
+                lines.append("buttons, repaired \(keeping), \(step): radio and check box \(states)")
             }
         }
 

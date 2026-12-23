@@ -208,7 +208,8 @@ enum AnnotatedPDFExport {
         }
 
         do {
-            try PDFFileWriter.write(document, to: dst)
+            let buttons = formDelegate == nil ? [] : FormFilling.buttons(of: document)
+            try PDFFileWriter.write(document, to: dst, finish: { try FormButtonRepair.repair($0, buttons: buttons) })
         } catch {
             throw AnnotatedPDFExportError.writeFailed(dst.lastPathComponent)
         }

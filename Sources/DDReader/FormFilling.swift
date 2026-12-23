@@ -285,9 +285,9 @@ enum FormFilling {
     /// setting keeps it from doing so. So a written copy shows each entry through the appearance
     /// alone, which every reader draws alike.
     ///
-    /// The name of a button that is on: PDFKit writes its new appearance without that name. Unless
-    /// the form also has a pressed look for it, the button is called "Yes" when read again, no
-    /// longer matches its own value, and reads as off.
+    /// The name of a button that is on: PDFKit writes its new appearance without that name.
+    /// `FormButtonRepair` puts it back, but once the button is switched off and saved again, only
+    /// this note still has it.
     static func keepValues(in document: PDFDocument) {
         (document.delegate as? FormDocumentDelegate)?.isWriting = true
         let all = fields(of: document).map { $0.field }
@@ -301,6 +301,17 @@ enum FormFilling {
         // Emptying one field empties every field of that name, so the words are put away first.
         for field in filled { field.contents = FormFieldAnnotation.keptPrefix + (field.widgetStringValue ?? "") }
         for field in filled { field.widgetStringValue = "" }
+    }
+
+    /// What `FormButtonRepair` needs to know: every page's fields in order, nil for those that are
+    /// no check box or radio button.
+    static func buttons(of document: PDFDocument) -> [[FormButtonRepair.Button?]] {
+        var result = [[FormButtonRepair.Button?]](repeating: [], count: document.pageCount)
+        for (key, field) in fields(of: document) {
+            result[key.page].append(isSwitch(field)
+                ? FormButtonRepair.Button(isOn: field.buttonWidgetState == .onState, name: field.buttonWidgetStateString) : nil)
+        }
+        return result
     }
 
     static func restoreValues(in document: PDFDocument) {
@@ -348,8 +359,9 @@ enum FormFilling {
         try withExtendedLifetime(delegate) {
             apply(values, to: document)
             keepValues(in: document)
+            let pageButtons = buttons(of: document)
             do {
-                try PDFFileWriter.write(document, to: dst) { written in
+                try PDFFileWriter.write(document, to: dst, finish: { try FormButtonRepair.repair($0, buttons: pageButtons) }) { written in
                     guard let copy = PDFDocument(url: written) else { return false }
                     restoreValues(in: copy)
                     let saved = Self.values(of: copy)
