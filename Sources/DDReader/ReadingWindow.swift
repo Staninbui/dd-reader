@@ -459,6 +459,14 @@ final class ReadingWindow: NSWindow {
                         return
                     }
                 }
+                // A form field takes the click in every selection mode, or it could not be filled in.
+                if !event.modifierFlags.contains(.option), let page = view.page(for: point, nearest: false),
+                   page.annotations.contains(where: {
+                       FormFilling.isFillable($0) && $0.bounds.contains(view.convert(point, to: page))
+                   }) {
+                    super.sendEvent(event)
+                    return
+                }
                 if reader.mode != .normal || event.modifierFlags.contains(.option) {
                     makeFirstResponder(view)
                     lookup = .selecting(event.locationInWindow, nil)

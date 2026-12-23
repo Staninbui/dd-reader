@@ -1,0 +1,408 @@
+import AppKit
+import PDFKit
+import Testing
+@testable import DDReader
+
+/// A small form shaped like the 年末調整 ones: a furigana box one character tall, a name box that
+/// overlaps it and is painted white, a number split into cells, an address of several lines, a
+/// check box and a pair of radio buttons. Fonts are the ones such forms name without embedding.
+enum SampleForm {
+    static let objects: [String] = [
+        """
+        << /Type /Catalog /Pages 2 0 R /AcroForm << /Fields [5 0 R 6 0 R 7 0 R 8 0 R 9 0 R 10 0 R] /DR << /Font << /Mincho 13 0 R /Helv 4 0 R >> >> /DA (/Helv 0 Tf 0 g) >> >>
+        """,
+        """
+        << /Type /Pages /Kids [3 0 R] /Count 1 >>
+        """,
+        """
+        << /Type /Page /Parent 2 0 R /MediaBox [0 0 400 300] /Resources << /Font << /Mincho 13 0 R /Helv 4 0 R >> >> /Contents 16 0 R /Annots [5 0 R 6 0 R 7 0 R 8 0 R 9 0 R 11 0 R 12 0 R] >>
+        """,
+        """
+        << /Type /Font /Subtype /Type1 /BaseFont /Helvetica /Encoding /WinAnsiEncoding >>
+        """,
+        """
+        << /Type /Annot /Subtype /Widget /FT /Tx /T (kana) /P 3 0 R /F 4 /Rect [100 240 260 250] /DA (/Mincho 11 Tf 0 g) >>
+        """,
+        """
+        << /Type /Annot /Subtype /Widget /FT /Tx /T (name) /P 3 0 R /F 4 /Rect [100 214 260 245] /DA (/Mincho 12 Tf 0 g) /MK << /BG [1] >> >>
+        """,
+        """
+        << /Type /Annot /Subtype /Widget /FT /Tx /T (number) /P 3 0 R /F 4 /Ff 16777216 /MaxLen 12 /Rect [100 180 280 196] /DA (/Helv 0 Tf 0 g) >>
+        """,
+        """
+        << /Type /Annot /Subtype /Widget /FT /Tx /T (address) /P 3 0 R /F 4 /Ff 4096 /Rect [100 130 220 160] /DA (/Mincho 10 Tf 0 g) >>
+        """,
+        """
+        << /Type /Annot /Subtype /Widget /FT /Btn /T (agree) /P 3 0 R /F 4 /Rect [100 100 114 114] /V /Off /AS /Off /MK << /CA (4) >> /AP << /N << /Yes 14 0 R /Off 15 0 R >> >> >>
+        """,
+        """
+        << /FT /Btn /Ff 49152 /T (kind) /V /Off /Kids [11 0 R 12 0 R] >>
+        """,
+        """
+        << /Type /Annot /Subtype /Widget /Parent 10 0 R /P 3 0 R /F 4 /Rect [100 70 114 84] /AS /Off /MK << /CA (l) >> /AP << /N << /A 14 0 R /Off 15 0 R >> >> >>
+        """,
+        """
+        << /Type /Annot /Subtype /Widget /Parent 10 0 R /P 3 0 R /F 4 /Rect [130 70 144 84] /AS /Off /MK << /CA (l) >> /AP << /N << /B 14 0 R /Off 15 0 R >> >> >>
+        """,
+        """
+        << /Type /Font /Subtype /Type0 /BaseFont /MS-Mincho /Encoding /90ms-RKSJ-H /DescendantFonts [<< /Type /Font /Subtype /CIDFontType2 /BaseFont /MS-Mincho /CIDSystemInfo << /Registry (Adobe) /Ordering (Japan1) /Supplement 2 >> /DW 1000 /FontDescriptor << /Type /FontDescriptor /FontName /MS-Mincho /Flags 7 /FontBBox [0 -137 1000 859] /ItalicAngle 0 /Ascent 859 /Descent -137 /CapHeight 769 /StemV 78 >> >>] >>
+        """,
+        """
+        << /Type /XObject /Subtype /Form /BBox [0 0 14 14] /Length 20 >>
+        stream
+        0 g 3 3 8 8 re f    
+        endstream
+        """,
+        """
+        << /Type /XObject /Subtype /Form /BBox [0 0 14 14] /Length 0 >>
+        stream
+
+        endstream
+        """,
+        """
+        << /Length 67 >>
+        stream
+        BT /Mincho 9 Tf 20 241 Td <8374838A834B8369> Tj ET                 
+        endstream
+        """
+    ]
+
+    static func data() -> Data {
+        var out = "%PDF-1.7\n"
+        var offsets: [Int] = []
+        for (index, object) in objects.enumerated() {
+            offsets.append(out.utf8.count)
+            out += "\(index + 1) 0 obj\n\(object)\nendobj\n"
+        }
+        let start = out.utf8.count
+        out += "xref\n0 \(objects.count + 1)\n0000000000 65535 f \n"
+        for offset in offsets { out += String(format: "%010d 00000 n \n", offset) }
+        out += "trailer\n<< /Size \(objects.count + 1) /Root 1 0 R >>\nstartxref\n\(start)\n%%EOF\n"
+        return Data(out.utf8)
+    }
+}
+
+@MainActor
+@Suite(.exclusive)
+struct FormFillingTests {
+    private static let kana = "サイトウ ヒロシ"
+    private static let scale: CGFloat = 6
+
+    private func inTempDir(_ body: (URL) throws -> Void) throws {
+        let dir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("DD-form-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: dir) }
+        try body(dir)
+    }
+
+    private func form(in dir: URL) throws -> URL {
+        let url = dir.appendingPathComponent("申告書.pdf")
+        try SampleForm.data().write(to: url)
+        return url
+    }
+
+    private func field(_ name: String, in document: PDFDocument?) throws -> PDFAnnotation {
+        try #require(document?.page(at: 0)?.annotations.first { $0.fieldName == name })
+    }
+
+    private func radios(in document: PDFDocument?) throws -> [PDFAnnotation] {
+        try #require(document?.page(at: 0)).annotations
+            .filter { FormFilling.isField($0) && $0.bounds.minY == 70 }.sorted { $0.bounds.minX < $1.bounds.minX }
+    }
+
+    /// Dark pixels of a page's `area` as PDFKit draws the page, fields included.
+    private func ink(_ page: PDFPage, in area: CGRect) throws -> Int {
+        let context = try #require(Self.bitmap(area.size, scale: Self.scale))
+        context.translateBy(x: -area.minX, y: -area.minY)
+        page.draw(with: .mediaBox, to: context)
+        return Self.darkPixels(context)
+    }
+
+    static func bitmap(_ size: CGSize, scale: CGFloat) -> CGContext? {
+        let width = Int((size.width * scale).rounded(.up)), height = Int((size.height * scale).rounded(.up))
+        guard let context = CGContext(data: nil, width: width, height: height, bitsPerComponent: 8,
+                                      bytesPerRow: width * 4, space: CGColorSpaceCreateDeviceRGB(),
+                                      bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { return nil }
+        context.setFillColor(CGColor(gray: 1, alpha: 1))
+        context.fill(CGRect(x: 0, y: 0, width: width, height: height))
+        context.scaleBy(x: scale, y: scale)
+        return context
+    }
+
+    static func darkPixels(_ context: CGContext) -> Int {
+        guard let data = context.data?.assumingMemoryBound(to: UInt8.self) else { return 0 }
+        return stride(from: 0, to: context.width * context.height * 4, by: 4)
+            .count { Int(data[$0]) + Int(data[$0 + 1]) + Int(data[$0 + 2]) < 300 }
+    }
+
+    /// What `text` looks like when nothing hides any of it.
+    private func wholeInk(_ text: String, style: FormFieldText.Style, box: CGRect) throws -> Int {
+        let context = try #require(Self.bitmap(CGSize(width: box.width + 40, height: box.height + 40), scale: Self.scale))
+        context.translateBy(x: 20 - box.minX, y: 20 - box.minY)
+        FormFieldText.draw(text, style: style, in: box, color: .black, context: context)
+        return Self.darkPixels(context)
+    }
+
+    // MARK: Layout
+
+    @Test func everythingTypedStaysInsideTheBox() {
+        let mincho = NSFont(name: "HiraMinProN-W3", size: 11), helvetica = NSFont(name: "Helvetica", size: 12)
+        let short = CGRect(x: 100, y: 240, width: 160, height: 10)
+        let cases: [(String, FormFieldText.Style, CGRect)] = [
+            (Self.kana, .init(font: mincho, japanese: true), short),
+            (Self.kana, .init(font: helvetica), short),
+            (Self.kana, .init(font: nil), short),
+            ("ガギグゲゴ パピプペポ ジャッキー", .init(font: mincho, japanese: true), short),
+            ("とても長い名前がここに入るので一行には収まりきらない氏名", .init(font: mincho, japanese: true), short),
+            ("斎藤 博", .init(font: mincho, alignment: .center, japanese: true), CGRect(x: 100, y: 214, width: 160, height: 31)),
+            ("123456789012", .init(font: helvetica, combCells: 12), CGRect(x: 100, y: 180, width: 180, height: 16)),
+            ("埼玉県川口市どこか一丁目二番三号 なんとかマンション四〇五号室", .init(font: mincho, multiline: true, japanese: true),
+             CGRect(x: 100, y: 130, width: 120, height: 30))
+        ]
+        for (text, style, box) in cases {
+            let drawn = FormFieldText.outlines(for: text, style: style, in: box).boundingBoxOfPath
+            #expect(!drawn.isNull && drawn.width > 5, "\(text) is drawn")
+            #expect(box.insetBy(dx: -0.3, dy: -0.3).contains(drawn), "\(text): \(drawn) leaves \(box)")
+        }
+    }
+
+    @Test func aRoomyFieldKeepsTheFormsOwnSizeAndACellHoldsOneCharacter() {
+        let font = NSFont(name: "HiraMinProN-W3", size: 11)
+        let roomy = CGRect(x: 0, y: 0, width: 300, height: 40)
+        let line = FormFieldText.lines(for: "斎藤", style: .init(font: font, japanese: true), in: roomy)
+        #expect(line.count == 1)
+        #expect(abs(CTLineGetTypographicBounds(line[0].line, nil, nil, nil) - 22) < 0.5, "two characters at 11 pt")
+
+        let box = CGRect(x: 100, y: 180, width: 180, height: 16)
+        let cells = FormFieldText.lines(for: "12345678901299", style: .init(font: font, combCells: 12), in: box)
+        #expect(cells.count == 12, "extra digits have no cell")
+        for (index, cell) in cells.enumerated() {
+            #expect(cell.origin.x >= 100 + CGFloat(index) * 15 && cell.origin.x < 115 + CGFloat(index) * 15)
+        }
+    }
+
+    // MARK: On the page
+
+    @Test func katakanaInAShortBoxIsNotCoveredByTheFieldBelow() throws {
+        try inTempDir { dir in
+            let reader = Reader()
+            try reader.open(form(in: dir))
+            let document = reader.view.document
+            let kana = try #require(field("kana", in: document) as? FormFieldAnnotation, "the app draws the field itself")
+            let page = try #require(document?.page(at: 0))
+            #expect(kana.textStyle.japanese, "the page is Japanese")
+            #expect(try ink(page, in: kana.bounds) == 0)
+
+            kana.widgetStringValue = Self.kana
+            let whole = try wholeInk(Self.kana, style: kana.textStyle, box: kana.bounds)
+            let shown = try ink(page, in: kana.bounds)
+            #expect(whole > 500)
+            #expect(Double(shown) > Double(whole) * 0.93, "only \(shown) of \(whole) ink pixels show")
+
+            // Filling the box below must not take any of it away again.
+            try field("name", in: document).widgetStringValue = "斎藤 博"
+            let upper = CGRect(x: 100, y: 245.5, width: 160, height: 4.5)
+            #expect(try ink(page, in: upper) > whole / 4)
+            #expect(try ink(page, in: kana.bounds) >= shown)
+        }
+    }
+
+    // MARK: Saving
+
+    @Test func savingWritesACopyThatHoldsEveryValueAndLeavesTheFormAlone() throws {
+        try inTempDir { dir in
+            let url = try form(in: dir)
+            let before = try Data(contentsOf: url)
+            let reader = Reader()
+            try reader.open(url)
+            let document = reader.view.document
+            #expect(!reader.hasUnsavedForm())
+            #expect(reader.filledFormValues.isEmpty)
+
+            try field("kana", in: document).widgetStringValue = Self.kana
+            try field("name", in: document).widgetStringValue = "斎藤 博"
+            try field("number", in: document).widgetStringValue = "123456789012"
+            try field("address", in: document).widgetStringValue = "埼玉県川口市\n一丁目二番三号"
+            try field("agree", in: document).buttonWidgetState = .onState
+            try radios(in: document)[1].buttonWidgetState = .onState
+            #expect(reader.hasUnsavedForm())
+
+            #expect(throws: FormSaveError.wouldOverwriteOriginal) { try reader.saveForm(to: url) }
+            let copyURL = dir.appendingPathComponent(FormFilling.suggestedFileName(for: url))
+            #expect(copyURL.lastPathComponent == "申告書（已填写）.pdf")
+            try reader.saveForm(to: copyURL)
+            #expect(!reader.hasUnsavedForm())
+            #expect(reader.formSession?.copyURL == copyURL)
+            #expect(try Data(contentsOf: url) == before, "the blank form is untouched")
+
+            // A plain PDFKit reader, as 预览 is, without this app's drawing.
+            let copy = try #require(PDFDocument(url: copyURL))
+            #expect(try field("kana", in: copy).widgetStringValue == Self.kana)
+            #expect(try field("name", in: copy).widgetStringValue == "斎藤 博")
+            #expect(try field("number", in: copy).widgetStringValue == "123456789012")
+            #expect(FormFilling.same(.text(try field("address", in: copy).widgetStringValue ?? ""),
+                                     .text("埼玉県川口市\n一丁目二番三号")))
+            #expect(try field("agree", in: copy).buttonWidgetState == .onState)
+            #expect(try radios(in: copy).map(\.buttonWidgetState) == [.offState, .onState])
+
+            // Changing it again and saving again updates the same copy.
+            try field("kana", in: document).widgetStringValue = "タナカ"
+            #expect(reader.hasUnsavedForm())
+            try reader.saveForm(to: copyURL)
+            #expect(try field("kana", in: PDFDocument(url: copyURL)).widgetStringValue == "タナカ")
+        }
+    }
+
+    @Test func theSavedCopyShowsTheKatakanaInOtherReadersToo() throws {
+        try inTempDir { dir in
+            let url = try form(in: dir)
+            let reader = Reader()
+            try reader.open(url)
+            let kana = try #require(field("kana", in: reader.view.document) as? FormFieldAnnotation)
+            kana.widgetStringValue = Self.kana
+            let whole = try wholeInk(Self.kana, style: kana.textStyle, box: kana.bounds)
+            let copyURL = dir.appendingPathComponent("copy.pdf")
+            try reader.saveForm(to: copyURL)
+            let page = try #require(PDFDocument(url: copyURL)?.page(at: 0))
+            let shown = try ink(page, in: kana.bounds)
+            #expect(Double(shown) > Double(whole) * 0.9, "only \(shown) of \(whole) ink pixels show")
+        }
+    }
+
+    @Test func anAnnotatedCopyKeepsWhatWasTyped() throws {
+        try inTempDir { dir in
+            let url = try form(in: dir)
+            let reader = Reader(notes: NoteStore(storageURL: dir.appendingPathComponent("notes.json")))
+            try reader.open(url)
+            try field("kana", in: reader.view.document).widgetStringValue = Self.kana
+            reader.beginNewPageItem(.sticky, pageIndex: 0, at: CGPoint(x: 330, y: 60))
+            reader.pageItemEditor?.textView.string = "记得盖章"
+            let copyURL = dir.appendingPathComponent("annotated.pdf")
+            try reader.exportAnnotatedCopy(to: copyURL)
+            #expect(try field("kana", in: PDFDocument(url: copyURL)).widgetStringValue == Self.kana)
+        }
+    }
+
+    @Test func aBookWithoutAFormIsLeftToPDFKitAndCopyNamesCountUp() throws {
+        try inTempDir { dir in
+            let page = PDFPage(image: NSImage(size: NSSize(width: 100, height: 100), flipped: false) { _ in true })
+            let document = PDFDocument()
+            document.insert(try #require(page), at: 0)
+            let url = dir.appendingPathComponent("book.pdf")
+            try #require(document.write(to: url))
+            let reader = Reader()
+            try reader.open(url)
+            #expect(reader.formSession == nil)
+            #expect(!reader.hasUnsavedForm())
+            #expect(throws: FormSaveError.nothingToSave) {
+                try reader.saveForm(to: dir.appendingPathComponent("x.pdf"))
+            }
+        }
+        func name(_ file: String) -> String { FormFilling.suggestedFileName(for: URL(fileURLWithPath: "/tmp/\(file)")) }
+        #expect(name("a.pdf") == "a（已填写）.pdf")
+        #expect(name("a（已填写）.pdf") == "a（已填写 2）.pdf")
+        #expect(name("a（已填写 2）.pdf") == "a（已填写 3）.pdf")
+    }
+}
+
+/// Not a check but a measurement on a real form, for finding out why something typed is hidden.
+/// Runs only when `DDREADER_FORM_SAMPLE` names a blank PDF form; writes a report and pictures of
+/// the shortest fields to `DDREADER_FORM_OUT`, drawn by PDFKit alone and by this app.
+///
+///     DDREADER_FORM_SAMPLE=~/form.pdf DDREADER_FORM_OUT=/tmp/form swift test --filter FormReportTests
+@MainActor
+@Suite(.exclusive)
+struct FormReportTests {
+    private static let sample = ProcessInfo.processInfo.environment["DDREADER_FORM_SAMPLE"]
+    private static let output = ProcessInfo.processInfo.environment["DDREADER_FORM_OUT"]
+
+    @Test(.enabled(if: sample != nil && output != nil)) func report() throws {
+        let source = URL(fileURLWithPath: (try #require(Self.sample) as NSString).expandingTildeInPath)
+        let folder = URL(fileURLWithPath: (try #require(Self.output) as NSString).expandingTildeInPath, isDirectory: true)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+
+        let stock = try #require(PDFDocument(url: source)), ours = try #require(PDFDocument(url: source))
+        let delegate = FormDocumentDelegate.attach(to: ours)
+        defer { withExtendedLifetime(delegate) {} }
+        var lines = ["file \(source.lastPathComponent), pages \(stock.pageCount), encrypted \(stock.isEncrypted), "
+            + "filling allowed \(stock.allowsFormFieldEntry), has fields \(FormFilling.hasFields(stock)), "
+            + "XFA \(Self.hasXFA(stock)), japanese \(delegate?.isJapanese ?? false)"]
+
+        let fields = FormFilling.fields(of: stock)
+        for (key, field) in fields {
+            let look = field.value(forAnnotationKey: .widgetAppearanceDictionary) as? PDFAppearanceCharacteristics
+            let later = fields.filter { $0.key.page == key.page && $0.key.index > key.index
+                && $0.field.bounds.insetBy(dx: 0.2, dy: 0.2).intersects(field.bounds.insetBy(dx: 0.2, dy: 0.2)) }
+            let style = (ours.page(at: key.page)?.annotations.filter(FormFilling.isField)[key.index] as? FormFieldAnnotation)?.textStyle
+            lines.append("p\(key.page + 1)#\(key.index) \(field.fieldName ?? "-") type=\(field.widgetFieldType.rawValue) "
+                + "rect=\(field.bounds) font=\(field.font?.fontName ?? "nil") \(field.font?.pointSize ?? -1) "
+                + "align=\(field.alignment.rawValue) multiline=\(field.isMultiline) comb=\(style?.combCells ?? 0) max=\(field.maximumLength) "
+                + "readonly=\(field.isReadOnly) bg=\(String(describing: look?.backgroundColor)) pdfkitBG=\(String(describing: field.backgroundColor)) "
+                + "rotation=\(look?.rotation ?? 0) value=\"\(field.widgetStringValue ?? "")\" laterOverlaps=\(later.map(\.key.index))")
+        }
+
+        let texts = fields.filter { $0.field.widgetFieldType == .text && !$0.field.isReadOnly }
+        for document in [stock, ours] {
+            for (_, field) in FormFilling.fields(of: document) where field.widgetFieldType == .text && !field.isReadOnly {
+                let limit = field.maximumLength
+                let text = field.isMultiline ? "埼玉県川口市どこか一丁目二番三号" : limit > 0 ? String("1234567890123456".prefix(limit)) : "サイトウ ヒロシ"
+                field.widgetStringValue = text
+            }
+        }
+        let short = texts.filter { $0.field.maximumLength == 0 && $0.field.bounds.width > 40 }
+            .sorted { $0.field.bounds.height < $1.field.bounds.height }.prefix(8)
+        for (name, document) in [("pdfkit", stock), ("app", ours)] {
+            for index in 0..<document.pageCount {
+                guard let page = document.page(at: index) else { continue }
+                try Self.picture(page, area: page.bounds(for: .mediaBox), scale: 3,
+                                 to: folder.appendingPathComponent("\(name)-page\(index + 1).png"))
+            }
+            for (key, field) in short {
+                guard let page = document.page(at: key.page) else { continue }
+                let area = field.bounds.insetBy(dx: -12, dy: -12)
+                try Self.picture(page, area: area, scale: 8,
+                                 to: folder.appendingPathComponent("\(name)-p\(key.page + 1)-field\(key.index).png"))
+                // The field by itself: if it is whole here but not on the page, something is drawn over it.
+                let own = page.annotations.filter(FormFilling.isField)[key.index]
+                let alone = try #require(FormFillingTests.bitmap(area.size, scale: 8))
+                alone.translateBy(x: -area.minX, y: -area.minY)
+                own.draw(with: .mediaBox, in: alone)
+                try Self.save(alone, to: folder.appendingPathComponent("\(name)-p\(key.page + 1)-field\(key.index)-alone.png"))
+                lines.append("\(name) field p\(key.page + 1)#\(key.index): dark pixels alone \(FormFillingTests.darkPixels(alone))")
+            }
+        }
+        try lines.joined(separator: "\n").write(to: folder.appendingPathComponent("report.txt"), atomically: true, encoding: .utf8)
+
+        let values = FormFilling.changes(from: FormFilling.values(of: try #require(PDFDocument(url: source))),
+                                         to: FormFilling.values(of: ours))
+        let saved = folder.appendingPathComponent("saved.pdf")
+        try FormFilling.write(source: source, values: values, to: saved)
+        let reread = try #require(PDFDocument(url: saved))
+        for index in 0..<reread.pageCount {
+            guard let page = reread.page(at: index) else { continue }
+            try Self.picture(page, area: page.bounds(for: .mediaBox), scale: 3,
+                             to: folder.appendingPathComponent("saved-page\(index + 1).png"))
+        }
+    }
+
+    private static func hasXFA(_ document: PDFDocument) -> Bool {
+        var form: CGPDFDictionaryRef?
+        var xfa: CGPDFObjectRef?
+        guard let catalog = document.documentRef?.catalog,
+              CGPDFDictionaryGetDictionary(catalog, "AcroForm", &form), let form else { return false }
+        return CGPDFDictionaryGetObject(form, "XFA", &xfa)
+    }
+
+    private static func picture(_ page: PDFPage, area: CGRect, scale: CGFloat, to url: URL) throws {
+        let context = try #require(FormFillingTests.bitmap(area.size, scale: scale))
+        context.translateBy(x: -area.minX, y: -area.minY)
+        page.draw(with: .mediaBox, to: context)
+        try save(context, to: url)
+    }
+
+    private static func save(_ context: CGContext, to url: URL) throws {
+        let image = try #require(context.makeImage())
+        try #require(NSBitmapImageRep(cgImage: image).representation(using: .png, properties: [:])).write(to: url)
+    }
+}

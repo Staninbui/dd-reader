@@ -3,7 +3,7 @@ import PDFKit
 import UniformTypeIdentifiers
 
 @MainActor
-final class Application: NSObject, NSApplicationDelegate, NSWindowDelegate {
+final class Application: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMenuItemValidation {
     private let window = ReadingWindow(contentRect: NSRect(x: 0, y: 0, width: 940, height: 740),
                                   styleMask: [.titled, .closable, .miniaturizable, .resizable],
                                   backing: .buffered, defer: false)
@@ -22,6 +22,7 @@ final class Application: NSObject, NSApplicationDelegate, NSWindowDelegate {
     private lazy var ankiExport = AnkiExportController(window: window, reader: reader, vocabulary: vocabulary)
     private lazy var reader = Reader(history: history, notes: notes)
     private lazy var annotatedPDFExport = AnnotatedPDFExportController(window: window, reader: reader)
+    private lazy var formSave = FormSaveController(window: window, reader: reader)
     private let hud = ReaderHUD()
     private let lookupGestureMenu = LookupGestureMenu()
     private let translationLanguageMenu = TranslationLanguageMenu()
@@ -85,6 +86,8 @@ final class Application: NSObject, NSApplicationDelegate, NSWindowDelegate {
         let recentItem = file.addItem(withTitle: "最近打开", action: nil, keyEquivalent: "")
         recentItem.submenu = recentMenu
         file.addItem(.separator())
+        file.addItem(withTitle: "存储填好的表单", action: #selector(saveForm), keyEquivalent: "s").target = self
+        file.addItem(.separator())
         let exportBook = file.addItem(withTitle: "导出本书笔记到 Obsidian", action: #selector(exportBookToObsidian), keyEquivalent: "e")
         exportBook.keyEquivalentModifierMask = [.command, .shift]
         exportBook.target = self
@@ -101,6 +104,7 @@ final class Application: NSObject, NSApplicationDelegate, NSWindowDelegate {
         let redo = edit.addItem(withTitle: "重做", action: Selector(("redo:")), keyEquivalent: "z")
         redo.keyEquivalentModifierMask = [.command, .shift]
         edit.addItem(.separator())
+        edit.addItem(withTitle: "剪切", action: #selector(NSText.cut(_:)), keyEquivalent: "x")
         edit.addItem(withTitle: "复制", action: #selector(NSText.copy(_:)), keyEquivalent: "c")
         edit.addItem(withTitle: "粘贴", action: #selector(NSText.paste(_:)), keyEquivalent: "v")
         edit.addItem(withTitle: "全选", action: #selector(NSText.selectAll(_:)), keyEquivalent: "a")
@@ -289,6 +293,25 @@ final class Application: NSObject, NSApplicationDelegate, NSWindowDelegate {
         }
     }
 
+    func windowShouldClose(_ sender: NSWindow) -> Bool {
+        guard reader.hasUnsavedForm() else { return true }
+        // `close()` does not ask again.
+        formSave.beforeLosingForm { [weak self] in self?.window.close() }
+        return false
+    }
+
+    func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
+        guard reader.hasUnsavedForm() else { return .terminateNow }
+        formSave.beforeLosingForm { NSApp.terminate(nil) }
+        return .terminateCancel
+    }
+
+    func validateMenuItem(_ menuItem: NSMenuItem) -> Bool {
+        menuItem.action == #selector(saveForm) ? formSave.canSave : true
+    }
+
+    @objc private func saveForm() { formSave.save() }
+
     func windowWillClose(_ notification: Notification) {
         workspace?.notesSidebar.flushPendingEdits()
         history.flushCurrent()
@@ -466,18 +489,23 @@ final class Application: NSObject, NSApplicationDelegate, NSWindowDelegate {
         panel.message = "重新选择对应 PDF 文件以恢复原文跳转"
         panel.beginSheetModal(for: window) { [weak self] response in
             guard let self, response == .OK, let url = panel.url else { return }
-            self.open(url)
-            if self.reader.currentFingerprint == expectedFingerprint {
+            self.formSave.beforeLosingForm { [weak self] in
+                guard let self else { return }
+                self.openNow(url)
                 self.workspace?.notesSidebar.exitOfflineMode()
-            } else {
-                self.workspace?.notesSidebar.exitOfflineMode()
-                self.reader.setPendingOldVersionHint(expectedFingerprint)
-                self.workspace?.showNotesSidebar()
+                if self.reader.currentFingerprint != expectedFingerprint {
+                    self.reader.setPendingOldVersionHint(expectedFingerprint)
+                    self.workspace?.showNotesSidebar()
+                }
             }
         }
     }
 
     private func open(_ url: URL, relinking recordID: UUID? = nil) {
+        formSave.beforeLosingForm { [weak self] in self?.openNow(url, relinking: recordID) }
+    }
+
+    private func openNow(_ url: URL, relinking recordID: UUID? = nil) {
         workspace?.notesSidebar.flushPendingEdits()
         do {
             try reader.open(url, relinking: recordID)
@@ -495,6 +523,10 @@ final class Application: NSObject, NSApplicationDelegate, NSWindowDelegate {
     }
 
     private func openRecent(_ record: ReadingRecord) {
+        formSave.beforeLosingForm { [weak self] in self?.openRecentNow(record) }
+    }
+
+    private func openRecentNow(_ record: ReadingRecord) {
         do {
             switch try reader.openRecent(record) {
             case .opened:

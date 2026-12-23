@@ -157,23 +157,7 @@ extension PageItemLayout {
         CTFrameGetLineOrigins(frame, CFRange(location: 0, length: 0), &origins)
         let outlines = CGMutablePath()
         for (line, origin) in zip(lines, origins) {
-            guard let runs = CTLineGetGlyphRuns(line) as? [CTRun] else { continue }
-            for run in runs {
-                let attributes = CTRunGetAttributes(run) as NSDictionary
-                let runFont = (attributes[NSAttributedString.Key.font] as? NSFont) ?? font
-                let count = CTRunGetGlyphCount(run)
-                guard count > 0 else { continue }
-                var glyphs = [CGGlyph](repeating: 0, count: count)
-                var positions = [CGPoint](repeating: .zero, count: count)
-                CTRunGetGlyphs(run, CFRange(location: 0, length: 0), &glyphs)
-                CTRunGetPositions(run, CFRange(location: 0, length: 0), &positions)
-                for index in 0..<count {
-                    guard let glyph = CTFontCreatePathForGlyph(runFont as CTFont, glyphs[index], nil) else { continue }
-                    let place = CGAffineTransform(translationX: area.minX + origin.x + positions[index].x,
-                                                  y: area.minY + origin.y + positions[index].y)
-                    outlines.addPath(glyph, transform: place)
-                }
-            }
+            GlyphOutlines.add(line, at: CGPoint(x: area.minX + origin.x, y: area.minY + origin.y), to: outlines)
         }
         context.saveGState()
         context.setFillColor(color.cgColor)
