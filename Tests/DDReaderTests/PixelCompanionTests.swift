@@ -123,7 +123,7 @@ struct PixelCompanionTests {
         let characters = PixelLibrary(root: try makeRoot()).characters()
         #expect(characters.map(\.id) == ["cat", "dog", "catgirl", "doggirl"])
         #expect(characters.map(\.title) == ["猫咪", "狗狗", "猫耳少女", "犬耳少女"])
-        #expect(characters.allSatisfy(\.isBuiltIn))
+        #expect(characters.allSatisfy { $0.isBuiltIn })
         #expect(characters.map { $0.atlas != nil } == [true, true, false, false])
         for girl in characters.dropFirst(2) {
             #expect(Set(girl.sheets.keys) == Set(PixelCycle.sideView))

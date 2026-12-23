@@ -19,7 +19,10 @@ final class CompanionListener {
     /// The words heard so far, while listening.
     var onPartial: ((String) -> Void)?
 
-    private let engine = AVAudioEngine()
+    /// There only while listening. Merely asking an engine for its input makes macOS ask for
+    /// the microphone and holds up the app until that is answered, so nothing but
+    /// push-to-talk may create it.
+    private var engine: AVAudioEngine?
     private var recognizer: SFSpeechRecognizer?
     private var request: SFSpeechAudioBufferRecognitionRequest?
     private var task: SFSpeechRecognitionTask?
@@ -28,6 +31,9 @@ final class CompanionListener {
     private var deadline: DispatchWorkItem?
     private var generation = 0
     private(set) var isListening = false
+
+    /// True once the microphone has been opened and not yet let go.
+    var usesMicrophone: Bool { engine != nil }
 
     nonisolated static func message(for failure: Failure) -> String {
         switch failure {
@@ -78,6 +84,7 @@ final class CompanionListener {
         request.shouldReportPartialResults = true
         request.requiresOnDeviceRecognition = true
         request.addsPunctuation = true
+        let engine = AVAudioEngine()
         let input = engine.inputNode
         let format = input.outputFormat(forBus: 0)
         guard format.channelCount > 0, format.sampleRate > 0 else { return .microphone }
@@ -93,6 +100,7 @@ final class CompanionListener {
             input.removeTap(onBus: 0)
             return .microphone
         }
+        self.engine = engine
         self.recognizer = recognizer
         self.request = request
         latest = ""
@@ -144,8 +152,10 @@ final class CompanionListener {
     }
 
     private func stopAudio() {
+        guard let engine else { return }
         if engine.isRunning { engine.stop() }
         engine.inputNode.removeTap(onBus: 0)
+        self.engine = nil
     }
 
     private func received(_ text: String?, final: Bool, generation current: Int) {

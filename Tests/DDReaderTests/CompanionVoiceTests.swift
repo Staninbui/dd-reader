@@ -297,4 +297,17 @@ struct CompanionVoiceTests {
         #expect(greeting.contains("日和"))
         #expect(CompanionLanguage.detect(greeting) == .japanese)
     }
+
+    /// Typing to her, or closing the balloon, tidies up the listener. That must not reach for
+    /// the microphone: macOS would ask for it and freeze the app until it is answered.
+    @MainActor
+    @Test func tidyingUpDoesNotTouchTheMicrophone() {
+        let listener = CompanionListener()
+        listener.cancel()
+        #expect(!listener.usesMicrophone)
+        var heard: String?
+        listener.stop { heard = $0 }
+        #expect(heard == "")
+        #expect(!listener.usesMicrophone)
+    }
 }
