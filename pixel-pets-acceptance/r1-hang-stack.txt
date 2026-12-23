@@ -1,0 +1,17 @@
+    +                                             663 closure #1 in CompanionDragSurface.mouseUp(with:)  (in DDReader) + 244  [0x1028819f4]  Live2DPanel.swift:130
+    +                                                       663 partial apply for closure #1 in closure #1 in CompanionDragSurface.mouseUp(with:)  (in DDReader) + 20  [0x1028b756c]  /<compiler-generated>:0
+    +                                                         663 closure #1 in closure #1 in CompanionDragSurface.mouseUp(with:)  (in DDReader) + 624  [0x102881c9c]  Live2DPanel.swift:132
+    +                                                           663 closure #1 in Live2DPanelController.buildUI()  (in DDReader) + 160  [0x102892f48]  Live2DPanel.swift:423
+    +                                                             663 Live2DPanelController.talk(aboutSelection:)  (in DDReader) + 888  [0x1028932f0]  Live2DPanel.swift:924
+    +                                                               663 Live2DPanelController.stopListening()  (in DDReader) + 388  [0x102890df8]  Live2DPanel.swift:1088
+    +                                                                 663 CompanionListener.cancel()  (in DDReader) + 316  [0x1027a4ee0]  CompanionListener.swift:139
+    +                                                                   663 CompanionListener.stopAudio()  (in DDReader) + 192  [0x1027a6f18]  CompanionListener.swift:148
+    +                                                                     663 -[AVAudioEngine inputNode]  (in AVFAudio) + 132  [0x228d8d5c8]
+    +                                                                       663 AVAudioEngineImpl::UpdateInputNode(bool)  (in AVFAudio) + 696  [0x228d967e0]
+    +                 663 AVAudioIOUnit_OSX::BindToDeviceInternal(unsigned int)  (in AVFAudio) + 400  [0x228d82d50]
+    +                   663 AUInterfaceIOV3::SetCurrentDevice(unsigned int, unsigned int)  (in AVFAudio) + 76  [0x228cb8a04]
+    +         ! :     |   +                   3 invocation function for block in AUGraphNodeBaseV3::AllocateInputBlock()  (in AVFAudio) + 140  [0x228cd8370]
+    +         ! :     |   +                     3 invocation function for block in CopyInnerInputBlock(AUGraphNodeBaseV3*)  (in AVFAudio) + 288  [0x228cdc124]
+    +         ! :     |   +                                 !       1 invocation function for block in AUGraphMultiBusNode::AllocateInputBlock()  (in AVFAudio) + 192  [0x228cdaefc]
+    +         ! :     |   +                                 !         1 invocation function for block in CopyInnerInputBlock(AUGraphNodeBaseV3*)  (in AVFAudio) + 288  [0x228cdc124]
+    +         ! :     |   +                                 !               1 invocation function for block in AUInterfaceBaseV3::AddRenderObserver(AURenderCallbackStruct const&)  (in AVFAudio) + 0  [0x228cb8538]
