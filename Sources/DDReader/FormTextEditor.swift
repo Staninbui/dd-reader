@@ -184,7 +184,13 @@ extension FormFilling {
         let digits = CharacterSet(charactersIn: "0123456789０１２３４５６７８９")
         guard text.rangeOfCharacter(from: digits) != nil,
               divided || text.unicodeScalars.allSatisfy(number.contains) else { return text }
-        return text.applyingTransform(.fullwidthToHalfwidth, reverse: false) ?? text
+        // Digits and number signs only: a transform would also squeeze katakana to half width.
+        return String(String.UnicodeScalarView(text.unicodeScalars.map { scalar in
+            switch scalar.value {
+            case 0xFF0C, 0xFF0D, 0xFF0E, 0xFF10...0xFF19: Unicode.Scalar(scalar.value - 0xFEE0) ?? scalar
+            default: scalar
+            }
+        }))
     }
 
     static func textFields(of document: PDFDocument) -> [(key: FormFieldKey, field: FormFieldAnnotation)] {

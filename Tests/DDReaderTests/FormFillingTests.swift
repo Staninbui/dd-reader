@@ -294,7 +294,7 @@ struct FormFillingTests {
         #expect(FormFilling.tidied("サイトウ １", divided: false) == "サイトウ １")
         #expect(FormFilling.tidied("川口市１−２", divided: false) == "川口市１−２")
         #expect(FormFilling.tidied("サイトウ", divided: true) == "サイトウ")
-        #expect(FormFilling.tidied("１２", divided: true) == "12")
+        #expect(FormFilling.tidied("カ１２", divided: true) == "カ12")
     }
 
     @Test func anEntryCanBeUndone() throws {
