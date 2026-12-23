@@ -110,12 +110,16 @@ final class Reader: NSObject {
     private func openInternal(_ url: URL, relinking recordID: UUID?, adoptSecurityScope: Bool) throws -> ResumeOutcome {
         guard url.isFileURL, let pdf = PDFDocument(url: url) else { throw OpenError.unreadable }
         guard !pdf.isLocked else { throw OpenError.locked }
+        // Before the first page is handed out: PDFKit asks it which class each field gets.
+        let formDelegate = FormDocumentDelegate.attach(to: pdf)
         guard pdf.pageCount > 0, let first = pdf.page(at: 0) else { throw OpenError.unreadable }
         let fingerprint = try ReadingHistory.fingerprint(of: url)
 
         history?.flushCurrent()
         notes?.flushDrafts()
         finishPageItemEditing()
+        finishFormEditing()
+        lastFormField = nil
         pendingPageItem = nil
         cleanupTransientAnnotations()
         releaseSecurityScope()
@@ -125,6 +129,10 @@ final class Reader: NSObject {
 
         (view.window as? ReadingWindow)?.cancelLookup()
         sourceDocument = PDFDocument(url: url)
+        formSession = formDelegate.map {
+            let values = FormFilling.values(of: pdf)
+            return FormSession(delegate: $0, original: values, saved: values)
+        }
         dismissPreview()
         view.clearSelection()
         view.document = pdf
@@ -651,6 +659,12 @@ final class Reader: NSObject {
 
     /// Where the last picked mark kind is kept. Tests swap in their own defaults.
     var markPreferences: MarkPreferences = .shared
+
+    /// Set while the open file has form fields.
+    var formSession: FormSession?
+    /// The open form field editor, and the field typed into last, for Tab.
+    var formEditor: FormTextEditor?
+    var lastFormField: FormFieldKey?
 
     /// A sticky note or text box placed but not yet given text; saved once it has some.
     var pendingPageItem: PageItem?

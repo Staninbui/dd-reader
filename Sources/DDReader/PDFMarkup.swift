@@ -162,7 +162,7 @@ enum AnnotatedPDFExport {
     /// The original file is never written.
     @MainActor
     @discardableResult
-    static func write(source: URL, marks: [ExportMark], to destination: URL,
+    static func write(source: URL, marks: [ExportMark], formValues: FormValues = [:], to destination: URL,
                       skippedNoteCount: Int = 0) throws -> AnnotatedPDFExportSummary {
         guard !marks.isEmpty else { throw AnnotatedPDFExportError.nothingToExport }
         let src = source.standardizedFileURL.resolvingSymlinksInPath()
@@ -172,6 +172,13 @@ enum AnnotatedPDFExport {
             throw AnnotatedPDFExportError.cannotOpen(source.lastPathComponent)
         }
         guard !document.isLocked else { throw AnnotatedPDFExportError.locked }
+        // What was typed into the form's fields belongs in the copy too.
+        let formDelegate = FormDocumentDelegate.attach(to: document)
+        defer { withExtendedLifetime(formDelegate) {} }
+        if formDelegate != nil {
+            FormFilling.apply(formValues, to: document)
+            FormFilling.keepValues(in: document)
+        }
 
         let now = Date()
         var markCount = 0, noteCount = 0, stickyCount = 0, textBoxCount = 0
@@ -200,21 +207,10 @@ enum AnnotatedPDFExport {
             }
         }
 
-        // Write next to the destination first, so a failed write never leaves half a file behind.
-        let staging = dst.deletingLastPathComponent()
-            .appendingPathComponent(".\(dst.lastPathComponent).ddreader-\(UUID().uuidString)")
-        guard document.write(to: staging) else {
-            try? FileManager.default.removeItem(at: staging)
-            throw AnnotatedPDFExportError.writeFailed(dst.lastPathComponent)
-        }
         do {
-            if FileManager.default.fileExists(atPath: dst.path) {
-                _ = try FileManager.default.replaceItemAt(dst, withItemAt: staging)
-            } else {
-                try FileManager.default.moveItem(at: staging, to: dst)
-            }
+            let buttons = formDelegate == nil ? [] : FormFilling.buttons(of: document)
+            try PDFFileWriter.write(document, to: dst, finish: { try FormButtonRepair.repair($0, buttons: buttons) })
         } catch {
-            try? FileManager.default.removeItem(at: staging)
             throw AnnotatedPDFExportError.writeFailed(dst.lastPathComponent)
         }
         return AnnotatedPDFExportSummary(markCount: markCount, noteCount: noteCount,
@@ -268,8 +264,9 @@ extension Reader {
         guard let url = currentURL else { throw AnnotatedPDFExportError.nothingToExport }
         // Text still in an open sticky note editor belongs in the copy.
         finishPageItemEditing()
+        finishFormEditing()
         let plan = annotatedExportPlan()
-        return try AnnotatedPDFExport.write(source: url, marks: plan.marks, to: destination,
+        return try AnnotatedPDFExport.write(source: url, marks: plan.marks, formValues: filledFormValues, to: destination,
                                             skippedNoteCount: plan.skippedNotes)
     }
 }
