@@ -11,6 +11,7 @@ import AppKit
 final class MainToolbar: NSObject, NSToolbarDelegate {
     struct Actions {
         let target: AnyObject
+        let library: Selector
         let outline: Selector
         let history: Selector
         let recent: Selector
@@ -22,6 +23,7 @@ final class MainToolbar: NSObject, NSToolbarDelegate {
     }
 
     enum ID {
+        static let library = NSToolbarItem.Identifier("library")
         static let outline = NSToolbarItem.Identifier("outline")
         static let history = NSToolbarItem.Identifier("history")
         static let recent = NSToolbarItem.Identifier("recent")
@@ -50,7 +52,7 @@ final class MainToolbar: NSObject, NSToolbarDelegate {
     ]
 
     /// Every SF Symbol the toolbar shows, so a test can check that each one exists.
-    static let symbolNames: [String] = ["sidebar.left", "chevron.left", "chevron.right",
+    static let symbolNames: [String] = ["books.vertical", "sidebar.left", "chevron.left", "chevron.right",
                                         "clock.arrow.circlepath", "doc.badge.plus",
                                         "magnifyingglass", "note.text"] + modeSegments.map(\.symbol)
 
@@ -65,9 +67,9 @@ final class MainToolbar: NSObject, NSToolbarDelegate {
     /// The title gets what is left. Estimated, not measured: tune on a real Mac.
     static func reservedWidth(for mode: NSToolbar.DisplayMode) -> CGFloat {
         switch mode {
-        case .iconOnly: 600
-        case .labelOnly: 640
-        default: 690
+        case .iconOnly: 645
+        case .labelOnly: 690
+        default: 745
         }
     }
 
@@ -113,12 +115,12 @@ final class MainToolbar: NSObject, NSToolbarDelegate {
     }
 
     func toolbarDefaultItemIdentifiers(_ toolbar: NSToolbar) -> [NSToolbarItem.Identifier] {
-        [ID.outline, ID.history, ID.recent, ID.open, .flexibleSpace, ID.title, ID.mode,
+        [ID.library, ID.outline, ID.history, ID.recent, ID.open, .flexibleSpace, ID.title, ID.mode,
          .flexibleSpace, ID.find, ID.notes]
     }
 
     func toolbarAllowedItemIdentifiers(_ toolbar: NSToolbar) -> [NSToolbarItem.Identifier] {
-        [ID.outline, ID.history, ID.recent, ID.open, ID.title, ID.mode, ID.find, ID.notes,
+        [ID.library, ID.outline, ID.history, ID.recent, ID.open, ID.title, ID.mode, ID.find, ID.notes,
          .space, .flexibleSpace]
     }
 
@@ -127,6 +129,11 @@ final class MainToolbar: NSObject, NSToolbarDelegate {
     func toolbar(_ toolbar: NSToolbar, itemForItemIdentifier identifier: NSToolbarItem.Identifier,
                  willBeInsertedIntoToolbar flag: Bool) -> NSToolbarItem? {
         switch identifier {
+        case ID.library:
+            let item = NSToolbarItem(itemIdentifier: identifier)
+            configure(item, "books.vertical", "书库", "我的书库 ⌘B", actions.library)
+            item.visibilityPriority = .high
+            return item
         case ID.outline:
             let item = flag ? outlineItem : NSToolbarItem(itemIdentifier: identifier)
             configure(item, "sidebar.left", "目录", "显示或隐藏目录 ⌘T", actions.outline)
@@ -226,6 +233,16 @@ final class MainToolbar: NSObject, NSToolbarDelegate {
         }
     }
 
+    /// Toolbars arranged before there was a library are restored without its button. Adds it once;
+    /// after that, a reader who takes it out keeps it out.
+    func addLibraryItemOnce(defaults: UserDefaults = .standard) {
+        let key = "DDReader.toolbarHasLibrary"
+        guard !defaults.bool(forKey: key) else { return }
+        defaults.set(true, forKey: key)
+        guard !toolbar.items.contains(where: { $0.itemIdentifier == ID.library }) else { return }
+        toolbar.insertItem(withItemIdentifier: ID.library, at: 0)
+    }
+
     private func configure(_ item: NSToolbarItem, _ symbol: String, _ label: String, _ toolTip: String,
                            _ action: Selector, target: AnyObject? = nil) {
         item.image = Self.symbol(symbol, label)
@@ -240,17 +257,19 @@ final class MainToolbar: NSObject, NSToolbarDelegate {
 
     var selectedModeIndex: Int { modeGroup?.selectedIndex ?? 0 }
 
-    func update(documentName: String?, canGoBack: Bool, canGoForward: Bool) {
+    func update(documentName: String?, canGoBack: Bool, canGoForward: Bool, inLibrary: Bool = false) {
         documentOpen = documentName != nil
         self.canGoBack = canGoBack
         self.canGoForward = canGoForward
         outlineItem.isEnabled = documentOpen
-        findItem.isEnabled = documentOpen
+        findItem.isEnabled = documentOpen || inLibrary
+        findItem.toolTip = inLibrary ? "搜索书库 ⌘F" : "文内查找 ⌘F"
+        notesButton.isEnabled = !inLibrary
         modeGroup?.isEnabled = documentOpen
         applyHistoryState()
         let name = documentName.map {
             $0.lowercased().hasSuffix(".pdf") ? String($0.dropLast(4)) : $0
-        } ?? "DD Reader"
+        } ?? (inLibrary ? "我的书库" : "DD Reader")
         if titleLabel.stringValue != name {
             titleLabel.stringValue = name
             titleLabel.toolTip = documentName
