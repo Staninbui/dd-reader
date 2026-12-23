@@ -1,0 +1,58 @@
+Building for debugging...
+[1 / 17]
+[2 / 12] DDReader
+[5 / 15] DDReader
+[15 / 25] DDReader
+[20 / 30] DDReader
+[23 / 29] DDReaderTests-product
+[25 / 31] DDReaderTests-product
+[31 / 34] DDReaderTests-product
+[32 / 34] DDReaderTests-product
+Build complete! (4.93 sec)
+◇ Test run started.
+↳ Testing Library Version: 2084
+↳ Target Platform: arm64e-apple-macos14.0
+◇ Suite FormReportTests started.
+◇ Suite FormFillingTests started.
+➜ Test report() skipped.
+➜ Test waysOfWriting() skipped.
+◇ Test textStandsUprightWhenPDFKitHandsOverAMirroredContext() started.
+◇ Test savingWritesACopyThatHoldsEveryValueAndLeavesTheFormAlone() started.
+◇ Test typingHappensInABoxThatShowsAllOfItAndTabGoesOn() started.
+◇ Test anEmptyMenuShowsItsArrowAndACopyLeavesTheArrowToItsReader() started.
+◇ Test onlyWholeNumbersTurnHalfWidth() started.
+◇ Test aBookWithoutAFormIsLeftToPDFKitAndCopyNamesCountUp() started.
+◇ Test everythingTypedStaysInsideTheBox() started.
+◇ Test aRoomyFieldKeepsTheFormsOwnSizeAndACellHoldsOneCharacter() started.
+✔ Suite FormReportTests passed after 0.001 seconds.
+◇ Test fontsFollowTheForm() started.
+◇ Test katakanaInAShortBoxIsNotCoveredByTheFieldBelow() started.
+◇ Test theSavedCopyShowsTheKatakanaInOtherReadersToo() started.
+◇ Test anAnnotatedCopyKeepsWhatWasTyped() started.
+◇ Test anEntryCanBeUndone() started.
+✔ Test typingHappensInABoxThatShowsAllOfItAndTabGoesOn() passed after 0.228 seconds.
+✔ Test aBookWithoutAFormIsLeftToPDFKitAndCopyNamesCountUp() passed after 0.241 seconds.
+✔ Test katakanaInAShortBoxIsNotCoveredByTheFieldBelow() passed after 0.278 seconds.
+CoreGraphics PDF has logged an error. Set environment variable "CG_PDF_VERBOSE" to learn more.
+✘ Test savingWritesACopyThatHoldsEveryValueAndLeavesTheFormAlone() recorded an issue at FormFillingTests.swift:373:13: Expectation failed: marked > unmarked + 100
+↳ the mark shows
+↳ marked > unmarked + 100 → false
+↳   marked → 0
+↳   unmarked + 100 → 100
+✘ Test savingWritesACopyThatHoldsEveryValueAndLeavesTheFormAlone() recorded an issue at FormFillingTests.swift:374:13: Expectation failed: try ink(page, in: field("agree", in: copy).bounds) > 100
+↳ try ink(page, in: field("agree", in: copy).bounds) > 100 → <not evaluated>
+✘ Test savingWritesACopyThatHoldsEveryValueAndLeavesTheFormAlone() failed after 0.314 seconds with 2 issues.
+✔ Test textStandsUprightWhenPDFKitHandsOverAMirroredContext() passed after 0.344 seconds.
+✔ Test aRoomyFieldKeepsTheFormsOwnSizeAndACellHoldsOneCharacter() passed after 0.344 seconds.
+2026-12-23 13:06:48.619 swiftpm-testing-helper[43114:109463809] Drawing a PDFPage when its PDFDocument is nil is unsupported.
+✔ Test theSavedCopyShowsTheKatakanaInOtherReadersToo() passed after 0.387 seconds.
+✔ Test everythingTypedStaysInsideTheBox() passed after 0.391 seconds.
+✔ Test anEntryCanBeUndone() passed after 0.397 seconds.
+✔ Test onlyWholeNumbersTurnHalfWidth() passed after 0.397 seconds.
+✔ Test fontsFollowTheForm() passed after 0.397 seconds.
+✔ Test anEmptyMenuShowsItsArrowAndACopyLeavesTheArrowToItsReader() passed after 0.404 seconds.
+✔ Test anAnnotatedCopyKeepsWhatWasTyped() passed after 0.417 seconds.
+✘ Suite FormFillingTests failed after 0.418 seconds with 2 issues.
+✘ Test run with 15 tests in 2 suites failed after 0.418 seconds with 2 issues.
+Note: Some test targets reported failures:
+  - DDReaderTests (Swift Testing)

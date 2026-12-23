@@ -1,0 +1,10 @@
+   8a5971e..b30ae3b  feature/form-filling -> origin/feature/form-filling
+HEAD is now at b30ae3b 空下拉格显示箭头；存出的单选钮和勾选框记住自己的名字；示例表单加菜单
+b30ae3b 空下拉格显示箭头；存出的单选钮和勾选框记住自己的名字；示例表单加菜单
+8a5971e 存出的文件每格只有一层字，再打开能接着改；下拉箭头恢复显示
+6a54596 半角转换只动数字
+7152c07 表单改用自己的输入框，勾选标记自己画，修正屏幕上倒置的字
+ Sources/DDReader/FormFilling.swift         | 95 ++++++++++++++++++++---------
+ Sources/DDReader/PDFMarkup.swift           |  2 +-
+ Tests/DDReaderTests/FormFillingTests.swift | 98 ++++++++++++++++++++++++------
+ 3 files changed, 145 insertions(+), 50 deletions(-)

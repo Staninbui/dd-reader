@@ -38,3 +38,14 @@ r2-g3、r2-h5、r2-report/saved-page1.png、text-1.png、text-2.png。勾选框�
 - 不通过 2:477 个测试(不含 ColumnTests)有 2 项失败:FormFillingTests.swift:372、:316(.valuesLost)。ColumnTests 8 个通过。
 - 关窗口前的询问正常(r3-d)。
 - 第 2 轮的 PDF 之前被 .gitignore 挡住没推上来,本次一并补上。
+
+---
+
+# 第 4 轮(提交 b30ae3b,macOS 27.0.1,Swift 6.4)
+
+## 结论:不通过(单元测试 2 处失败;界面步骤通过,另有一处外观问题)
+- 编译通过,没有本地修改(所以没有 r4-local-fix.diff)。
+- 失败:FormFillingTests.swift:373(marked → 0)、:374,都在 savingWritesACopyThatHoldsEveryValueAndLeavesTheFormAlone。完整测试 478 个只有这一项失败;ColumnTests 8 个通过。
+- 空下拉格的 ▼ 前台、后台都能看到(r4-a*、r4-b*);存盘件每格一层字,勾和下拉正确(r4-d*);重开、改、再存正常(r4-e*)。
+- 外观问题:重开后被取消勾选的框,在第二次存盘件里变成细而浅的小方框(r4-e5、r4-e6);app 里正常(r4-e7)。
+- 小现象:选了下拉项后,蓝色下拉控件点空白处和文字格不会收起,点另一个勾选框才收起(r4-b3、r4-b4)。

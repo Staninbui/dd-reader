@@ -1,0 +1,18 @@
+radio state: before [0, 1] after ["0 A [B]", "0 Yes [B]"]
+radio state, others off: before [0, 0] after ["0 Yes []", "0 Yes []"]
+radio string: before [0, 1] after ["0 A [B]", "0 Yes [B]"]
+radio string on all: before [0, 1] after ["0 Yes [B]", "0 Yes [B]"]
+radio state and string: before [0, 1] after ["0 A [B]", "0 Yes [B]"]
+radio state and string on all: before [0, 1] after ["0 Yes [B]", "0 Yes [B]"]
+radio state, then its name again: before [0, 1] after ["0 A [B]", "0 Yes [B]"]
+radio state, name and string: before [0, 1] after ["0 A [B]", "0 Yes [B]"]
+buttons, names kept false, read: radio and check box ["0 Yes [B]", "0 Yes [On]"]
+buttons, names kept false, restored: radio and check box ["0 Yes [B]", "0 Yes [On]"]
+buttons, names kept true, read: radio and check box ["0 Yes [B]", "0 Yes [On]"]
+buttons, names kept true, restored: radio and check box ["1 B [B]", "1 On [On]"]
+one layer of text: ink 3332
+text-flat.pdf flattened: ink 3331 value [nil] description [nil] font -1.0
+text-0.pdf value left as it is: ink 6751 value [サイトウ ヒロシ] description [nil] font 11.0
+text-1.pdf text kept in the description: ink 3332 value [] description [DD Reader：サイトウ ヒロシ] font 11.0
+text-2.pdf font 1 pt: ink 4291 value [サイトウ ヒロシ] description [nil] font 12.0
+text-3.pdf font 0.5 pt: ink 4291 value [サイトウ ヒロシ] description [nil] font 12.0
