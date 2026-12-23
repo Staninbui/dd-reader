@@ -1,0 +1,50 @@
+Building for debugging...
+Build complete! (0.19 sec)
+◇ Test run started.
+↳ Testing Library Version: 2084
+↳ Target Platform: arm64e-apple-macos14.0
+◇ Suite FormFillingTests started.
+◇ Suite FormReportTests started.
+◇ Test everythingTypedStaysInsideTheBox() started.
+◇ Test savingWritesACopyThatHoldsEveryValueAndLeavesTheFormAlone() started.
+◇ Test anEntryCanBeUndone() started.
+◇ Test aRoomyFieldKeepsTheFormsOwnSizeAndACellHoldsOneCharacter() started.
+◇ Test fontsFollowTheForm() started.
+◇ Test theSavedCopyShowsTheKatakanaInOtherReadersToo() started.
+◇ Test anAnnotatedCopyKeepsWhatWasTyped() started.
+◇ Test katakanaInAShortBoxIsNotCoveredByTheFieldBelow() started.
+➜ Test report() skipped.
+➜ Test waysOfWriting() skipped.
+◇ Test textStandsUprightWhenPDFKitHandsOverAMirroredContext() started.
+◇ Test aBookWithoutAFormIsLeftToPDFKitAndCopyNamesCountUp() started.
+◇ Test anEmptyMenuShowsItsArrowAndACopyLeavesTheArrowToItsReader() started.
+◇ Test typingHappensInABoxThatShowsAllOfItAndTabGoesOn() started.
+◇ Test switchedButtonsGetTheirNamedState() started.
+◇ Test onlyWholeNumbersTurnHalfWidth() started.
+✔ Suite FormReportTests passed after 0.001 seconds.
+✔ Test everythingTypedStaysInsideTheBox() passed after 0.009 seconds.
+✔ Test fontsFollowTheForm() passed after 0.009 seconds.
+CoreGraphics PDF has logged an error. Set environment variable "CG_PDF_VERBOSE" to learn more.
+✔ Test anAnnotatedCopyKeepsWhatWasTyped() passed after 0.102 seconds.
+✔ Test aRoomyFieldKeepsTheFormsOwnSizeAndACellHoldsOneCharacter() passed after 0.104 seconds.
+✔ Test aBookWithoutAFormIsLeftToPDFKitAndCopyNamesCountUp() passed after 0.112 seconds.
+✔ Test anEmptyMenuShowsItsArrowAndACopyLeavesTheArrowToItsReader() passed after 0.119 seconds.
+✔ Test anEntryCanBeUndone() passed after 0.124 seconds.
+2026-12-23 14:03:44.295 swiftpm-testing-helper[48699:109529546] Drawing a PDFPage when its PDFDocument is nil is unsupported.
+✔ Test theSavedCopyShowsTheKatakanaInOtherReadersToo() passed after 0.168 seconds.
+✔ Test katakanaInAShortBoxIsNotCoveredByTheFieldBelow() passed after 0.200 seconds.
+✘ Test savingWritesACopyThatHoldsEveryValueAndLeavesTheFormAlone() recorded an issue at FormFillingTests.swift:397:13: Expectation failed: try ink(secondPage, in: pair[1]) < 100
+↳ no mark is left behind
+↳ try ink(secondPage, in: pair[1]) < 100 → <not evaluated>
+✘ Test savingWritesACopyThatHoldsEveryValueAndLeavesTheFormAlone() failed after 0.237 seconds with 1 issue.
+✘ Test switchedButtonsGetTheirNamedState() recorded an issue at FormFillingTests.swift:428:9: Expectation failed: try radios(in: copy).map(\.buttonWidgetState) == [.offState, .onState]
+↳ try radios(in: copy).map(\.buttonWidgetState) == [.offState, .onState] → <not evaluated>
+✘ Test switchedButtonsGetTheirNamedState() failed after 0.239 seconds with 1 issue.
+↳ /// The state PDFKit leaves out of a button it switched is put back, and nothing else changes.
+✔ Test typingHappensInABoxThatShowsAllOfItAndTabGoesOn() passed after 0.388 seconds.
+✔ Test onlyWholeNumbersTurnHalfWidth() passed after 0.399 seconds.
+✔ Test textStandsUprightWhenPDFKitHandsOverAMirroredContext() passed after 0.429 seconds.
+✘ Suite FormFillingTests failed after 0.429 seconds with 2 issues.
+✘ Test run with 16 tests in 2 suites failed after 0.429 seconds with 2 issues.
+Note: Some test targets reported failures:
+  - DDReaderTests (Swift Testing)

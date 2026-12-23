@@ -1,0 +1,11 @@
+   b30ae3b..89fdba2  feature/form-filling -> origin/feature/form-filling
+HEAD is now at 89fdba2 存出的勾选框和单选钮在别的阅读器里也显示
+89fdba2 存出的勾选框和单选钮在别的阅读器里也显示
+b30ae3b 空下拉格显示箭头；存出的单选钮和勾选框记住自己的名字；示例表单加菜单
+8a5971e 存出的文件每格只有一层字，再打开能接着改；下拉箭头恢复显示
+ Sources/DDReader/FormButtonRepair.swift    | 292 +++++++++++++++++++++++++++++
+ Sources/DDReader/FormFilling.swift         |  20 +-
+ Sources/DDReader/PDFFileWriter.swift       |  10 +-
+ Sources/DDReader/PDFMarkup.swift           |   3 +-
+ Tests/DDReaderTests/FormFillingTests.swift |  51 ++++-
+ 5 files changed, 363 insertions(+), 13 deletions(-)
