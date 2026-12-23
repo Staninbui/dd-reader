@@ -1,0 +1,90 @@
+{
+ "version": 1,
+ "records": [
+  {
+   "id": "4E9D8F4F-56BE-58A1-A86E-2FA6DA6F455D",
+   "fingerprint": "a4e27830ce07c7f41dfe4e78bdda4278e68058b1fbaf0ccb1b453983616f8b1f",
+   "displayName": "海岸线上的数学.pdf",
+   "lastPath": "/tmp/ddr-library/samples/files/海岸线上的数学.pdf",
+   "pageCount": 140,
+   "location": {
+    "pageIndex": 30,
+    "pointX": 306.0,
+    "pointY": 396.0,
+    "fractionX": 0.5,
+    "fractionY": 0.5,
+    "scale": 1.0,
+    "fitsWidth": true
+   },
+   "lastOpenedAt": "2026-12-23T12:00:00Z"
+  },
+  {
+   "id": "330BEFAD-8150-579C-AE55-DF66BE6DF62C",
+   "fingerprint": "e876cc56320a2b576cc133c06304ac639745d96d496431e30628caaf81cee881",
+   "displayName": "2503.01234v2.pdf",
+   "lastPath": "/tmp/ddr-library/samples/files/2503.01234v2.pdf",
+   "pageCount": 19,
+   "location": {
+    "pageIndex": 9,
+    "pointX": 306.0,
+    "pointY": 396.0,
+    "fractionX": 0.5,
+    "fractionY": 0.5,
+    "scale": 1.0,
+    "fitsWidth": true
+   },
+   "lastOpenedAt": "2026-12-22T12:00:00Z"
+  },
+  {
+   "id": "33DA1A49-78D3-5563-BB11-E7C23BB67846",
+   "fingerprint": "9c1e1a8764164e8674d7f1469500e89ce703d089c2d499b4a138934ea9fa6fba",
+   "displayName": "Designing Quiet Software.pdf",
+   "lastPath": "/tmp/ddr-library/samples/files/Designing Quiet Software.pdf",
+   "pageCount": 160,
+   "location": {
+    "pageIndex": 98,
+    "pointX": 306.0,
+    "pointY": 396.0,
+    "fractionX": 0.5,
+    "fractionY": 0.5,
+    "scale": 1.0,
+    "fitsWidth": true
+   },
+   "lastOpenedAt": "2026-12-20T12:00:00Z"
+  },
+  {
+   "id": "03F8E535-6D22-5BAC-A51E-AC21309E29AE",
+   "fingerprint": "e2f8a2b7aa12b977832d3c320b2a608b3b31eeb78911b69c4248cdda70244a69",
+   "displayName": "deleted-later.pdf",
+   "lastPath": "/tmp/ddr-library/samples/files/late/deleted-later.pdf",
+   "pageCount": 8,
+   "location": {
+    "pageIndex": 3,
+    "pointX": 306.0,
+    "pointY": 396.0,
+    "fractionX": 0.5,
+    "fractionY": 0.5,
+    "scale": 1.0,
+    "fitsWidth": true
+   },
+   "lastOpenedAt": "2026-12-19T12:00:00Z"
+  },
+  {
+   "id": "A80BB8B1-E83F-5D4B-8DA8-4786A813BBC3",
+   "fingerprint": "5613a6a76ac33c274022b729bb0bb062280685e820d7197ee12973b3e1637316",
+   "displayName": "p1187-weiss.pdf",
+   "lastPath": "/tmp/ddr-library/samples/files/p1187-weiss.pdf",
+   "pageCount": 14,
+   "location": {
+    "pageIndex": 0,
+    "pointX": 306.0,
+    "pointY": 396.0,
+    "fractionX": 0.5,
+    "fractionY": 0.5,
+    "scale": 1.0,
+    "fitsWidth": true
+   },
+   "lastOpenedAt": "2026-12-12T12:00:00Z"
+  }
+ ]
+}

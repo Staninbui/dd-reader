@@ -1,0 +1,83 @@
+{
+ "version": 1,
+ "documents": {
+  "e876cc56320a2b576cc133c06304ac639745d96d496431e30628caaf81cee881": {
+   "displayName": "2503.01234v2.pdf",
+   "pageCount": 19,
+   "lastPath": "/tmp/ddr-library/samples/files/2503.01234v2.pdf",
+   "updatedAt": "2026-12-22T12:00:00Z"
+  },
+  "a4e27830ce07c7f41dfe4e78bdda4278e68058b1fbaf0ccb1b453983616f8b1f": {
+   "displayName": "海岸线上的数学.pdf",
+   "pageCount": 140,
+   "lastPath": "/tmp/ddr-library/samples/files/海岸线上的数学.pdf",
+   "updatedAt": "2026-12-22T12:00:00Z"
+  }
+ },
+ "highlights": [],
+ "notes": [
+  {
+   "id": "E1407479-3136-56C0-9908-BB02FB0339E2",
+   "documentFingerprint": "e876cc56320a2b576cc133c06304ac639745d96d496431e30628caaf81cee881",
+   "documentTitle": "2503.01234v2.pdf",
+   "pageCount": 19,
+   "source": {
+    "pageIndex": 1,
+    "rawQuote": "Readers move between figures and text many times before a claim settles.",
+    "normalizedQuote": "Readers move between figures and text many times before a claim settles.",
+    "prefix": "",
+    "suffix": "",
+    "lineRects": [
+     {
+      "x": 54,
+      "y": 500,
+      "width": 230,
+      "height": 14
+     }
+    ],
+    "lineRanges": [
+     {
+      "location": 0,
+      "length": 72
+     }
+    ],
+    "columnFractionX": 0.25
+   },
+   "thought": "这里和 Weiss 的缓存结论相反，回头核对",
+   "createdAt": "2026-12-22T12:00:00Z",
+   "updatedAt": "2026-12-22T12:00:00Z"
+  },
+  {
+   "id": "3C480084-0BEC-5EE3-A530-E96A1170273A",
+   "documentFingerprint": "a4e27830ce07c7f41dfe4e78bdda4278e68058b1fbaf0ccb1b453983616f8b1f",
+   "documentTitle": "海岸线上的数学.pdf",
+   "pageCount": 140,
+   "source": {
+    "pageIndex": 3,
+    "rawQuote": "The effect holds for short and long documents",
+    "normalizedQuote": "The effect holds for short and long documents",
+    "prefix": "",
+    "suffix": "",
+    "lineRects": [
+     {
+      "x": 54,
+      "y": 500,
+      "width": 230,
+      "height": 14
+     }
+    ],
+    "lineRanges": [
+     {
+      "location": 0,
+      "length": 45
+     }
+    ],
+    "columnFractionX": 0.25
+   },
+   "thought": "可以做成课堂小练习",
+   "createdAt": "2026-12-22T12:00:00Z",
+   "updatedAt": "2026-12-22T12:00:00Z"
+  }
+ ],
+ "drafts": []
+}
