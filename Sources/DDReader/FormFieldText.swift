@@ -3,12 +3,12 @@ import CoreText
 
 /// Lays out what the reader typed into a PDF text field so that all of it stays inside the field.
 ///
-/// Furigana boxes on Japanese forms are only about as tall as one character. A layout that keeps the
-/// field's nominal font size, or leaves room for a Latin font's ascent, puts part of the katakana
-/// outside the box. Here the size gives way first: down to the box's height, then to its width.
+/// PDFKit keeps the field's font size whatever the box. The furigana box on the 基礎控除申告書 is
+/// 10 pt tall and its text 12 pt, laid out from the top with a margin, so only the upper edge of the
+/// katakana showed. Here the size gives way: down to the box's height, then to its width.
 struct FormFieldText {
     struct Style {
-        /// The font the form asks for. A size of 0 means "fit the box".
+        /// The font the form asks for. A size below 1 means "fit the box".
         var font: NSFont?
         var multiline = false
         /// Character boxes ("comb"), one per character. 0 when the field is not divided.
@@ -59,12 +59,13 @@ struct FormFieldText {
 
     /// The font to draw with. On Japanese forms the usual fonts (MS 明朝, 小塚, 平成…) are neither
     /// embedded nor on a Mac, so the matching Hiragino stands in; its line is exactly one em tall.
-    static func font(for style: Style, size: CGFloat) -> NSFont {
+    static func font(for text: String, style: Style, size: CGFloat) -> NSFont {
         let name = (style.font?.fontName ?? "").lowercased()
-        let isMincho = ["mincho", "ryumin", "serif", "times", "song", "ming", "kozmin", "heiseimin"].contains { name.contains($0) }
-        let isGothic = ["gothic", "kozgo", "heiseikaku", "meiryo", "hiragino"].contains { name.contains($0) }
+        let isMincho = ["mincho", "hiramin", "kozmin", "heiseimin", "ryumin", "song", "ming"].contains { name.contains($0) }
+        let isGothic = ["gothic", "hiragino", "hirakaku", "kozgo", "heiseikaku", "meiryo"].contains { name.contains($0) }
             && !name.contains("century")
-        if style.japanese || (isMincho && !name.contains("times")) || isGothic {
+        // Amounts in Arial stay in Arial.
+        if isMincho || isGothic || style.japanese && !text.allSatisfy(\.isASCII) {
             if let font = NSFont(name: isMincho ? "HiraMinProN-W3" : "HiraginoSans-W3", size: size) { return font }
         }
         if let declared = style.font, let font = NSFont(name: declared.fontName, size: size) { return font }
@@ -72,7 +73,7 @@ struct FormFieldText {
     }
 
     private static func attributed(_ text: String, style: Style, size: CGFloat) -> NSAttributedString {
-        var attributes: [NSAttributedString.Key: Any] = [.font: font(for: style, size: size)]
+        var attributes: [NSAttributedString.Key: Any] = [.font: font(for: text, style: style, size: size)]
         if style.japanese {
             attributes[NSAttributedString.Key(kCTLanguageAttributeName as String)] = "ja"
         }
@@ -93,7 +94,7 @@ struct FormFieldText {
     }
 
     private static func wantedSize(_ style: Style) -> CGFloat {
-        guard let size = style.font?.pointSize, size > 0 else { return automaticSize }
+        guard let size = style.font?.pointSize, size >= 1 else { return automaticSize }
         return size
     }
 

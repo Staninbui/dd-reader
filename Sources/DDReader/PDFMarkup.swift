@@ -175,7 +175,10 @@ enum AnnotatedPDFExport {
         // What was typed into the form's fields belongs in the copy too.
         let formDelegate = FormDocumentDelegate.attach(to: document)
         defer { withExtendedLifetime(formDelegate) {} }
-        if !formValues.isEmpty { FormFilling.apply(formValues, to: document) }
+        if formDelegate != nil {
+            FormFilling.apply(formValues, to: document)
+            FormFilling.quietFonts(in: document)
+        }
 
         let now = Date()
         var markCount = 0, noteCount = 0, stickyCount = 0, textBoxCount = 0

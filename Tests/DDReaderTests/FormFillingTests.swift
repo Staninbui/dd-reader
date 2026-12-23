@@ -167,6 +167,13 @@ struct FormFillingTests {
         }
     }
 
+    @Test func fontsFollowTheForm() {
+        let mincho = NSFont(name: "HiraMinProN-W3", size: 12), arial = NSFont(name: "ArialMT", size: 11)
+        #expect(FormFieldText.font(for: "サイトウ", style: .init(font: mincho, japanese: true), size: 9).fontName == "HiraMinProN-W3")
+        #expect(FormFieldText.font(for: "1234567", style: .init(font: arial, japanese: true), size: 11).fontName == "ArialMT")
+        #expect(FormFieldText.font(for: "百万円", style: .init(font: arial, japanese: true), size: 11).fontName == "HiraginoSans-W3")
+    }
+
     @Test func aRoomyFieldKeepsTheFormsOwnSizeAndACellHoldsOneCharacter() {
         let font = NSFont(name: "HiraMinProN-W3", size: 11)
         let roomy = CGRect(x: 0, y: 0, width: 300, height: 40)
@@ -267,6 +274,21 @@ struct FormFillingTests {
             let page = try #require(PDFDocument(url: copyURL)?.page(at: 0))
             let shown = try ink(page, in: kana.bounds)
             #expect(Double(shown) > Double(whole) * 0.9, "only \(shown) of \(whole) ink pixels show")
+            #expect(Double(shown) < Double(whole) * 1.08, "\(shown) ink pixels for \(whole): the text is drawn twice")
+
+            // Opened here again it looks and edits as before, and a second save is as clean.
+            let again = Reader()
+            try again.open(copyURL)
+            let reopened = try #require(field("kana", in: again.view.document) as? FormFieldAnnotation)
+            #expect(reopened.font?.pointSize == kana.font?.pointSize)
+            #expect(!again.hasUnsavedForm())
+            try field("name", in: again.view.document).widgetStringValue = "斎藤 博"
+            let secondURL = dir.appendingPathComponent("second.pdf")
+            try again.saveForm(to: secondURL)
+            let second = try #require(PDFDocument(url: secondURL)?.page(at: 0))
+            let shownAgain = try ink(second, in: kana.bounds)
+            #expect(Double(shownAgain) > Double(whole) * 0.9 && Double(shownAgain) < Double(whole) * 1.08,
+                    "\(shownAgain) ink pixels for \(whole)")
         }
     }
 
@@ -348,6 +370,10 @@ struct FormReportTests {
             parts.append("comb=\(field.hasComb) max=\(field.maximumLength) readonly=\(field.isReadOnly)")
             parts.append("bg=\(look?.backgroundColor?.description ?? "none") border=\(look?.borderColor?.description ?? "none")")
             parts.append("pdfkitBG=\(field.backgroundColor?.description ?? "none") rotation=\(look?.rotation ?? 0)")
+            if field.widgetFieldType == .button {
+                parts.append("control=\(field.widgetControlType.rawValue) on=\(field.buttonWidgetStateString) state=\(field.buttonWidgetState.rawValue)")
+            }
+            if let choices = field.choices { parts.append("choices=\(choices)") }
             parts.append("value=[\(field.widgetStringValue ?? "")] coveredBy=\(covering)")
             lines.append(parts.joined(separator: " "))
         }
@@ -355,7 +381,9 @@ struct FormReportTests {
         let texts = fields.filter { $0.field.widgetFieldType == .text && !$0.field.isReadOnly }
         for document in [stock, ours] {
             for (_, field) in FormFilling.fields(of: document) where field.widgetFieldType == .text && !field.isReadOnly {
-                if field.isMultiline {
+                if field.isMultiline && field.bounds.height < 12 {
+                    field.widgetStringValue = "サイトウ ヒロシ"
+                } else if field.isMultiline {
                     field.widgetStringValue = "埼玉県川口市どこか一丁目二番三号"
                 } else if field.maximumLength > 0 {
                     field.widgetStringValue = String("1234567890123456".prefix(field.maximumLength))
@@ -364,7 +392,19 @@ struct FormReportTests {
                 }
             }
         }
-        let short = texts.filter { $0.field.maximumLength == 0 && $0.field.bounds.width > 40 }
+        // One button of every group, and the second entry of every menu.
+        for document in [stock, ours] {
+            var groups: Set<String> = []
+            for (_, field) in FormFilling.fields(of: document) where !field.isReadOnly {
+                if field.widgetFieldType == .button, field.widgetControlType != .pushButtonControl,
+                   groups.insert(field.fieldName ?? "").inserted {
+                    field.buttonWidgetState = .onState
+                } else if field.widgetFieldType == .choice, let choices = field.choices, choices.count > 1 {
+                    field.widgetStringValue = choices[1]
+                }
+            }
+        }
+        let short = texts.filter { $0.field.bounds.width > 40 }
             .sorted { $0.field.bounds.height < $1.field.bounds.height }.prefix(8)
         for (name, document) in [("pdfkit", stock), ("app", ours)] {
             for index in 0..<document.pageCount {
@@ -388,16 +428,81 @@ struct FormReportTests {
         }
         try lines.joined(separator: "\n").write(to: folder.appendingPathComponent("report.txt"), atomically: true, encoding: .utf8)
 
-        let values = FormFilling.changes(from: FormFilling.values(of: try #require(PDFDocument(url: source))),
-                                         to: FormFilling.values(of: ours))
+        // Written without the check that would throw the file away, so a loss can be looked at.
         let saved = folder.appendingPathComponent("saved.pdf")
-        try FormFilling.write(source: source, values: values, to: saved)
+        FormFilling.quietFonts(in: ours)
+        try PDFFileWriter.write(ours, to: saved)
         let reread = try #require(PDFDocument(url: saved))
+        let wanted = FormFilling.values(of: ours), kept = FormFilling.values(of: reread)
+        let lost = wanted.filter { !FormFilling.same(kept[$0.key], $0.value) }
+        let losses = lost.map { "\($0.key.page + 1)#\($0.key.index) wanted \($0.value) kept \(String(describing: kept[$0.key]))" }
+        try (["lost \(lost.count)"] + losses.sorted()).joined(separator: "\n")
+            .write(to: folder.appendingPathComponent("lost.txt"), atomically: true, encoding: .utf8)
+        for (key, field) in short {
+            guard let page = reread.page(at: key.page) else { continue }
+            try Self.picture(page, area: field.bounds.insetBy(dx: -12, dy: -12), scale: 8,
+                             to: folder.appendingPathComponent("saved-p\(key.page + 1)-field\(key.index).png"))
+        }
         for index in 0..<reread.pageCount {
             guard let page = reread.page(at: index) else { continue }
             try Self.picture(page, area: page.bounds(for: .mediaBox), scale: 3,
                              to: folder.appendingPathComponent("saved-page\(index + 1).png"))
         }
+    }
+
+    /// Which way of setting a radio button survives being written, and which ways of keeping PDFKit
+    /// from drawing a value a second time work. Prints one line for each.
+    @Test(.enabled(if: FormReportTests.output != nil)) func waysOfWriting() throws {
+        let folder = URL(fileURLWithPath: (try #require(Self.output) as NSString).expandingTildeInPath, isDirectory: true)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        let blank = folder.appendingPathComponent("made-up-form.pdf")
+        try SampleForm.data().write(to: blank)
+        var lines: [String] = []
+
+        func buttons(_ document: PDFDocument) -> [PDFAnnotation] {
+            (document.page(at: 0)?.annotations ?? []).filter { $0.bounds.minY == 70 }.sorted { $0.bounds.minX < $1.bounds.minX }
+        }
+        let radioWays: [(String, ([PDFAnnotation]) -> Void)] = [
+            ("state", { $0[1].buttonWidgetState = .onState }),
+            ("state, others off", { $0[1].buttonWidgetState = .onState; $0[0].buttonWidgetState = .offState }),
+            ("string", { $0[1].widgetStringValue = $0[1].buttonWidgetStateString }),
+            ("string on all", { all in all.forEach { $0.widgetStringValue = all[1].buttonWidgetStateString } }),
+            ("state and string", { $0[1].buttonWidgetState = .onState; $0[1].widgetStringValue = $0[1].buttonWidgetStateString }),
+            ("state and string on all", { all in
+                all[1].buttonWidgetState = .onState
+                all.forEach { $0.widgetStringValue = all[1].buttonWidgetStateString }
+            })
+        ]
+        for (index, way) in radioWays.enumerated() {
+            let document = try #require(PDFDocument(url: blank))
+            way.1(buttons(document))
+            let before = buttons(document).map(\.buttonWidgetState.rawValue)
+            let url = folder.appendingPathComponent("radio-\(index).pdf")
+            try #require(document.write(to: url))
+            let copy = try #require(PDFDocument(url: url))
+            let after = buttons(copy).map { "\($0.buttonWidgetState.rawValue) \($0.buttonWidgetStateString) [\($0.widgetStringValue ?? "nil")]" }
+            lines.append("radio \(way.0): before \(before) after \(after)")
+        }
+
+        let textWays: [(String, Bool, (PDFAnnotation) -> Void)] = [
+            ("PDFKit alone", false, { _ in }), ("app drawing", true, { _ in }),
+            ("app drawing, read-only", true, { $0.isReadOnly = true })
+        ]
+        for (index, way) in textWays.enumerated() {
+            let document = try #require(PDFDocument(url: blank))
+            let delegate = way.1 ? FormDocumentDelegate.attach(to: document) : nil
+            defer { withExtendedLifetime(delegate) {} }
+            let kana = try #require(document.page(at: 0)?.annotations.first { $0.fieldName == "kana" })
+            kana.widgetStringValue = "サイトウ ヒロシ"
+            way.2(kana)
+            let url = folder.appendingPathComponent("text-\(index).pdf")
+            try #require(document.write(to: url))
+            let page = try #require(PDFDocument(url: url)?.page(at: 0))
+            try Self.picture(page, area: kana.bounds.insetBy(dx: -12, dy: -12), scale: 8,
+                             to: folder.appendingPathComponent("text-\(index).png"))
+            lines.append("text-\(index) is \(way.0)")
+        }
+        try lines.joined(separator: "\n").write(to: folder.appendingPathComponent("ways.txt"), atomically: true, encoding: .utf8)
     }
 
     private static func hasXFA(_ document: PDFDocument) -> Bool {

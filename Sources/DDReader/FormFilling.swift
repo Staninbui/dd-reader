@@ -22,6 +22,7 @@ final class FormDocumentDelegate: NSObject, PDFDocumentDelegate {
         let delegate = FormDocumentDelegate()
         document.delegate = delegate
         delegate.isJapanese = document.page(at: 0)?.string.map(FormFilling.hasKana) ?? false
+        FormFilling.restoreFonts(in: document)
         return delegate
     }
 }
@@ -35,13 +36,26 @@ final class FormFieldAnnotation: PDFAnnotation {
         value(forAnnotationKey: .widgetAppearanceDictionary) as? PDFAppearanceCharacteristics
     }
 
-    private var drawsOwnText: Bool {
+    var drawsOwnText: Bool {
         widgetFieldType == .text && !isPasswordField && (characteristics?.rotation ?? 0) == 0
+    }
+
+    /// Set in a written copy, whose own font is shrunk away. See `FormFilling.quietFonts`.
+    static let sizeKey = PDFAnnotationKey(rawValue: "DDReaderFontSize")
+
+    var realFontSize: CGFloat? {
+        // A string here; a number if a writer on the way turned it into one.
+        switch value(forAnnotationKey: Self.sizeKey) {
+        case let text as String: Double(text).map { CGFloat($0) }
+        case let number as NSNumber: CGFloat(number.doubleValue)
+        default: nil
+        }
     }
 
     var textStyle: FormFieldText.Style {
         let divided = hasComb && !isMultiline && maximumLength > 0
-        return FormFieldText.Style(font: font, multiline: isMultiline,
+        let declared = realFontSize.flatMap { size in font.flatMap { NSFont(name: $0.fontName, size: size) } } ?? font
+        return FormFieldText.Style(font: declared, multiline: isMultiline,
                                    combCells: divided ? maximumLength : 0, alignment: alignment,
                                    japanese: (page?.document?.delegate as? FormDocumentDelegate)?.isJapanese ?? false)
     }
@@ -166,6 +180,29 @@ enum FormFilling {
         for field in buttonsOn { field.buttonWidgetState = .onState }
     }
 
+    /// Call before writing a document. PDFKit, and so 预览, draws a field's saved appearance and then
+    /// its value once more in its own layout, which showed every entry twice. Shrinking the font it
+    /// uses for that to nothing leaves only the appearance, which every reader shows alike. The
+    /// value stays in the field, and the real size beside it for the next time it is opened here.
+    static func quietFonts(in document: PDFDocument) {
+        for (_, field) in fields(of: document) {
+            guard let field = field as? FormFieldAnnotation, field.drawsOwnText,
+                  field.widgetStringValue?.isEmpty == false, field.realFontSize == nil, let font = field.font else { continue }
+            field.setValue(String(Double(font.pointSize)), forAnnotationKey: FormFieldAnnotation.sizeKey)
+            field.font = NSFont(name: font.fontName, size: quietSize)
+        }
+    }
+
+    static let quietSize: CGFloat = 0.1
+
+    static func restoreFonts(in document: PDFDocument) {
+        for (_, field) in fields(of: document) {
+            guard let field = field as? FormFieldAnnotation, let font = field.font, font.pointSize < 1 else { continue }
+            field.font = NSFont(name: font.fontName, size: field.realFontSize ?? FormFieldText.automaticSize)
+            field.removeValue(forAnnotationKey: FormFieldAnnotation.sizeKey)
+        }
+    }
+
     /// "Form（已填写）.pdf" next to the original, numbered when that is the open file itself.
     static func suggestedFileName(for url: URL) -> String {
         let base = url.deletingPathExtension().lastPathComponent
@@ -190,6 +227,7 @@ enum FormFilling {
         let delegate = FormDocumentDelegate.attach(to: document)
         try withExtendedLifetime(delegate) {
             apply(values, to: document)
+            quietFonts(in: document)
             do {
                 try PDFFileWriter.write(document, to: dst) { written in
                     guard let copy = PDFDocument(url: written) else { return false }
