@@ -27,3 +27,14 @@ r2-g3、r2-h5、r2-report/saved-page1.png、text-1.png、text-2.png。勾选框�
 - 修正后 477 个(不含 ColumnTests)有 3 项失败、共 5 处;ColumnTests 8 个通过。
 - ways.txt:各种写单选钮的方式,存盘后读回都没有保住选中状态(示例表单);真实空白表的 lost.txt 是 lost 0。
 - 文件:r2-a*…r2-i 对应验收步骤;r2-saved-1/2.pdf 是两次存盘结果。
+
+---
+
+# 第 3 轮(提交 8a5971e,macOS 27.0.1,Swift 6.4)
+
+## 结论:不通过(只剩两处)
+- 存出的文件重影已解决:预览里每格一层字,フリガナ完整,勾和下拉正确;重开、改、再存同样正常(r3-b*、r3-c*)。
+- 不通过 1:空的下拉格在 app 里仍看不到 ▼(r3-a*);预览里看得到。
+- 不通过 2:477 个测试(不含 ColumnTests)有 2 项失败:FormFillingTests.swift:372、:316(.valuesLost)。ColumnTests 8 个通过。
+- 关窗口前的询问正常(r3-d)。
+- 第 2 轮的 PDF 之前被 .gitignore 挡住没推上来,本次一并补上。

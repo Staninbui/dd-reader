@@ -1,0 +1,15 @@
+ * branch            feature/form-filling -> FETCH_HEAD
+   6a54596..8a5971e  feature/form-filling -> origin/feature/form-filling
+HEAD is now at 8a5971e 存出的文件每格只有一层字，再打开能接着改；下拉箭头恢复显示
+8a5971e 存出的文件每格只有一层字，再打开能接着改；下拉箭头恢复显示
+6a54596 半角转换只动数字
+7152c07 表单改用自己的输入框，勾选标记自己画，修正屏幕上倒置的字
+存出的文件每格只有一层字，再打开能接着改；下拉箭头恢复显示
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+
+ README.md                                  |  2 +-
+ Sources/DDReader/FormFilling.swift         | 88 +++++++++++++++++-------------
+ Sources/DDReader/PDFMarkup.swift           |  2 +-
+ Tests/DDReaderTests/FormFillingTests.swift | 84 ++++++++++++++++++++--------
+ 4 files changed, 113 insertions(+), 63 deletions(-)

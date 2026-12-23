@@ -1,0 +1,52 @@
+Building for debugging...
+[2 / 12] DDReader
+[5 / 15] DDReader
+[8 / 18] DDReader
+[16 / 22] DDReaderTests-product
+[18 / 24] DDReaderTests-product
+[23 / 25] DDReaderTests-product
+Build complete! (3.84 sec)
+◇ Test run started.
+↳ Testing Library Version: 2084
+↳ Target Platform: arm64e-apple-macos14.0
+◇ Suite FormFillingTests started.
+◇ Suite FormReportTests started.
+◇ Test textStandsUprightWhenPDFKitHandsOverAMirroredContext() started.
+◇ Test aBookWithoutAFormIsLeftToPDFKitAndCopyNamesCountUp() started.
+◇ Test typingHappensInABoxThatShowsAllOfItAndTabGoesOn() started.
+◇ Test savingWritesACopyThatHoldsEveryValueAndLeavesTheFormAlone() started.
+◇ Test fontsFollowTheForm() started.
+◇ Test everythingTypedStaysInsideTheBox() started.
+◇ Test onlyWholeNumbersTurnHalfWidth() started.
+◇ Test katakanaInAShortBoxIsNotCoveredByTheFieldBelow() started.
+➜ Test waysOfWriting() skipped.
+◇ Test aRoomyFieldKeepsTheFormsOwnSizeAndACellHoldsOneCharacter() started.
+◇ Test theSavedCopyShowsTheKatakanaInOtherReadersToo() started.
+◇ Test anEntryCanBeUndone() started.
+◇ Test anAnnotatedCopyKeepsWhatWasTyped() started.
+➜ Test report() skipped.
+✔ Suite FormReportTests passed after 0.001 seconds.
+✔ Test textStandsUprightWhenPDFKitHandsOverAMirroredContext() passed after 0.085 seconds.
+✔ Test onlyWholeNumbersTurnHalfWidth() passed after 0.085 seconds.
+✔ Test aBookWithoutAFormIsLeftToPDFKitAndCopyNamesCountUp() passed after 0.092 seconds.
+✔ Test fontsFollowTheForm() passed after 0.093 seconds.
+CoreGraphics PDF has logged an error. Set environment variable "CG_PDF_VERBOSE" to learn more.
+2026-12-23 12:04:10.896 swiftpm-testing-helper[37339:109385473] Drawing a PDFPage when its PDFDocument is nil is unsupported.
+✘ Test theSavedCopyShowsTheKatakanaInOtherReadersToo() recorded an issue at FormFillingTests.swift:372:13: Expectation failed: Double(shown) > Double(whole) * 0.9
+↳ only 1281 of 1835 ink pixels show
+↳ Double(shown) > Double(whole) * 0.9 → false
+↳   Double(shown) → 1281.0
+↳   Double(whole) * 0.9 → 1651.5
+✘ Test theSavedCopyShowsTheKatakanaInOtherReadersToo() failed after 0.134 seconds with 1 issue.
+✔ Test aRoomyFieldKeepsTheFormsOwnSizeAndACellHoldsOneCharacter() passed after 0.135 seconds.
+✘ Test savingWritesACopyThatHoldsEveryValueAndLeavesTheFormAlone() recorded an issue at FormFillingTests.swift:316:6: Caught error: .valuesLost
+✘ Test savingWritesACopyThatHoldsEveryValueAndLeavesTheFormAlone() failed after 0.145 seconds with 1 issue.
+✔ Test katakanaInAShortBoxIsNotCoveredByTheFieldBelow() passed after 0.176 seconds.
+✔ Test everythingTypedStaysInsideTheBox() passed after 0.180 seconds.
+✔ Test typingHappensInABoxThatShowsAllOfItAndTabGoesOn() passed after 0.356 seconds.
+✔ Test anEntryCanBeUndone() passed after 0.367 seconds.
+✔ Test anAnnotatedCopyKeepsWhatWasTyped() passed after 0.381 seconds.
+✘ Suite FormFillingTests failed after 0.381 seconds with 2 issues.
+✘ Test run with 14 tests in 2 suites failed after 0.381 seconds with 2 issues.
+Note: Some test targets reported failures:
+  - DDReaderTests (Swift Testing)
