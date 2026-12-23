@@ -1,0 +1,80 @@
+Building for debugging...
+[Planning deferred tasks]
+[47 / 88]
+[51 / 92] ColumnSamples
+[62 / 168] DDReader
+[68 / 203]
+[74 / 203]
+[75 / 203]
+[82 / 203]
+[87 / 203]
+[93 / 203]
+[98 / 203]
+[99 / 203]
+[117 / 203]
+[119 / 203]
+[126 / 203]
+[129 / 203]
+[134 / 203]
+[145 / 203] DDReader-product
+[149 / 203] ColumnSamples
+[162 / 203] DDReader-product
+[167 / 203] DDReader
+[168 / 203] DDReader
+[169 / 203] DDReader
+[170 / 203] DDReader
+[171 / 203] DDReader
+[172 / 203] DDReader
+[174 / 203] DDReader
+[176 / 203] DDReader
+[177 / 203] DDReader-product
+[181 / 203] ColumnSamples-product
+[182 / 203] DDReaderTests-product
+[184 / 203] DDReader-product
+[188 / 203] DDReader
+[193 / 204] DDReaderTests-product
+[194 / 219]
+[197 / 219]
+[208 / 219] DDReaderTests-product
+[209 / 219] DDReaderTests-product
+[213 / 219] DDReaderTests-product
+/private/tmp/claude-501/s/935804287523/scratchpad/diag25/Tests/DDReaderTests/PDFMarkupTests.swift:62:53: [1;33mwarning: [1;39m'#require(_:_:)' is redundant because 'page.selection(for: range)' never equals 'nil' (from macro 'require')[0;0m
+ [0;36m60 |[0;0m         let range = str.range(of: needle)
+ [0;36m61 |[0;0m         try #require(range.location != NSNotFound)
+ [0;36m62 |[0;0m         reader.view.currentSelection = try #require([4;39mpage.selection(for: range)[0;0m)
+    [0;36m|[0;0m                                                     `- [1;33mwarning: [1;39m'#require(_:_:)' is redundant because 'page.selection(for: range)' never equals 'nil' (from macro 'require')[0;0m
+ [0;36m63 |[0;0m         reader.previewSelection()
+ [0;36m64 |[0;0m     }
+
+/private/tmp/claude-501/s/935804287523/scratchpad/diag25/Tests/DDReaderTests/PageItemTests.swift:354:46: [1;33mwarning: [1;39m'#require(_:_:)' is redundant because 'page.selection(for: str.range(of: "all you need"))' never equals 'nil' (from macro 'require')[0;0m
+[0;36m352 |[0;0m         // The menu bar command places a sticky note beside the selection.
+[0;36m353 |[0;0m         let str = try #require(page.string) as NSString
+[0;36m354 |[0;0m         view.currentSelection = try #require([4;39mpage.selection(for: str.range(of: "all you need"))[0;0m)
+    [0;36m|[0;0m                                              `- [1;33mwarning: [1;39m'#require(_:_:)' is redundant because 'page.selection(for: str.range(of: "all you need"))' never equals 'nil' (from macro 'require')[0;0m
+[0;36m355 |[0;0m         w.addStickyNote()
+[0;36m356 |[0;0m         let beside = try #require(r.pendingPageItem)
+
+/private/tmp/claude-501/s/935804287523/scratchpad/diag25/Tests/DDReaderTests/PageItemTests.swift:448:27: [1;33mwarning: [1;39mimmutable value 'pdfURL' was never used; consider replacing with '_' or removing it[0;0m [#]8;;https://docs.swift.org/compiler/documentation/diagnostics/no-usage\NoUsage]8;;\]
+[0;36m446 |[0;0m         let dir = try makeTempDir()
+[0;36m447 |[0;0m         defer { try? FileManager.default.removeItem(at: dir) }
+[0;36m448 |[0;0m         let (r, _, store, pdfURL) = try openBook(dir)
+    [0;36m|[0;0m                           `- [1;33mwarning: [1;39mimmutable value 'pdfURL' was never used; consider replacing with '_' or removing it[0;0m [#]8;;https://docs.swift.org/compiler/documentation/diagnostics/no-usage\NoUsage]8;;\]
+[0;36m449 |[0;0m         for (point, text) in [(CGPoint(x: 300, y: 500), "Hello box\n中文文本框"),
+[0;36m450 |[0;0m                               (CGPoint(x: 60, y: 300), "Plain English only box")] {
+
+[#NoUsage]: <https://docs.swift.org/compiler/documentation/diagnostics/no-usage>
+[215 / 219] DDReaderTests-product
+Build complete! (25.16 sec)
+◇ Test run started.
+↳ Testing Library Version: 2084
+↳ Target Platform: arm64e-apple-macos14.0
+◇ Suite FormFillingTests started.
+◇ Test savingWritesACopyThatHoldsEveryValueAndLeavesTheFormAlone() started.
+CoreGraphics PDF has logged an error. Set environment variable "CG_PDF_VERBOSE" to learn more.
+DIAG lost FormFieldKey(page: 0, index: 6) expected button(1) got Optional(DDReader.FormFieldValue.button(0))
+✘ Test savingWritesACopyThatHoldsEveryValueAndLeavesTheFormAlone() recorded an issue at FormFillingTests.swift:213:6: Caught error: .valuesLost
+✘ Test savingWritesACopyThatHoldsEveryValueAndLeavesTheFormAlone() failed after 0.072 seconds with 1 issue.
+✘ Suite FormFillingTests failed after 0.073 seconds with 1 issue.
+✘ Test run with 1 test in 1 suite failed after 0.073 seconds with 1 issue.
+Note: Some test targets reported failures:
+  - DDReaderTests (Swift Testing)

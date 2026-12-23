@@ -1,0 +1,3 @@
+no NSGraphicsContext   matrix.d = 1.0  path y: -3 … 71
+unflipped context      matrix.d = 1.0  path y: -3 … 71
+flipped context        matrix.d = 1.0  path y: -3 … 71

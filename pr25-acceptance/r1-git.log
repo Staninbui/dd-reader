@@ -1,0 +1,19 @@
+ * branch            feature/form-filling -> FETCH_HEAD
+ * [new branch]      feature/form-filling -> origin/feature/form-filling
+HEAD is now at 49c8369 测试：真实表单的测量报告
+49c8369 测试：真实表单的测量报告
+6151398 Mac 版：能填写并保存 PDF 表单，矮格子里的字完整显示
+e2cc534 Mac 版：安装包、快速上手、示例文档、帮助菜单，便签导出到 Obsidian (#21)
+ee95494 1.0 发布说明草稿 (#24)
+ README.md                                  |   9 +
+ Sources/DDReader/FormFieldText.swift       | 213 +++++++++++++++
+ Sources/DDReader/FormFilling.swift         | 366 +++++++++++++++++++++++++
+ Sources/DDReader/HelpCenter.swift          |   2 +-
+ Sources/DDReader/PDFFileWriter.swift       |  32 +++
+ Sources/DDReader/PDFMarkup.swift           |  23 +-
+ Sources/DDReader/PageNotes.swift           |  18 +-
+ Sources/DDReader/Reader.swift              |   9 +
+ Sources/DDReader/ReadingWindow.swift       |   8 +
+ Sources/DDReader/main.swift                |  46 +++-
+ Tests/DDReaderTests/FormFillingTests.swift | 422 +++++++++++++++++++++++++++++
+ 11 files changed, 1108 insertions(+), 40 deletions(-)
