@@ -27,21 +27,33 @@ final class FormDocumentDelegate: NSObject, PDFDocumentDelegate {
     }
 }
 
-/// A form field that draws its own text, so everything typed stays visible inside the box.
-/// Buttons, menus, passwords and rotated fields are still PDFKit's.
+/// A form field that draws itself, so everything typed stays visible inside the box, and so a saved
+/// copy shows the same in every reader: PDFKit garbles fonts it embeds in an appearance, check marks
+/// included, so text and marks are plain shapes. Passwords, signatures, push buttons and rotated
+/// fields are still PDFKit's.
 ///
 /// PDFKit creates these itself, so the class must not have stored properties.
 final class FormFieldAnnotation: PDFAnnotation {
+    /// Set in a written copy, whose own font is shrunk away. See `FormFilling.quietFonts`.
+    static let sizeKey = PDFAnnotationKey(rawValue: "DDReaderFontSize")
+
     private var characteristics: PDFAppearanceCharacteristics? {
         value(forAnnotationKey: .widgetAppearanceDictionary) as? PDFAppearanceCharacteristics
     }
 
+    private var isRotated: Bool { (characteristics?.rotation ?? 0) != 0 }
+
     var drawsOwnText: Bool {
-        widgetFieldType == .text && !isPasswordField && (characteristics?.rotation ?? 0) == 0
+        (widgetFieldType == .text || widgetFieldType == .choice) && !isPasswordField && !isRotated
     }
 
-    /// Set in a written copy, whose own font is shrunk away. See `FormFilling.quietFonts`.
-    static let sizeKey = PDFAnnotationKey(rawValue: "DDReaderFontSize")
+    private var drawsOwnMark: Bool {
+        widgetFieldType == .button && !isRotated
+            && (widgetControlType == .checkBoxControl || widgetControlType == .radioButtonControl)
+    }
+
+    /// Filled in with this app's own editor.
+    var isTypedInto: Bool { widgetFieldType == .text && !isReadOnly && !isPasswordField }
 
     var realFontSize: CGFloat? {
         // A string here; a number if a writer on the way turned it into one.
@@ -55,39 +67,103 @@ final class FormFieldAnnotation: PDFAnnotation {
     var textStyle: FormFieldText.Style {
         let divided = hasComb && !isMultiline && maximumLength > 0
         let declared = realFontSize.flatMap { size in font.flatMap { NSFont(name: $0.fontName, size: size) } } ?? font
-        return FormFieldText.Style(font: declared, multiline: isMultiline,
+        return FormFieldText.Style(font: declared, multiline: widgetFieldType == .text && isMultiline,
                                    combCells: divided ? maximumLength : 0, alignment: alignment,
                                    japanese: (page?.document?.delegate as? FormDocumentDelegate)?.isJapanese ?? false)
     }
 
     override func draw(with box: PDFDisplayBox, in context: CGContext) {
-        guard drawsOwnText else {
+        guard drawsOwnText || drawsOwnMark else {
             super.draw(with: box, in: context)
             return
         }
         let rect = bounds
         context.saveGState()
-        context.clip(to: rect)
-        if let fill = characteristics?.backgroundColor, fill.alphaComponent > 0 {
-            // Fields on real forms overlap their neighbours. Tinting instead of painting keeps this
-            // field's background from covering what was typed next door.
-            context.saveGState()
-            context.setBlendMode(.multiply)
-            context.setFillColor(fill.cgColor)
-            context.fill(rect)
-            context.restoreGState()
+        defer { context.restoreGState() }
+        // On screen PDFKit hands fields a mirrored context, unlike other annotations, and turns
+        // the text over itself. A page turned upside down is not mirrored.
+        let ctm = context.ctm
+        if ctm.a * ctm.d - ctm.b * ctm.c < 0 {
+            context.translateBy(x: 0, y: rect.minY + rect.maxY)
+            context.scaleBy(x: 1, y: -1)
         }
-        if let stroke = characteristics?.borderColor, stroke.alphaComponent > 0 {
-            let width = border?.lineWidth ?? 1
-            if width > 0 {
-                context.setStrokeColor(stroke.cgColor)
-                context.setLineWidth(width)
-                context.stroke(rect.insetBy(dx: width / 2, dy: width / 2))
+        context.clip(to: rect)
+        if drawsOwnMark {
+            drawButton(in: rect, context: context)
+            return
+        }
+        let value = widgetStringValue ?? ""
+        let isBlank = value.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        if let fill = characteristics?.backgroundColor, fill.alphaComponent > 0 {
+            if widgetFieldType == .choice {
+                // Menus on forms have a printed arrow that the chosen entry replaces.
+                if !isBlank {
+                    context.setFillColor(fill.cgColor)
+                    context.fill(rect)
+                }
+            } else {
+                // Tinted, not painted: fields can overlap, and what was typed next door must show.
+                context.saveGState()
+                context.setBlendMode(.multiply)
+                context.setFillColor(fill.cgColor)
+                context.fill(rect)
+                context.restoreGState()
             }
         }
-        FormFieldText.draw(widgetStringValue ?? "", style: textStyle, in: rect,
-                           color: fontColor ?? .black, context: context)
-        context.restoreGState()
+        if let width = borderWidth, let stroke = characteristics?.borderColor {
+            context.setStrokeColor(stroke.cgColor)
+            context.setLineWidth(width)
+            context.stroke(rect.insetBy(dx: width / 2, dy: width / 2))
+        }
+        if !isBlank {
+            FormFieldText.draw(value, style: textStyle, in: rect, color: fontColor ?? .black, context: context)
+        }
+    }
+
+    private var borderWidth: CGFloat? {
+        guard let stroke = characteristics?.borderColor, stroke.alphaComponent > 0 else { return nil }
+        let width = border?.lineWidth ?? 1
+        return width > 0 ? width : nil
+    }
+
+    private func drawButton(in rect: CGRect, context: CGContext) {
+        // The ZapfDingbats letter the form picked for its mark.
+        let caption = characteristics?.caption ?? (widgetControlType == .radioButtonControl ? "l" : "4")
+        let isRound = widgetControlType == .radioButtonControl && caption == "l"
+        if let fill = characteristics?.backgroundColor, fill.alphaComponent > 0 {
+            context.setFillColor(fill.cgColor)
+            if isRound { context.fillEllipse(in: rect) } else { context.fill(rect) }
+        }
+        var inside = rect
+        if let width = borderWidth, let stroke = characteristics?.borderColor {
+            context.setStrokeColor(stroke.cgColor)
+            context.setLineWidth(width)
+            let line = rect.insetBy(dx: width / 2, dy: width / 2)
+            if isRound { context.strokeEllipse(in: line) } else { context.stroke(line) }
+            inside = rect.insetBy(dx: width, dy: width)
+        }
+        guard buttonWidgetState == .onState else { return }
+        let side = min(inside.width, inside.height)
+        let square = CGRect(x: inside.midX - side / 2, y: inside.midY - side / 2, width: side, height: side)
+        func at(_ x: CGFloat, _ y: CGFloat) -> CGPoint { CGPoint(x: square.minX + x * side, y: square.minY + y * side) }
+        let ink = (fontColor ?? .black).cgColor
+        context.setFillColor(ink)
+        context.setStrokeColor(ink)
+        context.setLineWidth(side * 0.14)
+        context.setLineCap(.round)
+        context.setLineJoin(.round)
+        switch caption {
+        case "l": context.fillEllipse(in: square.insetBy(dx: side * 0.25, dy: side * 0.25))
+        case "n": context.fill(square.insetBy(dx: side * 0.22, dy: side * 0.22))
+        case "u":
+            context.addLines(between: [at(0.5, 0.85), at(0.85, 0.5), at(0.5, 0.15), at(0.15, 0.5)])
+            context.fillPath()
+        case "8":
+            context.strokeLineSegments(between: [at(0.22, 0.22), at(0.78, 0.78), at(0.22, 0.78), at(0.78, 0.22)])
+        default:
+            context.addLines(between: [at(0.18, 0.5), at(0.42, 0.24), at(0.82, 0.78)])
+            context.strokePath()
+        }
     }
 }
 
@@ -275,6 +351,7 @@ struct FormSession {
 extension Reader {
     /// Ends typing in a field, so its text is part of the values.
     func finishFormEditing() {
+        formEditor?.finish()
         guard formSession != nil, let window = view.window,
               let editor = window.firstResponder as? NSView, editor !== view, editor.isDescendant(of: view) else { return }
         window.makeFirstResponder(view)

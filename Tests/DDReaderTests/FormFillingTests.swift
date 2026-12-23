@@ -215,6 +215,102 @@ struct FormFillingTests {
         }
     }
 
+    @Test func textStandsUprightWhenPDFKitHandsOverAMirroredContext() throws {
+        try inTempDir { dir in
+            let reader = Reader()
+            try reader.open(form(in: dir))
+            let kana = try #require(field("kana", in: reader.view.document) as? FormFieldAnnotation)
+            kana.widgetStringValue = Self.kana
+            let area = kana.bounds
+            func pixels(mirrored: Bool) throws -> [Bool] {
+                let context = try #require(Self.bitmap(area.size, scale: Self.scale))
+                if mirrored {
+                    context.translateBy(x: 0, y: area.height)
+                    context.scaleBy(x: 1, y: -1)
+                }
+                context.translateBy(x: -area.minX, y: -area.minY)
+                kana.draw(with: .mediaBox, in: context)
+                let data = try #require(context.data).assumingMemoryBound(to: UInt8.self)
+                return stride(from: 0, to: context.width * context.height * 4, by: 4).map { data[$0] < 128 }
+            }
+            let upright = try pixels(mirrored: false), onScreen = try pixels(mirrored: true)
+            let ink = upright.count { $0 }
+            #expect(ink > 500)
+            #expect(zip(upright, onScreen).count { $0 != $1 } < ink / 10)
+        }
+    }
+
+    // MARK: Typing
+
+    private func host(_ reader: Reader) -> ReadingWindow {
+        _ = NSApplication.shared
+        let window = ReadingWindow(contentRect: CGRect(x: 0, y: 0, width: 940, height: 700),
+                                   styleMask: .titled, backing: .buffered, defer: false)
+        window.reader = reader
+        NotificationCenter.default.removeObserver(window, name: NSApplication.didResignActiveNotification, object: nil)
+        window.contentView = ReadingWorkspace(reader: reader, dictionary: DictionarySession(service: TestDictionary([:]), speaker: Speaker()))
+        window.contentView?.layoutSubtreeIfNeeded()
+        return window
+    }
+
+    @Test func typingHappensInABoxThatShowsAllOfItAndTabGoesOn() throws {
+        try inTempDir { dir in
+            let reader = Reader()
+            let window = host(reader)
+            try reader.open(form(in: dir))
+            window.contentView?.layoutSubtreeIfNeeded()
+            let document = try #require(reader.view.document), page = try #require(document.page(at: 0))
+            let kana = try field("kana", in: document)
+
+            let middle = reader.view.convert(CGPoint(x: kana.bounds.midX, y: kana.bounds.midY), from: page)
+            #expect(reader.formTextField(at: middle) == FormFieldKey(page: 0, index: 0))
+            reader.editFormField(FormFieldKey(page: 0, index: 0))
+            let first = try #require(reader.formEditor)
+            #expect(window.firstResponder === first.textView)
+            first.textView.insertText(Self.kana, replacementRange: NSRange(location: NSNotFound, length: 0))
+            let covered = reader.view.convert(kana.bounds, from: page)
+            #expect(first.container.frame.insetBy(dx: -1, dy: -1).contains(covered), "nothing of the field shows around the editor")
+            let layout = try #require(first.textView.layoutManager), area = try #require(first.textView.textContainer)
+            #expect(layout.usedRect(for: area).height <= first.container.bounds.height, "the typed line is not cut")
+
+            first.textView.insertTab(nil)
+            #expect(kana.widgetStringValue == Self.kana)
+            let second = try #require(reader.formEditor)
+            #expect(second.key == FormFieldKey(page: 0, index: 1), "Tab goes to the next field of the form")
+            second.textView.insertText("斎藤 博", replacementRange: NSRange(location: NSNotFound, length: 0))
+            second.textView.cancelOperation(nil)
+            #expect(reader.formEditor == nil)
+            #expect((try field("name", in: document).widgetStringValue ?? "").isEmpty, "Esc leaves the field as it was")
+
+            reader.editFormField(FormFieldKey(page: 0, index: 2))
+            reader.formEditor?.textView.insertText("１２３４５６７８９０１２３", replacementRange: NSRange(location: NSNotFound, length: 0))
+            #expect(reader.hasUnsavedForm(), "asking about unsaved entries takes in the one being typed")
+            #expect(try field("number", in: document).widgetStringValue == "123456789012")
+        }
+    }
+
+    @Test func onlyWholeNumbersTurnHalfWidth() {
+        #expect(FormFilling.tidied("１，２３４", divided: false) == "1,234")
+        #expect(FormFilling.tidied("サイトウ １", divided: false) == "サイトウ １")
+        #expect(FormFilling.tidied("川口市１−２", divided: false) == "川口市１−２")
+        #expect(FormFilling.tidied("サイトウ", divided: true) == "サイトウ")
+        #expect(FormFilling.tidied("１２", divided: true) == "12")
+    }
+
+    @Test func anEntryCanBeUndone() throws {
+        try inTempDir { dir in
+            let reader = Reader(), undo = UndoManager()
+            try reader.open(form(in: dir))
+            let key = FormFieldKey(page: 0, index: 0)
+            reader.setFormText(Self.kana, key: key, undoManager: undo)
+            #expect(undo.undoActionName == "填写表单")
+            undo.undo()
+            #expect((try field("kana", in: reader.view.document).widgetStringValue ?? "").isEmpty)
+            undo.redo()
+            #expect(try field("kana", in: reader.view.document).widgetStringValue == Self.kana)
+        }
+    }
+
     // MARK: Saving
 
     @Test func savingWritesACopyThatHoldsEveryValueAndLeavesTheFormAlone() throws {

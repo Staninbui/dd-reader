@@ -118,6 +118,8 @@ final class Reader: NSObject {
         history?.flushCurrent()
         notes?.flushDrafts()
         finishPageItemEditing()
+        finishFormEditing()
+        lastFormField = nil
         pendingPageItem = nil
         cleanupTransientAnnotations()
         releaseSecurityScope()
@@ -660,6 +662,9 @@ final class Reader: NSObject {
 
     /// Set while the open file has form fields.
     var formSession: FormSession?
+    /// The open form field editor, and the field typed into last, for Tab.
+    var formEditor: FormTextEditor?
+    var lastFormField: FormFieldKey?
 
     /// A sticky note or text box placed but not yet given text; saved once it has some.
     var pendingPageItem: PageItem?

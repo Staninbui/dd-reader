@@ -47,6 +47,16 @@ struct FormFieldText {
         context.restoreGState()
     }
 
+    /// The size `text` ends up with in `box`.
+    static func fontSize(for text: String, style: Style, in box: CGRect) -> CGFloat {
+        guard let line = lines(for: text, style: style, in: box).first?.line,
+              let run = (CTLineGetGlyphRuns(line) as? [CTRun])?.first,
+              let font = (CTRunGetAttributes(run) as NSDictionary)[NSAttributedString.Key.font] as? NSFont else {
+            return wantedSize(style)
+        }
+        return font.pointSize
+    }
+
     static func outlines(for text: String, style: Style, in box: CGRect) -> CGPath {
         let path = CGMutablePath()
         for placed in lines(for: text, style: style, in: box) {

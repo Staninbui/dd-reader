@@ -432,6 +432,12 @@ final class ReadingWindow: NSWindow {
                 return
             }
         }
+        if event.type == .keyDown, event.keyCode == 48, let reader, reader.formSession != nil, reader.formEditor == nil,
+           event.modifierFlags.intersection([.command, .control, .option]).isEmpty,
+           !(firstResponder is NSTextView), (firstResponder as? NSView)?.isDescendant(of: reader.view) == true {
+            reader.editFormField(after: reader.lastFormField, backwards: event.modifierFlags.contains(.shift))
+            return
+        }
         if event.type == .scrollWheel && lookup.active { cancelLookup() }
         if event.type == .mouseMoved || event.type == .flagsChanged { hover(event) }
         guard let reader, [.leftMouseDown, .leftMouseDragged, .leftMouseUp].contains(event.type) else {
@@ -444,6 +450,13 @@ final class ReadingWindow: NSWindow {
             if lookup.active { cancelLookup() }
             finish()
             let hit = contentView?.hitTest(event.locationInWindow)
+            if let editor = reader.formEditor {
+                if hit?.isDescendant(of: editor.container) == true {
+                    super.sendEvent(event)
+                    return
+                }
+                reader.finishFormEditing()
+            }
             if view.document != nil, view.bounds.contains(point),
                hit?.isDescendant(of: view) == true, !(hit is NSScroller) {
                 reader.dismissPreview()
@@ -460,6 +473,13 @@ final class ReadingWindow: NSWindow {
                     }
                 }
                 // A form field takes the click in every selection mode, or it could not be filled in.
+                // Text is typed into this app's own box; buttons and menus are PDFKit's.
+                if !event.modifierFlags.contains(.option), let key = reader.formTextField(at: point) {
+                    // The rest of this press has nothing left to do.
+                    finish(.cancelled)
+                    reader.editFormField(key)
+                    return
+                }
                 if !event.modifierFlags.contains(.option), let page = view.page(for: point, nearest: false),
                    page.annotations.contains(where: {
                        FormFilling.isFillable($0) && $0.bounds.contains(view.convert(point, to: page))
