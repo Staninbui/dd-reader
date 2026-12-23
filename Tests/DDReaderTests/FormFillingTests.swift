@@ -222,7 +222,7 @@ struct FormFillingTests {
             let kana = try #require(field("kana", in: reader.view.document) as? FormFieldAnnotation)
             kana.widgetStringValue = Self.kana
             let area = kana.bounds
-            func pixels(mirrored: Bool) throws -> [Bool] {
+            @MainActor func pixels(mirrored: Bool) throws -> [Bool] {
                 let context = try #require(Self.bitmap(area.size, scale: Self.scale))
                 if mirrored {
                     context.translateBy(x: 0, y: area.height)
@@ -262,7 +262,7 @@ struct FormFillingTests {
             let document = try #require(reader.view.document), page = try #require(document.page(at: 0))
             let kana = try field("kana", in: document)
 
-            let middle = reader.view.convert(CGPoint(x: kana.bounds.midX, y: kana.bounds.midY), from: page)
+            let middle = reader.view.convert(CGPoint(x: kana.bounds.midX, y: kana.bounds.maxY - 2), from: page)
             #expect(reader.formTextField(at: middle) == FormFieldKey(page: 0, index: 0))
             reader.editFormField(FormFieldKey(page: 0, index: 0))
             let first = try #require(reader.formEditor)
@@ -341,10 +341,10 @@ struct FormFillingTests {
 
             // A plain PDFKit reader, as 预览 is, without this app's drawing.
             let copy = try #require(PDFDocument(url: copyURL))
-            #expect(try field("kana", in: copy).widgetStringValue == Self.kana)
-            #expect(try field("name", in: copy).widgetStringValue == "斎藤 博")
-            #expect(try field("number", in: copy).widgetStringValue == "123456789012")
-            #expect(FormFilling.same(.text(try field("address", in: copy).widgetStringValue ?? ""),
+            #expect(FormFilling.text(of: try field("kana", in: copy)) == Self.kana)
+            #expect(FormFilling.text(of: try field("name", in: copy)) == "斎藤 博")
+            #expect(FormFilling.text(of: try field("number", in: copy)) == "123456789012")
+            #expect(FormFilling.same(.text(FormFilling.text(of: try field("address", in: copy))),
                                      .text("埼玉県川口市\n一丁目二番三号")))
             #expect(try field("agree", in: copy).buttonWidgetState == .onState)
             #expect(try radios(in: copy).map(\.buttonWidgetState) == [.offState, .onState])
@@ -353,7 +353,7 @@ struct FormFillingTests {
             try field("kana", in: document).widgetStringValue = "タナカ"
             #expect(reader.hasUnsavedForm())
             try reader.saveForm(to: copyURL)
-            #expect(try field("kana", in: PDFDocument(url: copyURL)).widgetStringValue == "タナカ")
+            #expect(FormFilling.text(of: try field("kana", in: PDFDocument(url: copyURL))) == "タナカ")
         }
     }
 
@@ -376,7 +376,8 @@ struct FormFillingTests {
             let again = Reader()
             try again.open(copyURL)
             let reopened = try #require(field("kana", in: again.view.document) as? FormFieldAnnotation)
-            #expect(reopened.font?.pointSize == kana.font?.pointSize)
+            #expect(reopened.widgetStringValue == Self.kana, "an ordinary value again")
+            #expect(reopened.contents?.isEmpty != false)
             #expect(!again.hasUnsavedForm())
             try field("name", in: again.view.document).widgetStringValue = "斎藤 博"
             let secondURL = dir.appendingPathComponent("second.pdf")
@@ -398,7 +399,7 @@ struct FormFillingTests {
             reader.pageItemEditor?.textView.string = "记得盖章"
             let copyURL = dir.appendingPathComponent("annotated.pdf")
             try reader.exportAnnotatedCopy(to: copyURL)
-            #expect(try field("kana", in: PDFDocument(url: copyURL)).widgetStringValue == Self.kana)
+            #expect(FormFilling.text(of: try field("kana", in: PDFDocument(url: copyURL))) == Self.kana)
         }
     }
 
@@ -526,10 +527,11 @@ struct FormReportTests {
 
         // Written without the check that would throw the file away, so a loss can be looked at.
         let saved = folder.appendingPathComponent("saved.pdf")
-        FormFilling.quietFonts(in: ours)
+        let wanted = FormFilling.values(of: ours)
+        FormFilling.keepText(in: ours)
         try PDFFileWriter.write(ours, to: saved)
         let reread = try #require(PDFDocument(url: saved))
-        let wanted = FormFilling.values(of: ours), kept = FormFilling.values(of: reread)
+        let kept = FormFilling.values(of: reread)
         let lost = wanted.filter { !FormFilling.same(kept[$0.key], $0.value) }
         let losses = lost.map { "\($0.key.page + 1)#\($0.key.index) wanted \($0.value) kept \(String(describing: kept[$0.key]))" }
         try (["lost \(lost.count)"] + losses.sorted()).joined(separator: "\n")
@@ -555,7 +557,7 @@ struct FormReportTests {
         try SampleForm.data().write(to: blank)
         var lines: [String] = []
 
-        func buttons(_ document: PDFDocument) -> [PDFAnnotation] {
+        @MainActor func buttons(_ document: PDFDocument) -> [PDFAnnotation] {
             (document.page(at: 0)?.annotations ?? []).filter { $0.bounds.minY == 70 }.sorted { $0.bounds.minX < $1.bounds.minX }
         }
         let radioWays: [(String, ([PDFAnnotation]) -> Void)] = [
@@ -567,6 +569,17 @@ struct FormReportTests {
             ("state and string on all", { all in
                 all[1].buttonWidgetState = .onState
                 all.forEach { $0.widgetStringValue = all[1].buttonWidgetStateString }
+            }),
+            ("state, then its name again", { all in
+                let name = all[1].buttonWidgetStateString
+                all[1].buttonWidgetState = .onState
+                all[1].buttonWidgetStateString = name
+            }),
+            ("state, name and string", { all in
+                let name = all[1].buttonWidgetStateString
+                all[1].buttonWidgetState = .onState
+                all[1].buttonWidgetStateString = name
+                all[1].widgetStringValue = name
             })
         ]
         for (index, way) in radioWays.enumerated() {
@@ -580,23 +593,50 @@ struct FormReportTests {
             lines.append("radio \(way.0): before \(before) after \(after)")
         }
 
-        let textWays: [(String, Bool, (PDFAnnotation) -> Void)] = [
-            ("PDFKit alone", false, { _ in }), ("app drawing", true, { _ in }),
-            ("app drawing, read-only", true, { $0.isReadOnly = true })
+        let textWays: [(String, (PDFDocument, PDFAnnotation) -> Void)] = [
+            ("value left as it is", { _, _ in }),
+            ("text kept in the description", { document, _ in FormFilling.keepText(in: document) }),
+            ("font 1 pt", { _, field in field.font = field.font.flatMap { NSFont(name: $0.fontName, size: 1) } }),
+            ("font 0.5 pt", { _, field in field.font = field.font.flatMap { NSFont(name: $0.fontName, size: 0.5) } })
         ]
+        @MainActor func note(_ label: String, _ url: URL, area: CGRect) throws {
+            let page = try #require(PDFDocument(url: url)?.page(at: 0))
+            try Self.picture(page, area: area.insetBy(dx: -12, dy: -12), scale: 8,
+                             to: url.deletingPathExtension().appendingPathExtension("png"))
+            let context = try #require(FormFillingTests.bitmap(area.size, scale: 8))
+            context.translateBy(x: -area.minX, y: -area.minY)
+            page.draw(with: .mediaBox, to: context)
+            let field = page.annotations.first { $0.fieldName == "kana" }
+            lines.append("\(url.lastPathComponent) \(label): ink \(FormFillingTests.darkPixels(context)) value [\(field?.widgetStringValue ?? "nil")] "
+                + "description [\(field?.contents ?? "nil")] font \(field?.font?.pointSize ?? -1)")
+        }
         for (index, way) in textWays.enumerated() {
             let document = try #require(PDFDocument(url: blank))
-            let delegate = way.1 ? FormDocumentDelegate.attach(to: document) : nil
+            let delegate = FormDocumentDelegate.attach(to: document)
             defer { withExtendedLifetime(delegate) {} }
-            let kana = try #require(document.page(at: 0)?.annotations.first { $0.fieldName == "kana" })
+            let page = try #require(document.page(at: 0))
+            let kana = try #require(page.annotations.first { $0.fieldName == "kana" } as? FormFieldAnnotation)
             kana.widgetStringValue = "サイトウ ヒロシ"
-            way.2(kana)
+            if index == 0 {
+                let whole = try #require(FormFillingTests.bitmap(kana.bounds.size, scale: 8))
+                whole.translateBy(x: -kana.bounds.minX, y: -kana.bounds.minY)
+                kana.draw(with: .mediaBox, in: whole)
+                lines.append("one layer of text: ink \(FormFillingTests.darkPixels(whole))")
+
+                // Nothing left to fill in: every page drawn into a new file.
+                let flat = folder.appendingPathComponent("text-flat.pdf")
+                var box = page.bounds(for: .mediaBox)
+                let context = try #require(CGContext(flat as CFURL, mediaBox: &box, nil))
+                context.beginPDFPage(nil)
+                page.draw(with: .mediaBox, to: context)
+                context.endPDFPage()
+                context.closePDF()
+                try note("flattened", flat, area: kana.bounds)
+            }
+            way.1(document, kana)
             let url = folder.appendingPathComponent("text-\(index).pdf")
             try #require(document.write(to: url))
-            let page = try #require(PDFDocument(url: url)?.page(at: 0))
-            try Self.picture(page, area: kana.bounds.insetBy(dx: -12, dy: -12), scale: 8,
-                             to: folder.appendingPathComponent("text-\(index).png"))
-            lines.append("text-\(index) is \(way.0)")
+            try note(way.0, url, area: kana.bounds)
         }
         try lines.joined(separator: "\n").write(to: folder.appendingPathComponent("ways.txt"), atomically: true, encoding: .utf8)
     }

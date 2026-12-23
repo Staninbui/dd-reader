@@ -22,7 +22,7 @@ final class FormDocumentDelegate: NSObject, PDFDocumentDelegate {
         let delegate = FormDocumentDelegate()
         document.delegate = delegate
         delegate.isJapanese = document.page(at: 0)?.string.map(FormFilling.hasKana) ?? false
-        FormFilling.restoreFonts(in: document)
+        FormFilling.restoreText(in: document)
         return delegate
     }
 }
@@ -34,8 +34,8 @@ final class FormDocumentDelegate: NSObject, PDFDocumentDelegate {
 ///
 /// PDFKit creates these itself, so the class must not have stored properties.
 final class FormFieldAnnotation: PDFAnnotation {
-    /// Set in a written copy, whose own font is shrunk away. See `FormFilling.quietFonts`.
-    static let sizeKey = PDFAnnotationKey(rawValue: "DDReaderFontSize")
+    /// Marks a written copy's text that is kept beside the field. See `FormFilling.keepText`.
+    static let keptPrefix = "DD Reader："
 
     private var characteristics: PDFAppearanceCharacteristics? {
         value(forAnnotationKey: .widgetAppearanceDictionary) as? PDFAppearanceCharacteristics
@@ -55,19 +55,9 @@ final class FormFieldAnnotation: PDFAnnotation {
     /// Filled in with this app's own editor.
     var isTypedInto: Bool { widgetFieldType == .text && !isReadOnly && !isPasswordField }
 
-    var realFontSize: CGFloat? {
-        // A string here; a number if a writer on the way turned it into one.
-        switch value(forAnnotationKey: Self.sizeKey) {
-        case let text as String: Double(text).map { CGFloat($0) }
-        case let number as NSNumber: CGFloat(number.doubleValue)
-        default: nil
-        }
-    }
-
     var textStyle: FormFieldText.Style {
         let divided = hasComb && !isMultiline && maximumLength > 0
-        let declared = realFontSize.flatMap { size in font.flatMap { NSFont(name: $0.fontName, size: size) } } ?? font
-        return FormFieldText.Style(font: declared, multiline: widgetFieldType == .text && isMultiline,
+        return FormFieldText.Style(font: font, multiline: widgetFieldType == .text && isMultiline,
                                    combCells: divided ? maximumLength : 0, alignment: alignment,
                                    japanese: (page?.document?.delegate as? FormDocumentDelegate)?.isJapanese ?? false)
     }
@@ -83,7 +73,15 @@ final class FormFieldAnnotation: PDFAnnotation {
         // On screen PDFKit hands fields a mirrored context, unlike other annotations, and turns
         // the text over itself. A page turned upside down is not mirrored.
         let ctm = context.ctm
-        if ctm.a * ctm.d - ctm.b * ctm.c < 0 {
+        let isOnScreen = ctm.a * ctm.d - ctm.b * ctm.c < 0
+        let value = FormFilling.text(of: self)
+        let isBlank = value.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        if widgetFieldType == .choice, isBlank, isOnScreen {
+            // The arrow that says "there is a menu here" is PDFKit's.
+            super.draw(with: box, in: context)
+            return
+        }
+        if isOnScreen {
             context.translateBy(x: 0, y: rect.minY + rect.maxY)
             context.scaleBy(x: 1, y: -1)
         }
@@ -92,11 +90,9 @@ final class FormFieldAnnotation: PDFAnnotation {
             drawButton(in: rect, context: context)
             return
         }
-        let value = widgetStringValue ?? ""
-        let isBlank = value.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
         if let fill = characteristics?.backgroundColor, fill.alphaComponent > 0 {
             if widgetFieldType == .choice {
-                // Menus on forms have a printed arrow that the chosen entry replaces.
+                // An empty menu lets the form underneath show.
                 if !isBlank {
                     context.setFillColor(fill.cgColor)
                     context.fill(rect)
@@ -214,11 +210,19 @@ enum FormFilling {
         }
     }
 
+    /// What the reader sees in a text field: its value, or in a written copy the text kept beside it.
+    static func text(of field: PDFAnnotation) -> String {
+        if let value = field.widgetStringValue, !value.isEmpty { return value }
+        guard field.widgetFieldType == .text, let kept = field.contents,
+              kept.hasPrefix(FormFieldAnnotation.keptPrefix) else { return "" }
+        return String(kept.dropFirst(FormFieldAnnotation.keptPrefix.count))
+    }
+
     static func values(of document: PDFDocument) -> FormValues {
         var result: FormValues = [:]
         for (key, field) in fields(of: document) {
             switch field.widgetFieldType {
-            case .text, .choice: result[key] = .text(field.widgetStringValue ?? "")
+            case .text, .choice: result[key] = .text(text(of: field))
             case .button where field.widgetControlType != .pushButtonControl:
                 result[key] = .button(field.buttonWidgetState.rawValue)
             default: break
@@ -253,29 +257,35 @@ enum FormFilling {
                 if state == .onState { buttonsOn.append(field) } else { field.buttonWidgetState = state }
             }
         }
-        for field in buttonsOn { field.buttonWidgetState = .onState }
-    }
-
-    /// Call before writing a document. PDFKit, and so 预览, draws a field's saved appearance and then
-    /// its value once more in its own layout, which showed every entry twice. Shrinking the font it
-    /// uses for that to nothing leaves only the appearance, which every reader shows alike. The
-    /// value stays in the field, and the real size beside it for the next time it is opened here.
-    static func quietFonts(in document: PDFDocument) {
-        for (_, field) in fields(of: document) {
-            guard let field = field as? FormFieldAnnotation, field.drawsOwnText,
-                  field.widgetStringValue?.isEmpty == false, field.realFontSize == nil, let font = field.font else { continue }
-            field.setValue(String(Double(font.pointSize)), forAnnotationKey: FormFieldAnnotation.sizeKey)
-            field.font = NSFont(name: font.fontName, size: quietSize)
+        for field in buttonsOn {
+            // Changing the state can also rename it, and then the button reads as off once saved.
+            let name = field.buttonWidgetStateString
+            field.buttonWidgetState = .onState
+            if !name.isEmpty { field.buttonWidgetStateString = name }
         }
     }
 
-    static let quietSize: CGFloat = 0.1
+    /// Call before writing a document. PDFKit, and so 预览, draws a text field's saved appearance and
+    /// then its value once more in its own layout: every entry shows twice, and short boxes cut the
+    /// second one off. No font setting keeps it from doing so. So a written copy shows each entry
+    /// through the appearance alone, which every reader draws alike, and keeps the words in the
+    /// field's description, from where `restoreText` makes it an ordinary value again.
+    static func keepText(in document: PDFDocument) {
+        let filled = fields(of: document).compactMap { entry -> FormFieldAnnotation? in
+            guard let field = entry.field as? FormFieldAnnotation, field.widgetFieldType == .text, field.drawsOwnText,
+                  field.widgetStringValue?.isEmpty == false else { return nil }
+            return field
+        }
+        // Emptying one field empties every field of that name, so the words are put away first.
+        for field in filled { field.contents = FormFieldAnnotation.keptPrefix + (field.widgetStringValue ?? "") }
+        for field in filled { field.widgetStringValue = "" }
+    }
 
-    static func restoreFonts(in document: PDFDocument) {
-        for (_, field) in fields(of: document) {
-            guard let field = field as? FormFieldAnnotation, let font = field.font, font.pointSize < 1 else { continue }
-            field.font = NSFont(name: font.fontName, size: field.realFontSize ?? FormFieldText.automaticSize)
-            field.removeValue(forAnnotationKey: FormFieldAnnotation.sizeKey)
+    static func restoreText(in document: PDFDocument) {
+        for (_, field) in fields(of: document)
+        where field.widgetFieldType == .text && field.contents?.hasPrefix(FormFieldAnnotation.keptPrefix) == true {
+            field.widgetStringValue = text(of: field)
+            field.contents = nil
         }
     }
 
@@ -303,7 +313,7 @@ enum FormFilling {
         let delegate = FormDocumentDelegate.attach(to: document)
         try withExtendedLifetime(delegate) {
             apply(values, to: document)
-            quietFonts(in: document)
+            keepText(in: document)
             do {
                 try PDFFileWriter.write(document, to: dst) { written in
                     guard let copy = PDFDocument(url: written) else { return false }
