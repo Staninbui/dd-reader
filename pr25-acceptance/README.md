@@ -61,3 +61,14 @@ r2-g3、r2-h5、r2-report/saved-page1.png、text-1.png、text-2.png。勾选框�
 - b 不通过(r5-b4、r5-b5):重开后取消勾选的两个框,在第二次存盘件的预览里变成圆圈。新勾正确。
 - r5-saved-2-appended.txt 是第二次存盘件末尾补写的内容:取消的两个框是 /N << /Off … >> /AS /Off。
 - r5-saved-1/2.pdf、r5-report/*.pdf 都在本目录,供别的 PDF 引擎查看。
+
+---
+
+# 第 6 轮(提交 8335986,macOS 27.0.1,Swift 6.4)
+
+## 结论:通过
+- 编译通过,没有本地修改。
+- 测试:479 个(不含 ColumnTests)全部通过,ColumnTests 8 个通过;FormFillingTests 过滤共 16 个通过(其中 FormReportTests 2 个)。
+- FormReportTests 2 个通过,lost.txt:lost 0。
+- a(r6-a*)、b(r6-b*)、c(r6-c*)均通过:取消勾选的框是方框,与其他空框一致,没有圆圈。
+- r6-saved-1/2/3.pdf、r6-report/*.pdf 都在本目录,供别的 PDF 引擎查看。

@@ -1,0 +1,49 @@
+Building for debugging...
+[1 / 17]
+[2 / 12] DDReader
+[4 / 14] DDReader
+[6 / 16] DDReader
+[14 / 20] DDReaderTests-product
+[16 / 22] DDReaderTests-product
+[22 / 24] DDReaderTests-product
+Build complete! (3.91 sec)
+◇ Test run started.
+↳ Testing Library Version: 2084
+↳ Target Platform: arm64e-apple-macos14.0
+◇ Suite FormFillingTests started.
+◇ Suite FormReportTests started.
+◇ Test fontsFollowTheForm() started.
+◇ Test anAnnotatedCopyKeepsWhatWasTyped() started.
+◇ Test switchedButtonsGetTheirNamedState() started.
+◇ Test typingHappensInABoxThatShowsAllOfItAndTabGoesOn() started.
+◇ Test textStandsUprightWhenPDFKitHandsOverAMirroredContext() started.
+◇ Test onlyWholeNumbersTurnHalfWidth() started.
+◇ Test anEmptyMenuShowsItsArrowAndACopyLeavesTheArrowToItsReader() started.
+◇ Test theSavedCopyShowsTheKatakanaInOtherReadersToo() started.
+◇ Test everythingTypedStaysInsideTheBox() started.
+◇ Test aBookWithoutAFormIsLeftToPDFKitAndCopyNamesCountUp() started.
+◇ Test savingWritesACopyThatHoldsEveryValueAndLeavesTheFormAlone() started.
+◇ Test aRoomyFieldKeepsTheFormsOwnSizeAndACellHoldsOneCharacter() started.
+➜ Test waysOfWriting() skipped.
+◇ Test anEntryCanBeUndone() started.
+➜ Test report() skipped.
+◇ Test katakanaInAShortBoxIsNotCoveredByTheFieldBelow() started.
+✔ Suite FormReportTests passed after 0.001 seconds.
+✔ Test everythingTypedStaysInsideTheBox() passed after 0.009 seconds.
+CoreGraphics PDF has logged an error. Set environment variable "CG_PDF_VERBOSE" to learn more.
+✔ Test anAnnotatedCopyKeepsWhatWasTyped() passed after 0.101 seconds.
+✔ Test typingHappensInABoxThatShowsAllOfItAndTabGoesOn() passed after 0.248 seconds.
+2026-12-23 14:12:32.015 swiftpm-testing-helper[50111:109548090] Drawing a PDFPage when its PDFDocument is nil is unsupported.
+✔ Test switchedButtonsGetTheirNamedState() passed after 0.268 seconds.
+✔ Test aBookWithoutAFormIsLeftToPDFKitAndCopyNamesCountUp() passed after 0.275 seconds.
+✔ Test savingWritesACopyThatHoldsEveryValueAndLeavesTheFormAlone() passed after 0.315 seconds.
+✔ Test anEmptyMenuShowsItsArrowAndACopyLeavesTheArrowToItsReader() passed after 0.322 seconds.
+✔ Test textStandsUprightWhenPDFKitHandsOverAMirroredContext() passed after 0.350 seconds.
+✔ Test fontsFollowTheForm() passed after 0.351 seconds.
+✔ Test onlyWholeNumbersTurnHalfWidth() passed after 0.351 seconds.
+✔ Test aRoomyFieldKeepsTheFormsOwnSizeAndACellHoldsOneCharacter() passed after 0.351 seconds.
+✔ Test theSavedCopyShowsTheKatakanaInOtherReadersToo() passed after 0.397 seconds.
+✔ Test anEntryCanBeUndone() passed after 0.405 seconds.
+✔ Test katakanaInAShortBoxIsNotCoveredByTheFieldBelow() passed after 0.438 seconds.
+✔ Suite FormFillingTests passed after 0.438 seconds.
+✔ Test run with 16 tests in 2 suites passed after 0.438 seconds.

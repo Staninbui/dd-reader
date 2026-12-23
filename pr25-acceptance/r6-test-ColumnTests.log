@@ -1,0 +1,28 @@
+Building for debugging...
+[1 / 13] DDReader
+Build complete! (0.21 sec)
+◇ Test run started.
+↳ Testing Library Version: 2084
+↳ Target Platform: arm64e-apple-macos14.0
+◇ Suite ColumnTests started.
+◇ Test spanningLineAndManualPreview() started.
+◇ Test zoomAndScroll() started.
+◇ Test bothDirectionsAndBothColumns(_:) started.
+◇ Test uncertainKeepsManualSelection() started.
+◇ Test phraseSingleColumnAndHyphen() started.
+◇ Test clampAndFreeSelection() started.
+◇ Test uncertainDragDoesNotReusePreviousQuery() started.
+◇ Test case passing 1 argument sample → .columns to bothDirectionsAndBothColumns(_:) started.
+◇ Test case passing 1 argument sample → .rows to bothDirectionsAndBothColumns(_:) started.
+◇ Test sameColumnFragmentsDoNotTriggerCrossColumnWarning() started.
+◇ Test case passing 1 argument sample → .heading to bothDirectionsAndBothColumns(_:) started.
+✔ Test zoomAndScroll() passed after 0.058 seconds.
+✔ Test sameColumnFragmentsDoNotTriggerCrossColumnWarning() passed after 0.065 seconds.
+✔ Test clampAndFreeSelection() passed after 0.071 seconds.
+✔ Test spanningLineAndManualPreview() passed after 0.888 seconds.
+✔ Test uncertainKeepsManualSelection() passed after 0.901 seconds.
+✔ Test bothDirectionsAndBothColumns(_:) with 3 test cases passed after 1.292 seconds.
+✔ Test phraseSingleColumnAndHyphen() passed after 1.361 seconds.
+✔ Test uncertainDragDoesNotReusePreviousQuery() passed after 1.369 seconds.
+✔ Suite ColumnTests passed after 1.370 seconds.
+✔ Test run with 8 tests in 1 suite passed after 1.370 seconds.

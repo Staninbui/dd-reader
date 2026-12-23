@@ -1,0 +1,8 @@
+   89fdba2..8335986  feature/form-filling -> origin/feature/form-filling
+HEAD is now at 8335986 取消过的勾选框在预览里不再变成圆圈
+8335986 取消过的勾选框在预览里不再变成圆圈
+89fdba2 存出的勾选框和单选钮在别的阅读器里也显示
+b30ae3b 空下拉格显示箭头；存出的单选钮和勾选框记住自己的名字；示例表单加菜单
+ Sources/DDReader/FormButtonRepair.swift    | 150 ++++++++++++++++++++++++-----
+ Tests/DDReaderTests/FormFillingTests.swift |  31 +++++-
+ 2 files changed, 154 insertions(+), 27 deletions(-)

@@ -1,0 +1,2 @@
+Group_hantei_2 ON
+group_hantei ON
