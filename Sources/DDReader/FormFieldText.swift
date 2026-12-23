@@ -63,6 +63,7 @@ struct FormFieldText {
         let name = (style.font?.fontName ?? "").lowercased()
         let isMincho = ["mincho", "ryumin", "serif", "times", "song", "ming", "kozmin", "heiseimin"].contains { name.contains($0) }
         let isGothic = ["gothic", "kozgo", "heiseikaku", "meiryo", "hiragino"].contains { name.contains($0) }
+            && !name.contains("century")
         if style.japanese || (isMincho && !name.contains("times")) || isGothic {
             if let font = NSFont(name: isMincho ? "HiraMinProN-W3" : "HiraginoSans-W3", size: size) { return font }
         }

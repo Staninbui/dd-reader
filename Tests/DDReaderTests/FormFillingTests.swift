@@ -314,10 +314,10 @@ struct FormFillingTests {
 @MainActor
 @Suite(.exclusive)
 struct FormReportTests {
-    private static let sample = ProcessInfo.processInfo.environment["DDREADER_FORM_SAMPLE"]
-    private static let output = ProcessInfo.processInfo.environment["DDREADER_FORM_OUT"]
+    nonisolated static let sample = ProcessInfo.processInfo.environment["DDREADER_FORM_SAMPLE"]
+    nonisolated static let output = ProcessInfo.processInfo.environment["DDREADER_FORM_OUT"]
 
-    @Test(.enabled(if: sample != nil && output != nil)) func report() throws {
+    @Test(.enabled(if: FormReportTests.sample != nil && FormReportTests.output != nil)) func report() throws {
         let source = URL(fileURLWithPath: (try #require(Self.sample) as NSString).expandingTildeInPath)
         let folder = URL(fileURLWithPath: (try #require(Self.output) as NSString).expandingTildeInPath, isDirectory: true)
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
@@ -325,29 +325,43 @@ struct FormReportTests {
         let stock = try #require(PDFDocument(url: source)), ours = try #require(PDFDocument(url: source))
         let delegate = FormDocumentDelegate.attach(to: ours)
         defer { withExtendedLifetime(delegate) {} }
-        var lines = ["file \(source.lastPathComponent), pages \(stock.pageCount), encrypted \(stock.isEncrypted), "
-            + "filling allowed \(stock.allowsFormFieldEntry), has fields \(FormFilling.hasFields(stock)), "
-            + "XFA \(Self.hasXFA(stock)), japanese \(delegate?.isJapanese ?? false)"]
+        var lines = [
+            "file \(source.lastPathComponent), pages \(stock.pageCount)",
+            "encrypted \(stock.isEncrypted), filling allowed \(stock.allowsFormFieldEntry)",
+            "has fields \(FormFilling.hasFields(stock)), XFA \(Self.hasXFA(stock))",
+            "japanese \(delegate?.isJapanese ?? false)"
+        ]
 
         let fields = FormFilling.fields(of: stock)
         for (key, field) in fields {
             let look = field.value(forAnnotationKey: .widgetAppearanceDictionary) as? PDFAppearanceCharacteristics
-            let later = fields.filter { $0.key.page == key.page && $0.key.index > key.index
-                && $0.field.bounds.insetBy(dx: 0.2, dy: 0.2).intersects(field.bounds.insetBy(dx: 0.2, dy: 0.2)) }
-            let style = (ours.page(at: key.page)?.annotations.filter(FormFilling.isField)[key.index] as? FormFieldAnnotation)?.textStyle
-            lines.append("p\(key.page + 1)#\(key.index) \(field.fieldName ?? "-") type=\(field.widgetFieldType.rawValue) "
-                + "rect=\(field.bounds) font=\(field.font?.fontName ?? "nil") \(field.font?.pointSize ?? -1) "
-                + "align=\(field.alignment.rawValue) multiline=\(field.isMultiline) comb=\(style?.combCells ?? 0) max=\(field.maximumLength) "
-                + "readonly=\(field.isReadOnly) bg=\(String(describing: look?.backgroundColor)) pdfkitBG=\(String(describing: field.backgroundColor)) "
-                + "rotation=\(look?.rotation ?? 0) value=\"\(field.widgetStringValue ?? "")\" laterOverlaps=\(later.map(\.key.index))")
+            let place = field.bounds.insetBy(dx: 0.2, dy: 0.2)
+            // Drawn after this one and over part of it.
+            var covering: [Int] = []
+            for (otherKey, other) in fields where otherKey.page == key.page && otherKey.index > key.index {
+                if other.bounds.insetBy(dx: 0.2, dy: 0.2).intersects(place) { covering.append(otherKey.index) }
+            }
+            var parts: [String] = ["p\(key.page + 1)#\(key.index)", field.fieldName ?? "-"]
+            parts.append("type=\(field.widgetFieldType.rawValue) rect=\(field.bounds)")
+            parts.append("font=\(field.font?.fontName ?? "nil") size=\(field.font?.pointSize ?? -1)")
+            parts.append("align=\(field.alignment.rawValue) multiline=\(field.isMultiline)")
+            parts.append("comb=\(field.hasComb) max=\(field.maximumLength) readonly=\(field.isReadOnly)")
+            parts.append("bg=\(look?.backgroundColor?.description ?? "none") border=\(look?.borderColor?.description ?? "none")")
+            parts.append("pdfkitBG=\(field.backgroundColor?.description ?? "none") rotation=\(look?.rotation ?? 0)")
+            parts.append("value=[\(field.widgetStringValue ?? "")] coveredBy=\(covering)")
+            lines.append(parts.joined(separator: " "))
         }
 
         let texts = fields.filter { $0.field.widgetFieldType == .text && !$0.field.isReadOnly }
         for document in [stock, ours] {
             for (_, field) in FormFilling.fields(of: document) where field.widgetFieldType == .text && !field.isReadOnly {
-                let limit = field.maximumLength
-                let text = field.isMultiline ? "埼玉県川口市どこか一丁目二番三号" : limit > 0 ? String("1234567890123456".prefix(limit)) : "サイトウ ヒロシ"
-                field.widgetStringValue = text
+                if field.isMultiline {
+                    field.widgetStringValue = "埼玉県川口市どこか一丁目二番三号"
+                } else if field.maximumLength > 0 {
+                    field.widgetStringValue = String("1234567890123456".prefix(field.maximumLength))
+                } else {
+                    field.widgetStringValue = "サイトウ ヒロシ"
+                }
             }
         }
         let short = texts.filter { $0.field.maximumLength == 0 && $0.field.bounds.width > 40 }
