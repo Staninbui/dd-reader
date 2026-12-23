@@ -93,11 +93,12 @@ enum LibraryDrawing {
     }
 
     /// "32%", "✓ 读完" or "未读", with its color.
-    static func state(of item: LibraryItem) -> (text: String, color: NSColor) {
-        switch item.progress {
-        case .unread: ("未读", Theme.statusBlue)
-        case .finished: ("✓ 读完", Theme.statusGreen)
-        case .reading: ("\(percent(item))%", Theme.textSecondary)
+    static func state(of entry: LibraryEntry) -> (text: String, color: NSColor) {
+        if entry.missing { return ("找不到文件", Theme.statusOrange) }
+        switch entry.item.progress {
+        case .unread: return ("未读", Theme.statusBlue)
+        case .finished: return ("✓ 读完", Theme.statusGreen)
+        case .reading: return ("\(percent(entry.item))%", Theme.textSecondary)
         }
     }
 
@@ -232,7 +233,7 @@ class LibraryCellView: NSView {
         self.terms = terms
         self.chosen = chosen
         let item = match.entry.item
-        let state = match.entry.missing ? "找不到文件" : LibraryDrawing.state(of: item).text
+        let state = LibraryDrawing.state(of: match.entry).text
         setAccessibilityLabel([item.shownKind.title, item.shownTitle, item.authorLine, item.shownYear.map(String.init) ?? "", state]
             .filter { !$0.isEmpty }.joined(separator: "，"))
         setAccessibilitySelected(chosen)
@@ -336,12 +337,12 @@ final class LibraryTileView: LibraryCellView {
         let isPaper = item.shownKind == .paper
         let name = isPaper ? (item.authorLine.isEmpty ? item.fileName : item.authorLine) : item.shownTitle
         let detail = isPaper ? (item.shownYear.map(String.init) ?? "论文") : (item.authorLine.isEmpty ? item.shownKind.title : item.authorLine)
-        let state = match.entry.missing ? ("找不到文件", Theme.statusOrange) : LibraryDrawing.state(of: item)
+        let state = LibraryDrawing.state(of: match.entry)
         var top = frame.maxY + 8
         LibraryDrawing.draw(LibraryDrawing.text(name, .systemFont(ofSize: 12.5, weight: .semibold), .labelColor),
                             in: CGRect(x: frame.minX, y: top, width: frame.width, height: 17))
         top += 18
-        let right = LibraryDrawing.text(state.0, .monospacedDigitSystemFont(ofSize: 11.5, weight: item.progress == .unread ? .semibold : .regular), state.1)
+        let right = LibraryDrawing.text(state.text, .monospacedDigitSystemFont(ofSize: 11.5, weight: item.progress == .unread ? .semibold : .regular), state.color)
         let rightWidth = ceil(right.size().width) + 1
         LibraryDrawing.draw(right, in: CGRect(x: frame.maxX - rightWidth, y: top, width: rightWidth, height: 16))
         LibraryDrawing.draw(LibraryDrawing.text(detail, .systemFont(ofSize: 11.5), Theme.textSecondary),
@@ -410,9 +411,9 @@ final class LibraryRowView: LibraryCellView {
                             in: CGRect(x: columns.text.minX, y: 28, width: columns.text.width, height: 16))
 
         let small = NSFont.monospacedDigitSystemFont(ofSize: 11.5, weight: .regular)
-        let state = match.entry.missing ? ("找不到文件", Theme.statusOrange) : LibraryDrawing.state(of: item)
+        let state = LibraryDrawing.state(of: match.entry)
         let reading = item.progress == .reading && !match.entry.missing
-        LibraryDrawing.draw(LibraryDrawing.text(state.0, small, state.1),
+        LibraryDrawing.draw(LibraryDrawing.text(state.text, small, state.color),
                             in: CGRect(x: columns.progress.minX, y: reading ? 12 : 18, width: columns.progress.width, height: 16))
         if reading {
             LibraryDrawing.progressBar(item.fraction, in: CGRect(x: columns.progress.minX, y: 32, width: columns.progress.width, height: 4))

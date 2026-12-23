@@ -77,7 +77,7 @@ final class LibraryView: NSView, NSCollectionViewDataSource, NSCollectionViewDel
         super.init(frame: .zero)
         registerForDraggedTypes([.fileURL])
         covers.onMissing = { [weak store] id in store?.needCover(id) }
-        query.sort = defaults.string(forKey: "DDReader.librarySort").flatMap(LibrarySort.init) ?? .recent
+        query.sort = defaults.string(forKey: "DDReader.librarySort").flatMap(LibrarySort.init(rawValue:)) ?? .recent
 
         searchField.placeholderString = "搜书名、作者、关键词，也搜你的笔记"
         searchField.font = .systemFont(ofSize: 13)
@@ -230,7 +230,7 @@ final class LibraryView: NSView, NSCollectionViewDataSource, NSCollectionViewDel
     /// Search results are always a list: the line under the title says why a file was found.
     var mode: Mode {
         if query.isSearching { return .list }
-        return defaults.string(forKey: modeKey).flatMap(Mode.init) ?? (query.shelf == .kind(.paper) ? .list : .grid)
+        return defaults.string(forKey: modeKey).flatMap(Mode.init(rawValue:)) ?? (query.shelf == .kind(.paper) ? .list : .grid)
     }
 
     private var modeKey: String {
