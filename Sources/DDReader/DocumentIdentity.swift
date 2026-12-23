@@ -63,7 +63,11 @@ struct DocumentIdentity: Equatable, Sendable {
             identity.title = typed ?? meta ?? pageTitle ?? named
         }
 
-        identity.authors = authors(facts, title: onPage)
+        // On slides and forms the line under the title is a date or a label, not a person.
+        let page = identity.kind == .other ? nil : onPage
+        let wholeTitle = letters(identity.title ?? "")
+        // A long title on a cover can reach the lines below the ones taken for it.
+        identity.authors = authors(facts, title: page).filter { !wholeTitle.contains(letters($0)) }
         identity.year = year(facts, kind: identity.kind, fileName: name, currentYear: currentYear)
         let text = facts.earlyText.split(whereSeparator: \.isWhitespace).joined(separator: " ")
         identity.text = text.isEmpty ? nil : String(text.prefix(textLimit))

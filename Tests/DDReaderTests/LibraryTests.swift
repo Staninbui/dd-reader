@@ -77,6 +77,14 @@ struct LibraryIdentityTests {
         #expect(DocumentIdentity.kind(of: DocumentFacts(pageCount: 6), fileName: "a.pdf") == .other)
     }
 
+    @Test func linesUnderATitleAreNotAlwaysPeople() {
+        let slides = DocumentFacts(pageCount: 12, lines: page([("分布式系统", 40), ("第 4 讲 · 一致性", 24)]), earlyText: "分布式系统\n第 4 讲 · 一致性", landscape: true)
+        #expect(DocumentIdentity.identify(slides, fileName: "lec04.pdf", currentYear: 2026).authors.isEmpty)
+        // A cover that breaks the title across lines of its own.
+        let cover = DocumentFacts(pageCount: 130, lines: page([("The Lantern", 60), ("Compiler Book", 40), ("Tess Brightwater", 26)]), earlyText: "ISBN 978-0-00-000003-1")
+        #expect(DocumentIdentity.identify(cover, fileName: "The Lantern Compiler Book.pdf", currentYear: 2026).authors == ["Tess Brightwater"])
+    }
+
     @Test func addressesAndSentencesAreNotPeople() {
         for line in ["Department of Computing, Some University", "mika@example.org", "We present a new method", "Mayo Clinic"] {
             #expect(DocumentIdentity.names(in: line).isEmpty, "\(line)")
