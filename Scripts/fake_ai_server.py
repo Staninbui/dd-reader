@@ -1,0 +1,120 @@
+#!/usr/bin/env python3
+"""A stand-in for a local model, to try DD助手 without a model, a key or any cost.
+
+    python3 Scripts/fake_ai_server.py            # http://127.0.0.1:11999/v1, model name: fake
+
+In 「AI 解释设置」 set the local address to http://127.0.0.1:11999/v1 and the model "fake".
+It answers by keywords in the question: 搜, 笔记, 高亮, 改, 删, 导出, 慢. `--no-tools` refuses
+requests with tools, like a small model that has none.
+"""
+import json
+import re
+import sys
+import time
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+
+NO_TOOLS = "--no-tools" in sys.argv
+
+
+def plan(messages):
+    """What to say or which tool to call, from the question and the tool results so far."""
+    asked = messages[-1]
+    results = []
+    while asked["role"] == "tool":
+        results.insert(0, asked["content"])
+        messages = messages[:-1]
+        asked = messages[-1]
+        if asked["role"] == "assistant":
+            messages = messages[:-1]
+            asked = messages[-1]
+    question = asked["content"].split("用户的问题：")[-1]
+    page = re.search(r'<page n="(\d+)">(.*?)</page>', asked["content"], re.S)
+    number = int(page.group(1)) if page else 1
+    words = (page.group(2) if page else "").split()
+    quote = " ".join(words[:12])
+    notes = re.findall(r'<note id="(\w+)"', "\n".join(results))
+    if "导出" in question:
+        target = "anki" if "anki" in question.lower() else "pdf" if "pdf" in question.lower() else "obsidian"
+        return ("卡片放好了，点「导出」才会写文件。", None) if results else ("", ("export_notes", {"to": target}))
+    if "删" in question or "改" in question:
+        if not results:
+            return "", ("search_notes", {"query": ""})
+        if notes and len(results) == 1:
+            if "删" in question:
+                return "", ("delete_notes", {"notes": notes[:1]})
+            return "", ("change_note", {"note": notes[0], "text": "改过的想法：先慢后快"})
+        return "看一下卡片，点头后才动。", None
+    if "笔记" in question:
+        items = [{"page": number, "quote": quote, "text": "这一页的开头先交代了要解决的问题。"},
+                 {"page": number, "quote": "a sentence that is not in the book", "text": "这一条的原文是编的，应该有提醒。"}]
+        return ("两条笔记放在卡片上了。", None) if results else ("", ("propose_notes", {"notes": items}))
+    if "高亮" in question or "标" in question:
+        return ("标好了。", None) if results else ("", ("highlight_selection", {"color": "green"}))
+    if "搜" in question:
+        if results:
+            found = re.search(r'<page n="(\d+)">', results[0])
+            return (f"找到了，在这里 [[p{found.group(1)}]]。" if found else "书里没有找到。"), None
+        return "", ("search_book", {"query": question.split("搜")[-1].strip(" ：:")})
+    return (f"**先说结论：** 这一页在讲它的开头。\n- 原文是“{quote}” [[p{number}]]\n- 这一句是编的“this sentence is nowhere in the book” [[p{number}]]\n\n"
+            "网址只显示文字：https://example.com"), None
+
+
+class Handler(BaseHTTPRequestHandler):
+    protocol_version = "HTTP/1.1"
+
+    def reply(self, status, body):
+        data = json.dumps(body).encode()
+        self.send_response(status)
+        self.send_header("Content-Type", "application/json")
+        self.send_header("Content-Length", str(len(data)))
+        self.end_headers()
+        self.wfile.write(data)
+
+    def do_GET(self):
+        self.reply(200, {"object": "list", "data": [{"id": "fake", "object": "model"}]})
+
+    def do_POST(self):
+        body = json.loads(self.rfile.read(int(self.headers.get("Content-Length", 0))))
+        if NO_TOOLS and body.get("tools"):
+            self.reply(400, {"error": {"message": "does not support tools"}})
+            return
+        text, call = plan(body["messages"])
+        if call and not body.get("tools"):
+            text, call = "这个模型没有工具，只能聊天。", None
+        slow = "慢" in body["messages"][-1]["content"].split("用户的问题：")[-1]
+        self.send_response(200)
+        self.send_header("Content-Type", "text/event-stream")
+        self.send_header("Connection", "close")
+        self.end_headers()
+        self.close_connection = True
+
+        def send(delta, finish=None):
+            chunk = {"choices": [{"index": 0, "delta": delta, "finish_reason": finish}]}
+            self.wfile.write(f"data: {json.dumps(chunk, ensure_ascii=False)}\n\n".encode())
+            self.wfile.flush()
+            time.sleep(0.4 if slow else 0.03)
+
+        try:
+            if call:
+                name, arguments = call
+                send({"tool_calls": [{"index": 0, "id": f"call_{time.time_ns()}", "type": "function",
+                                      "function": {"name": name, "arguments": ""}}]})
+                raw = json.dumps(arguments, ensure_ascii=False)
+                for start in range(0, len(raw), 20):
+                    send({"tool_calls": [{"index": 0, "function": {"arguments": raw[start:start + 20]}}]})
+                send({}, "tool_calls")
+            else:
+                for start in range(0, len(text), 4):
+                    send({"content": text[start:start + 4]})
+                send({}, "stop")
+            self.wfile.write(b"data: [DONE]\n\n")
+        except (BrokenPipeError, ConnectionResetError):
+            print("stopped by the app")
+
+    def log_message(self, *arguments):
+        pass
+
+
+if __name__ == "__main__":
+    print("http://127.0.0.1:11999/v1  model: fake" + ("  (no tools)" if NO_TOOLS else ""))
+    ThreadingHTTPServer(("127.0.0.1", 11999), Handler).serve_forever()
