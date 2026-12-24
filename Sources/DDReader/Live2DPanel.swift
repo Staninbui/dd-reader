@@ -220,11 +220,16 @@ final class Live2DPanelController: NSWindowController, NSWindowDelegate {
     private let stage = NSView()
     private let setupBox = NSVisualEffectView()
     private let controls = NSVisualEffectView()
+    /// The pixel character stands on the bottom of the panel, or on top of the controls.
+    private lazy var standsOnPanel = pixelStage.bottomAnchor.constraint(equalTo: stage.bottomAnchor)
+    private lazy var standsOnControls = pixelStage.bottomAnchor.constraint(equalTo: controls.topAnchor)
 
     static let defaultSize = NSSize(width: 300, height: 450)
     /// A pet is a small companion: at this height it stands at twice its drawn size.
     static let petHeight: CGFloat = 312
     static let heightRange: ClosedRange<CGFloat> = 240...900
+    /// The least height with the controls open.
+    static let controlsHeight: CGFloat = 460
     private static let dockKey = "live2d.dock"
     private static let heightKey = "live2d.height"
     private static let petHeightKey = "live2d.petHeight"
@@ -374,13 +379,29 @@ final class Live2DPanelController: NSWindowController, NSWindowDelegate {
         guard let panel = window else { return }
         placing = true
         defer { placing = false }
-        let height = max(savedHeight, controls.isHidden ? 0 : 460)
+        arrangeStage()
+        let height = max(savedHeight, controls.isHidden ? 0 : Self.controlsHeight)
         if let host {
             panel.setFrame(Self.frame(host: host.frame, dock: dock, height: height), display: true)
         } else {
             panel.setContentSize(NSSize(width: (height * 2 / 3).rounded(), height: height))
             panel.center()
         }
+        bubbleFollows()
+    }
+
+    /// A pet is too short to look over the controls, so it stands on them while they are open.
+    private func arrangeStage() {
+        let raised = petActive && !controls.isHidden
+        guard standsOnControls.isActive != raised else { return }
+        (raised ? standsOnPanel : standsOnControls).isActive = false
+        (raised ? standsOnControls : standsOnPanel).isActive = true
+    }
+
+    /// The balloon only finds her head when its text changes, so it is told when she changes size.
+    private func bubbleFollows() {
+        window?.contentView?.layoutSubtreeIfNeeded()
+        bubble.follow()
     }
 
     @objc private func hostResized() {
@@ -397,12 +418,17 @@ final class Live2DPanelController: NSWindowController, NSWindowDelegate {
 
     private func resize(by delta: CGFloat) {
         guard let panel = window else { return }
-        let height = min(Self.heightRange.upperBound, max(Self.heightRange.lowerBound, panel.frame.height * exp(delta * 0.01)))
-        defaults.set(Double(height), forKey: heightDefault)
+        // A pet standing on the open controls needs the room they made.
+        let roomy = petActive && !controls.isHidden
+        let least = roomy ? Self.controlsHeight : Self.heightRange.lowerBound
+        let height = min(Self.heightRange.upperBound, max(least, panel.frame.height * exp(delta * 0.01)))
+        // At that least height the size is the controls' doing, not the reader's choice.
+        if !roomy || height > least { defaults.set(Double(height), forKey: heightDefault) }
         let size = CGSize(width: (height * 2 / 3).rounded(), height: height.rounded())
         placing = true
         panel.setFrame(CGRect(x: panel.frame.maxX - size.width, y: panel.frame.minY, width: size.width, height: size.height), display: true)
         placing = false
+        bubbleFollows()
     }
 
     @objc private func resetPlacement() {
@@ -455,7 +481,7 @@ final class Live2DPanelController: NSWindowController, NSWindowDelegate {
         expressionPopup.action = #selector(pickExpression)
         motionPopup.target = self
         motionPopup.action = #selector(pickMotion)
-        lineField.placeholderString = "让她说一句话，看口型"
+        lineField.placeholderString = "写一句话念出来，看口型"
         lineField.stringValue = "今天读到第几页啦？我陪你一起看。"
         lineField.target = self
         lineField.action = #selector(speakLine)
@@ -498,7 +524,7 @@ final class Live2DPanelController: NSWindowController, NSWindowDelegate {
             pixelStage.topAnchor.constraint(equalTo: stage.topAnchor),
             pixelStage.leadingAnchor.constraint(equalTo: stage.leadingAnchor),
             pixelStage.trailingAnchor.constraint(equalTo: stage.trailingAnchor),
-            pixelStage.bottomAnchor.constraint(equalTo: stage.bottomAnchor),
+            standsOnPanel,
             dragSurface.topAnchor.constraint(equalTo: stage.topAnchor),
             dragSurface.leadingAnchor.constraint(equalTo: stage.leadingAnchor),
             dragSurface.trailingAnchor.constraint(equalTo: stage.trailingAnchor),
@@ -530,7 +556,7 @@ final class Live2DPanelController: NSWindowController, NSWindowDelegate {
             item.target = self
             if let on { item.state = on ? .on : .off }
         }
-        add("和她说话…", #selector(talkFromMenu))
+        add("和精灵说话…", #selector(talkFromMenu))
         let talkItem = menu.addItem(withTitle: "主动搭话", action: nil, keyEquivalent: "")
         let talkMenu = NSMenu(title: "主动搭话")
         for frequency in CompanionInitiative.Frequency.allCases {
@@ -540,13 +566,13 @@ final class Live2DPanelController: NSWindowController, NSWindowDelegate {
             item.state = initiative.frequency == frequency ? .on : .off
         }
         talkItem.submenu = talkMenu
-        let hint = menu.addItem(withTitle: "按住她或按住 ⌥空格 说话", action: nil, keyEquivalent: "")
+        let hint = menu.addItem(withTitle: "按住精灵或按住 ⌥空格 说话", action: nil, keyEquivalent: "")
         hint.isEnabled = false
         let voiceItem = menu.addItem(withTitle: "声音和语言", action: nil, keyEquivalent: "")
         voiceItem.submenu = voiceMenu()
         if lastExchange != nil {
-            add("复制她刚才的话", #selector(copyLastLine))
-            add("把她刚才的话存为笔记", #selector(saveLastLineAsNote))
+            add("复制精灵刚才的话", #selector(copyLastLine))
+            add("把精灵刚才的话存为笔记", #selector(saveLastLineAsNote))
         }
         if !history.isEmpty { add("忘掉刚才的对话", #selector(forgetChat)) }
         menu.addItem(.separator())
@@ -707,6 +733,7 @@ final class Live2DPanelController: NSWindowController, NSWindowDelegate {
             pixelStage.isHidden = false
             mood = PetMood()
             lastError = pixelStage.load(character) ? nil : "读不出「\(character.title)」的像素图（idle.png）"
+            arrangeStage()
             // Pets and the other characters start at different sizes.
             if isShown, host != nil { place() }
             fill(expressions: [], motions: [:])
@@ -808,6 +835,7 @@ final class Live2DPanelController: NSWindowController, NSWindowDelegate {
             window?.makeKey()
             updateStats()
         } else {
+            arrangeStage()
             // Back to her own size: the controls had made room for themselves.
             if host != nil { place() }
             host?.makeKey()
@@ -966,11 +994,11 @@ final class Live2DPanelController: NSWindowController, NSWindowDelegate {
             item.state = on ? .on : .off
             item.indentationLevel = 1
         }
-        section("她的声音")
+        section("精灵的声音")
         for mode in CompanionVoiceMode.allCases {
             choice(mode.title, #selector(pickVoiceMode(_:)), mode.rawValue, on: mode == voiceMode)
         }
-        section("她说的语言")
+        section("精灵说的语言")
         for option in CompanionLanguage.allCases {
             choice(option.title, #selector(pickLanguage(_:)), option.rawValue, on: option == language)
         }
@@ -1096,7 +1124,7 @@ final class Live2DPanelController: NSWindowController, NSWindowDelegate {
     private func lineMenu() -> NSMenu? {
         // Only on her reply itself, not on an error or a line she said without the model.
         guard let exchange = lastExchange, bubble.currentLine.hasPrefix(exchange.answer) else { return nil }
-        let menu = NSMenu(title: "她的话")
+        let menu = NSMenu(title: "精灵的话")
         for (title, action) in [("复制", #selector(copyLastLine)), ("存为笔记", #selector(saveLastLineAsNote))] {
             menu.addItem(withTitle: title, action: action, keyEquivalent: "").target = self
         }

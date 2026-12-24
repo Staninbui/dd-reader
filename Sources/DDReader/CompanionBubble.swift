@@ -148,7 +148,7 @@ final class CompanionBubble: NSObject, NSTextFieldDelegate {
         field.font = ComicBubbleView.font
         field.textColor = .black
         field.placeholderAttributedString = NSAttributedString(
-            string: "想和她说什么？回车发送，Esc 收起",
+            string: "想说点什么？回车发送，Esc 收起",
             attributes: [.font: ComicBubbleView.font, .foregroundColor: NSColor(white: 0.45, alpha: 1)])
         field.delegate = self
         field.isHidden = true
@@ -162,8 +162,8 @@ final class CompanionBubble: NSObject, NSTextFieldDelegate {
         stopButton.isBordered = false
         stopButton.image = NSImage(systemSymbolName: "stop.circle.fill", accessibilityDescription: "停下")
         stopButton.contentTintColor = .black
-        stopButton.toolTip = "让她停下"
-        stopButton.setAccessibilityLabel("让她停下")
+        stopButton.toolTip = "停下"
+        stopButton.setAccessibilityLabel("停下")
         stopButton.target = self
         stopButton.action = #selector(stopPressed)
         stopButton.isHidden = true
@@ -189,7 +189,7 @@ final class CompanionBubble: NSObject, NSTextFieldDelegate {
         field.stringValue = ""
         field.isHidden = false
         self.emptyQuestion = emptyQuestion
-        let hint = emptyQuestion.map { "直接回车就问「\($0)」，Esc 收起" } ?? "想和她说什么？回车发送，Esc 收起"
+        let hint = emptyQuestion.map { "直接回车就问「\($0)」，Esc 收起" } ?? "想说点什么？回车发送，Esc 收起"
         field.placeholderAttributedString = NSAttributedString(
             string: hint, attributes: [.font: ComicBubbleView.font, .foregroundColor: NSColor(white: 0.45, alpha: 1)])
         let extra = sending == nil ? 0 : Self.footerHeight
@@ -231,7 +231,7 @@ final class CompanionBubble: NSObject, NSTextFieldDelegate {
         stopButton.isHidden = true
         balloon.footer = 0
         balloon.fill = NSColor(white: 0.95, alpha: 1)
-        balloon.text = "在听…松开就发给她"
+        balloon.text = "在听…松开就发送"
         place(size: ComicBubbleView.size(for: balloon.text, maxWidth: Self.maxWidth), parent: parent)
     }
 
@@ -332,6 +332,15 @@ final class CompanionBubble: NSObject, NSTextFieldDelegate {
     nonisolated static func mouthLevel(for character: Character, phase: Double) -> Double {
         if character.isPunctuation || character.isWhitespace || "…～~".contains(character) { return 0 }
         return 0.35 + 0.65 * abs(sin(phase))
+    }
+
+    /// Where the balloon is on screen.
+    var frame: CGRect { panel.frame }
+
+    /// Puts the balloon back at her head after she changed size.
+    func follow() {
+        guard mode != .hidden, let parent = panel.parent else { return }
+        place(size: panel.frame.size, parent: parent)
     }
 
     private func place(size: CGSize, parent: NSWindow) {

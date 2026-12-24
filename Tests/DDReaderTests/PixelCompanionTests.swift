@@ -2,6 +2,7 @@ import Testing
 import Foundation
 import CoreGraphics
 import ImageIO
+import AppKit
 @testable import DDReader
 
 struct PixelCompanionTests {
@@ -345,5 +346,36 @@ struct PixelCompanionTests {
         #expect(PixelStageView.scale(width: 96, height: 104, in: CGSize(width: 208, height: 312), backing: 2) == 2)
         #expect(PixelStageView.scale(width: 96, height: 104, in: CGSize(width: 160, height: 240), backing: 2) == 1.5)
         #expect(PixelStageView.scale(width: 96, height: 104, in: CGSize(width: 160, height: 240), backing: 1) == 1)
+    }
+
+    @Test func aPetStillHasRoomOnTopOfTheControls() {
+        // The controls take about 180 of the panel's 460 points.
+        let height = Live2DPanelController.controlsHeight - 180
+        #expect(PixelStageView.scale(width: 96, height: 104, in: CGSize(width: 307, height: height), backing: 1) == 2)
+        #expect(PixelStageView.scale(width: 96, height: 104, in: CGSize(width: 307, height: height), backing: 2) == 2.5)
+    }
+
+    /// Round 2 on a Mac: scrolling to resize left an open balloon where the head used to be.
+    @MainActor @Test func anOpenBalloonFollowsTheHead() {
+        let screen = NSScreen.main?.visibleFrame ?? CGRect(x: 0, y: 0, width: 1200, height: 800)
+        let parent = NSWindow(contentRect: CGRect(x: screen.midX, y: screen.midY, width: 208, height: 312),
+                              styleMask: [.borderless], backing: .buffered, defer: false)
+        parent.isReleasedWhenClosed = false
+        let bubble = CompanionBubble()
+        var head = CGPoint(x: screen.midX, y: screen.midY)
+        bubble.anchor = { head }
+        bubble.follow()
+        #expect(!bubble.isBusy)
+        bubble.say("你好", parent: parent, typing: false)
+        let before = bubble.frame
+        head.x -= 40
+        head.y += 60
+        bubble.follow()
+        #expect(bubble.frame.size == before.size)
+        #expect(bubble.frame.minX == before.minX - 40)
+        #expect(bubble.frame.minY == before.minY + 60)
+        #expect(bubble.currentLine == "你好")
+        bubble.hide()
+        parent.close()
     }
 }

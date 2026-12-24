@@ -235,7 +235,7 @@ private func tempDir() throws -> URL {
         let view = ComicBubbleView(frame: NSRect(x: 0, y: 0, width: 200, height: 80))
         view.appearance = NSAppearance(named: .darkAqua)
         view.contextMenu = {
-            let menu = NSMenu(title: "她的话")
+            let menu = NSMenu(title: "精灵的话")
             menu.addItem(withTitle: "复制", action: nil, keyEquivalent: "")
             return menu
         }
