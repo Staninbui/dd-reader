@@ -348,11 +348,44 @@ struct PixelCompanionTests {
         #expect(PixelStageView.scale(width: 96, height: 104, in: CGSize(width: 160, height: 240), backing: 1) == 1)
     }
 
-    @Test func aPetStillHasRoomOnTopOfTheControls() {
+    @MainActor @Test func aPetStillHasRoomOnTopOfTheControls() {
         // The controls take about 180 of the panel's 460 points.
         let height = Live2DPanelController.controlsHeight - 180
         #expect(PixelStageView.scale(width: 96, height: 104, in: CGSize(width: 307, height: height), backing: 1) == 2)
         #expect(PixelStageView.scale(width: 96, height: 104, in: CGSize(width: 307, height: height), backing: 2) == 2.5)
+    }
+
+    /// Round 3 on a Mac: hidden controls kept the panel 311 wide, so each notch of the
+    /// wheel pushed the cat further to the right.
+    @MainActor @Test func aHiddenBoxDoesNotKeepThePanelWide() {
+        let panel = NSWindow(contentRect: CGRect(x: 0, y: 0, width: 208, height: 312),
+                             styleMask: [.borderless], backing: .buffered, defer: false)
+        panel.isReleasedWhenClosed = false
+        guard let content = panel.contentView else { return }
+        let box = CompanionBox()
+        box.translatesAutoresizingMaskIntoConstraints = false
+        content.addSubview(box)
+        box.isHidden = true
+        box.side = box.leadingAnchor.constraint(equalTo: content.leadingAnchor, constant: 8)
+        NSLayoutConstraint.activate([
+            box.widthAnchor.constraint(greaterThanOrEqualToConstant: 295),
+            box.trailingAnchor.constraint(equalTo: content.trailingAnchor, constant: -8),
+            box.bottomAnchor.constraint(equalTo: content.bottomAnchor, constant: -8)
+        ])
+        panel.layoutIfNeeded()
+        #expect(box.side?.isActive == false)
+        #expect(panel.frame.width == 208)
+        box.isHidden = false
+        #expect(box.side?.isActive == true)
+        box.isHidden = true
+        #expect(box.side?.isActive == false)
+        panel.close()
+    }
+
+    @Test func aPanelThatComesOutWiderKeepsItsRightSide() {
+        let asked = CGRect(x: 994, y: 40, width: 208, height: 312)
+        #expect(Live2DPanelController.origin(for: asked.size, asked: asked) == asked.origin)
+        #expect(Live2DPanelController.origin(for: CGSize(width: 311, height: 312), asked: asked) == CGPoint(x: 891, y: 40))
     }
 
     /// Round 2 on a Mac: scrolling to resize left an open balloon where the head used to be.

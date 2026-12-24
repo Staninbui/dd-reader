@@ -52,6 +52,20 @@ final class CompanionPanel: NSPanel {
     override var canBecomeKey: Bool { true }
 }
 
+/// A box over the lower part of the character. It reaches both sides of the panel only
+/// while it shows: a hidden view's constraints still count, and the controls' would keep
+/// the panel wider than a small character asks for.
+final class CompanionBox: NSVisualEffectView {
+    /// Ties the box to the panel's left side.
+    var side: NSLayoutConstraint? {
+        didSet { side?.isActive = !isHidden }
+    }
+
+    override var isHidden: Bool {
+        didSet { side?.isActive = !isHidden }
+    }
+}
+
 /// Covers the character. Dragging moves the whole window, a click opens the chat box,
 /// pressing and holding talks to her by voice, a double-click plays a motion, the scroll
 /// wheel resizes and a right-click opens the companion menu.
@@ -218,8 +232,8 @@ final class Live2DPanelController: NSWindowController, NSWindowDelegate {
     let dragSurface = CompanionDragSurface()
     let pixelStage = PixelStageView()
     private let stage = NSView()
-    private let setupBox = NSVisualEffectView()
-    private let controls = NSVisualEffectView()
+    private let setupBox = CompanionBox()
+    private let controls = CompanionBox()
     /// The pixel character stands on the bottom of the panel, or on top of the controls.
     private lazy var standsOnPanel = pixelStage.bottomAnchor.constraint(equalTo: stage.bottomAnchor)
     private lazy var standsOnControls = pixelStage.bottomAnchor.constraint(equalTo: controls.topAnchor)
@@ -382,12 +396,25 @@ final class Live2DPanelController: NSWindowController, NSWindowDelegate {
         arrangeStage()
         let height = max(savedHeight, controls.isHidden ? 0 : Self.controlsHeight)
         if let host {
-            panel.setFrame(Self.frame(host: host.frame, dock: dock, height: height), display: true)
+            fit(panel, to: Self.frame(host: host.frame, dock: dock, height: height))
         } else {
             panel.setContentSize(NSSize(width: (height * 2 / 3).rounded(), height: height))
             panel.center()
         }
         bubbleFollows()
+    }
+
+    /// Gives the panel `frame`. When its contents need more width, it keeps its right side
+    /// where it was asked to be and grows to the left, so it never walks out of the reader.
+    private func fit(_ panel: NSWindow, to frame: CGRect) {
+        panel.setFrame(frame, display: true)
+        panel.layoutIfNeeded()
+        let origin = Self.origin(for: panel.frame.size, asked: frame)
+        if panel.frame.origin != origin { panel.setFrameOrigin(origin) }
+    }
+
+    nonisolated static func origin(for size: CGSize, asked frame: CGRect) -> CGPoint {
+        CGPoint(x: frame.maxX - size.width, y: frame.minY)
     }
 
     /// A pet is too short to look over the controls, so it stands on them while they are open.
@@ -426,7 +453,7 @@ final class Live2DPanelController: NSWindowController, NSWindowDelegate {
         if !roomy || height > least { defaults.set(Double(height), forKey: heightDefault) }
         let size = CGSize(width: (height * 2 / 3).rounded(), height: height.rounded())
         placing = true
-        panel.setFrame(CGRect(x: panel.frame.maxX - size.width, y: panel.frame.minY, width: size.width, height: size.height), display: true)
+        fit(panel, to: CGRect(x: panel.frame.maxX - size.width, y: panel.frame.minY, width: size.width, height: size.height))
         placing = false
         bubbleFollows()
     }
@@ -516,6 +543,9 @@ final class Live2DPanelController: NSWindowController, NSWindowDelegate {
             view.widthAnchor.constraint(equalTo: stack.widthAnchor).isActive = true
         }
 
+        for box in [setupBox, controls] {
+            box.side = box.leadingAnchor.constraint(equalTo: content.leadingAnchor, constant: 8)
+        }
         NSLayoutConstraint.activate([
             stage.topAnchor.constraint(equalTo: content.topAnchor),
             stage.leadingAnchor.constraint(equalTo: content.leadingAnchor),
@@ -530,7 +560,6 @@ final class Live2DPanelController: NSWindowController, NSWindowDelegate {
             dragSurface.trailingAnchor.constraint(equalTo: stage.trailingAnchor),
             dragSurface.bottomAnchor.constraint(equalTo: stage.bottomAnchor),
 
-            setupBox.leadingAnchor.constraint(equalTo: content.leadingAnchor, constant: 8),
             setupBox.trailingAnchor.constraint(equalTo: content.trailingAnchor, constant: -8),
             setupBox.bottomAnchor.constraint(equalTo: content.bottomAnchor, constant: -8),
             setupStack.topAnchor.constraint(equalTo: setupBox.topAnchor, constant: 12),
@@ -538,7 +567,6 @@ final class Live2DPanelController: NSWindowController, NSWindowDelegate {
             setupStack.leadingAnchor.constraint(equalTo: setupBox.leadingAnchor, constant: 12),
             setupStack.trailingAnchor.constraint(equalTo: setupBox.trailingAnchor, constant: -12),
 
-            controls.leadingAnchor.constraint(equalTo: content.leadingAnchor, constant: 8),
             controls.trailingAnchor.constraint(equalTo: content.trailingAnchor, constant: -8),
             controls.bottomAnchor.constraint(equalTo: content.bottomAnchor, constant: -8),
             stack.topAnchor.constraint(equalTo: controls.topAnchor, constant: 10),
