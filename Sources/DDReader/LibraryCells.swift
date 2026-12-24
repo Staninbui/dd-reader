@@ -373,7 +373,7 @@ final class LibraryRowView: LibraryCellView {
                 return CGRect(x: right, y: 0, width: size, height: height)
             }
             notes = take(66, if: width >= 640)
-            date = take(84, if: width >= 540)
+            date = take(96, if: width >= 540)
             progress = take(width >= 640 ? 112 : 72, if: true)
             text = CGRect(x: 44, y: 0, width: max(40, right - 44), height: height)
         }

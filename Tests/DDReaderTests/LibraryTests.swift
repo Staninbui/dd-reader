@@ -38,6 +38,40 @@ struct LibraryIdentityTests {
         #expect(DocumentIdentity.titleLines(in: lines) == [1, 2])
     }
 
+    @Test func shortTitleAboveItsAuthorsIsTheTitle() {
+        let lines = page([("Concordance", 17), ("Terry Marsh, Lena Osei", 12), ("February 13, 2024", 12), ("We compare two measurements.", 10)])
+        #expect(DocumentIdentity.titleLines(in: lines) == [0])
+    }
+
+    @Test func piecesOfOneLineArePutBackTogether() {
+        let sheet = CGRect(x: 0, y: 0, width: 612, height: 792)
+        func piece(_ text: String, x: Double, width: Double, y: Double, size: Double) -> LinePiece {
+            LinePiece(text: text, box: CGRect(x: x, y: y, width: width, height: size * 1.3), size: size)
+        }
+        // Cut inside words, as PDFKit does with files printed from a browser; a lone letter counts too.
+        let pieces = [
+            piece("a", x: 20, width: 7, y: 700, size: 20), // one letter of a stamp in the margin
+            piece("Why Re", x: 100, width: 70, y: 700, size: 20), piece("a", x: 170.4, width: 10, y: 700, size: 20),
+            piece("ders", x: 180.2, width: 42, y: 700, size: 20), piece("Reread:", x: 227, width: 70, y: 700, size: 20),
+            piece("Backtracking in PDFs", x: 100, width: 200, y: 670, size: 20),
+            piece("Nora Solberg", x: 100, width: 70, y: 640, size: 12), piece("1", x: 170, width: 4, y: 647, size: 7),
+            piece("Kei Yamane", x: 300, width: 60, y: 640, size: 12) // a second column of names
+        ]
+        let lines = PageLine.assemble(pieces, on: sheet)
+        #expect(lines.map(\.text) == ["Why Readers Reread:", "Backtracking in PDFs", "Nora Solberg1", "Kei Yamane"])
+        #expect(lines.map(\.height) == [20, 20, 12, 12])
+        let found = DocumentIdentity.identify(DocumentFacts(pageCount: 11, lines: lines, earlyText: "Abstract\nReaders go back."), fileName: "chi22-0417.pdf")
+        #expect(found.title == "Why Readers Reread: Backtracking in PDFs")
+        #expect(found.authors == ["Nora Solberg", "Kei Yamane"])
+
+        // Everything at size 1: the boxes tell the title from the rest.
+        let scaled = PageLine.assemble([
+            LinePiece(text: "Column Stores", box: CGRect(x: 100, y: 700, width: 200, height: 26), size: 1),
+            LinePiece(text: "We measure them.", box: CGRect(x: 100, y: 660, width: 120, height: 13), size: 1)
+        ], on: sheet)
+        #expect(scaled.map(\.height) == [26, 13])
+    }
+
     @Test func storedTitleCountsOnlyWhenItIsReal() {
         for junk in ["Microsoft Word - draft_v3.doc", "untitled", "main.dvi", "1-s2.0-S0893608020301234-main", "2309.04411"] {
             #expect(DocumentIdentity.isJunk(title: junk, fileName: "x"), "\(junk)")
@@ -295,6 +329,8 @@ struct LibraryStoreTests {
         #expect(library.items.count == 2)
         #expect(library.collections == ["数据库"])
         #expect(library.unreadable == ["broken.pdf"])
+        library.forgetUnreadable()
+        #expect(library.unreadable.isEmpty)
         let found = try #require(library.items.first { $0.kind == .paper })
         #expect(found.title == "Memory Bandwidth Ceilings in Column Stores")
         #expect(found.authors == ["Eva Novak", "Ravi Iyer"])
@@ -307,6 +343,27 @@ struct LibraryStoreTests {
         try await waitUntil { FileManager.default.fileExists(atPath: cover.path) }
         let image = try #require(LibraryFiles.readCover(at: cover))
         #expect(image.width == 420 && abs(image.height - 543) <= 2)
+    }
+
+    /// The words and their places must come from the same source: in PDFKit the page's text counts line
+    /// breaks and its glyph boxes don't, so every line above a title used to shift the cut by one letter.
+    @Test func linesKeepEveryLetterHoweverManyStandAbove() throws {
+        let folder = try makeFolder()
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let url = folder.appendingPathComponent("main.pdf")
+        let wanted: [(String, CGFloat)] = [
+            ("Journal of Invented Reading Research, Vol. 4, 2021", 9), ("Received in March, printed in June", 9),
+            ("How Children Learn to Skim:", 20), ("An Eye-Tracking Study", 20), ("Haruno Seki, Luc Petit", 12),
+            ("Abstract", 12), ("We record eye movements of 48 children.", 10)
+        ]
+        try makePDF(wanted, pages: 3, to: url)
+        let facts = try #require(LibraryFiles.facts(of: url))
+        let texts = wanted.map { $0.0 }
+        #expect(facts.lines.map(\.text) == texts)
+        #expect(facts.earlyText.contains("How Children Learn to Skim:\nAn Eye-Tracking Study"))
+        let found = DocumentIdentity.identify(facts, fileName: "main-final(3).pdf")
+        #expect(found.title == "How Children Learn to Skim: An Eye-Tracking Study")
+        #expect(found.authors == ["Haruno Seki", "Luc Petit"])
     }
 
     @Test func movedFileIsFollowedAndDeletedFileIsShownAsMissing() async throws {

@@ -9,6 +9,67 @@ struct PageLine: Equatable, Sendable {
     let top: Double
 }
 
+/// A run of text as PDFKit hands it out, with its place on the page (y grows upwards).
+/// One printed line can come in several, cut even inside a word.
+struct LinePiece: Equatable, Sendable {
+    let text: String
+    let box: CGRect
+    /// Point size of the type, 0 when the file doesn't say.
+    let size: Double
+}
+
+extension PageLine {
+    /// Puts pieces that stand next to each other on one baseline back into printed lines.
+    static func assemble(_ pieces: [LinePiece], on page: CGRect) -> [PageLine] {
+        let pieces = pieces.filter { !DocumentIdentity.squeeze($0.text).isEmpty && $0.box.width > 0 && $0.box.height > 0 }
+        guard page.height > 1, page.width > 1, !pieces.isEmpty else { return [] }
+        // Some files set everything at size 1 and stretch it on the page. A page with one size says
+        // nothing about its title, so the boxes decide there. The two are never mixed on a page.
+        let sized = pieces.filter { $0.size > 0 }
+        let bySize = Set(sized.map { ($0.size * 10).rounded() }).count > 1 && sized.count * 10 >= pieces.count * 9
+
+        var lines: [(parts: [LinePiece], box: CGRect)] = []
+        for piece in pieces {
+            if let index = lines.indices.suffix(4).last(where: { continues(lines[$0].box, piece.box) }) {
+                lines[index].parts.append(piece)
+                lines[index].box = lines[index].box.union(piece.box)
+            } else {
+                lines.append((parts: [piece], box: piece.box))
+            }
+        }
+        return lines.compactMap { line in
+            let text = DocumentIdentity.squeeze(joined(line.parts.sorted { $0.box.minX < $1.box.minX }))
+            // Set sideways, like the stamp in the margin of a preprint, whole or letter by letter.
+            if text.count > 4, line.box.height > line.box.width * 1.5 { return nil }
+            let margin = page.width * 0.08
+            if text.count < 2, line.box.midX < page.minX + margin || line.box.midX > page.maxX - margin { return nil }
+            // The longest part sets the size; a raised mark or a formula beside it doesn't.
+            guard let main = line.parts.max(by: { $0.text.count < $1.text.count }) else { return nil }
+            return PageLine(text: text, height: bySize ? main.size : Double(main.box.height),
+                            top: Double((page.maxY - line.box.maxY) / page.height))
+        }
+    }
+
+    private static func continues(_ line: CGRect, _ piece: CGRect) -> Bool {
+        let shared = min(line.maxY, piece.maxY) - max(line.minY, piece.minY)
+        guard shared >= min(line.height, piece.height) * 0.6 else { return false }
+        let gap = max(piece.minX - line.maxX, line.minX - piece.maxX)
+        let height = max(line.height, piece.height)
+        return gap < height && gap > -height * 0.5
+    }
+
+    private static func joined(_ parts: [LinePiece]) -> String {
+        var result = ""
+        var last: CGRect?
+        for part in parts {
+            if let last, part.box.minX - last.maxX > min(last.height, part.box.height) * 0.12 { result += " " }
+            result += part.text
+            last = part.box
+        }
+        return result
+    }
+}
+
 /// What can be read from a PDF without opening it for the reader.
 struct DocumentFacts: Equatable, Sendable {
     var pageCount: Int
@@ -137,9 +198,17 @@ struct DocumentIdentity: Equatable, Sendable {
             fallback = fallback ?? found
             let largest = lines[fallback![0]].height
             guard lines[start].height >= largest * 0.5 else { break }
+            // Below a title of one or two words come the authors and the date, and that title stands.
+            if found != fallback, found.contains(where: { isByline(lines[$0].text) }) { return fallback }
             if weight(of: join(found.map { lines[$0].text })) >= 3 { return found }
         }
         return fallback
+    }
+
+    /// Two people or more, or a date.
+    private static func isByline(_ line: String) -> Bool {
+        names(in: line).count > 1
+            || matches(#"(?i)^\s*(\d{1,2}\s+)?(jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*\.?,?\s+(\d{1,2},?\s+)?(19|20)\d{2}\b"#, line)
     }
 
     /// Words, where each two CJK characters count as one.

@@ -360,6 +360,7 @@ final class LibraryView: NSView, NSCollectionViewDataSource, NSCollectionViewDel
     func choose(shelf: LibraryShelf) {
         query.shelf = shelf
         selected = []
+        store.forgetUnreadable()
         reload()
         scrollToTop()
     }
@@ -367,6 +368,7 @@ final class LibraryView: NSView, NSCollectionViewDataSource, NSCollectionViewDel
     func choose(filter: LibraryFilter?) {
         query.filter = filter
         selected = []
+        store.forgetUnreadable()
         reload()
         scrollToTop()
     }
@@ -376,6 +378,7 @@ final class LibraryView: NSView, NSCollectionViewDataSource, NSCollectionViewDel
         guard words != query.words else { return }
         query.words = words
         selected = []
+        store.forgetUnreadable()
         reload()
         scrollToTop()
     }

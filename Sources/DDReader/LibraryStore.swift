@@ -352,6 +352,11 @@ final class LibraryStore {
         }
     }
 
+    /// The note about files that would not open has been seen: the reader went on to something else.
+    func forgetUnreadable() {
+        if remaining == 0 { unreadable = [] }
+    }
+
     private func enqueue(_ found: [LibraryFiles.Found]) {
         guard !found.isEmpty else { return }
         if remaining == 0 {

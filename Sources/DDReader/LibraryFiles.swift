@@ -94,53 +94,52 @@ enum LibraryFiles {
         let size = first.rotation % 180 == 0 ? box.size : CGSize(width: box.height, height: box.width)
         facts.landscape = size.width > size.height * 1.15
         facts.hasForm = first.annotations.contains { $0.type == "Widget" || $0.type == PDFAnnotationSubtype.widget.rawValue }
-        facts.lines = first.rotation == 0 ? lines(of: first, box: box) : []
         // A book's ISBN stands on its imprint page, a few pages in.
         for index in 0..<min(pdf.pageCount, pdf.pageCount >= 100 ? 6 : 3) where facts.earlyText.count < 12_000 {
-            facts.earlyText += (pdf.page(at: index)?.string ?? "") + "\n"
+            guard let page = pdf.page(at: index) else { continue }
+            let raw = page.string ?? ""
+            let lines = page.rotation == 0 ? Self.lines(of: page, box: page.bounds(for: .cropBox)) : []
+            if index == 0 {
+                facts.lines = lines
+                // The stamp is set sideways in the margin, so it is not one of the lines.
+                if let id = DocumentIdentity.arXivID(in: raw) { facts.earlyText = "arXiv:\(id)\n" }
+            }
+            facts.earlyText += text(of: lines, raw: raw) + "\n"
         }
         return facts
     }
 
-    /// The page's lines with the size of their letters. A line's own box can be stretched by one
-    /// raised mark or formula, so the size comes from its characters.
+    /// The page's printed lines and the size each is set in.
+    ///
+    /// `PDFPage.string` can break inside a word, and its indices don't match `characterBounds(at:)`,
+    /// which leaves line breaks out. So the lines come from a selection, whose text and place belong together.
     static func lines(of page: PDFPage, box: CGRect) -> [PageLine] {
-        guard let string = page.string, box.height > 1 else { return [] }
-        let text = string as NSString
-        let letters = CharacterSet.alphanumerics
-        var result: [PageLine] = []
-        var start = 0
-        var boxes: [CGRect] = []
-
-        func finish(at end: Int) {
-            defer { start = end; boxes.removeAll(keepingCapacity: true) }
-            let line = DocumentIdentity.squeeze(text.substring(with: NSRange(location: start, length: end - start)))
-            guard !line.isEmpty, !boxes.isEmpty else { return }
-            let area = boxes.reduce(CGRect.null) { $0.union($1) }
-            // Set sideways, like the stamp in the margin of a preprint.
-            if boxes.count > 4, area.height > area.width * 1.5 { return }
-            let heights = boxes.map(\.height).sorted()
-            let height = heights[min(heights.count - 1, Int(Double(heights.count) * 0.85))]
-            result.append(PageLine(text: line, height: Double(height), top: Double((box.maxY - area.maxY) / box.height)))
+        guard let string = page.string, !string.isEmpty,
+              let all = page.selection(for: NSRange(location: 0, length: min(string.utf16.count, 8000))) else { return [] }
+        let pieces = all.selectionsByLine().compactMap { piece -> LinePiece? in
+            let area = piece.bounds(for: page)
+            guard let text = piece.string?.trimmingCharacters(in: .newlines), !area.isNull, !area.isEmpty else { return nil }
+            return LinePiece(text: text, box: area, size: typeSize(of: piece))
         }
+        return PageLine.assemble(pieces, on: box)
+    }
 
-        let end = min(text.length, 8000)
-        for index in 0..<end {
-            let unit = text.character(at: index)
-            if unit == 10 || unit == 13 {
-                finish(at: index)
-                continue
-            }
-            guard let scalar = Unicode.Scalar(unit), letters.contains(scalar) else { continue }
-            let glyph = page.characterBounds(at: index)
-            guard glyph.height > 0, glyph.width > 0, glyph.height < box.height else { continue }
-            if let last = boxes.last, glyph.midY < last.midY - 0.55 * max(glyph.height, last.height), glyph.minX < last.minX {
-                finish(at: index)
-            }
-            boxes.append(glyph)
+    /// The size most of the letters are set in.
+    private static func typeSize(of piece: PDFSelection) -> Double {
+        guard let text = piece.attributedString else { return 0 }
+        var letters: [Double: Int] = [:]
+        text.enumerateAttribute(.font, in: NSRange(location: 0, length: text.length)) { value, range, _ in
+            guard let font = value as? NSFont else { return }
+            letters[Double(font.pointSize), default: 0] += range.length
         }
-        finish(at: end)
-        return result
+        return letters.max { $0.value < $1.value }?.key ?? 0
+    }
+
+    /// The lines as text, or the page's own text when PDFKit gave no place for much of it.
+    static func text(of lines: [PageLine], raw: String) -> String {
+        func count(_ text: String) -> Int { text.unicodeScalars.filter { !$0.properties.isWhitespace }.count }
+        let text = lines.map(\.text).joined(separator: "\n")
+        return count(text) * 10 >= min(count(raw), 7000) * 8 ? text : raw
     }
 
     // MARK: Covers
