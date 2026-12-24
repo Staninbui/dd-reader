@@ -60,7 +60,7 @@ enum CompanionVoiceMode: String, CaseIterable, Sendable {
         switch self {
         case .off: "不出声"
         case .system: "系统语音"
-        case .character: "角色声线（本机 GPT-SoVITS / VOICEVOX，没装就用系统语音）"
+        case .character: "角色声线（在本机生成，没装就用系统语音）"
         }
     }
 }
@@ -412,6 +412,8 @@ struct GPTSoVITSClient: Sendable {
 @MainActor
 final class CompanionVoice {
     enum Engine: Equatable, Sendable {
+        /// The pixel characters' own voices, spoken by the program DD Reader runs itself.
+        case own
         case gptSoVITS
         case voicevox
         case system
@@ -420,12 +422,15 @@ final class CompanionVoice {
     enum Rendition: Equatable, Sendable {
         /// Audio from an engine, and the credit to show for it.
         case audio(WAVDecoder.Audio, credit: String)
+        /// The beginning of a line whose other pieces follow while she speaks.
+        case parts(CompanionVoiceParts, credit: String)
         case system(language: String, pitch: Float, rate: Float)
         case silent
     }
 
     private let settingsURL: URL
     private let transport: any AIHTTPTransport
+    private let own: OwnVoiceHelper
     private var voicevoxSpeakers: [VoicevoxClient.Speaker]?
     private var loadedWeights: CompanionVoiceSettings.SoVITS?
     /// An engine that just refused the connection is skipped for a minute, so a line is not held up.
@@ -435,33 +440,51 @@ final class CompanionVoice {
     private(set) var lastCredit = ""
 
     init(settingsURL: URL = CompanionVoiceSettings.defaultStorageURL(),
-         transport: any AIHTTPTransport = URLSessionAITransport(timeout: 40)) {
+         transport: any AIHTTPTransport = URLSessionAITransport(timeout: 40),
+         own: OwnVoiceHelper? = nil) {
         self.settingsURL = settingsURL
         self.transport = transport
+        self.own = own ?? OwnVoiceHelper()
     }
 
     var storageURL: URL { settingsURL }
 
-    /// The engines to try for one line, best first. Chinese goes to GPT-SoVITS when it is set
-    /// up for her; Japanese goes to VOICEVOX first. The macOS voice is always last.
+    /// The engines to try for one line, best first. A pixel character's own voice comes first
+    /// where it is installed. Then Chinese goes to GPT-SoVITS when it is set up for her, and
+    /// Japanese goes to VOICEVOX first. The macOS voice is always last.
     nonisolated static func plan(mode: CompanionVoiceMode, language: CompanionLanguage,
-                                 character: CompanionVoiceSettings.Character?) -> [Engine] {
+                                 character: CompanionVoiceSettings.Character?, own: Bool = false) -> [Engine] {
         switch mode {
         case .off: return []
         case .system: return [.system]
         case .character:
+            let first: [Engine] = own ? [.own] : []
             let sovits: [Engine] = character?.gptSoVITS?.isUsable == true ? [.gptSoVITS] : []
             switch language {
-            case .chinese: return sovits + [.system]
-            case .japanese: return [.voicevox] + sovits + [.system]
+            case .chinese: return first + sovits + [.system]
+            case .japanese: return first + [.voicevox] + sovits + [.system]
             }
         }
     }
 
-    /// True when the first engine is a server, so the line takes a moment to arrive.
+    /// Gets her own voice ready when she is about to say something, so the line comes sooner.
+    func warm(mode: CompanionVoiceMode, language: CompanionLanguage, model: String) {
+        guard mode == .character, !isResting(.own), own.folder.speaks(model, language) else { return }
+        own.warm()
+    }
+
+    /// Frees the memory her own voice takes.
+    func rest() { own.quit() }
+
+    /// Ends a line that arrives in pieces, wherever it is. Safe after it is over.
+    func stop(_ parts: CompanionVoiceParts) { own.cancel(parts.id) }
+
+    /// True when the first engine has to make the sound first, so the line takes a moment to arrive.
     func waits(mode: CompanionVoiceMode, line: String, model: String) -> Bool {
         let settings = CompanionVoiceSettings.load(from: settingsURL)
-        let plan = Self.plan(mode: mode, language: CompanionLanguage.detect(line), character: settings.character(model))
+        let language = CompanionLanguage.detect(line)
+        let plan = Self.plan(mode: mode, language: language, character: settings.character(model),
+                             own: own.folder.speaks(model, language))
         return plan.first.map { $0 != .system && !isResting($0) } ?? false
     }
 
@@ -470,9 +493,13 @@ final class CompanionVoice {
         let character = settings.character(model)
         let language = CompanionLanguage.detect(line)
         let profile = CompanionVoiceProfile.forModel(model)
-        for engine in Self.plan(mode: mode, language: language, character: character) where !isResting(engine) {
+        let plan = Self.plan(mode: mode, language: language, character: character,
+                             own: own.folder.speaks(model, language))
+        for engine in plan where !isResting(engine) {
             if Task.isCancelled { return .silent }
             switch engine {
+            case .own:
+                if let parts = await ownVoice(line, model: model, language: language) { return parts }
             case .system:
                 lastCredit = "系统语音"
                 return .system(language: language.systemVoice, pitch: profile.pitch, rate: profile.rate)
@@ -495,6 +522,28 @@ final class CompanionVoice {
     private func failed(_ engine: Engine, _ error: any Error) {
         NSLog("Companion voice %@: %@", String(describing: engine), String(describing: error))
         if (error as? CompanionVoiceError) == .unreachable { resting[engine] = Date() }
+    }
+
+    private func ownVoice(_ line: String, model: String, language: CompanionLanguage) async -> Rendition? {
+        let (id, sound) = own.say(line, voice: model, language: language)
+        do {
+            guard let first = try await Self.first(of: sound) else {
+                // No sound and no error: the line was called off.
+                if Task.isCancelled { own.cancel(id) } else { failed(.own, CompanionVoiceError.badAudio) }
+                return nil
+            }
+            lastCredit = "角色自己的声音（本机生成）"
+            let expected = max(first.duration, Double(line.count) / (language == .japanese ? 7 : 4.5))
+            return .parts(CompanionVoiceParts(id: id, first: first, rest: sound, expected: expected), credit: lastCredit)
+        } catch {
+            failed(.own, error)
+            return nil
+        }
+    }
+
+    private nonisolated static func first(of sound: AsyncThrowingStream<WAVDecoder.Audio, any Error>) async throws -> WAVDecoder.Audio? {
+        for try await part in sound { return part }
+        return nil
     }
 
     private func voicevox(_ line: String, base: URL, character: CompanionVoiceSettings.Character?,

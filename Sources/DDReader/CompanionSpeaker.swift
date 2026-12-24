@@ -14,6 +14,8 @@ final class CompanionSpeaker {
     private let player = AVAudioPlayerNode()
     private var format: AVAudioFormat?
     private var levels: [Float] = []
+    /// How much sound has been handed to the player for a line in pieces.
+    private var soundLength: TimeInterval = 0
     private var pending = 0
     private var finishedRendering = false
     private var timer: Timer?
@@ -23,7 +25,7 @@ final class CompanionSpeaker {
     private var heardAudio = false
     private var watchdog: DispatchWorkItem?
 
-    static let window = 1.0 / 60.0
+    nonisolated static let window = 1.0 / 60.0
 
     init() {
         engine.attach(player)
@@ -113,6 +115,46 @@ final class CompanionSpeaker {
         receive([], sampleRate: audio.sampleRate)
     }
 
+    /// Plays the first piece of a line whose other pieces are still being made. The number
+    /// it gives belongs to this line: pieces for a line she no longer says are not played.
+    func begin(_ first: WAVDecoder.Audio) -> Int {
+        stop()
+        generation += 1
+        if !first.samples.isEmpty { receive(first.samples, sampleRate: first.sampleRate) }
+        soundLength = first.duration
+        return generation
+    }
+
+    /// Adds the next piece. False when she has moved on to something else.
+    @discardableResult
+    func append(_ part: WAVDecoder.Audio, to line: Int) -> Bool {
+        guard line == generation else { return false }
+        guard !part.samples.isEmpty else { return true }
+        // If the sound ran out before this piece came, the mouth was shut meanwhile.
+        soundLength = max(soundLength, played ?? 0)
+        Self.fit(&levels, to: soundLength)
+        receive(part.samples, sampleRate: part.sampleRate)
+        soundLength += part.duration
+        return true
+    }
+
+    /// The last piece is in: she is done once it has been heard.
+    func end(_ line: Int) {
+        guard line == generation else { return }
+        receive([], sampleRate: format?.sampleRate ?? 24000)
+    }
+
+    /// Makes the mouth's levels as long as the sound before the next piece, so that the
+    /// two do not drift apart piece by piece.
+    nonisolated static func fit(_ levels: inout [Float], to seconds: TimeInterval) {
+        let count = max(0, Int((seconds / window).rounded()))
+        if levels.count > count {
+            levels.removeLast(levels.count - count)
+        } else {
+            levels += [Float](repeating: 0, count: count - levels.count)
+        }
+    }
+
     /// About how long the macOS voice takes to say `text`, for pacing the balloon.
     nonisolated static func estimatedDuration(of text: String, rate: Float) -> TimeInterval {
         let speed = Double(max(0.2, rate) / AVSpeechUtteranceDefaultSpeechRate)
@@ -191,9 +233,14 @@ final class CompanionSpeaker {
         }
     }
 
+    /// Seconds since the player started on this line.
+    private var played: TimeInterval? {
+        guard let nodeTime = player.lastRenderTime, let time = player.playerTime(forNodeTime: nodeTime), time.sampleRate > 0 else { return nil }
+        return Double(time.sampleTime) / time.sampleRate
+    }
+
     private func tick() {
-        guard let nodeTime = player.lastRenderTime, let time = player.playerTime(forNodeTime: nodeTime), time.sampleRate > 0 else { return }
-        let seconds = Double(time.sampleTime) / time.sampleRate
+        guard let seconds = played else { return }
         let index = Int(seconds / Self.window)
         onLevel?(index >= 0 && index < levels.count ? Double(levels[index]) : 0)
     }
