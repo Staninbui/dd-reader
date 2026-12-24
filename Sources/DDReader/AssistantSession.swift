@@ -379,9 +379,11 @@ final class AssistantSession {
             reply.text = text
             reply.unverified = unverifiedQuotes(in: text)
         } catch {
-            guard !Task.isCancelled, !(error is CancellationError) else { return }
+            guard !Task.isCancelled else { return }
             reply.text = draft
-            reply.problem = (error as? AIError)?.message ?? AIError.malformed.message
+            // The connection was dropped without the reader stopping it.
+            let dropped = "没答完就断开了，可以再问一次。"
+            reply.problem = error is CancellationError ? dropped : (error as? AIError)?.message ?? AIError.malformed.message
         }
         // Stopped, or another book was opened: `stop` has already closed this reply.
         guard !Task.isCancelled, busy else { return }
