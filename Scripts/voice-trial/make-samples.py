@@ -6,10 +6,11 @@ Each voice is designed from a written description, so nobody's voice is copied:
   2. Qwen3-TTS 0.6B Base, the small model the app could ship with, repeats that voice
      for every other line. What the page plays is step 2, so it is what the app would sound like.
 
-Usage: python make-samples.py OUTPUT_FOLDER [--batch 2]
+Usage: python make-samples.py OUTPUT_FOLDER [--batch 1|2|3]
 Batch 1 has the cat, the dog and Ella; batch 2 has Ellie, Turing, Yuanbao and the elephant
 doctor, two voices each. In batch 1 a voice designed in Japanese could not be understood in
-Chinese, so in batch 2 each voice speaks only the language it was designed in.
+Chinese, so from batch 2 on each voice speaks only the language it was designed in.
+Batch 3 replaces the cat, the dog, Turing and Yuanbao; Turing also gets a robot effect.
 Models go where HF_HOME points (about 6.5 GB). Finished clips are kept, so it can be run again.
 """
 import argparse
@@ -103,6 +104,45 @@ CAST_LINES = {
 }
 FIRST_OF_BATCH_2 = 9
 
+# Batch 3: the four voices to make again. All are original; none imitates a known character or actor.
+CAST_3 = [
+    ("味增", "圆润憨厚", "chinese", "动画里圆滚滚的猫型小伙伴，中性的声线，不分男女，声音圆润厚实，带一点沙沙的鼻音，音调中等，不甜不嗲。语气憨厚可靠，有点滑稽，像总能想出办法的老朋友，咬字清楚。"),
+    ("味增", "圆润憨厚", "japanese", "アニメに出てくる、まんまるな猫の相棒。男女どちらともいえない中性的な声で、丸く厚みがあり、少しだけハスキーで鼻にかかっている。高さは中くらいで、甘ったるくない。おおらかで頼もしく、どこかコミカル。困ったときに必ず助けてくれる古い友だちのようで、聞き取りやすい。"),
+    ("味增", "开朗沙哑", "chinese", "动画里爽朗的胖猫，中性偏低的声线，明显有些沙哑，声音有弹性，语速中等，情绪起伏大，爱逗人笑又很讲义气，绝对不是可爱的小女孩声音，咬字清楚。"),
+    ("味增", "开朗沙哑", "japanese", "アニメに出てくる、ほがらかでふっくらした猫。中性的でやや低め、はっきりとハスキーな声。弾力があり、テンポは中くらい、抑揚が大きい。冗談好きで義理堅い。かわいい女の子の声ではない。聞き取りやすい。"),
+    ("旺财", "稳重青年", "chinese", "成年男性的声音，二十多岁，音调中等偏低，声音干净厚实，语速不快不慢，语气诚恳老实，稳重可靠，像一直守在身边的忠诚伙伴，咬字清楚。"),
+    ("旺财", "稳重青年", "japanese", "成人男性の声、二十代後半。やや低めで、澄んだ厚みのある声。落ち着いたテンポで、誠実でまじめ。いつもそばで守ってくれる忠実な相棒のように頼もしく、聞き取りやすい。"),
+    ("旺财", "憨厚大叔", "chinese", "成年男性的声音，四十岁左右，低沉温暖，胸腔共鸣明显，语速稍慢，话不多但句句实在，憨厚忠诚，让人安心，咬字清楚。"),
+    ("旺财", "憨厚大叔", "japanese", "成人男性の声、四十歳くらい。低く温かく、胸に響く声。ややゆっくりで、口数は少ないが一言一言に実がある。朴訥で忠義に厚く、安心感があり、聞き取りやすい。"),
+    ("图灵", "少年机器人", "chinese", "年轻男性的声音，音调中等，声音干净，情绪很少，语调平直，每个字时长均匀，一字一顿，像机器在朗读报告，咬字极其清楚，不撒娇，不带笑意。"),
+    ("图灵", "少年机器人", "japanese", "若い男性の声。高さは中くらいで、クリア。感情は少なく、抑揚は平ら。一音ずつ均等な長さで、機械が報告書を読み上げるように話す。非常に聞き取りやすく、甘えた感じや笑いは含まない。"),
+    ("图灵", "低沉机器人", "chinese", "成年男性的声音，低沉平稳，几乎没有情绪起伏，语速均匀偏慢，停顿规整，像大型计算机的语音播报，咬字极其清楚。"),
+    ("图灵", "低沉机器人", "japanese", "成人男性の声。低く安定していて、感情の起伏はほとんどない。均一でややゆっくりしたテンポ、規則正しい間。大型コンピューターの音声案内のようで、非常に聞き取りやすい。"),
+    ("元宝", "慵懒扎实", "chinese", "成年男性的声音，三十岁左右，低沉厚实，懒洋洋的，语速很慢，尾音松松地拖一点，但底气很足，听着踏实，像吃饱了靠着树晒太阳，咬字清楚。"),
+    ("元宝", "慵懒扎实", "japanese", "成人男性の声、三十歳くらい。低く厚みがあり、けだるげ。とてもゆっくりで、語尾が少しだけゆるく伸びるが、声の芯はしっかりしている。お腹いっぱいで木にもたれて日なたぼっこしているような安心感。聞き取りやすい。"),
+    ("元宝", "松弛温厚", "chinese", "成年男性的声音，中低音，松弛温厚，带一点刚睡醒的沙哑，不慌不忙，偶尔轻轻笑一下，像什么都见过的老实朋友，沉得住气，咬字清楚。"),
+    ("元宝", "松弛温厚", "japanese", "成人男性の声、中低音。力が抜けていて温厚、寝起きのような少しかすれた響き。あわてず騒がず、ときどきふっと笑う。何でも見てきた実直な友人のようにどっしりしている。聞き取りやすい。"),
+]
+FIRST_OF_BATCH_3 = 25
+CAST_SEEDS["味增"] = {
+    "chinese": "哟，你来啦！我是味增。别担心，有不懂的地方就交给我，我们一起想办法，总能弄明白的。",
+    "japanese": "やあ、来たね。ぼくはみそ。わからないところがあっても大丈夫。いっしょに考えれば、きっと何とかなるよ。"}
+CAST_SEEDS["旺财"] = {
+    "chinese": "你好，我是旺财。你安心看书，我就在旁边守着。哪里累了就歇一会儿，我一直都在。",
+    "japanese": "こんにちは、ワンツァイです。安心して本を読んでください。ぼくはずっとそばにいます。疲れたら、少し休みましょう。"}
+CAST_LINES["味增"] = [
+    ("打招呼", "zh-hello", "chinese", "哟，你回来啦！上次读到第十二页，那个公式还没弄懂吧？别急，我来帮你想办法喵。"),
+    ("讲解", "zh-explain", "chinese", "这一段其实在说：模型不是把答案背下来，而是学会了规律。就像你会骑车以后，换一辆车也能骑喵。"),
+    ("打招呼", "ja-hello", "japanese", "やあ、おかえり！前は十二ページまで読んだよね。あの式、まだ難しい？大丈夫、ぼくが手伝うにゃ。"),
+    ("讲解", "ja-explain", "japanese", "つまりね、モデルは答えを丸暗記したんじゃなくて、きまりを覚えたんだ。自転車に乗れたら、別の自転車にも乗れるのと同じにゃ。")]
+CAST_LINES["旺财"] = [
+    ("打招呼", "zh-hello", "chinese", "你回来了。上次读到第十二页，我都记着呢。今天也不用赶，我陪你一页一页看完汪。"),
+    ("讲解", "zh-explain", "chinese", "这一段是说：模型不是把答案背下来，而是学会了规律。你刚才已经想到这一步了，很扎实汪。"),
+    ("打招呼", "ja-hello", "japanese", "おかえり。前は十二ページまで読んだね、ちゃんと覚えているよ。今日もあわてずに、一ページずつ読んでいこうわん。"),
+    ("讲解", "ja-explain", "japanese", "ここは、モデルが答えを丸暗記したのではなく、きまりを覚えた、という話だ。君はもうそこまで考えられている。立派だわん。")]
+# Turing's effect: (pitch of the machine voice in Hz, how much of it is mixed in).
+ROBOT = {"少年机器人": (150, 0.6), "低沉机器人": (95, 0.75)}
+
 # Characters per second of ordinary speech, to notice a clip that stopped early or ran on.
 PACE = {"chinese": 4.5, "japanese": 7.0}
 
@@ -123,7 +163,30 @@ def tidy(samples):
     return x * min(1.0, 0.95 / max(1e-6, float(np.max(np.abs(x)))))
 
 
-def speak(run, text, language, path, seed):
+def robot(x, rate, pitch, amount):
+    """A machine voice: every frame is rebuilt with its phases at zero, which holds the voice
+    on one pitch. The untouched consonants above 3 kHz stay in, so words remain clear."""
+    import numpy as np
+    from scipy.signal import butter, sosfiltfilt
+    size, hop = 1024, max(1, round(rate / pitch))
+    window = np.hanning(size)
+    padded = np.concatenate([np.zeros(size), x, np.zeros(size * 2)])
+    out, weight = np.zeros(len(padded)), np.zeros(len(padded))
+    for start in range(0, len(padded) - size, hop):
+        spectrum = np.abs(np.fft.rfft(padded[start:start + size] * window))
+        out[start:start + size] += np.fft.fftshift(np.fft.irfft(spectrum, size)) * window
+        weight[start:start + size] += window ** 2
+    wet = (out / np.maximum(weight, 0.1))[size:size + len(x)]
+    wet *= np.sqrt(np.mean(x ** 2)) / max(1e-6, np.sqrt(np.mean(wet ** 2)))
+    crisp = sosfiltfilt(butter(4, 3000, "high", fs=rate, output="sos"), x)
+    mixed = amount * wet + (1 - amount) * x + amount * 0.8 * crisp
+    # A very short echo gives it a metal case.
+    delay = int(0.007 * rate)
+    mixed[delay:] += 0.3 * mixed[:-delay].copy()
+    return mixed.astype(np.float32)
+
+
+def speak(run, text, language, path, seed, effect=None):
     """Runs the model until a clip has a plausible length, at most four times."""
     import mlx.core as mx
     import numpy as np
@@ -151,6 +214,11 @@ def speak(run, text, language, path, seed):
     if best is None:
         raise RuntimeError(f"no sound for {path.name}")
     _, x, rate, seconds, took, attempts, ok = best
+    if effect:
+        dry = path.parent.parent / "dry"
+        dry.mkdir(exist_ok=True)
+        wavfile.write(dry / path.name, rate, (x * 32767).astype(np.int16))
+        x = tidy(robot(x, rate, *effect))
     wavfile.write(path, rate, (x * 32767).astype(np.int16))
     result = {"seconds": round(seconds, 2), "took": round(took, 2), "attempts": attempts, "length_ok": bool(ok)}
     note.write_text(json.dumps(result))
@@ -160,8 +228,9 @@ def speak(run, text, language, path, seed):
 
 def takes(batch):
     """Every voice: number, title, a word on it, its language, description, seed text, lines."""
-    if batch == 2:
-        for number, (name, kind, language, description) in enumerate(CAST, FIRST_OF_BATCH_2):
+    if batch > 1:
+        cast, first = (CAST, FIRST_OF_BATCH_2) if batch == 2 else (CAST_3, FIRST_OF_BATCH_3)
+        for number, (name, kind, language, description) in enumerate(cast, first):
             spoken = "中文" if language == "chinese" else "日语"
             yield (number, name, f"{spoken} · {kind}", language, description, CAST_SEEDS[name][language],
                    [line for line in CAST_LINES[name] if line[2] == language])
@@ -176,6 +245,7 @@ def takes(batch):
 INTRO = {
     1: "共 8 个原创声音，台词都一样。先听「打招呼」，留下两三个，再听「讲解」。记住喜欢的号码就行，中文和日语可以选不同的号码。",
     2: "四个新角色，每个有两种中文声音和两种日语声音，都是原创的。每个角色记下一个中文号码、一个日语号码就行。",
+    3: "重做的四个角色，每个有两种中文声音和两种日语声音，都是原创的。单数是中文，双数是日语。图灵加了机器人效果。",
 }
 
 
@@ -201,7 +271,7 @@ a.forEach(x=>x.onplay=()=>a.forEach(y=>y!==x&&y.pause()))</script></html>""", en
 def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("output")
-    parser.add_argument("--batch", type=int, choices=(1, 2), default=1)
+    parser.add_argument("--batch", type=int, choices=(1, 2, 3), default=1)
     args = parser.parse_args()
     import mlx.core as mx
     from mlx_audio.tts.utils import load_model
@@ -220,12 +290,13 @@ def main():
 
     results = {}
     model = load_model(CLONE)
-    for number, _, _, language, _, seed, lines in takes(args.batch):
+    for number, _, note, language, _, seed, lines in takes(args.batch):
+        effect = ROBOT.get(note.split(" · ")[-1])
         for position, (_, key, spoken, text) in enumerate(lines):
             results[f"{number}-{key}"] = speak(
                 lambda: model.generate(text=text, ref_audio=str(seeds / f"{number}.wav"),
                                        ref_text=seed, lang_code=spoken),
-                text, spoken, clips / f"{number}-{key}.wav", 200 + number * 10 + position)
+                text, spoken, clips / f"{number}-{key}.wav", 200 + number * 10 + position, effect)
     page(out, results, args.batch)
 
     sound = sum(r["seconds"] for r in results.values())
