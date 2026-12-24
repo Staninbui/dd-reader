@@ -6,13 +6,16 @@ Each voice is designed from a written description, so nobody's voice is copied:
   2. Qwen3-TTS 0.6B Base, the small model the app could ship with, repeats that voice
      for every other line. What the page plays is step 2, so it is what the app would sound like.
 
-Usage: python make-samples.py OUTPUT_FOLDER
+Usage: python make-samples.py OUTPUT_FOLDER [--batch 2]
+Batch 1 has the cat, the dog and Ella; batch 2 has Ellie, Turing, Yuanbao and the elephant
+doctor, two voices each. In batch 1 a voice designed in Japanese could not be understood in
+Chinese, so in batch 2 each voice speaks only the language it was designed in.
 Models go where HF_HOME points (about 6.5 GB). Finished clips are kept, so it can be run again.
 """
+import argparse
 import gc
 import html
 import json
-import sys
 import time
 from pathlib import Path
 
@@ -50,6 +53,55 @@ LINES = [
     ("中文 · 讲解", "zh-explain", "chinese", "这一段其实在说：模型不是把答案背下来，而是学会了规律。就像你会骑车以后，换一辆车也能骑。"),
     ("日语 · 讲解", "ja-explain", "japanese", "ここはね、モデルが答えを丸暗記したんじゃなくて、きまりを覚えたって話だよ。自転車に乗れるようになったら、別の自転車にも乗れるのと同じだね。"),
 ]
+
+# Batch 2: (character, what sets this one apart, its language, description).
+CAST = [
+    ("艾莉", "清亮", "chinese", "二次元动画里的元气班长，明亮清脆的少女声线，音调偏高，语速轻快，咬字利落，讲到重点时语气会加强，总是带着笑意给人鼓劲。"),
+    ("艾莉", "清亮", "japanese", "アニメに出てくる元気な学級委員長。明るく澄んだ少女の声で、少し高め。テンポがよく、はきはきと聞き取りやすい。大事なところは力をこめて話し、いつも笑顔で応援してくれる。"),
+    ("艾莉", "活泼", "chinese", "二次元动画里活泼爽朗的校园女孩，声音有弹性，略带一点沙沙的质感，音调中等偏高，语速快，情绪饱满，咬字清楚，像在课间招呼朋友。"),
+    ("艾莉", "活泼", "japanese", "アニメに出てくる、快活でさっぱりした学校の女の子。弾むような声で、ほんの少しハスキー。高さはやや高め、テンポは速く、感情豊か。はっきり聞き取りやすく、休み時間に友だちに話しかけるような感じ。"),
+    ("图灵", "认真", "chinese", "动画里的小机器人，中性的童声，音调中等，语气平稳认真，一字一顿，节奏均匀，像在汇报结果，带一点可爱的机械感，咬字非常清楚。"),
+    ("图灵", "认真", "japanese", "アニメに出てくる小さなロボット。中性的な子どもの声で、高さは中くらい。落ち着いてまじめな口調で、一語ずつ均等なリズムで結果を報告するように話す。かわいらしい機械っぽさがあり、とても聞き取りやすい。"),
+    ("图灵", "好奇", "chinese", "动画里充满好奇心的小机器人，中性声线，音调略高，声音干净明亮，语调有些平直，句尾偶尔轻轻上扬，像在认真观察人类，咬字清楚。"),
+    ("图灵", "好奇", "japanese", "アニメに出てくる好奇心いっぱいの小さなロボット。中性的な声で少し高め。クリアで明るく、抑揚はやや平ら。文の終わりがときどき軽く上がり、人間を熱心に観察しているような話し方。聞き取りやすい。"),
+    ("元宝", "软绵绵", "chinese", "动画里慢悠悠的熊猫，圆润柔软的声线，音调中等，语速很慢，懒洋洋的，像刚睡醒，带着憨憨的笑意，让人放松，咬字清楚。"),
+    ("元宝", "软绵绵", "japanese", "アニメに出てくるのんびり屋のパンダ。丸くてやわらかい声で、高さは中くらい。とてもゆっくり、寝起きのようにおっとりと話し、ほんわかした笑みがある。聞いているとほっとして、聞き取りやすい。"),
+    ("元宝", "憨厚", "chinese", "动画里憨厚的胖熊猫，声音偏低，厚实温暖，语速慢，不慌不忙，说话像在嚼东西一样满足，亲切踏实，咬字清楚。"),
+    ("元宝", "憨厚", "japanese", "アニメに出てくる、おおらかなふっくらパンダ。やや低めで厚みのある温かい声。ゆっくりあわてず、おいしいものを食べた後のように満足そうに話す。親しみやすく安心でき、聞き取りやすい。"),
+    ("大象博士", "慈祥", "chinese", "动画里慈祥的老教授，年长的男性声线，声音低沉温厚，略带沙哑，语速偏慢，娓娓道来，偶尔带着笑意，像爷爷给孩子讲道理，咬字清楚。"),
+    ("大象博士", "慈祥", "japanese", "アニメに出てくる優しい老教授。年配の男性の声で、低く温かみがあり、少ししゃがれている。ゆっくりと語り聞かせるように話し、ときどき笑みがこぼれる。おじいさんが孫に教えるような感じで、聞き取りやすい。"),
+    ("大象博士", "风趣", "chinese", "动画里风趣的老学者，年长的男性声线，音调中等，精神矍铄，抑扬顿挫，讲到得意处会放慢，带一点俏皮，咬字清楚有力。"),
+    ("大象博士", "风趣", "japanese", "アニメに出てくる、ユーモアのある老学者。年配の男性の声で、高さは中くらい。元気で抑揚に富み、得意な話になると少しもったいぶってゆっくりになる。茶目っ気があり、はっきり力強く聞き取りやすい。"),
+]
+CAST_SEEDS = {
+    "艾莉": {"chinese": "早上好！我是艾莉。今天的阅读计划已经写好啦，我们先看目录，再一章一章地读下去，加油！",
+           "japanese": "おはよう！エリーだよ。今日の読書計画はもうできてるんだ。まず目次を見て、一章ずつ進めていこうね！"},
+    "图灵": {"chinese": "你好，我是图灵。阅读模式已经打开。今天的目标是读完这一章，我会一直在旁边记录进度。",
+           "japanese": "こんにちは、チューリングです。読書モードを開始しました。今日の目標はこの章を読み終えること。となりで進み具合を記録します。"},
+    "元宝": {"chinese": "你来啦。我是元宝，刚刚吃饱。今天不用着急，我们找个舒服的地方坐下，慢慢地看书吧。",
+           "japanese": "やあ、来たねぇ。ユアンバオだよぉ。おなかもいっぱいだし、今日はあわてないで、のんびり本を読もうねぇ。"},
+    "大象博士": {"chinese": "欢迎欢迎，老夫是大象博士。读书就像走远路，一步一步走稳了，再难的地方也能走过去。",
+             "japanese": "よく来たのう。わしがゾウ博士じゃ。読書は長い旅のようなもの。一歩ずつ進めば、難しいところも越えられるのじゃよ。"},
+}
+CAST_LINES = {
+    "艾莉": [("打招呼", "zh-hello", "chinese", "你来啦！昨天读到第十二页，今天的任务是把第三章看完。准备好了吗？冲呀！"),
+           ("讲解", "zh-explain", "chinese", "划重点！这一段其实在说：模型不是把答案背下来，而是学会了规律。记到笔记里吧。"),
+           ("打招呼", "ja-hello", "japanese", "来たねっ！昨日は十二ページまで読んだから、今日は第三章を読みきっちゃおう。準備はいい？"),
+           ("讲解", "ja-explain", "japanese", "ここ重要だよっ！モデルは答えを丸暗記したんじゃなくて、きまりを覚えたってこと。メモしよっ！")],
+    "图灵": [("打招呼", "zh-hello", "chinese", "哔，欢迎回来。上次读到第十二页。今天预计还有八页，建议每二十分钟休息一次。"),
+           ("讲解", "zh-explain", "chinese", "哔，解析完成。这一段的意思是：模型不是把答案背下来，而是学会了规律。要点只有一个。"),
+           ("打招呼", "ja-hello", "japanese", "ピピッ、おかえりなさい。前回は十二ページまで。残りは八ページデス。二十分ごとの休憩がおすすめデス。"),
+           ("讲解", "ja-explain", "japanese", "ピピッ、解析完了。モデルは答えを丸暗記したのではなく、きまりを覚えた、という意味デス。")],
+    "元宝": [("打招呼", "zh-hello", "chinese", "嗯，你回来啦。上次读到第十二页，对吧。不急嘛，先喝口水，我们慢慢看。"),
+           ("讲解", "zh-explain", "chinese", "嗯，这一段其实在说：模型不是把答案背下来，而是学会了规律。就像会啃竹子，换一根也会啃。"),
+           ("打招呼", "ja-hello", "japanese", "んー、おかえりぃ。前は十二ページまで読んだんだよねぇ。あわてなくていいよぉ、お水を飲んで、ゆっくり読もうねぇ。"),
+           ("讲解", "ja-explain", "japanese", "んー、モデルは答えを丸暗記したんじゃなくて、きまりを覚えたんだよぉ。竹が変わっても、ちゃんと食べられるのと同じだねぇ。")],
+    "大象博士": [("打招呼", "zh-hello", "chinese", "咳咳，你来啦。老夫记得，上次我们读到第十二页，那个公式还没弄懂。来，今天接着讲。"),
+             ("讲解", "zh-explain", "chinese", "咳咳，依老夫看，这一段是说：模型不是把答案背下来，而是学会了规律。背书易，明理难哪。"),
+             ("打招呼", "ja-hello", "japanese", "おっほん、よく来たのう。前は十二ページまで読んで、あの式がまだじゃったな。どれ、今日は続きを話そう。"),
+             ("讲解", "ja-explain", "japanese", "おっほん。つまりじゃな、モデルは答えを丸暗記したのではなく、きまりを覚えたのじゃ。覚えるより、わかるほうが大切なのじゃよ。")],
+}
+FIRST_OF_BATCH_2 = 9
 
 # Characters per second of ordinary speech, to notice a clip that stopped early or ran on.
 PACE = {"chinese": 4.5, "japanese": 7.0}
@@ -106,61 +158,75 @@ def speak(run, text, language, path, seed):
     return result
 
 
-def takes():
+def takes(batch):
+    """Every voice: number, title, a word on it, its language, description, seed text, lines."""
+    if batch == 2:
+        for number, (name, kind, language, description) in enumerate(CAST, FIRST_OF_BATCH_2):
+            spoken = "中文" if language == "chinese" else "日语"
+            yield (number, name, f"{spoken} · {kind}", language, description, CAST_SEEDS[name][language],
+                   [line for line in CAST_LINES[name] if line[2] == language])
+        return
     number = 0
     for title, descriptions in VOICES:
         for language, description in descriptions.items():
             number += 1
-            yield number, title, language, description
+            yield number, title, "中文设计" if language == "chinese" else "日语设计", language, description, SEEDS[language], LINES
 
 
-def page(out, results):
+INTRO = {
+    1: "共 8 个原创声音，台词都一样。先听「打招呼」，留下两三个，再听「讲解」。记住喜欢的号码就行，中文和日语可以选不同的号码。",
+    2: "四个新角色，每个有两种中文声音和两种日语声音，都是原创的。每个角色记下一个中文号码、一个日语号码就行。",
+}
+
+
+def page(out, results, batch):
     cards = []
-    for number, title, language, _ in takes():
-        born = "中文设计" if language == "chinese" else "日语设计"
+    for number, title, note, _, _, _, lines in takes(batch):
         rows = "".join(
             f'<div class="row"><b>{html.escape(name)}</b><audio controls preload="none" src="clips/{number}-{key}.wav"></audio>'
             f'<p lang="{"zh" if lang == "chinese" else "ja"}">{html.escape(text)}</p></div>'
-            for name, key, lang, text in LINES if f"{number}-{key}" in results)
-        cards.append(f'<section><h2>{number} 号 · {html.escape(title)}<small>{born}</small></h2>{rows}</section>')
+            for name, key, lang, text in lines if f"{number}-{key}" in results)
+        cards.append(f'<section><h2>{number} 号 · {html.escape(title)}<small>{html.escape(note)}</small></h2>{rows}</section>')
     (out / "试听.html").write_text(f"""<!doctype html><html lang="zh"><meta charset="utf-8">
 <meta name="viewport" content="width=device-width"><title>精灵声音试听</title><style>
 :root{{color-scheme:light dark}}body{{font:16px/1.6 -apple-system,sans-serif;max-width:860px;margin:32px auto;padding:0 20px}}
 section{{border:1px solid #8885;border-radius:14px;padding:8px 20px 14px;margin:18px 0}}h2{{font-size:20px;margin:10px 0}}
 small{{font-size:13px;font-weight:400;opacity:.65;margin-left:10px}}.row{{margin:12px 0}}.row b{{font-size:14px;display:block}}
 audio{{width:100%;height:36px;margin:4px 0}}p{{margin:0;font-size:14px;opacity:.75}}</style>
-<h1>精灵声音试听</h1><p>共 8 个原创声音，台词都一样。先听「打招呼」，留下两三个，再听「讲解」。记住喜欢的号码就行，中文和日语可以选不同的号码。</p>
+<h1>精灵声音试听</h1><p>{INTRO[batch]}</p>
 {''.join(cards)}<script>const a=[...document.querySelectorAll('audio')];
 a.forEach(x=>x.onplay=()=>a.forEach(y=>y!==x&&y.pause()))</script></html>""", encoding="utf-8")
 
 
 def main():
-    if len(sys.argv) != 2:
-        sys.exit(__doc__)
+    parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    parser.add_argument("output")
+    parser.add_argument("--batch", type=int, choices=(1, 2), default=1)
+    args = parser.parse_args()
     import mlx.core as mx
     from mlx_audio.tts.utils import load_model
-    out = Path(sys.argv[1]).expanduser()
+    out = Path(args.output).expanduser()
     clips, seeds = out / "clips", out / "seeds"
     clips.mkdir(parents=True, exist_ok=True)
     seeds.mkdir(parents=True, exist_ok=True)
 
     model = load_model(DESIGN)
-    for number, title, language, description in takes():
-        speak(lambda: model.generate_voice_design(text=SEEDS[language], instruct=description, language=language),
-              SEEDS[language], language, seeds / f"{number}.wav", 100 + number)
+    for number, _, _, language, description, seed, _ in takes(args.batch):
+        speak(lambda: model.generate_voice_design(text=seed, instruct=description, language=language),
+              seed, language, seeds / f"{number}.wav", 100 + number)
     del model
     gc.collect()
     mx.clear_cache()
 
     results = {}
     model = load_model(CLONE)
-    for number, title, language, _ in takes():
-        for position, (_, key, spoken, text) in enumerate(LINES):
+    for number, _, _, language, _, seed, lines in takes(args.batch):
+        for position, (_, key, spoken, text) in enumerate(lines):
             results[f"{number}-{key}"] = speak(
                 lambda: model.generate(text=text, ref_audio=str(seeds / f"{number}.wav"),
-                                       ref_text=SEEDS[language], lang_code=spoken),
+                                       ref_text=seed, lang_code=spoken),
                 text, spoken, clips / f"{number}-{key}.wav", 200 + number * 10 + position)
-    page(out, results)
+    page(out, results, args.batch)
 
     sound = sum(r["seconds"] for r in results.values())
     work = sum(r["took"] for r in results.values())
