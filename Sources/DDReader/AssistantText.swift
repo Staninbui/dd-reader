@@ -160,7 +160,21 @@ enum AssistantStyle {
         style[.link] = mark.link
         style[.backgroundColor] = Theme.statusBlue.withAlphaComponent(0.12)
         // Thin spaces keep the tinted ground off the neighbouring words.
-        return NSAttributedString(string: "\u{2009}\(title)\u{2009}", attributes: style)
+        return NSAttributedString(string: "\u{2009}\(unbroken(title))\u{2009}", attributes: style)
+    }
+
+    /// The same words, but a line never ends inside them: a mark split over two lines reads as two.
+    static func unbroken(_ title: String) -> String {
+        var out = ""
+        for letter in title {
+            if letter == " " {
+                out.append("\u{00A0}")
+            } else {
+                if let last = out.last, last != "\u{00A0}" { out.append("\u{2060}") }
+                out.append(letter)
+            }
+        }
+        return out
     }
 
     static func plain(_ text: String, font: NSFont = body, color: NSColor = .labelColor) -> NSAttributedString {

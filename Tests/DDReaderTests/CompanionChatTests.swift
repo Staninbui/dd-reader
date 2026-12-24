@@ -98,6 +98,20 @@ struct CompanionChatTests {
         #expect(!CompanionPrompt.material(blank, local: true).contains("<selection>"))
     }
 
+    @Test func theBalloonShowsNoMarkdownOrPageMarks() {
+        func shown(_ reply: String) -> String { CompanionPrompt.tidy(reply, persona: hiyori) }
+        #expect(shown("**先说结论：**这一页讲开头 [[p1]]。") == "先说结论：这一页讲开头。")
+        #expect(shown("## 重点\n* 一\n* 二") == "重点\n- 一\n- 二")
+        #expect(shown("**日和：**好呀") == "好呀")
+        // Halves of marks that are still arriving.
+        #expect(shown("这是**重") == "这是重")
+        #expect(shown("好呀 [[p") == "好呀")
+        // Not Markdown: formulas and faces stay as they are.
+        #expect(shown("2**3 和 4**5 都是乘方") == "2**3 和 4**5 都是乘方")
+        #expect(shown("矩阵 [[1, 2], [3, 4]] 好懂") == "矩阵 [[1, 2], [3, 4]] 好懂")
+        #expect(shown("加油 (*^^*) 呀") == "加油 (*^^*) 呀")
+    }
+
     @Test func tidyDropsNamePrefixQuotesAndThinking() {
         #expect(CompanionPrompt.tidy("日和：「诶嘿，这页好难！」", persona: hiyori) == "诶嘿，这页好难！")
         #expect(CompanionPrompt.tidy("<think>hmm</think>\n精灵: 加油", persona: hiyori) == "加油")

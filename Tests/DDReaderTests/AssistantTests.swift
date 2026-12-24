@@ -202,6 +202,30 @@ struct AssistantTextTests {
         #expect(AssistantMarkup.visible("<think>想</think>好") == "好")
     }
 
+    @Test @MainActor func aPageMarkIsNeverSplitOverTwoLines() {
+        let reply = AssistantStyle.reply("原文是 “double-click any word on this page.” [[p1]]，见 [[n:1a2b3c4d]]", pageCount: 200)
+        for width in stride(from: 90, through: 420, by: 3) {
+            let storage = NSTextStorage(attributedString: reply)
+            let layout = NSLayoutManager()
+            let container = NSTextContainer(size: CGSize(width: CGFloat(width), height: .greatestFiniteMagnitude))
+            storage.addLayoutManager(layout)
+            layout.addTextContainer(container)
+            layout.ensureLayout(for: container)
+            var marks = 0
+            storage.enumerateAttribute(.link, in: NSRange(location: 0, length: storage.length)) { value, range, _ in
+                guard value != nil else { return }
+                marks += 1
+                // The thin space in front may stay on the line above.
+                let words = NSRange(location: range.location + 1, length: range.length - 2)
+                let glyphs = layout.glyphRange(forCharacterRange: words, actualCharacterRange: nil)
+                var line = NSRange()
+                _ = layout.lineFragmentRect(forGlyphAt: glyphs.location, effectiveRange: &line)
+                #expect(NSMaxRange(glyphs) <= NSMaxRange(line), "split at width \(width)")
+            }
+            #expect(marks == 2)
+        }
+    }
+
     @Test func anAddressStaysPlainText() {
         #expect(AssistantMarkup.spans("看 https://example.com/a") == [.text("看 https://example.com/a")])
         #expect(AssistantMark(link: "https://example.com") == nil)

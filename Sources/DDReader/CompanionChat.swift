@@ -153,9 +153,26 @@ enum CompanionPrompt {
 
     static let historyLimit = 10
 
+    /// The balloon shows plain text, and some models write Markdown and page marks anyway. Formulas
+    /// such as `2**3` and `[[1, 2], [3, 4]]` stay as they are, and so do faces such as `(*^^*)`.
+    static func plainWords(_ reply: String) -> String {
+        let rules = [
+            (#"(?<![A-Za-z0-9)])\*\*([^*\n]+)\*\*"#, "$1"),
+            // The second half has not arrived yet.
+            (#"(?<![A-Za-z0-9)])\*\*(?=[^*\n]*\*?$)"#, ""),
+            (#"[ \t]*\[\[\s*(?:[pP]\.?\s*\d{1,5}|n:\s*[0-9A-Fa-f]+)\s*\]\]"#, ""),
+            (#"[ \t]*\[\[(?:(?:[pP]|n)[^\],\n]*\]?)?$"#, ""),
+            (#"(?m)^[ \t]*#{1,6}[ \t]+"#, ""),
+            (#"(?m)^[ \t]*\*[ \t]+"#, "- "),
+        ]
+        return rules.reduce(reply) { text, rule in
+            text.replacingOccurrences(of: rule.0, with: rule.1, options: .regularExpression)
+        }
+    }
+
     /// One bubble's worth: drops a role prefix or quotes the model added, and keeps it short.
     static func tidy(_ reply: String, persona: CompanionPersona) -> String {
-        var text = OpenAICompatibleExplainer.clean(reply)
+        var text = plainWords(OpenAICompatibleExplainer.clean(reply))
         for prefix in ["\(persona.name)：", "\(persona.name):", "精灵：", "精灵:"] where text.hasPrefix(prefix) {
             text = String(text.dropFirst(prefix.count))
         }
