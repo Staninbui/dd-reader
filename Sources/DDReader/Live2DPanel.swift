@@ -1029,6 +1029,7 @@ final class Live2DPanelController: NSWindowController, NSWindowDelegate {
         let context = readingContext()
         var sending: String?
         if case let .ready(endpoint, _, _) = brain() {
+            voice.warm(mode: voiceMode, language: language, model: selectedCharacter?.personaKey ?? "")
             sending = CompanionSendPreview.line(context: context, history: history, endpoint: endpoint)
         }
         let hasSelection = !context.selection.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
@@ -1095,6 +1096,7 @@ final class Live2DPanelController: NSWindowController, NSWindowDelegate {
         guard let raw = sender.representedObject as? String, let mode = CompanionVoiceMode(rawValue: raw) else { return }
         defaults.set(raw, forKey: Self.voiceKey)
         if mode == .off { speaker.stop() }
+        if mode != .character { voice.rest() }
     }
 
     @objc private func pickLanguage(_ sender: NSMenuItem) {
@@ -1300,6 +1302,7 @@ final class Live2DPanelController: NSWindowController, NSWindowDelegate {
             let messages = CompanionPrompt.messages(persona: persona, context: context, history: history,
                                                     userLine: userLine, nudge: nudge, local: AIEndpoint.isLocal(endpoint),
                                                     language: language)
+            voice.warm(mode: voiceMode, language: language, model: selectedCharacter?.personaKey ?? "")
             // She only shows she is thinking when the reader asked her something.
             if userLine != nil { bubble.think(parent: panel) }
             let asked = Asked(userLine: userLine, nudge: nudge, persona: persona, pageIndex: context.pageNumber - 1,
@@ -1414,7 +1417,27 @@ final class Live2DPanelController: NSWindowController, NSWindowDelegate {
         let voice = self.voice
         voiceTask = Task { [weak self] in
             let rendition = await voice.render(line, model: model, mode: mode)
-            guard !Task.isCancelled, let self, let panel = self.window else { return }
+            guard !Task.isCancelled, let self, let panel = self.window else {
+                if case let .parts(parts, _) = rendition { voice.stop(parts) }
+                return
+            }
+            if case let .parts(parts, _) = rendition {
+                // The rest is still being made: play each piece as it comes.
+                let started = self.speaker.begin(parts.first)
+                self.bubble.say(line, parent: panel, typing: typed, duration: parts.expected)
+                do {
+                    for try await part in parts.rest {
+                        guard self.speaker.append(part, to: started) else { break }
+                    }
+                } catch {
+                    NSLog("Companion voice ended early: %@", String(describing: error))
+                }
+                voice.stop(parts)
+                self.speaker.end(started)
+                // When cancelled, the task that took over is the one kept here.
+                if !Task.isCancelled { self.voiceTask = nil }
+                return
+            }
             self.voiceTask = nil
             switch rendition {
             case let .audio(audio, _):
@@ -1431,7 +1454,7 @@ final class Live2DPanelController: NSWindowController, NSWindowDelegate {
                 } else {
                     self.bubble.say(line, parent: panel, typing: typed)
                 }
-            case .silent:
+            case .silent, .parts:
                 self.bubble.say(line, parent: panel, typing: typed)
             }
         }
