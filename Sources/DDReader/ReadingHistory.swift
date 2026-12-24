@@ -135,7 +135,8 @@ private struct HistoryPayload: Codable {
 
 @MainActor
 final class ReadingHistory: NSObject {
-    static let maxRecords = 50
+    /// Exact places are kept for this many files. The library remembers the page of all of them.
+    static let maxRecords = 300
 
     let storageURL: URL
     let bookmarkResolver: any BookmarkResolving
@@ -273,12 +274,15 @@ final class ReadingHistory: NSObject {
         }
     }
 
-    func remove(id: UUID) {
+    func remove(id: UUID) { remove(ids: [id]) }
+
+    func remove(ids: Set<UUID>) {
+        guard !ids.isEmpty else { return }
         pendingSave?.cancel()
         pendingSave = nil
-        records.removeAll { $0.id == id }
-        lastPersistedByID.removeValue(forKey: id)
-        if reader?.currentRecordID == id {
+        records.removeAll { ids.contains($0.id) }
+        for id in ids { lastPersistedByID.removeValue(forKey: id) }
+        if let current = reader?.currentRecordID, ids.contains(current) {
             reader?.clearCurrentRecordAssociation()
         }
         saveNow()
@@ -306,7 +310,8 @@ final class ReadingHistory: NSObject {
         if let samePath = records.first(where: { URL(fileURLWithPath: $0.lastPath).standardizedFileURL.path == targetPath }) {
             return (samePath, true)
         }
-        for rec in records where rec.bookmarkData != nil {
+        // Only a file that left its place can have moved to this one. Asking every bookmark is slow.
+        for rec in records where rec.bookmarkData != nil && !FileManager.default.fileExists(atPath: rec.lastPath) {
             if case let .resolved(resolvedURL, _, accessed) = bookmarkResolver.resolve(record: rec) {
                 defer { if accessed { resolvedURL.stopAccessingSecurityScopedResource() } }
                 if resolvedURL.standardizedFileURL.path == targetPath {
@@ -409,7 +414,7 @@ final class ReadingHistory: NSObject {
         }
     }
 
-    static func fingerprint(of url: URL) throws -> String {
+    nonisolated static func fingerprint(of url: URL) throws -> String {
         let handle = try FileHandle(forReadingFrom: url)
         defer { try? handle.close() }
         var hasher = SHA256()

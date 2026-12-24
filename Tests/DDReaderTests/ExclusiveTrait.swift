@@ -39,6 +39,8 @@ private let temporaryStoreDirectory: URL = {
                              ("DDREADER_NOTION_CONFIG_PATH", "notion-config.json"),
                              ("DDREADER_NOTES_PATH", "notes.json"),
                              ("DDREADER_HISTORY_PATH", "reading-history.json"),
+                             ("DDREADER_LIBRARY_PATH", "library.json"),
+                             ("DDREADER_COVERS_PATH", "covers"),
                              ("DDREADER_ONLINE_ACCESS_PATH", "online-access.json"),
                              ("DDREADER_AI_CONFIG_PATH", "ai-service.json"),
                              ("DDREADER_TRANSLATION_LANGUAGES_PATH", "translation-languages.json")] {

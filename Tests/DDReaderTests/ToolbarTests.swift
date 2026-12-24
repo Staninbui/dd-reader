@@ -13,7 +13,7 @@ private final class ToolbarTarget: NSObject {
 private func makeToolbar(_ target: ToolbarTarget) -> MainToolbar {
     _ = NSApplication.shared
     return MainToolbar(actions: .init(
-        target: target, outline: #selector(ToolbarTarget.noop), history: #selector(ToolbarTarget.noop),
+        target: target, library: #selector(ToolbarTarget.noop), outline: #selector(ToolbarTarget.noop), history: #selector(ToolbarTarget.noop),
         recent: #selector(ToolbarTarget.noop), open: #selector(ToolbarTarget.noop),
         mode: #selector(ToolbarTarget.modeChanged), window: target,
         find: #selector(ToolbarTarget.noop), notes: #selector(ToolbarTarget.noop)))
@@ -38,7 +38,7 @@ struct ToolbarTests {
     @Test func defaultItemsKeepTheirOrderAndAreAllAllowed() {
         let main = makeToolbar(ToolbarTarget())
         let defaults = main.toolbarDefaultItemIdentifiers(main.toolbar)
-        #expect(defaults == [MainToolbar.ID.outline, MainToolbar.ID.history, MainToolbar.ID.recent,
+        #expect(defaults == [MainToolbar.ID.library, MainToolbar.ID.outline, MainToolbar.ID.history, MainToolbar.ID.recent,
                              MainToolbar.ID.open, .flexibleSpace, MainToolbar.ID.title, MainToolbar.ID.mode,
                              .flexibleSpace, MainToolbar.ID.find, MainToolbar.ID.notes])
         let allowed = Set(main.toolbarAllowedItemIdentifiers(main.toolbar))
@@ -49,7 +49,7 @@ struct ToolbarTests {
     @Test func everyItemHasLabelTooltipAndPaletteName() throws {
         let main = makeToolbar(ToolbarTarget())
         let expected: [NSToolbarItem.Identifier: String] = [
-            MainToolbar.ID.outline: "目录", MainToolbar.ID.history: "后退/前进",
+            MainToolbar.ID.library: "书库", MainToolbar.ID.outline: "目录", MainToolbar.ID.history: "后退/前进",
             MainToolbar.ID.recent: "最近", MainToolbar.ID.open: "打开",
             MainToolbar.ID.mode: "选择模式", MainToolbar.ID.find: "查找", MainToolbar.ID.notes: "笔记"
         ]

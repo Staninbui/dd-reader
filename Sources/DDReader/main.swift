@@ -9,6 +9,8 @@ final class Application: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
                                   backing: .buffered, defer: false)
     private let history = ReadingHistory(storageURL: ReadingHistory.defaultStorageURL())
     private let notes = NoteStore(storageURL: NoteStore.defaultStorageURL())
+    private let library = LibraryStore(storageURL: LibraryStore.defaultStorageURL(),
+                                       coverDirectory: LibraryStore.defaultCoverDirectory())
     private let notion = NotionConnectionController()
     private lazy var notionSendCoordinator = NotionSendCoordinator(connection: notion, noteStore: notes)
     private var settingsWindow: NotionSettingsWindowController?
@@ -29,13 +31,13 @@ final class Application: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
     private let recentMenu = NSMenu(title: "最近打开")
     private let recentPopover = NSPopover()
     private var popoverList: RecentListView?
-    private var welcomeRecent: RecentListView?
     private lazy var toolbar = MainToolbar(actions: .init(
-        target: self, outline: #selector(toggleOutline), history: #selector(travelHistory(_:)),
+        target: self, library: #selector(toggleLibrary), outline: #selector(toggleOutline), history: #selector(travelHistory(_:)),
         recent: #selector(toggleRecentPopover), open: #selector(choose), mode: #selector(changeMode),
         window: window, find: #selector(ReadingWindow.openSearch),
         notes: #selector(ReadingWindow.toggleNotesSidebar)))
     private lazy var welcome = WelcomeView(openTarget: self, openAction: #selector(choose), sampleAction: #selector(openSample))
+    private lazy var libraryView = LibraryView(store: library, notes: notes, welcome: welcome)
     private var notesCount = 0
     private var workspace: ReadingWorkspace?
 
@@ -43,6 +45,9 @@ final class Application: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         applyFallbackIcon()
         history.load()
         notes.load()
+        library.load()
+        library.sync(with: history.records)
+        library.takeOver(documents: notes.notedDocuments())
         vocabulary.load()
         notion.loadSavedState()
         notionSendCoordinator.loadQueueAndReconcileOnLaunch()
@@ -83,6 +88,9 @@ final class Application: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         appMenu.addItem(withTitle: "退出 DD Reader", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
         let file = submenu("文件")
         file.addItem(withTitle: "打开…", action: #selector(choose), keyEquivalent: "o").target = self
+        let addToLibrary = file.addItem(withTitle: "添加到书库…", action: #selector(chooseForLibrary), keyEquivalent: "o")
+        addToLibrary.keyEquivalentModifierMask = [.command, .shift]
+        addToLibrary.target = self
         let recentItem = file.addItem(withTitle: "最近打开", action: nil, keyEquivalent: "")
         recentItem.submenu = recentMenu
         file.addItem(.separator())
@@ -118,7 +126,8 @@ final class Application: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         findPrev.target = window
         findPrev.keyEquivalentModifierMask = [.command, .option, .shift]
         let navigation = submenu("导航")
-        for (title, command, key) in [("后退", #selector(previousLocation), "["),
+        for (title, command, key) in [("我的书库", #selector(toggleLibrary), "b"),
+                                      ("后退", #selector(previousLocation), "["),
                                       ("前进", #selector(nextLocation), "]"),
                                       ("显示或隐藏目录", #selector(toggleOutline), "t"),
                                       ("前往文件页", #selector(editPage), "g")] {
@@ -203,8 +212,24 @@ final class Application: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         view.registerForDraggedTypes([.fileURL])
         view.onDrop = { [weak self] url in self?.open(url) }
         welcome.onDrop = { [weak self] url in self?.open(url) }
+        welcome.onAdd = { [weak self] urls in self?.library.add(urls) }
+        libraryView.onOpen = { [weak self] item in self?.open(item) }
+        libraryView.onOpenURL = { [weak self] url in self?.open(url) }
+        libraryView.onAdd = { [weak self] urls in self?.library.add(urls) }
+        libraryView.onChooseFiles = { [weak self] in self?.chooseForLibrary() }
+        libraryView.onRemove = { [weak self] ids in self?.removeFromLibrary(ids) }
+        library.onChange = { [weak self] in self?.libraryView.setNeedsReload() }
+        notes.addObserver { [weak self] in
+            guard let self, self.window.showsLibrary else { return }
+            self.libraryView.setNeedsReload()
+        }
         reader.navigation.onChange = { [weak self] in self?.refresh() }
-        history.onChange = { [weak self] in self?.rebuildRecentUI() }
+        history.onChange = { [weak self] in
+            guard let self else { return }
+            self.library.sync(with: self.history.records)
+            self.library.readNewItems()
+            self.rebuildRecentUI()
+        }
         setupRecentViews()
 
         window.titleVisibility = .hidden
@@ -214,6 +239,7 @@ final class Application: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         // Full-height unified toolbar, as in Preview: room for large icons with labels.
         window.toolbarStyle = .unified
         window.toolbar = toolbar.toolbar
+        toolbar.addLibraryItemOnce()
 
         hud.pageField.target = self
         hud.pageField.action = #selector(jump)
@@ -231,18 +257,20 @@ final class Application: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         workspace.notesSidebar.reload()
         workspace.panel.onAskCompanion = { [weak self] in self?.askCompanionAboutSelection() }
 
-        for item in [workspace, welcome] { item.translatesAutoresizingMaskIntoConstraints = false }
+        window.library = libraryView
+        for item in [workspace, libraryView] as [NSView] { item.translatesAutoresizingMaskIntoConstraints = false }
         content.addSubview(workspace)
-        view.addSubview(welcome)
+        content.addSubview(libraryView)
+        workspace.isHidden = true
         NSLayoutConstraint.activate([
             workspace.topAnchor.constraint(equalTo: content.topAnchor),
             workspace.bottomAnchor.constraint(equalTo: content.bottomAnchor),
             workspace.leadingAnchor.constraint(equalTo: content.leadingAnchor),
             workspace.trailingAnchor.constraint(equalTo: content.trailingAnchor),
-            welcome.topAnchor.constraint(equalTo: view.topAnchor),
-            welcome.bottomAnchor.constraint(equalTo: view.bottomAnchor),
-            welcome.leadingAnchor.constraint(equalTo: view.leadingAnchor),
-            welcome.trailingAnchor.constraint(equalTo: view.trailingAnchor)
+            libraryView.topAnchor.constraint(equalTo: content.topAnchor),
+            libraryView.bottomAnchor.constraint(equalTo: content.bottomAnchor),
+            libraryView.leadingAnchor.constraint(equalTo: content.leadingAnchor),
+            libraryView.trailingAnchor.constraint(equalTo: content.trailingAnchor)
         ])
         refresh()
         for name in [Notification.Name.PDFViewPageChanged, .PDFViewScaleChanged] {
@@ -262,6 +290,8 @@ final class Application: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
             HelpCenter.markQuickStartSeen()
             HelpCenter.showQuickStart(in: window)
         }
+        window.title = windowTitle
+        library.checkFiles()
     }
 
     @objc func showQuickStart() {
@@ -307,7 +337,11 @@ final class Application: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
     }
 
     func validateMenuItem(_ menuItem: NSMenuItem) -> Bool {
-        menuItem.action == #selector(saveForm) ? formSave.canSave : true
+        if menuItem.action == #selector(saveForm) { return formSave.canSave }
+        // These work on the page, which the library covers.
+        let onPage = [#selector(previousLocation), #selector(nextLocation), #selector(toggleOutline), #selector(editPage)]
+        if window.showsLibrary, let action = menuItem.action, onPage.contains(action) { return false }
+        return true
     }
 
     @objc private func saveForm() { formSave.save() }
@@ -317,6 +351,7 @@ final class Application: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         history.flushCurrent()
         notes.flushDrafts()
         vocabulary.flush()
+        library.flush()
         reader.cleanupTransientAnnotations()
     }
 
@@ -325,6 +360,7 @@ final class Application: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         history.flushCurrent()
         notes.flushDrafts()
         vocabulary.flush()
+        library.flush()
         notionSendCoordinator.stopMonitoring()
     }
 
@@ -354,22 +390,6 @@ final class Application: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         vc.preferredContentSize = NSSize(width: 340, height: popList.preferredHeight)
         recentPopover.contentViewController = vc
         recentPopover.behavior = .transient
-
-        let wList = RecentListView(history: history, notes: notes, maxVisible: 5)
-        wList.currentRecordID = { [weak self] in self?.reader.currentRecordID }
-        wList.onSelect = { [weak self] record in self?.openRecent(record) }
-        wList.onRemove = { [weak self] record in self?.history.remove(id: record.id) }
-        wList.onClear = { [weak self] in self?.history.clearAll() }
-        wList.onSelectNotedDocument = { [weak self] summary in self?.openNotedDocument(summary) }
-        wList.translatesAutoresizingMaskIntoConstraints = false
-        welcomeRecent = wList
-        welcome.recentCard.addSubview(wList)
-        NSLayoutConstraint.activate([
-            wList.topAnchor.constraint(equalTo: welcome.recentCard.topAnchor),
-            wList.leadingAnchor.constraint(equalTo: welcome.recentCard.leadingAnchor),
-            wList.trailingAnchor.constraint(equalTo: welcome.recentCard.trailingAnchor),
-            wList.bottomAnchor.constraint(equalTo: welcome.recentCard.bottomAnchor)
-        ])
     }
 
     private func rebuildRecentUI() {
@@ -379,13 +399,9 @@ final class Application: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
             recentPopover.contentViewController?.preferredContentSize = size
             recentPopover.contentSize = size
         }
-        welcomeRecent?.reload()
-        welcome.recentCard.isHidden = !(welcomeRecent?.hasAnyContent ?? !history.records.isEmpty)
-        if let issue = notes.lastLoadIssue {
-            welcome.issueLabel.stringValue = issue.message
-            welcome.issueLabel.isHidden = false
-        } else {
-            welcome.issueLabel.isHidden = true
+        for label in [welcome.issueLabel, libraryView.issueLabel] {
+            label.stringValue = notes.lastLoadIssue?.message ?? ""
+            label.isHidden = notes.lastLoadIssue == nil
         }
 
         recentMenu.removeAllItems()
@@ -401,7 +417,7 @@ final class Application: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
                 item.toolTip = record.lastPath
             }
             recentMenu.addItem(.separator())
-            let clear = recentMenu.addItem(withTitle: "清空最近记录（仅移除记录，不删除原文件）",
+            let clear = recentMenu.addItem(withTitle: "清空最近记录（书库里的文件和进度都还在）",
                                            action: #selector(clearRecentRecords), keyEquivalent: "")
             clear.target = self
         }
@@ -431,7 +447,8 @@ final class Application: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
     }
 
     @objc private func toggleOutline() {
-        guard let space = reader.view.superview as? ReadingWorkspace, reader.view.document != nil else { return }
+        guard let space = reader.view.superview as? ReadingWorkspace, reader.view.document != nil,
+              !window.showsLibrary else { return }
         window.makeFirstResponder(reader.view)
         space.toggleOutline()
     }
@@ -474,11 +491,115 @@ final class Application: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         }
     }
 
+    // MARK: - Library
+
+    private var windowTitle: String {
+        if !window.showsLibrary, let name = reader.currentURL?.lastPathComponent, reader.view.document != nil {
+            return name + " — DD Reader"
+        }
+        return "我的书库 — DD Reader"
+    }
+
+    /// 书库 (⌘B): to the library, and back to the page that is still open.
+    @objc private func toggleLibrary() {
+        if window.showsLibrary {
+            if reader.view.document != nil { hideLibrary() }
+        } else {
+            showLibrary()
+        }
+    }
+
+    private func showLibrary() {
+        guard !window.showsLibrary else { return }
+        window.suspendLookup()
+        reader.finishFormEditing()
+        workspace?.notesSidebar.flushPendingEdits()
+        history.flushCurrent()
+        library.sync(with: history.records)
+        window.makeFirstResponder(nil)
+        libraryView.isHidden = false
+        workspace?.isHidden = true
+        libraryView.reload()
+        window.title = windowTitle
+        refresh()
+        library.checkFiles()
+    }
+
+    private func hideLibrary() {
+        workspace?.isHidden = false
+        libraryView.isHidden = true
+        window.title = windowTitle
+        window.makeFirstResponder(reader.view)
+        refresh()
+    }
+
+    private func open(_ item: LibraryItem) {
+        // Still open under the library: nothing to load.
+        if reader.view.document != nil, reader.currentFingerprint == item.fingerprint {
+            hideLibrary()
+            return
+        }
+        if let record = history.records.first(where: { $0.fingerprint == item.fingerprint }) {
+            openRecent(record)
+            return
+        }
+        // Never opened, or gone from the recent list: the library knows the file and the page.
+        let record = ReadingRecord(
+            id: item.id, fingerprint: item.fingerprint, displayName: item.fileName, lastPath: item.path,
+            bookmarkData: item.bookmarkData, pageCount: item.pageCount,
+            location: ReadingLocation(pageIndex: item.page ?? 0, pointX: 0, pointY: 0, fractionX: 0.5, fractionY: 0.5,
+                                      scale: 1, fitsWidth: true, chapterY: nil, anchor: nil),
+            lastOpenedAt: item.openedAt ?? item.addedAt)
+        if item.path.isEmpty {
+            promptRelink(for: record, reason: .missingFile)
+        } else {
+            openRecent(record)
+        }
+    }
+
+    private func libraryItem(forRecord id: UUID) -> LibraryItem? {
+        library.item(id) ?? history.records.first { $0.id == id }.flatMap { library.item(fingerprint: $0.fingerprint) }
+    }
+
+    /// The history goes first: as long as it knows a file, the library would take it back.
+    private func removeFromLibrary(_ ids: Set<UUID>) {
+        let fingerprints = Set(library.items.filter { ids.contains($0.id) }.map(\.fingerprint))
+        history.remove(ids: Set(history.records.filter { fingerprints.contains($0.fingerprint) }.map(\.id)))
+        library.remove(ids)
+    }
+
+    @objc private func chooseForLibrary() {
+        let panel = NSOpenPanel()
+        panel.allowedContentTypes = [.pdf]
+        panel.canChooseDirectories = true
+        panel.allowsMultipleSelection = true
+        panel.prompt = "添加"
+        panel.message = "选 PDF，可以多选；选文件夹会把里面的 PDF 都加进来，并按文件夹名归成合集。"
+        panel.beginSheetModal(for: window) { [weak self] response in
+            guard let self, response == .OK else { return }
+            let urls = panel.urls
+            self.showLibrary()
+            self.library.add(urls)
+        }
+    }
+
+    /// Opening lays out the page, so the page has to be on screen while it happens.
+    private func whileShowingPage(_ body: () throws -> Void) rethrows {
+        let wasInLibrary = window.showsLibrary
+        if wasInLibrary {
+            workspace?.isHidden = false
+            window.contentView?.layoutSubtreeIfNeeded()
+        }
+        defer { if wasInLibrary, window.showsLibrary { workspace?.isHidden = true } }
+        try body()
+    }
+
     private func openNotedDocument(_ summary: NotedDocumentSummary) {
         if summary.fileAvailable {
             open(URL(fileURLWithPath: summary.lastPath))
             workspace?.showNotesSidebar()
         } else {
+            hideLibrary()
             workspace?.showNotesOffline(fingerprint: summary.fingerprint)
         }
     }
@@ -507,12 +628,15 @@ final class Application: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
 
     private func openNow(_ url: URL, relinking recordID: UUID? = nil) {
         workspace?.notesSidebar.flushPendingEdits()
+        let relinked = recordID.flatMap { libraryItem(forRecord: $0)?.id }
         do {
-            try reader.open(url, relinking: recordID)
-            welcome.isHidden = true
-            window.title = url.lastPathComponent + " — DD Reader"
-            window.makeFirstResponder(reader.view)
-            refresh()
+            try whileShowingPage {
+                try reader.open(url, relinking: recordID)
+                hideLibrary()
+            }
+            if let relinked, let fingerprint = reader.currentFingerprint {
+                library.relink(relinked, to: url, fingerprint: fingerprint)
+            }
             rebuildRecentUI()
         } catch {
             let alert = NSAlert()
@@ -527,17 +651,19 @@ final class Application: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
     }
 
     private func openRecentNow(_ record: ReadingRecord) {
+        let known = history.records.contains { $0.id == record.id }
         do {
-            switch try reader.openRecent(record) {
-            case .opened:
-                let title = reader.currentURL?.lastPathComponent ?? record.displayName
-                welcome.isHidden = true
-                window.title = title + " — DD Reader"
-                window.makeFirstResponder(reader.view)
-                refresh()
-                rebuildRecentUI()
-            case let .needsRelink(staleRecord, reason):
-                promptRelink(for: staleRecord, reason: reason)
+            try whileShowingPage {
+                switch try reader.openRecent(record) {
+                case let .opened(outcome):
+                    hideLibrary()
+                    if !known, outcome == .fresh, record.location.pageIndex > 0 {
+                        reader.jump("\(record.location.pageIndex + 1)")
+                    }
+                    rebuildRecentUI()
+                case let .needsRelink(staleRecord, reason):
+                    promptRelink(for: staleRecord, reason: reason)
+                }
             }
         } catch {
             let alert = NSAlert()
@@ -564,7 +690,7 @@ final class Application: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
             alert.addButton(withTitle: "查看笔记")
         }
         if reason == .missingFile {
-            alert.addButton(withTitle: "仅移除记录")
+            alert.addButton(withTitle: "从书库移除")
         }
         alert.beginSheetModal(for: window) { [weak self] response in
             guard let self else { return }
@@ -578,18 +704,25 @@ final class Application: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
                     }
                 }
             } else if hasNotes && response == .alertThirdButtonReturn {
+                self.hideLibrary()
                 self.workspace?.showNotesOffline(fingerprint: record.fingerprint)
             } else if (!hasNotes && response == .alertThirdButtonReturn) ||
                         (hasNotes && response.rawValue == NSApplication.ModalResponse.alertThirdButtonReturn.rawValue + 1) {
-                self.history.remove(id: record.id)
+                if let item = self.libraryItem(forRecord: record.id) {
+                    self.removeFromLibrary([item.id])
+                } else {
+                    self.history.remove(id: record.id)
+                }
             }
         }
     }
 
     @objc private func refresh() {
         let open = reader.view.document != nil
-        toolbar.update(documentName: open ? reader.currentDisplayName : nil,
-                       canGoBack: reader.view.canGoBack, canGoForward: reader.view.canGoForward)
+        let inLibrary = window.showsLibrary
+        toolbar.update(documentName: open && !inLibrary ? reader.currentDisplayName : nil,
+                       canGoBack: reader.view.canGoBack && !inLibrary,
+                       canGoForward: reader.view.canGoForward && !inLibrary, inLibrary: inLibrary)
         hud.isHidden = !open
         hud.printedLabel.stringValue = reader.printedLabel.map { "· 印刷页 " + $0 } ?? ""
         if hud.pageField.currentEditor() == nil { hud.pageField.integerValue = reader.pageNumber }
