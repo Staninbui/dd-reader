@@ -14,7 +14,7 @@ struct CompanionMemoryTests {
         for line in ["我喜欢用做饭打比方", "我不太喜欢公式", "以后讲短一点", "别老用英文缩写", "I prefer short answers"] {
             #expect(CompanionLearning.fact(in: line) == .init(text: line, kind: .habit), "\(line)")
         }
-        for line in ["我在准备考研", "我在学机器学习", "我是大二学生", "我没学过线性代数", "我不懂傅里叶变换",
+        for line in ["我在准备考研", "我在准备年底的博士入学考试", "我在学机器学习", "我是大二学生", "我没学过线性代数", "我不懂傅里叶变换",
                      "我的专业是经济学", "I'm learning Rust", "ぼくは統計を勉強しています"] {
             #expect(CompanionLearning.fact(in: line) == .init(text: line, kind: .learned), "\(line)")
         }
@@ -24,7 +24,7 @@ struct CompanionMemoryTests {
 
     @Test func smallTalkAndPrivateMattersAreNot() {
         for line in ["这一段讲什么？", "我不懂这个公式", "我懂了谢谢", "我想知道为什么", "以后再说吧", "别再说了", "我喜欢你", "我是说这一段",
-                     "你好", "我喜欢吗", "我是抑郁症患者", "我在学着接受离婚", "我准备睡觉了", "我不会忘记的", "我学到第三章了",
+                     "你好", "我喜欢吗", "我是抑郁症患者", "我在学着接受离婚", "我准备睡觉了", "我准备看论文了", "我准备考虑一下", "我不会忘记的", "我学到第三章了",
                      "I like it", "I don't know", "我的工作是工资专员"] {
             #expect(CompanionLearning.fact(in: line) == nil, "\(line)")
         }
@@ -108,6 +108,10 @@ struct CompanionMemoryTests {
         #expect(CompanionLearning.topic(of: "选中的这段在讲什么？") == nil)
         #expect(CompanionLearning.isQuestion("这个公式是什么意思？"))
         #expect(CompanionLearning.isQuestion("过拟合怎么解决"))
+        // A wish about how she talks is no question; one in the same breath is.
+        #expect(!CompanionLearning.isQuestion("以后讲短一点"))
+        #expect(CompanionLearning.isQuestion("以后讲短一点。什么是方差？"))
+        #expect(CompanionLearning.topic(of: "以后讲短一点。什么是方差？") == "什么是方差")
         #expect(!CompanionLearning.isQuestion("你好"))
         #expect(!CompanionLearning.isQuestion("谢谢啦"))
     }
@@ -142,7 +146,20 @@ struct CompanionMemoryTests {
         #expect(nudge.offlineLine(persona: .forModel("Hiyori"), page: 12, language: .japanese).contains("12ページ"))
     }
 
+    @Test func whatTheReaderAskedToKeepGoesFirst() {
+        let memory = store()
+        memory.add("我喜欢先看例子", author: .reader)
+        for index in 0..<8 { _ = memory.learn(.init(text: "以后讲第 \(index) 种图", kind: .habit)) }
+        #expect(memory.pick(for: "", budget: .companion).first?.text == "我喜欢先看例子")
+        #expect(memory.pick(for: "", budget: .companion).count == 6)
+    }
+
     // MARK: What goes to the model
+
+    @Test func aLongPreviewTakesTwoRows() {
+        #expect(CompanionBubble.previewHeight("将发送：第 3 页 · 约 900 字 · 本机") == 14)
+        #expect(CompanionBubble.previewHeight("将发送：第 123 页和选中的文字、前面的对话、6 条记忆 · 约 3100 字 · DeepSeek") > 24)
+    }
 
     @Test func theMemoriesGoWithTheMaterial() throws {
         let context = CompanionContext(pageNumber: 3, pageCount: 9, pageText: "正文", selection: "")

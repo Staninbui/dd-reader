@@ -24,7 +24,7 @@ enum CompanionLearning {
         #"^我(现在|目前|以前|之前)?是(一名|一个|一位|个|名|位|学|做|搞|教|研究).{1,}"#,
         #"^我(现在|目前)?是.{0,8}(生|师|员|博士|教授|新手|小白|外行)$"#,
         #"^我(现在|目前)?的?(专业|方向|工作|职业|论文|研究|目标|母语)(方向|题目|内容)?是"#,
-        #"^我(现在|目前|最近|正)*在?(学(?!完|到|会)|自学|准备(考|面试|论文|答辩|比赛|报告|演讲)|备考|研究(?!了)|写论文|做研究)"#,
+        #"^我(现在|目前|最近|正)*在?(学(?!完|到|会)|自学|准备(?!看|读|去|先|睡|写|用|买).{0,12}(考(?!虑)|面试|论文|答辩|比赛|报告|演讲|托福|雅思)|备考|研究(?!了)|写论文|做研究)"#,
         #"^我(还|也|从来|从|一直)?(没有|没|不)(学过|接触过|用过|读过|懂(?!了)|会(?!忘|再|去|来|有|是|被|放)|熟悉|了解).{2,}"#,
         #"^我(以前|之前|大学|已经)?(学过|懂(?!了)|会用|熟悉).{2,}"#,
         #"(?i)^i(('m| am) (a|an|studying|learning|preparing|working on)|'ve never| have never| don't know| do not know)\b.{3,}"#,
@@ -37,11 +37,7 @@ enum CompanionLearning {
 
     /// The first thing worth keeping in what the reader typed or said.
     static func fact(in line: String) -> Fact? {
-        // Marks at the end stay in place, so a question can be told from a statement.
-        let sentences = line.replacingOccurrences(of: #"([。！？!?；;\n])"#, with: "$1\u{1}", options: .regularExpression)
-            .components(separatedBy: "\u{1}")
-        for raw in sentences {
-            let sentence = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        for sentence in sentences(line) {
             if sentence.hasSuffix("？") || sentence.hasSuffix("?") { continue }
             let text = sentence.trimmingCharacters(in: CharacterSet(charactersIn: "。！!；;，,、～~… "))
             guard text.count >= shortest, text.count <= longest,
@@ -52,6 +48,19 @@ enum CompanionLearning {
             if facts.contains(where: { matches(text, $0) }) { return Fact(text: text, kind: .learned) }
         }
         return nil
+    }
+
+    /// Marks at the end stay in place, so a question can be told from a statement.
+    private static func sentences(_ line: String) -> [String] {
+        line.replacingOccurrences(of: #"([。！？!?；;\n])"#, with: "$1\u{1}", options: .regularExpression)
+            .components(separatedBy: "\u{1}")
+            .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+            .filter { !$0.isEmpty }
+    }
+
+    /// What is left of a line without what the reader said about themselves: 以后讲短一点 asks nothing.
+    private static func asked(in line: String) -> String {
+        sentences(line).filter { fact(in: $0) == nil }.joined()
     }
 
     /// What a sentence is about, with liking or not liking left out. Two with the same
@@ -69,7 +78,8 @@ enum CompanionLearning {
 
     /// She asks 懂了吗 only after explaining something, not after small talk.
     static func isQuestion(_ line: String) -> Bool {
-        matches(line, #"？|\?|什么|为什么|为啥|怎么|如何|哪|意思|讲|解释|说说|区别|总结|翻译|吗$|呢$|(?i)\b(what|why|how|explain|mean|difference)\b|なに|何|なぜ|どう|教えて|説明|意味"#)
+        let line = asked(in: line)
+        return matches(line, #"？|\?|什么|为什么|为啥|怎么|如何|哪|意思|讲|解释|说说|区别|总结|翻译|吗$|呢$|(?i)\b(what|why|how|explain|mean|difference)\b|なに|何|なぜ|どう|教えて|説明|意味"#)
             && !matches(line, #"你好|在吗|几岁|你是谁|叫什么|吃了|元気"#)
     }
 
@@ -78,11 +88,11 @@ enum CompanionLearning {
     static let unclear = "还没弄懂："
     static let clear = "已经弄懂："
     /// Kept after an explanation that got through the second time.
-    static let simplerHelps = "第一遍没听懂时，换成更简单的说法、打个比方就能懂"
+    static let simplerHelps = "没听懂时，打个比方就懂"
 
     /// What 没懂 is about: the reader's question, when it still says something without the page.
     static func topic(of question: String) -> String? {
-        let text = ExplainRequest.collapse(question).trimmingCharacters(in: CharacterSet(charactersIn: "？?。！! "))
+        let text = ExplainRequest.collapse(asked(in: question)).trimmingCharacters(in: CharacterSet(charactersIn: "？?。！! "))
         guard text.count >= 3, text.count <= longest, !matches(text, passing), !matches(text, personal),
               UserMemoryRules.refusal(text) == nil else { return nil }
         return text

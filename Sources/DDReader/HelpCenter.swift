@@ -31,9 +31,20 @@ enum HelpCenter {
         shortcuts.map { "\($0.0)：\($0.1)" }.joined(separator: "\n")
     }
 
+    /// Only debug builds know where their source is: #filePath would write this folder's path
+    /// into a released app, also as a default argument.
+    static var sourceTreeFile: String? {
+        #if DEBUG
+        return #filePath
+        #else
+        return nil
+        #endif
+    }
+
     /// The sample PDF: inside the app bundle, or in the source tree when run with `swift run`.
-    static func sampleURL(bundle: Bundle = .main, sourceFile: String = #filePath) -> URL? {
+    static func sampleURL(bundle: Bundle = .main, sourceFile: String? = HelpCenter.sourceTreeFile) -> URL? {
         if let url = bundle.url(forResource: "welcome", withExtension: "pdf", subdirectory: "Sample") { return url }
+        guard let sourceFile else { return nil }
         let repo = URL(fileURLWithPath: sourceFile)
             .deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
         let url = repo.appendingPathComponent("Resources/Sample/welcome.pdf")

@@ -312,7 +312,7 @@ final class Live2DPanelController: NSWindowController, NSWindowDelegate {
         bubble.anchor = { [weak self] in self?.headTip() }
         bubble.onSubmit = { [weak self] text in self?.send(text) }
         bubble.onStop = { [weak self] in self?.stopReply() }
-        bubble.onUndoNote = { [weak self] in self?.undoNotes() }
+        bubble.onUndoNote = { [weak self] row in self?.undoNote(row) }
         bubble.onVerdict = { [weak self] understood in self?.verdict(understood) }
         bubble.contextMenu = { [weak self] in self?.lineMenu() }
         bubble.onDismiss = { [weak self] in
@@ -1257,19 +1257,17 @@ final class Live2DPanelController: NSWindowController, NSWindowDelegate {
     private func takeExtras(verdict: Bool) {
         shownNotes = noted
         noted = []
-        extras = CompanionBubble.Extras(note: Self.noteRow(shownNotes), verdict: verdict)
+        extras = CompanionBubble.Extras(notes: Self.rows(shownNotes), verdict: verdict)
     }
 
-    private static func noteRow(_ notes: [UserMemoryStore.Learned]) -> String? {
-        notes.isEmpty ? nil : "记下了：" + notes.map(\.item.text).joined(separator: "；")
+    private static func rows(_ notes: [UserMemoryStore.Learned]) -> [CompanionBubble.Extras.Note] {
+        notes.prefix(CompanionBubble.noteRows).map { .init(text: "记下了：" + $0.item.text) }
     }
 
-    private func undoNotes() {
-        guard !shownNotes.isEmpty else { return }
-        for note in shownNotes.reversed() { memory.undo(note) }
-        shownNotes = []
-        extras.note = "已撤销，没有记"
-        extras.canUndo = false
+    private func undoNote(_ row: Int) {
+        guard shownNotes.indices.contains(row), extras.notes.indices.contains(row), extras.notes[row].canUndo else { return }
+        memory.undo(shownNotes[row])
+        extras.notes[row] = .init(text: "已撤销，没有记", canUndo: false)
         bubble.show(extras)
     }
 
@@ -1288,8 +1286,7 @@ final class Live2DPanelController: NSWindowController, NSWindowDelegate {
         explainedAgain = false
         if !new.isEmpty {
             shownNotes = new
-            extras.note = Self.noteRow(new)
-            extras.canUndo = true
+            extras.notes = Self.rows(new)
         }
         bubble.show(extras)
         if petActive { pixelStage.play(.jump) }

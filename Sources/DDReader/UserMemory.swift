@@ -199,14 +199,14 @@ final class UserMemoryStore {
         save()
     }
 
-    /// The items that go along with a question: habits first, then what shares words with it,
-    /// then the newest, within the budget.
+    /// The items that go along with a question: what shares words with it first, then what
+    /// the reader wrote or asked to be remembered, then habits, then the newest, within the budget.
     func pick(for question: String, budget: Budget) -> [UserMemoryItem] {
         guard !paused else { return [] }
         let wanted = Set(AssistantTerms.all(in: question)).subtracting(AssistantTerms.common)
         func weight(_ item: UserMemoryItem) -> Int {
             let shared = wanted.intersection(AssistantTerms.all(in: item.text)).count
-            return shared * 10 + (item.kind == .habit ? 5 : 0)
+            return shared * 10 + (item.author == .reader ? 6 : item.kind == .habit ? 5 : 0)
         }
         let ranked = items.map { ($0, weight($0)) }
             .sorted { $0.1 != $1.1 ? $0.1 > $1.1 : $0.0.updatedAt > $1.0.updatedAt }

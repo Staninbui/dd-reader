@@ -99,24 +99,31 @@ final class CompanionBubble: NSObject, NSTextFieldDelegate {
     private let panel: CompanionPanel
     private let balloon = ComicBubbleView()
     private let field = NSTextField()
-    private let preview = NSTextField(labelWithString: "")
+    private let preview = NSTextField(wrappingLabelWithString: "")
     private let stopButton = NSButton()
     /// What stands under a finished line.
     struct Extras: Equatable {
-        /// What she just wrote down about the reader.
-        var note: String?
-        /// False once it has been taken back.
-        var canUndo = true
+        /// Something she just wrote down about the reader.
+        struct Note: Equatable {
+            var text: String
+            /// False once it has been taken back.
+            var canUndo = true
+        }
+
+        /// One row each, at most `CompanionBubble.noteRows`.
+        var notes: [Note] = []
         /// 懂了 and 没懂, after she explained something.
         var verdict = false
 
-        var rows: Int { (note == nil ? 0 : 1) + (verdict ? 1 : 0) }
+        var rows: Int { notes.count + (verdict ? 1 : 0) }
         static let none = Extras()
     }
 
     private var extras = Extras.none
-    private let noteLabel = NSTextField(labelWithString: "")
-    private let undoButton = NSButton()
+    /// 懂了 after a second explanation writes down two things at most.
+    static let noteRows = 2
+    private let noteLabels = (0..<CompanionBubble.noteRows).map { _ in NSTextField(labelWithString: "") }
+    private let undoButtons = (0..<CompanionBubble.noteRows).map { _ in NSButton() }
     private let clearButton = NSButton()
     private let unclearButton = NSButton()
     /// What an empty Enter asks, when the box was opened for a selection.
@@ -137,8 +144,8 @@ final class CompanionBubble: NSObject, NSTextFieldDelegate {
     var onDismiss: (() -> Void)?
     /// The reader pressed stop, or clicked the balloon, while she was still talking.
     var onStop: (() -> Void)?
-    /// The reader takes back what she just wrote down.
-    var onUndoNote: (() -> Void)?
+    /// The reader takes back what she wrote down in this row.
+    var onUndoNote: ((Int) -> Void)?
     /// 懂了 (true) or 没懂 (false).
     var onVerdict: ((Bool) -> Void)?
     /// The right-click menu on what she said.
@@ -178,7 +185,10 @@ final class CompanionBubble: NSObject, NSTextFieldDelegate {
         // The balloon is white in light and dark mode, so the gray is fixed too: 6.9:1 on it.
         preview.font = .systemFont(ofSize: 10.5)
         preview.textColor = NSColor(white: 0.38, alpha: 1)
-        preview.lineBreakMode = .byTruncatingMiddle
+        // Everything that goes out is named, so a long line takes a second row instead of dots.
+        preview.lineBreakMode = .byCharWrapping
+        preview.maximumNumberOfLines = 2
+        preview.isSelectable = false
         preview.isHidden = true
         balloon.addSubview(preview)
         stopButton.isBordered = false
@@ -190,12 +200,16 @@ final class CompanionBubble: NSObject, NSTextFieldDelegate {
         stopButton.action = #selector(stopPressed)
         stopButton.isHidden = true
         balloon.addSubview(stopButton)
-        noteLabel.font = .systemFont(ofSize: 10.5)
-        noteLabel.textColor = NSColor(white: 0.38, alpha: 1)
-        noteLabel.lineBreakMode = .byTruncatingTail
-        balloon.addSubview(noteLabel)
-        for (button, title, action) in [(undoButton, "撤销", #selector(undoPressed)), (clearButton, "懂了", #selector(clearPressed)),
-                                        (unclearButton, "没懂", #selector(unclearPressed))] {
+        for label in noteLabels {
+            label.font = .systemFont(ofSize: 10.5)
+            label.textColor = NSColor(white: 0.38, alpha: 1)
+            label.lineBreakMode = .byTruncatingTail
+            balloon.addSubview(label)
+        }
+        var links: [(NSButton, String, Selector)] = undoButtons.map { ($0, "撤销", #selector(CompanionBubble.undoPressed(_:))) }
+        links.append((clearButton, "懂了", #selector(clearPressed)))
+        links.append((unclearButton, "没懂", #selector(unclearPressed)))
+        for (button, title, action) in links {
             button.isBordered = false
             // A fixed blue: the balloon is white in dark mode too, 6.6:1 on it.
             button.attributedTitle = NSAttributedString(string: title, attributes: [
@@ -206,7 +220,10 @@ final class CompanionBubble: NSObject, NSTextFieldDelegate {
             button.action = action
             balloon.addSubview(button)
         }
-        undoButton.toolTip = "不记这一条"
+        for (row, button) in undoButtons.enumerated() {
+            button.tag = row
+            button.toolTip = "不记这一条"
+        }
         clearButton.toolTip = "听懂了"
         unclearButton.toolTip = "换个更简单的说法再讲一次"
         hideExtras()
@@ -235,7 +252,8 @@ final class CompanionBubble: NSObject, NSTextFieldDelegate {
         let hint = emptyQuestion.map { "直接回车就问「\($0)」，Esc 收起" } ?? "想说点什么？回车发送，Esc 收起"
         field.placeholderAttributedString = NSAttributedString(
             string: hint, attributes: [.font: ComicBubbleView.font, .foregroundColor: NSColor(white: 0.45, alpha: 1)])
-        let extra = sending == nil ? 0 : Self.footerHeight
+        let previewHeight = sending.map { Self.previewHeight($0) } ?? 0
+        let extra = sending == nil ? 0 : Self.footerHeight - 14 + previewHeight
         let size = CGSize(width: Self.maxWidth,
                           height: ComicBubbleView.size(for: "字", maxWidth: Self.maxWidth).height + 4 + extra)
         place(size: size, parent: parent)
@@ -247,9 +265,18 @@ final class CompanionBubble: NSObject, NSTextFieldDelegate {
         preview.stringValue = sending ?? ""
         preview.isHidden = sending == nil
         preview.frame = CGRect(x: body.minX + inset.left, y: body.minY + 6,
-                               width: body.width - inset.left - inset.right, height: 14)
+                               width: body.width - inset.left - inset.right, height: previewHeight)
         panel.makeKey()
         panel.makeFirstResponder(field)
+    }
+
+    /// One row or two of the send preview.
+    static func previewHeight(_ line: String) -> CGFloat {
+        let width = maxWidth - 3 - ComicBubbleView.padding.left - ComicBubbleView.padding.right
+        // A label keeps two points free on each side.
+        let rect = (line as NSString).boundingRect(with: CGSize(width: width - 4, height: 1000), options: [.usesLineFragmentOrigin],
+                                                    attributes: [.font: NSFont.systemFont(ofSize: 10.5)])
+        return rect.height > 18 ? ceil(rect.height) + 2 : 14
     }
 
     func think(parent: NSWindow) {
@@ -324,13 +351,11 @@ final class CompanionBubble: NSObject, NSTextFieldDelegate {
         balloon.footer = CGFloat(extras.rows) * Self.extraRow
         var size = ComicBubbleView.size(for: full, maxWidth: Self.maxWidth)
         size.height += balloon.footer
-        if extras.note != nil { size.width = Self.maxWidth } else if extras.verdict { size.width = max(size.width, 130) }
+        if !extras.notes.isEmpty { size.width = Self.maxWidth } else if extras.verdict { size.width = max(size.width, 130) }
         place(size: size, parent: parent)
         let body = balloon.body
         let left = body.minX + ComicBubbleView.padding.left
         let right = body.maxX - ComicBubbleView.padding.right
-        noteLabel.isHidden = extras.note == nil
-        undoButton.isHidden = extras.note == nil || !extras.canUndo
         clearButton.isHidden = !extras.verdict
         unclearButton.isHidden = !extras.verdict
         var y = body.minY + 7
@@ -339,20 +364,27 @@ final class CompanionBubble: NSObject, NSTextFieldDelegate {
             unclearButton.frame = CGRect(x: left + 40, y: y, width: 36, height: 16)
             y += Self.extraRow
         }
-        if let note = extras.note {
-            noteLabel.stringValue = note
-            noteLabel.toolTip = note
-            noteLabel.frame = CGRect(x: left, y: y + 1, width: right - left - (extras.canUndo ? 38 : 0), height: 14)
-            undoButton.frame = CGRect(x: right - 32, y: y, width: 36, height: 16)
+        // Rows go up from the bottom, so the last note is laid out first.
+        for row in (0..<Self.noteRows).reversed() {
+            let note = row < extras.notes.count ? extras.notes[row] : nil
+            noteLabels[row].isHidden = note == nil
+            undoButtons[row].isHidden = note?.canUndo != true
+            guard let note else { continue }
+            noteLabels[row].stringValue = note.text
+            noteLabels[row].toolTip = note.text
+            noteLabels[row].frame = CGRect(x: left, y: y + 1, width: right - left - (note.canUndo ? 38 : 0), height: 14)
+            undoButtons[row].frame = CGRect(x: right - 32, y: y, width: 36, height: 16)
+            y += Self.extraRow
         }
     }
 
     private func hideExtras() {
         extras = .none
-        for view in [noteLabel, undoButton, clearButton, unclearButton] { view.isHidden = true }
+        for label in noteLabels { label.isHidden = true }
+        for button in undoButtons + [clearButton, unclearButton] { button.isHidden = true }
     }
 
-    @objc private func undoPressed() { onUndoNote?() }
+    @objc private func undoPressed(_ sender: NSButton) { onUndoNote?(sender.tag) }
     @objc private func clearPressed() { onVerdict?(true) }
     @objc private func unclearPressed() { onVerdict?(false) }
 
