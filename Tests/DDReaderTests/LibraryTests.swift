@@ -72,6 +72,49 @@ struct LibraryIdentityTests {
         #expect(scaled.map(\.height) == [26, 13])
     }
 
+    /// Pieces and places as PDFKit gave them for two files printed from a browser: a letter comes after
+    /// its right-hand neighbour, and the end of a line after the line below.
+    @Test func piecesInAnyOrderBecomeTheRightLines() {
+        let sheet = CGRect(x: 0, y: 0, width: 458.9, height: 594)
+        func row(_ y: Double, _ size: Double, _ parts: [(String, Double, Double)]) -> [LinePiece] {
+            parts.map { LinePiece(text: $0.0, box: CGRect(x: $0.1, y: y, width: $0.2 - $0.1, height: size), size: size) }
+        }
+        var first = row(505.3, 15.7, [("Why Re", 78.5, 139.7), ("a", 139.6, 148.8), ("ders Rere", 148.8, 225), ("d: B", 234.1, 264.9)])
+        first += row(505.3, 15.7, [("a", 224.9, 234.1), ("a", 264.9, 274.1), ("cktra", 274.1, 315.8)])
+        first += row(485.1, 15.7, [("Technic", 168.7, 231.9), ("al PDFs", 231.9, 290.3)])
+        first += row(505.3, 15.7, [("cking in", 315.8, 380.5)])
+        first += row(462.8, 9, [("Nora Solberg, Kei Y", 172.5, 257.6), ("a", 256.8, 261.9), ("m", 261.8, 270.6)])
+        first += row(448.9, 7.5, [("Ex", 193.9, 203), ("a", 203, 207.1), ("mple University", 207.1, 265.1)])
+        first += row(462.8, 9, [("ne", 275.6, 286.4), ("a", 270.6, 275.6)])
+        var second = row(505.3, 15.7, [("Sp", 130.1, 149.9), ("arse Routing for Long-", 149.9, 328.9)])
+        second += row(485.1, 15.7, [("Context Re", 132.6, 219.5), ("a", 219.4, 228.6), ("ding Models", 228.6, 326.4)])
+        second += row(460.5, 9, [("Mik", 142.4, 159.6), ("Ok", 166.9, 179.3), ("d", 184.3, 189.9), ("a", 159.6, 164.6)])
+        second += row(460.5, 9, [("a", 179.3, 184.3), ("a", 189.9, 194.9), ("1, Per Lindqvist2, Ash", 194.9, 288.4)])
+        second += row(446.6, 7.5, [("University of Somewhere", 183.8, 275.2)])
+        second += row(460.5, 9, [("R", 295.7, 302.1), ("o1", 307.1, 316.6), ("a", 288.4, 293.4), ("a", 302.1, 307.1)])
+
+        let expected: [(pieces: [LinePiece], lines: [String], title: String, authors: [String])] = [
+            (first, ["Why Readers Reread: Backtracking in", "Technical PDFs", "Nora Solberg, Kei Yamane", "Example University"],
+             "Why Readers Reread: Backtracking in Technical PDFs", ["Nora Solberg", "Kei Yamane"]),
+            (second, ["Sparse Routing for Long-", "Context Reading Models", "Mika Okada1, Per Lindqvist2, Asha Rao1", "University of Somewhere"],
+             "Sparse Routing for Long-Context Reading Models", ["Mika Okada", "Per Lindqvist", "Asha Rao"])
+        ]
+        for (index, sample) in expected.enumerated() {
+            // As they came, and in two other orders.
+            let backwards: [LinePiece] = sample.pieces.reversed()
+            let byText: [LinePiece] = sample.pieces.sorted { $0.text < $1.text }
+            let orders: [[LinePiece]] = [sample.pieces, backwards, byText]
+            for pieces in orders {
+                let lines = PageLine.topDown(PageLine.assemble(pieces, on: sheet))
+                #expect(lines.map(\.text) == sample.lines, "\(index)")
+                let facts = DocumentFacts(pageCount: 12, lines: lines, earlyText: "Abstract")
+                let found = DocumentIdentity.identify(facts, fileName: "p1.pdf")
+                #expect(found.title == sample.title)
+                #expect(found.authors == sample.authors)
+            }
+        }
+    }
+
     @Test func storedTitleCountsOnlyWhenItIsReal() {
         for junk in ["Microsoft Word - draft_v3.doc", "untitled", "main.dvi", "1-s2.0-S0893608020301234-main", "2309.04411"] {
             #expect(DocumentIdentity.isJunk(title: junk, fileName: "x"), "\(junk)")

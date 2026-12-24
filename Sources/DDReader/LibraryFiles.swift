@@ -100,7 +100,7 @@ enum LibraryFiles {
             let raw = page.string ?? ""
             let lines = page.rotation == 0 ? Self.lines(of: page, box: page.bounds(for: .cropBox)) : []
             if index == 0 {
-                facts.lines = lines
+                facts.lines = PageLine.topDown(lines)
                 // The stamp is set sideways in the margin, so it is not one of the lines.
                 if let id = DocumentIdentity.arXivID(in: raw) { facts.earlyText = "arXiv:\(id)\n" }
             }

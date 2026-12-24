@@ -7,10 +7,12 @@ struct PageLine: Equatable, Sendable {
     let height: Double
     /// 0 at the top edge of the page, 1 at the bottom.
     let top: Double
+    /// Where it starts, in points from the page's origin.
+    var left = 0.0
 }
 
 /// A run of text as PDFKit hands it out, with its place on the page (y grows upwards).
-/// One printed line can come in several, cut even inside a word.
+/// One printed line can come in several, cut even inside a word, and not from left to right.
 struct LinePiece: Equatable, Sendable {
     let text: String
     let box: CGRect
@@ -28,14 +30,8 @@ extension PageLine {
         let sized = pieces.filter { $0.size > 0 }
         let bySize = Set(sized.map { ($0.size * 10).rounded() }).count > 1 && sized.count * 10 >= pieces.count * 9
 
-        var lines: [(parts: [LinePiece], box: CGRect)] = []
-        for piece in pieces {
-            if let index = lines.indices.suffix(4).last(where: { continues(lines[$0].box, piece.box) }) {
-                lines[index].parts.append(piece)
-                lines[index].box = lines[index].box.union(piece.box)
-            } else {
-                lines.append((parts: [piece], box: piece.box))
-            }
+        let lines = groups(of: pieces).map { parts in
+            (parts: parts, box: parts.reduce(CGRect.null) { $0.union($1.box) })
         }
         return lines.compactMap { line in
             let text = DocumentIdentity.squeeze(joined(line.parts.sorted { $0.box.minX < $1.box.minX }))
@@ -46,16 +42,58 @@ extension PageLine {
             // The longest part sets the size; a raised mark or a formula beside it doesn't.
             guard let main = line.parts.max(by: { $0.text.count < $1.text.count }) else { return nil }
             return PageLine(text: text, height: bySize ? main.size : Double(main.box.height),
-                            top: Double((page.maxY - line.box.maxY) / page.height))
+                            top: Double((page.maxY - line.box.maxY) / page.height), left: Double(line.box.minX))
         }
     }
 
-    private static func continues(_ line: CGRect, _ piece: CGRect) -> Bool {
-        let shared = min(line.maxY, piece.maxY) - max(line.minY, piece.minY)
-        guard shared >= min(line.height, piece.height) * 0.6 else { return false }
-        let gap = max(piece.minX - line.maxX, line.minX - piece.maxX)
-        let height = max(line.height, piece.height)
-        return gap < height && gap > -height * 0.5
+    /// The lines from top to bottom, those on one row from left to right. A file may store them in any order.
+    static func topDown(_ lines: [PageLine]) -> [PageLine] {
+        var rows: [[PageLine]] = []
+        for line in lines.sorted(by: { $0.top < $1.top }) {
+            if let first = rows.last?.first, line.top - first.top <= 0.006 {
+                rows[rows.count - 1].append(line)
+            } else {
+                rows.append([line])
+            }
+        }
+        return rows.flatMap { row in row.sorted { $0.left < $1.left } }
+    }
+
+    /// Pieces that touch, directly or through others, in the order in which each line first appears.
+    /// All pieces are placed before any line is read: a letter can arrive after its right-hand neighbour,
+    /// or after the line below.
+    private static func groups(of pieces: [LinePiece]) -> [[LinePiece]] {
+        var root = Array(pieces.indices)
+        func find(_ index: Int) -> Int {
+            var index = index
+            while root[index] != index {
+                root[index] = root[root[index]]
+                index = root[index]
+            }
+            return index
+        }
+        let downwards = pieces.indices.sorted { pieces[$0].box.maxY > pieces[$1].box.maxY }
+        for (position, one) in downwards.enumerated() {
+            for other in downwards[(position + 1)...] {
+                guard pieces[other].box.maxY > pieces[one].box.minY else { break }
+                guard touch(pieces[one].box, pieces[other].box) else { continue }
+                let (a, b) = (find(one), find(other))
+                // The earlier piece leads, so a line keeps the place of its first piece.
+                if a != b { root[max(a, b)] = min(a, b) }
+            }
+        }
+        return Dictionary(grouping: pieces.indices, by: find)
+            .sorted { $0.key < $1.key }
+            .map { group in group.value.map { pieces[$0] } }
+    }
+
+    /// Side by side on one baseline, no further apart than a wide space.
+    private static func touch(_ one: CGRect, _ other: CGRect) -> Bool {
+        let low = min(one.height, other.height), high = max(one.height, other.height)
+        // A large initial stands beside several lines and belongs to none of them.
+        guard low >= high * 0.4, min(one.maxY, other.maxY) - max(one.minY, other.minY) >= low * 0.6 else { return false }
+        let gap = max(one.minX - other.maxX, other.minX - one.maxX)
+        return gap < high && gap > -high * 0.5
     }
 
     private static func joined(_ parts: [LinePiece]) -> String {
