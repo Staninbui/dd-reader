@@ -17,11 +17,11 @@ enum HelpCenter {
     static var quickStartText: String {
         quickStartSteps.enumerated().map { index, step in
             "\(index + 1). \(step.title)\n\(step.text)"
-        }.joined(separator: "\n\n") + "\n\n随时可以在「帮助 › 快速上手」再看这页。读到哪里会自动记住。"
+        }.joined(separator: "\n\n") + "\n\n随时可以在「帮助 › 快速上手」再看这页。读到哪里会自动记住，打开过的文件都在「书库」（⌘B）里。"
     }
 
     static let shortcuts: [(String, String)] = [
-        ("打开 PDF", "⌘O"), ("查找 / 下一处", "⌘F / ⌥⌘G"), ("后退 / 前进", "⌘[ / ⌘]"), ("目录", "⌘T"), ("前往页", "⌘G"),
+        ("我的书库", "⌘B"), ("打开 PDF", "⌘O"), ("添加到书库", "⇧⌘O"), ("查找 / 下一处", "⌘F / ⌥⌘G"), ("后退 / 前进", "⌘[ / ⌘]"), ("目录", "⌘T"), ("前往页", "⌘G"),
         ("查询选区 / 整句", "⌘D / ⇧⌘D"), ("高亮选区", "⇧⌘H"), ("记一笔", "⇧⌘N"), ("加便签 / 文本框", "⌥⌘N / ⌥⌘T"),
         ("笔记侧栏", "⇧⌘L"), ("导出本书笔记到 Obsidian", "⇧⌘E"), ("导出全部生词卡到 Anki", "⌥⌘E"),
         ("保存笔记", "⌘↩"), ("存储填好的表单", "⌘S"), ("设置", "⌘,")

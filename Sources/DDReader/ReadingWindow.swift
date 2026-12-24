@@ -13,6 +13,10 @@ final class ReadingWindow: NSWindow {
     /// Double-click, hover key and lookup-after-drag choices. Tests inject their own.
     var gestures = LookupGestures.shared
 
+    /// Covers the reading page while it is on screen; the page keeps its place underneath.
+    weak var library: LibraryView?
+    var showsLibrary: Bool { library?.isHidden == false }
+
     private enum Lookup {
         case idle
         case pending(NSEvent)
@@ -343,6 +347,8 @@ final class ReadingWindow: NSWindow {
     }
 
     override func validateMenuItem(_ menuItem: NSMenuItem) -> Bool {
+        // These commands work on the page, which the library covers.
+        if showsLibrary, menuItem.target === self { return menuItem.action == #selector(openSearch) }
         if menuItem.action == #selector(addStickyNote) || menuItem.action == #selector(addTextBox) {
             return reader?.view.document != nil && reader?.notes != nil
         }
@@ -369,6 +375,10 @@ final class ReadingWindow: NSWindow {
     }
 
     @objc func openSearch() {
+        if showsLibrary {
+            library?.focusSearch()
+            return
+        }
         guard reader?.view.document != nil, !editingNonSearchText else { return }
         workspace?.searchBar.focus()
     }
@@ -397,6 +407,10 @@ final class ReadingWindow: NSWindow {
     }
 
     override func sendEvent(_ event: NSEvent) {
+        if showsLibrary {
+            super.sendEvent(event)
+            return
+        }
         if event.type == .keyDown, event.keyCode == 53 {
             if let noteView = firstResponder as? NoteTextView {
                 if noteView.hasMarkedText() {

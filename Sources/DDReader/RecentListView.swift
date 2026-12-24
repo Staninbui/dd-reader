@@ -3,6 +3,8 @@ import AppKit
 final class RecentListView: NSView {
     private static let rowHeight: CGFloat = 46
     private static let notedHeight: CGFloat = 40
+    /// Older files are found in the library.
+    private static let maxRows = 50
     private let history: ReadingHistory
     private let notes: NoteStore?
     private let maxVisible: Int?
@@ -13,7 +15,7 @@ final class RecentListView: NSView {
     private let header = NSStackView()
     private let titleLabel = NSTextField(labelWithString: "最近阅读")
     let clearButton = NSButton(title: "清空记录", target: nil, action: nil)
-    private let caption = NSTextField(labelWithString: "仅移除阅读记录，不会删除原 PDF 文件")
+    private let caption = NSTextField(labelWithString: "只清空这个列表，书库里的文件和进度都还在")
     private let emptyLabel = NSTextField(labelWithString: "暂无最近阅读记录")
     let notedSectionHeader = NSTextField(labelWithString: "有笔记的文档")
     let notedList = NSStackView()
@@ -120,10 +122,6 @@ final class RecentListView: NSView {
 
     required init?(coder: NSCoder) { fatalError("Programmatic view") }
 
-    var hasAnyContent: Bool {
-        !history.records.isEmpty || !(notes?.notedDocuments().isEmpty ?? true)
-    }
-
     var preferredHeight: CGFloat {
         let shown = min(history.records.count, maxVisible ?? 7)
         let base: CGFloat = shown == 0 ? 86 : CGFloat(64 + CGFloat(shown) * Self.rowHeight + CGFloat(max(0, shown - 1)) * 4)
@@ -148,7 +146,7 @@ final class RecentListView: NSView {
         }
         rowRecords.removeAll()
         notedMap.removeAll()
-        let items = maxVisible.map { Array(history.records.prefix($0)) } ?? history.records
+        let items = Array(history.records.prefix(maxVisible ?? Self.maxRows))
         let hasItems = !items.isEmpty
         clearButton.isHidden = !hasItems
         caption.isHidden = !hasItems

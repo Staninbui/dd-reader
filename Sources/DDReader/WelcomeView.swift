@@ -1,17 +1,17 @@
 import AppKit
 
-/// Start page: brand, a dashed drop target and the recent / noted document card.
+/// What the library shows while it is empty: brand, a drop target and the sample document.
 /// It scrolls when the window is shorter than its content.
 @MainActor
 final class WelcomeView: NSView {
     let issueLabel = NSTextField(wrappingLabelWithString: "")
-    let recentCard = SurfaceView(fill: Theme.cardSurface, stroke: Theme.cardBorder, radius: 10)
     var onDrop: ((URL) -> Void)?
+    var onAdd: (([URL]) -> Void)?
 
     private let dropZone = DropZoneView()
-    private let caption = NSTextField(labelWithString: "将 PDF 文件拖放到此处即可直接开始阅读")
-    private static let idleCaption = "将 PDF 文件拖放到此处即可直接开始阅读"
-    private static let hoverCaption = "松开鼠标即可打开该 PDF 文档"
+    private let caption = NSTextField(labelWithString: WelcomeView.idleCaption)
+    private static let idleCaption = "把一个 PDF 拖进来直接读，把整个文件夹拖进来建书库"
+    private static let hoverCaption = "松开鼠标就好"
 
     init(openTarget: AnyObject, openAction: Selector, sampleAction: Selector? = nil) {
         super.init(frame: .zero)
@@ -64,7 +64,7 @@ final class WelcomeView: NSView {
         issueLabel.maximumNumberOfLines = 3
         issueLabel.isHidden = true
 
-        let column = NSStackView(views: [icon, heading, subtitle, dropZone, issueLabel, recentCard])
+        let column = NSStackView(views: [icon, heading, subtitle, dropZone, issueLabel])
         column.orientation = .vertical
         column.alignment = .centerX
         column.spacing = 10
@@ -110,7 +110,6 @@ final class WelcomeView: NSView {
             icon.heightAnchor.constraint(equalToConstant: 72),
             subtitle.widthAnchor.constraint(equalTo: column.widthAnchor),
             dropZone.widthAnchor.constraint(equalTo: column.widthAnchor),
-            recentCard.widthAnchor.constraint(equalTo: column.widthAnchor),
             issueLabel.widthAnchor.constraint(lessThanOrEqualTo: column.widthAnchor),
             dropStack.topAnchor.constraint(equalTo: dropZone.topAnchor, constant: 16),
             dropStack.bottomAnchor.constraint(equalTo: dropZone.bottomAnchor, constant: -14),
@@ -121,12 +120,11 @@ final class WelcomeView: NSView {
 
     required init?(coder: NSCoder) { fatalError("Programmatic view") }
 
-    private func file(_ sender: NSDraggingInfo) -> URL? {
+    private func files(_ sender: NSDraggingInfo) -> [URL] {
         let urls = sender.draggingPasteboard.readObjects(
             forClasses: [NSURL.self], options: [.urlReadingFileURLsOnly: true]
         ) as? [URL]
-        guard let urls, urls.count == 1 else { return nil }
-        return urls.first
+        return urls ?? []
     }
 
     private func setHovering(_ hovering: Bool) {
@@ -135,8 +133,9 @@ final class WelcomeView: NSView {
     }
 
     override func draggingEntered(_ sender: NSDraggingInfo) -> NSDragOperation {
-        guard let url = file(sender) else { return [] }
-        setHovering(url.pathExtension.lowercased() == "pdf")
+        let urls = files(sender)
+        guard !urls.isEmpty else { return [] }
+        setHovering(urls.contains { LibraryFiles.isPDF($0) || $0.hasDirectoryPath })
         return .copy
     }
 
@@ -145,8 +144,9 @@ final class WelcomeView: NSView {
 
     override func performDragOperation(_ sender: NSDraggingInfo) -> Bool {
         setHovering(false)
-        guard let url = file(sender) else { return false }
-        onDrop?(url)
+        let urls = files(sender)
+        guard let first = urls.first else { return false }
+        if urls.count == 1, !first.hasDirectoryPath { onDrop?(first) } else { onAdd?(urls) }
         return true
     }
 }
