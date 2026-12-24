@@ -31,7 +31,8 @@ struct CompanionPersonaTests {
         for id in everyone {
             let persona = CompanionPersona.forModel(id)
             for language in CompanionLanguage.allCases {
-                let nudges: [CompanionNudge] = [.greeting, .selection, .lingering(minutes: 7), .fastReading(pages: 6)]
+                let nudges: [CompanionNudge] = [.greeting, .selection, .lingering(minutes: 7), .fastReading(pages: 6),
+                                                 .returning(page: 12, away: "3 天")]
                 for nudge in nudges {
                     let line = nudge.offlineLine(persona: persona, page: 12, language: language)
                     #expect(!line.contains("{") && !line.isEmpty, "\(id): \(line)")

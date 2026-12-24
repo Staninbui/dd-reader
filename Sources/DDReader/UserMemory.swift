@@ -70,6 +70,8 @@ final class UserMemoryStore {
     private struct Payload: Codable {
         var version = 1
         var paused = false
+        /// Left out by 1.2.0 and before, which means yes.
+        var learns: Bool?
         var items: [UserMemoryItem]
     }
 
@@ -92,6 +94,10 @@ final class UserMemoryStore {
     private(set) var items: [UserMemoryItem] = []
     /// Paused: nothing new is written down and nothing is used.
     private(set) var paused = false
+    /// The companion may note what the reader says about themselves, without being told to.
+    private(set) var learns = true
+    /// What she picked up herself fades: beyond this many, the ones untouched longest go.
+    static let learnedLimit = 60
     private(set) var lastSaveFailed = false
     private var observers: [@MainActor () -> Void] = []
 
@@ -113,6 +119,7 @@ final class UserMemoryStore {
         if let payload = try? decoder.decode(Payload.self, from: data) {
             items = payload.items
             paused = payload.paused
+            learns = payload.learns ?? true
         } else {
             // Written by a newer version or damaged: set it aside instead of writing over it.
             let aside = storageURL.appendingPathExtension("unreadable-\(Int(Date().timeIntervalSince1970))")
@@ -171,6 +178,27 @@ final class UserMemoryStore {
         save()
     }
 
+    func setLearns(_ value: Bool) {
+        guard learns != value else { return }
+        learns = value
+        save()
+    }
+
+    /// Puts back an item exactly as it was.
+    func restore(_ item: UserMemoryItem) {
+        guard !items.contains(where: { $0.id == item.id || $0.text == item.text }) else { return }
+        items.insert(item, at: items.firstIndex { $0.updatedAt <= item.updatedAt } ?? items.endIndex)
+        save()
+    }
+
+    func dropOldLearned() {
+        let learned = items.filter { $0.author == .companion }.sorted { $0.updatedAt > $1.updatedAt }
+        guard learned.count > Self.learnedLimit else { return }
+        let old = Set(learned.dropFirst(Self.learnedLimit).map(\.id))
+        items.removeAll { old.contains($0.id) }
+        save()
+    }
+
     /// The items that go along with a question: habits first, then what shares words with it,
     /// then the newest, within the budget.
     func pick(for question: String, budget: Budget) -> [UserMemoryItem] {
@@ -198,7 +226,7 @@ final class UserMemoryStore {
             let encoder = JSONEncoder()
             encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
             encoder.dateEncodingStrategy = .iso8601
-            try encoder.encode(Payload(paused: paused, items: items)).write(to: storageURL, options: .atomic)
+            try encoder.encode(Payload(paused: paused, learns: learns, items: items)).write(to: storageURL, options: .atomic)
             lastSaveFailed = false
         } catch {
             lastSaveFailed = true

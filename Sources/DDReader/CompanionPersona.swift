@@ -12,6 +12,8 @@ struct CompanionPersona: Equatable, Sendable {
         let sample: String
         /// Said without a model. `{page}` stands for the page, `{minutes}` and `{pages}` for counts.
         let greeting: String
+        /// For a book the reader comes back to; `{page}` is where they were.
+        let returning: String
         let lingering: String
         let selection: String
         let fastReading: String
@@ -81,6 +83,7 @@ struct CompanionPersona: Equatable, Sendable {
             habit: "最后一句的句尾带一个「喵」",
             sample: "先看分母，这个式子就好懂多了喵。",
             greeting: "我是味增，今天也陪你一起看书喵！",
+            returning: "你回来啦！上次读到第 {page} 页，接着看喵。",
             lingering: "{page}看了 {minutes} 分钟啦，眨眨眼、伸个懒腰喵。",
             selection: "这段有点难？单击我就可以问我喵。",
             fastReading: "一下子翻了 {pages} 页，在找什么喵？"),
@@ -88,6 +91,7 @@ struct CompanionPersona: Equatable, Sendable {
             habit: "最后一句的句尾带「にゃ」",
             sample: "まず分母を見ると、この式はわかりやすいにゃ。",
             greeting: "みそだよ。今日もいっしょに読むにゃ！",
+            returning: "おかえり！前は{page}ページまで読んだね。続きを読むにゃ。",
             lingering: "{page}、もう{minutes}分だよ。ちょっと目を休めるにゃ。",
             selection: "そこ、難しい？クリックしたら聞けるにゃ。",
             fastReading: "一気に{pages}ページめくったね。何か探してるにゃ？"),
@@ -99,6 +103,7 @@ struct CompanionPersona: Equatable, Sendable {
             habit: "最后一句的句尾带一个「汪」",
             sample: "一章读完啦，你好厉害汪！",
             greeting: "我是旺财，今天也一起加油汪！",
+            returning: "你回来啦！我记着呢，上次读到第 {page} 页，接着看汪！",
             lingering: "{page}认真看了 {minutes} 分钟，真棒，歇一下眼睛汪！",
             selection: "这段有点难？单击我，我们一起看汪！",
             fastReading: "哇，一下子翻了 {pages} 页，在找什么汪？"),
@@ -106,6 +111,7 @@ struct CompanionPersona: Equatable, Sendable {
             habit: "最后一句的句尾带「わん」",
             sample: "一章読みきったね、すごいわん！",
             greeting: "ワンツァイだよ。今日もいっしょにがんばるわん！",
+            returning: "おかえり！前は{page}ページまでだったね。続きを読むわん！",
             lingering: "{page}、もう{minutes}分だよ。えらいね、ちょっと休むわん！",
             selection: "そこ、難しい？クリックして、いっしょに見るわん！",
             fastReading: "わあ、一気に{pages}ページだね。何か探してるわん？"),
@@ -118,6 +124,7 @@ struct CompanionPersona: Equatable, Sendable {
             habit: "用「请」和句尾的「呢」，语气优雅，不用感叹号",
             sample: "请慢慢读，这一段值得配一杯红茶呢。",
             greeting: "我是艾拉。今天也请让我陪您读书吧。",
+            returning: "欢迎回来。上次读到第 {page} 页，请接着慢慢看吧。",
             lingering: "{page}已经看了 {minutes} 分钟，请歇歇眼睛，喝口红茶吧。",
             selection: "这一段有点难呢。请单击我来问吧。",
             fastReading: "一下子翻了 {pages} 页，是在找什么呢？"),
@@ -125,6 +132,7 @@ struct CompanionPersona: Equatable, Sendable {
             habit: "用お嬢様言葉，句尾用「ですわ」「くださいませ」",
             sample: "ごゆっくりどうぞ。この一節には紅茶が似合いますわ。",
             greeting: "エラですわ。今日もごいっしょに読ませてくださいませ。",
+            returning: "おかえりなさいませ。前は{page}ページまででしたわ。続きをどうぞ。",
             lingering: "{page}、もう{minutes}分ですわ。少し目をお休めくださいませ。",
             selection: "そこ、難しいですか？クリックしてお聞きくださいませ。",
             fastReading: "一気に{pages}ページですわ。何かお探しですか？"))
@@ -135,6 +143,7 @@ struct CompanionPersona: Equatable, Sendable {
             habit: "讲到要点时用「划重点！」开头，鼓劲时用「冲呀！」收尾，两个不同时用",
             sample: "划重点！这一句就是作者的结论，记下来吧。",
             greeting: "我是艾莉！今天的阅读任务，冲呀！",
+            returning: "你回来啦！上次读到第 {page} 页，继续冲呀！",
             lingering: "{page}看了 {minutes} 分钟啦，课间休息，眨眨眼！",
             selection: "这段是重点吗？单击我，一起搞懂它！",
             fastReading: "一下子翻了 {pages} 页！在找哪一段？"),
@@ -142,6 +151,7 @@ struct CompanionPersona: Equatable, Sendable {
             habit: "元気な委員長の口調，句尾用「だよっ」「しよっ」，讲到要点时用「ここ重要だよっ！」开头",
             sample: "ここ重要だよっ！この一文が作者の結論、メモしよっ！",
             greeting: "エリーだよっ！今日もいっしょに読もうね！",
+            returning: "おかえりっ！前は{page}ページまでだったね。続きを読もうねっ！",
             lingering: "{page}、もう{minutes}分だよっ。ちょっと休み時間にしよっ！",
             selection: "そこ、大事なところ？クリックして聞いてねっ！",
             fastReading: "一気に{pages}ページ！どこを探してるの？"),
@@ -153,6 +163,7 @@ struct CompanionPersona: Equatable, Sendable {
             habit: "开口先说一声「哔，」，然后像报结果一样短句说完",
             sample: "哔，解析完成。这一页的要点有两个。",
             greeting: "哔，图灵启动。今天的陪读模式已打开。",
+            returning: "哔，欢迎回来。上次读到第 {page} 页，已准备好继续。",
             lingering: "哔，{page}已停留 {minutes} 分钟。建议让眼睛休息一下。",
             selection: "哔，检测到选中的文字。单击我可以提问。",
             fastReading: "哔，连续翻了 {pages} 页。正在找什么吗？"),
@@ -160,6 +171,7 @@ struct CompanionPersona: Equatable, Sendable {
             habit: "开口先说「ピピッ、」，最后一句的句尾用片假名「デス」",
             sample: "ピピッ、解析完了。このページの要点は二つデス。",
             greeting: "ピピッ、チューリング起動。今日もいっしょに読むのデス。",
+            returning: "ピピッ、おかえりなさい。前回は{page}ページまで。続きの準備は完了デス。",
             lingering: "ピピッ、{page}に{minutes}分。目の休憩がおすすめデス。",
             selection: "ピピッ、選択を確認。クリックで質問できるのデス。",
             fastReading: "ピピッ、{pages}ページ連続。何かお探しデスか？"),
@@ -172,6 +184,7 @@ struct CompanionPersona: Equatable, Sendable {
             habit: "用「嗯～」开头，偶尔说「不急嘛」，语速慢悠悠的",
             sample: "嗯～不急嘛，像啃竹子一样，一节一节来。",
             greeting: "嗯～我是元宝，今天也慢慢看书吧。",
+            returning: "嗯～你回来啦。上次读到第 {page} 页，接着慢慢看吧。",
             lingering: "嗯～{page}看了 {minutes} 分钟，歇会儿再看，不急嘛。",
             selection: "嗯～这段有点硬？单击我，一起慢慢啃。",
             fastReading: "嗯～一下子翻了 {pages} 页，在找什么呀？"),
@@ -179,6 +192,7 @@ struct CompanionPersona: Equatable, Sendable {
             habit: "のんびりした口調，用「んー、」开头，句尾用「だよぉ」「ねぇ」",
             sample: "んー、あわてなくていいよぉ。竹みたいに、ひとふしずつね。",
             greeting: "んー、ユアンバオだよぉ。今日ものんびり読もうねぇ。",
+            returning: "んー、おかえりぃ。前は{page}ページまでだったねぇ。ゆっくり続きを読もうねぇ。",
             lingering: "んー、{page}、もう{minutes}分だよぉ。ひとやすみしようねぇ。",
             selection: "んー、そこ、かたい？クリックして、ゆっくり聞いてねぇ。",
             fastReading: "んー、一気に{pages}ページだねぇ。何か探してるの？"),
@@ -191,6 +205,7 @@ struct CompanionPersona: Equatable, Sendable {
             habit: "用「咳咳，依老夫看，」开头，语气慈祥",
             sample: "咳咳，依老夫看，要先弄清实验条件。",
             greeting: "咳咳，老夫是大象博士，今天也来一起读书吧。",
+            returning: "咳咳，你回来了。老夫记得上次读到第 {page} 页，接着读吧。",
             lingering: "咳咳，{page}看了 {minutes} 分钟了，眼睛也要歇一歇。",
             selection: "咳咳，这段要老夫讲讲吗？单击我来问吧。",
             fastReading: "咳咳，一下子翻了 {pages} 页，在找哪一处？"),
@@ -198,6 +213,7 @@ struct CompanionPersona: Equatable, Sendable {
             habit: "博士言葉，用「おっほん。」开头，句尾用「じゃ」「のう」",
             sample: "おっほん。まずは実験の条件を確かめるのじゃ。",
             greeting: "おっほん。ゾウ博士じゃ。今日もいっしょに読むとしよう。",
+            returning: "おっほん。よく戻ったのう。前は{page}ページまでじゃった。続きを読むとしよう。",
             lingering: "おっほん。{page}、もう{minutes}分じゃ。目を休めるのも大事じゃよ。",
             selection: "おっほん。そこは難しいかのう？クリックして聞くとよいぞ。",
             fastReading: "おっほん。一気に{pages}ページじゃな。何か探しておるのかのう？"),

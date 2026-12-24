@@ -101,6 +101,24 @@ final class CompanionBubble: NSObject, NSTextFieldDelegate {
     private let field = NSTextField()
     private let preview = NSTextField(labelWithString: "")
     private let stopButton = NSButton()
+    /// What stands under a finished line.
+    struct Extras: Equatable {
+        /// What she just wrote down about the reader.
+        var note: String?
+        /// False once it has been taken back.
+        var canUndo = true
+        /// 懂了 and 没懂, after she explained something.
+        var verdict = false
+
+        var rows: Int { (note == nil ? 0 : 1) + (verdict ? 1 : 0) }
+        static let none = Extras()
+    }
+
+    private var extras = Extras.none
+    private let noteLabel = NSTextField(labelWithString: "")
+    private let undoButton = NSButton()
+    private let clearButton = NSButton()
+    private let unclearButton = NSButton()
     /// What an empty Enter asks, when the box was opened for a selection.
     private var emptyQuestion: String?
     private var streamPhase = 0.0
@@ -119,6 +137,10 @@ final class CompanionBubble: NSObject, NSTextFieldDelegate {
     var onDismiss: (() -> Void)?
     /// The reader pressed stop, or clicked the balloon, while she was still talking.
     var onStop: (() -> Void)?
+    /// The reader takes back what she just wrote down.
+    var onUndoNote: (() -> Void)?
+    /// 懂了 (true) or 没懂 (false).
+    var onVerdict: ((Bool) -> Void)?
     /// The right-click menu on what she said.
     var contextMenu: (() -> NSMenu?)? {
         get { balloon.contextMenu }
@@ -168,6 +190,26 @@ final class CompanionBubble: NSObject, NSTextFieldDelegate {
         stopButton.action = #selector(stopPressed)
         stopButton.isHidden = true
         balloon.addSubview(stopButton)
+        noteLabel.font = .systemFont(ofSize: 10.5)
+        noteLabel.textColor = NSColor(white: 0.38, alpha: 1)
+        noteLabel.lineBreakMode = .byTruncatingTail
+        balloon.addSubview(noteLabel)
+        for (button, title, action) in [(undoButton, "撤销", #selector(undoPressed)), (clearButton, "懂了", #selector(clearPressed)),
+                                        (unclearButton, "没懂", #selector(unclearPressed))] {
+            button.isBordered = false
+            // A fixed blue: the balloon is white in dark mode too, 6.6:1 on it.
+            button.attributedTitle = NSAttributedString(string: title, attributes: [
+                .font: NSFont.systemFont(ofSize: 11.5, weight: .semibold),
+                .foregroundColor: NSColor(srgbRed: 0.1, green: 0.36, blue: 0.75, alpha: 1)])
+            button.setAccessibilityLabel(title)
+            button.target = self
+            button.action = action
+            balloon.addSubview(button)
+        }
+        undoButton.toolTip = "不记这一条"
+        clearButton.toolTip = "听懂了"
+        unclearButton.toolTip = "换个更简单的说法再讲一次"
+        hideExtras()
     }
 
     var isBusy: Bool { mode != .hidden }
@@ -181,6 +223,7 @@ final class CompanionBubble: NSObject, NSTextFieldDelegate {
     /// `emptyQuestion` is what Enter asks when the box is left empty.
     func ask(parent: NSWindow, sending: String? = nil, emptyQuestion: String? = nil) {
         mode = .input
+        hideExtras()
         stopTicker()
         stopButton.isHidden = true
         balloon.footer = 0
@@ -211,6 +254,7 @@ final class CompanionBubble: NSObject, NSTextFieldDelegate {
 
     func think(parent: NSWindow) {
         mode = .thinking
+        hideExtras()
         field.isHidden = true
         preview.isHidden = true
         stopButton.isHidden = true
@@ -225,6 +269,7 @@ final class CompanionBubble: NSObject, NSTextFieldDelegate {
     /// While the reader holds to talk: a gray balloon with what has been heard so far.
     func listen(parent: NSWindow) {
         mode = .listening
+        hideExtras()
         stopTicker()
         field.isHidden = true
         preview.isHidden = true
@@ -243,12 +288,12 @@ final class CompanionBubble: NSObject, NSTextFieldDelegate {
 
     /// Types `text` out a few characters at a time, then leaves it up long enough to read.
     /// With `duration` (how long her voice takes), the typing keeps pace with the voice.
-    func say(_ text: String, parent: NSWindow, typing: Bool = true, duration: TimeInterval? = nil) {
+    /// `extras` stand under the text for as long as it is up.
+    func say(_ text: String, parent: NSWindow, typing: Bool = true, duration: TimeInterval? = nil, extras: Extras = .none) {
         mode = .line
         field.isHidden = true
         preview.isHidden = true
         stopButton.isHidden = true
-        balloon.footer = 0
         // Typing already keeps pace with the voice; a line shown whole waits for it instead.
         voiceLength = typing ? 0 : (duration ?? 0)
         balloon.fill = .white
@@ -258,15 +303,65 @@ final class CompanionBubble: NSObject, NSTextFieldDelegate {
         perTick = Self.typingRate(characters: text.count, duration: duration) / Self.ticksPerSecond
         balloon.text = typing ? "" : text
         hideAt = nil
-        place(size: ComicBubbleView.size(for: text, maxWidth: Self.maxWidth), parent: parent)
+        layOut(extras, parent: parent)
         startTicker()
     }
+
+    /// Changes what stands under the line that is up now.
+    func show(_ extras: Extras) {
+        guard mode == .line, let parent = panel.parent else { return }
+        layOut(extras, parent: parent)
+        // Time to read the new row, too.
+        if hideAt != nil { hideAt = Date().addingTimeInterval(4) }
+    }
+
+    static let extraRow: CGFloat = 20
+    /// How long a line stays up at least when there is something to press under it.
+    static let extrasTime: TimeInterval = 12
+
+    private func layOut(_ extras: Extras, parent: NSWindow) {
+        self.extras = extras
+        balloon.footer = CGFloat(extras.rows) * Self.extraRow
+        var size = ComicBubbleView.size(for: full, maxWidth: Self.maxWidth)
+        size.height += balloon.footer
+        if extras.note != nil { size.width = Self.maxWidth } else if extras.verdict { size.width = max(size.width, 130) }
+        place(size: size, parent: parent)
+        let body = balloon.body
+        let left = body.minX + ComicBubbleView.padding.left
+        let right = body.maxX - ComicBubbleView.padding.right
+        noteLabel.isHidden = extras.note == nil
+        undoButton.isHidden = extras.note == nil || !extras.canUndo
+        clearButton.isHidden = !extras.verdict
+        unclearButton.isHidden = !extras.verdict
+        var y = body.minY + 7
+        if extras.verdict {
+            clearButton.frame = CGRect(x: left - 4, y: y, width: 36, height: 16)
+            unclearButton.frame = CGRect(x: left + 40, y: y, width: 36, height: 16)
+            y += Self.extraRow
+        }
+        if let note = extras.note {
+            noteLabel.stringValue = note
+            noteLabel.toolTip = note
+            noteLabel.frame = CGRect(x: left, y: y + 1, width: right - left - (extras.canUndo ? 38 : 0), height: 14)
+            undoButton.frame = CGRect(x: right - 32, y: y, width: 36, height: 16)
+        }
+    }
+
+    private func hideExtras() {
+        extras = .none
+        for view in [noteLabel, undoButton, clearButton, unclearButton] { view.isHidden = true }
+    }
+
+    @objc private func undoPressed() { onUndoNote?() }
+    @objc private func clearPressed() { onVerdict?(true) }
+    @objc private func unclearPressed() { onVerdict?(false) }
 
     /// Her reply while it is still being written: shown as it arrives, with a stop button.
     func stream(_ text: String, parent: NSWindow) {
         let grew = mode == .streaming ? text.count > balloon.text.count : true
         if mode != .streaming {
             mode = .streaming
+            hideExtras()
             stopTicker()
             field.isHidden = true
             preview.isHidden = true
@@ -299,6 +394,7 @@ final class CompanionBubble: NSObject, NSTextFieldDelegate {
         onMouth?(0)
         let was = mode
         mode = .hidden
+        hideExtras()
         field.isHidden = true
         preview.isHidden = true
         stopButton.isHidden = true
@@ -390,7 +486,8 @@ final class CompanionBubble: NSObject, NSTextFieldDelegate {
                 onMouth?(Self.mouthLevel(for: full[full.index(full.startIndex, offsetBy: shown - 1)], phase: phase))
             } else if hideAt == nil {
                 onMouth?(0)
-                hideAt = Date().addingTimeInterval(Self.holdTime(for: full, voice: voiceLength))
+                hideAt = Date().addingTimeInterval(max(Self.holdTime(for: full, voice: voiceLength),
+                                                       extras.rows > 0 ? Self.extrasTime : 0))
             } else if let hideAt, Date() >= hideAt {
                 hide()
             }
