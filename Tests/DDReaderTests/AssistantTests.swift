@@ -215,9 +215,8 @@ struct AssistantTextTests {
             storage.enumerateAttribute(.link, in: NSRange(location: 0, length: storage.length)) { value, range, _ in
                 guard value != nil else { return }
                 marks += 1
-                // The thin space in front may stay on the line above.
-                let words = NSRange(location: range.location + 1, length: range.length - 2)
-                let glyphs = layout.glyphRange(forCharacterRange: words, actualCharacterRange: nil)
+                // The tinted spaces at both ends count too: left behind, they show as an empty patch.
+                let glyphs = layout.glyphRange(forCharacterRange: range, actualCharacterRange: nil)
                 var line = NSRange()
                 _ = layout.lineFragmentRect(forGlyphAt: glyphs.location, effectiveRange: &line)
                 #expect(NSMaxRange(glyphs) <= NSMaxRange(line), "split at width \(width)")
@@ -585,6 +584,22 @@ struct AssistantWorkspaceTests {
         workspace.sidebarWidth = 100
         #expect(workspace.bounds.width - reader.view.frame.maxX == 280)
         #expect(ReadingWorkspace.width(asked: 520, in: 700) == 340)
+    }
+
+    @Test func theSendButtonKeepsItsSizeInAWideSidebar() throws {
+        let bench = Bench([])
+        let panel = AssistantPanel(session: bench.session)
+        func button(in view: NSView) -> NSButton? {
+            if let found = view as? NSButton, found.title == "发送" { return found }
+            return view.subviews.lazy.compactMap { button(in: $0) }.first
+        }
+        let send = try #require(button(in: panel))
+        for width in [280, 400, 520] as [CGFloat] {
+            panel.frame = CGRect(x: 0, y: 0, width: width, height: 600)
+            panel.layoutSubtreeIfNeeded()
+            #expect(abs(send.frame.width - send.intrinsicContentSize.width) < 4, "at \(width)")
+        }
+        #expect(!bench.session.busy)
     }
 
     @Test func thePanelDrawsAConversationWithACard() async throws {

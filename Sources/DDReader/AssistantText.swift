@@ -159,8 +159,11 @@ enum AssistantStyle {
         style[.font] = NSFont.systemFont(ofSize: 11.5, weight: .medium)
         style[.link] = mark.link
         style[.backgroundColor] = Theme.statusBlue.withAlphaComponent(0.12)
-        // Thin spaces keep the tinted ground off the neighbouring words.
-        return NSAttributedString(string: "\u{2009}\(unbroken(title))\u{2009}", attributes: style)
+        // Narrow spaces keep the tinted ground off the neighbouring words. They do not break either,
+        // or a piece of the ground would stay behind on the line above; the line may end before them.
+        let out = NSMutableAttributedString(string: "\u{200B}", attributes: base)
+        out.append(NSAttributedString(string: "\u{202F}\(unbroken(title))\u{202F}", attributes: style))
+        return out
     }
 
     /// The same words, but a line never ends inside them: a mark split over two lines reads as two.

@@ -134,7 +134,9 @@ final class AssistantPanel: NSView {
         sendLabel.textColor = Theme.textSecondary
         sendLabel.lineBreakMode = .byTruncatingTail
         sendLabel.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
-        sendLabel.setContentHuggingPriority(.defaultLow, for: .horizontal)
+        // The words take the spare width; the button keeps its size however wide the sidebar is.
+        sendLabel.setContentHuggingPriority(.init(1), for: .horizontal)
+        sendButton.setContentHuggingPriority(.required, for: .horizontal)
         sendButton.controlSize = .small
         sendButton.prominent = true
         sendButton.restyle()
