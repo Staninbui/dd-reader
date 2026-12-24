@@ -99,7 +99,7 @@ struct LibraryQueryTests {
 
     private func entry(_ title: String, _ kind: LibraryKind, authors: [String] = [], year: Int? = nil, page: Int? = nil, pages: Int = 100,
                        days: Double = 0, text: String? = nil, notes: String = "", collections: [String] = [], file: String = "a.pdf") -> LibraryEntry {
-        LibraryEntry(item: LibraryItem(fingerprint: title, fileName: file, path: "/tmp/\(title).pdf", addedAt: day.addingTimeInterval(-1e7),
+        LibraryEntry(item: DDReader.LibraryItem(fingerprint: title, fileName: file, path: "/tmp/\(title).pdf", addedAt: day.addingTimeInterval(-1e7),
                                        pageCount: pages, indexVersion: 1, title: title, authors: authors, year: year, kind: kind, text: text,
                                        collections: collections, page: page, openedAt: page == nil ? nil : day.addingTimeInterval(-days * 86400)),
                      noteCount: notes.isEmpty ? 0 : 1, noteText: notes)
@@ -407,7 +407,8 @@ struct LibraryStoreTests {
         defer { try? FileManager.default.removeItem(at: folder) }
         let (view, window, _) = try makeView(filled(folder))
         defer { window.close() }
-        var opened: LibraryItem?
+        // The system has a LibraryItem too, so the module is named here.
+        var opened: DDReader.LibraryItem?
         view.onOpen = { opened = $0 }
         view.search(for: "file6")
         #expect(view.mode == .list && view.result.matches.count == 1 && view.headerTitle == "找到 1 个")
