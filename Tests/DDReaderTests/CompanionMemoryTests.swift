@@ -32,10 +32,12 @@ struct CompanionMemoryTests {
 
     @Test func aNewOpinionReplacesTheOldOneAndCanBeTakenBack() throws {
         let memory = store()
-        let first = try #require(memory.learn(try #require(CompanionLearning.fact(in: "我喜欢看公式"))))
+        let firstFact = try #require(CompanionLearning.fact(in: "我喜欢看公式"))
+        let first = try #require(memory.learn(firstFact))
         #expect(first.item.author == .companion)
         #expect(memory.learn(.init(text: "我喜欢看公式", kind: .habit)) == nil)
-        let second = try #require(memory.learn(try #require(CompanionLearning.fact(in: "我不喜欢看公式"))))
+        let secondFact = try #require(CompanionLearning.fact(in: "我不喜欢看公式"))
+        let second = try #require(memory.learn(secondFact))
         #expect(memory.items.map(\.text) == ["我不喜欢看公式"])
         #expect(second.replaced == first.item)
         memory.undo(second)
