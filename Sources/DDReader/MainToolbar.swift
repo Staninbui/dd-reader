@@ -20,6 +20,7 @@ final class MainToolbar: NSObject, NSToolbarDelegate {
         let window: AnyObject
         let find: Selector
         let notes: Selector
+        let assistant: Selector
     }
 
     enum ID {
@@ -32,6 +33,7 @@ final class MainToolbar: NSObject, NSToolbarDelegate {
         static let mode = NSToolbarItem.Identifier("mode")
         static let find = NSToolbarItem.Identifier("find")
         static let notes = NSToolbarItem.Identifier("notes")
+        static let assistant = NSToolbarItem.Identifier("assistant")
     }
 
     /// One segment of the selection-mode control, in `Reader.Mode` raw-value order.
@@ -54,7 +56,7 @@ final class MainToolbar: NSObject, NSToolbarDelegate {
     /// Every SF Symbol the toolbar shows, so a test can check that each one exists.
     static let symbolNames: [String] = ["books.vertical", "sidebar.left", "chevron.left", "chevron.right",
                                         "clock.arrow.circlepath", "doc.badge.plus",
-                                        "magnifyingglass", "note.text"] + modeSegments.map(\.symbol)
+                                        "magnifyingglass", "note.text", "text.bubble"] + modeSegments.map(\.symbol)
 
     /// Larger than AppKit's default toolbar glyph, close to Preview's unified toolbar.
     static func symbol(_ name: String, _ description: String) -> NSImage {
@@ -67,9 +69,9 @@ final class MainToolbar: NSObject, NSToolbarDelegate {
     /// The title gets what is left. Estimated, not measured: tune on a real Mac.
     static func reservedWidth(for mode: NSToolbar.DisplayMode) -> CGFloat {
         switch mode {
-        case .iconOnly: 645
-        case .labelOnly: 690
-        default: 745
+        case .iconOnly: 690
+        case .labelOnly: 745
+        default: 803
         }
     }
 
@@ -82,6 +84,7 @@ final class MainToolbar: NSObject, NSToolbarDelegate {
     private let titleLabel = NSTextField(labelWithString: "DD Reader")
     private lazy var titleWidth = titleLabel.widthAnchor.constraint(equalToConstant: 80)
     let notesButton = NSButton()
+    let assistantButton = NSButton()
     private let actions: Actions
     private var documentOpen = false
     private var canGoBack = false
@@ -107,6 +110,17 @@ final class MainToolbar: NSObject, NSToolbarDelegate {
         notesButton.target = actions.window
         notesButton.action = actions.notes
 
+        assistantButton.bezelStyle = .toolbar
+        assistantButton.controlSize = .large
+        assistantButton.setButtonType(.pushOnPushOff)
+        assistantButton.image = Self.symbol("text.bubble", "DD助手")
+        assistantButton.imagePosition = .imageOnly
+        assistantButton.title = ""
+        assistantButton.toolTip = "DD助手 ⌘J"
+        assistantButton.setAccessibilityLabel("DD助手")
+        assistantButton.target = actions.target
+        assistantButton.action = actions.assistant
+
         toolbar.delegate = self
         toolbar.displayMode = .iconAndLabel
         toolbar.allowsUserCustomization = true
@@ -116,11 +130,11 @@ final class MainToolbar: NSObject, NSToolbarDelegate {
 
     func toolbarDefaultItemIdentifiers(_ toolbar: NSToolbar) -> [NSToolbarItem.Identifier] {
         [ID.library, ID.outline, ID.history, ID.recent, ID.open, .flexibleSpace, ID.title, ID.mode,
-         .flexibleSpace, ID.find, ID.notes]
+         .flexibleSpace, ID.find, ID.notes, ID.assistant]
     }
 
     func toolbarAllowedItemIdentifiers(_ toolbar: NSToolbar) -> [NSToolbarItem.Identifier] {
-        [ID.library, ID.outline, ID.history, ID.recent, ID.open, ID.title, ID.mode, ID.find, ID.notes,
+        [ID.library, ID.outline, ID.history, ID.recent, ID.open, ID.title, ID.mode, ID.find, ID.notes, ID.assistant,
          .space, .flexibleSpace]
     }
 
@@ -228,6 +242,21 @@ final class MainToolbar: NSObject, NSToolbarDelegate {
             menu.target = actions.window
             item.menuFormRepresentation = menu
             return item
+        case ID.assistant:
+            let item = NSToolbarItem(itemIdentifier: identifier)
+            item.label = "DD助手"
+            item.paletteLabel = "DD助手"
+            item.toolTip = "DD助手 ⌘J"
+            if flag {
+                item.view = assistantButton
+            } else {
+                item.image = Self.symbol("text.bubble", "DD助手")
+            }
+            item.visibilityPriority = .high
+            let menu = NSMenuItem(title: "DD助手", action: actions.assistant, keyEquivalent: "")
+            menu.target = actions.target
+            item.menuFormRepresentation = menu
+            return item
         default:
             return nil
         }
@@ -241,6 +270,15 @@ final class MainToolbar: NSObject, NSToolbarDelegate {
         defaults.set(true, forKey: key)
         guard !toolbar.items.contains(where: { $0.itemIdentifier == ID.library }) else { return }
         toolbar.insertItem(withItemIdentifier: ID.library, at: 0)
+    }
+
+    /// The same for DD助手, which goes to the trailing end.
+    func addAssistantItemOnce(defaults: UserDefaults = .standard) {
+        let key = "DDReader.toolbarHasAssistant"
+        guard !defaults.bool(forKey: key) else { return }
+        defaults.set(true, forKey: key)
+        guard !toolbar.items.contains(where: { $0.itemIdentifier == ID.assistant }) else { return }
+        toolbar.insertItem(withItemIdentifier: ID.assistant, at: toolbar.items.count)
     }
 
     private func configure(_ item: NSToolbarItem, _ symbol: String, _ label: String, _ toolTip: String,
@@ -265,6 +303,7 @@ final class MainToolbar: NSObject, NSToolbarDelegate {
         findItem.isEnabled = documentOpen || inLibrary
         findItem.toolTip = inLibrary ? "搜索书库 ⌘F" : "文内查找 ⌘F"
         notesButton.isEnabled = !inLibrary
+        assistantButton.isEnabled = !inLibrary
         modeGroup?.isEnabled = documentOpen
         applyHistoryState()
         let name = documentName.map {
@@ -289,6 +328,15 @@ final class MainToolbar: NSObject, NSToolbarDelegate {
         notesButton.font = .monospacedDigitSystemFont(ofSize: 12, weight: .semibold)
         notesButton.state = showing ? .on : .off
         notesButton.setAccessibilityLabel(count > 0 ? "笔记侧栏，\(count) 条笔记" : "笔记侧栏")
+    }
+
+    /// `waiting` counts the cards that need a yes or a no.
+    func updateAssistant(waiting: Int, showing: Bool) {
+        assistantButton.title = waiting > 0 ? "\(waiting)" : ""
+        assistantButton.imagePosition = waiting > 0 ? .imageLeading : .imageOnly
+        assistantButton.font = .monospacedDigitSystemFont(ofSize: 12, weight: .semibold)
+        assistantButton.state = showing ? .on : .off
+        assistantButton.setAccessibilityLabel(waiting > 0 ? "DD助手，\(waiting) 件事等你决定" : "DD助手")
     }
 
     /// The title is the only elastic item: it truncates, then disappears, before

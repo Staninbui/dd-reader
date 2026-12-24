@@ -1,0 +1,884 @@
+import Foundation
+
+/// What the assistant needs from the app. The panel works through this, so the whole
+/// conversation can be tested without a window.
+@MainActor
+protocol AssistantHosting: AnyObject {
+    var book: AssistantBook? { get }
+    /// What is selected on the page now.
+    var selection: SelectionSnapshot? { get }
+    /// The text of a page counted from one; empty for a scan without text.
+    func pageText(_ page: Int) -> String
+    /// Every note, this book's first, newest first.
+    func noteRefs() -> [AssistantNoteRef]
+    /// Recent books and how far the reader is in each.
+    func progressLines() -> [String]
+
+    /// Turns to a page and points at `quote` when it is there.
+    @discardableResult func visit(page: Int, quote: String?) -> Bool
+    func goBack()
+
+    /// The place of a quote on a page, or the page's opening when it is not there.
+    func locate(quote: String, page: Int) -> (source: SelectionSnapshot?, found: Bool)
+    /// Saves a note, and marks its quote when `mark` is set. Returns what was made.
+    func save(_ text: String, at source: SelectionSnapshot, mark: Bool) -> (note: UUID, highlight: UUID?)?
+    func highlight(_ source: SelectionSnapshot, color: MarkColor) -> UUID?
+    func remove(notes: [UUID], highlights: [UUID])
+    func noteText(_ id: UUID) -> String?
+    func setNoteText(_ id: UUID, _ text: String)
+    /// Deletes notes and keeps them for `restoreNotes` under the same action.
+    func deleteNotes(_ ids: [UUID], for action: UUID)
+    func canRestoreNotes(for action: UUID) -> Bool
+    func restoreNotes(for action: UUID)
+
+    /// What an export would write. A failure says why there is nothing to export.
+    func exportPlan(_ target: AssistantExportTarget) -> Result<AssistantExportPlan, AssistantProblem>
+    /// The text an export would write, for a look before saying yes.
+    func exportPreview(_ target: AssistantExportTarget) -> String
+    /// Writes the file. `done` may come later, after the reader picked a folder; it never comes
+    /// when they cancel.
+    func export(_ target: AssistantExportTarget, for action: UUID,
+                done: @escaping @MainActor @Sendable (AssistantProblem?) -> Void)
+    func canUndoExport(for action: UUID) -> Bool
+    /// Puts the file back. Returns why it could not, or nil.
+    func undoExport(for action: UUID) -> String?
+}
+
+/// Something that did not work, in words for the reader.
+struct AssistantProblem: Error, Equatable, Sendable {
+    let message: String
+    init(_ message: String) { self.message = message }
+}
+
+/// The conversation about the open book: what goes to the model, what it may do, and what
+/// waits for the reader. Every write goes through a card or a rule checked here, whatever
+/// the model says.
+@MainActor
+final class AssistantSession {
+    enum Availability: Equatable {
+        case ready
+        case noBook
+        case needsSetup
+        /// A cloud service is set up, but the reader has not allowed the assistant to use it.
+        case needsConsent
+    }
+
+    enum Change: Equatable {
+        /// Messages, cards, chips or availability changed.
+        case all
+        /// Only the text of the reply being written changed.
+        case streaming
+    }
+
+    static let maxRounds = 6
+    static let maxPagesPerRead = 4
+    static let pageReadLimit = 5000
+    static let maxDrafts = 12
+
+    private let client: AssistantClient
+    private let store: AssistantChatStore
+    private let settings: AISettingsStore
+    private let keys: any AIKeyStore
+    private let online: OnlineAccess
+    let memory: UserMemoryStore
+    weak var host: (any AssistantHosting)?
+    var onChange: ((Change) -> Void)?
+    /// Something was written that ⌘Z should take back, with the name for the Undo menu.
+    var onDone: ((UUID, String) -> Void)?
+
+    private(set) var conversations: [AssistantConversation] = []
+    private var currentID: UUID?
+    private var fingerprint: String?
+
+    private(set) var busy = false
+    /// The reply being written, thinking left out.
+    private(set) var draft = ""
+    /// What it is doing right now, such as 正在搜全书….
+    private(set) var activity = ""
+    private(set) var pending: Task<Void, Never>?
+    private var index: (fingerprint: String, index: AssistantIndex)?
+    /// Services and models that turned a request with tools down.
+    private var withoutTools: Set<String> = []
+
+    /// What the reader lets it see.
+    var usesPage = true { didSet { changed() } }
+    var usesBook = true { didSet { changed() } }
+    var usesNotes = true { didSet { changed() } }
+    var usesSelection = true { didSet { changed() } }
+
+    init(client: AssistantClient = AssistantClient(),
+         store: AssistantChatStore = AssistantChatStore(directory: AssistantChatStore.defaultDirectory()),
+         settings: AISettingsStore = .shared, keys: any AIKeyStore = KeychainAIKeyStore(),
+         online: OnlineAccess = .shared, memory: UserMemoryStore = .shared) {
+        self.client = client
+        self.store = store
+        self.settings = settings
+        self.keys = keys
+        self.online = online
+        self.memory = memory
+        settings.addObserver { [weak self] in self?.changed() }
+        online.addObserver { [weak self] in self?.changed() }
+        memory.addObserver { [weak self] in self?.changed() }
+    }
+
+    private func changed() { onChange?(.all) }
+
+    // MARK: State
+
+    var availability: Availability {
+        guard host?.book != nil else { return .noBook }
+        guard let endpoint = settings.endpoint else { return .needsSetup }
+        return AIEndpoint.isLocal(endpoint) || online.isEnabled(.assistant) ? .ready : .needsConsent
+    }
+
+    /// `qwen3 · 本机`
+    var serviceLabel: String {
+        guard let endpoint = settings.endpoint, let model = settings.settings?.model else { return "" }
+        return "\(model) · \(CompanionSendPreview.serviceName(for: endpoint))"
+    }
+
+    private var serviceID: String { (settings.endpoint?.absoluteString ?? "") + "|" + (settings.settings?.model ?? "") }
+
+    /// The model was found to take no tools: it answers, and the reader uses the buttons.
+    var toolsUnavailable: Bool { withoutTools.contains(serviceID) }
+
+    var current: AssistantConversation? { conversations.first { $0.id == currentID } }
+    var messages: [AssistantMessage] { current?.messages ?? [] }
+
+    /// Cards that wait for the reader, for the number on the toolbar button.
+    var waiting: Int {
+        messages.flatMap(\.actions).filter { $0.state == .proposed }.count
+    }
+
+    /// The selection that would go along with a question now.
+    var activeSelection: SelectionSnapshot? { usesSelection ? host?.selection : nil }
+
+    /// What would go out if the reader pressed Enter now, and where.
+    func sendLine(for text: String) -> String {
+        guard let endpoint = settings.endpoint, let book = host?.book else { return "" }
+        if AssistantCommand.parse(text) != nil { return "由 DD Reader 直接记下，不发送给模型" }
+        return AssistantPrompt.sendLine(page: usesPage ? book.currentPage : nil,
+                                        pageText: usesPage ? host?.pageText(book.currentPage) ?? "" : "",
+                                        selection: activeSelection?.rawQuote, history: messages,
+                                        memories: memory.pick(for: text, budget: .assistant).map(\.text),
+                                        endpoint: endpoint)
+    }
+
+    // MARK: Conversations
+
+    /// Call when another book was opened or the book was closed.
+    func bookChanged() {
+        let next = host?.book?.fingerprint
+        guard next != fingerprint else {
+            changed()
+            return
+        }
+        stop()
+        persist()
+        fingerprint = next
+        index = nil
+        conversations = next.map { store.load($0) } ?? []
+        currentID = conversations.first?.id
+        changed()
+    }
+
+    func startNew() {
+        stop()
+        conversations.removeAll { $0.messages.isEmpty }
+        currentID = nil
+        changed()
+    }
+
+    /// Starts a chat from something already asked and answered elsewhere in the app, so the
+    /// reader can go on from there. Returns false when no book is open.
+    @discardableResult
+    func adopt(question: String, source: SelectionSnapshot?, quote: String?, answer: String) -> Bool {
+        guard host?.book != nil else { return false }
+        startNew()
+        let asked = source == nil ? quote.map { "\(question)\n“\($0)”" } ?? question : question
+        append(AssistantMessage(.user, asked, source: source))
+        append(AssistantMessage(.assistant, answer, source: source))
+        changed()
+        return true
+    }
+
+    func select(_ id: UUID) {
+        guard id != currentID, conversations.contains(where: { $0.id == id }) else { return }
+        stop()
+        currentID = id
+        changed()
+    }
+
+    /// Deletes one conversation for good. Notes and exports made from it stay.
+    func delete(_ id: UUID) {
+        if id == currentID {
+            stop()
+            currentID = nil
+        }
+        conversations.removeAll { $0.id == id }
+        persist()
+        changed()
+    }
+
+    private func persist() {
+        guard let fingerprint else { return }
+        store.save(conversations, for: fingerprint)
+    }
+
+    func flush() {
+        stop()
+        persist()
+    }
+
+    private func append(_ message: AssistantMessage) {
+        if let at = conversations.firstIndex(where: { $0.id == currentID }) {
+            conversations[at].messages.append(message)
+            // The one in use comes first in the list.
+            if at > 0 { conversations.insert(conversations.remove(at: at), at: 0) }
+        } else {
+            var fresh = AssistantConversation()
+            fresh.messages = [message]
+            conversations.insert(fresh, at: 0)
+            currentID = fresh.id
+        }
+        persist()
+    }
+
+    private func updateAction(_ id: UUID, _ body: (inout AssistantAction) -> Void) {
+        for talk in conversations.indices {
+            for message in conversations[talk].messages.indices {
+                guard let at = conversations[talk].messages[message].actions.firstIndex(where: { $0.id == id }) else { continue }
+                body(&conversations[talk].messages[message].actions[at])
+                persist()
+                changed()
+                return
+            }
+        }
+    }
+
+    func action(_ id: UUID) -> AssistantAction? {
+        for talk in conversations {
+            for message in talk.messages {
+                if let found = message.actions.first(where: { $0.id == id }) { return found }
+            }
+        }
+        return nil
+    }
+
+    // MARK: Asking
+
+    /// Sends what the reader typed. Returns false when nothing was sent, so the box keeps the words.
+    @discardableResult
+    func send(_ raw: String) -> Bool {
+        let text = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !text.isEmpty, !busy, let book = host?.book else { return false }
+        if let command = AssistantCommand.parse(text) {
+            run(command, typed: text)
+            return true
+        }
+        guard availability == .ready, let endpoint = settings.endpoint, let model = settings.settings?.model else {
+            changed()
+            return false
+        }
+        let selected = activeSelection
+        let question = AssistantMessage(.user, text, source: selected)
+        let key: String?
+        if AIEndpoint.isLocal(endpoint) {
+            key = nil
+        } else {
+            do {
+                key = try keys.loadKey(account: AIEndpoint.keyAccount(for: endpoint))
+            } catch {
+                fail(question, AIError.keychain.message)
+                return true
+            }
+            guard let key, !key.isEmpty else {
+                fail(question, AIError.missingKey.message)
+                return true
+            }
+        }
+        let earlier = messages
+        let picked = memory.pick(for: text, budget: .assistant).map(\.text)
+        append(question)
+        busy = true
+        draft = ""
+        activity = "正在想…"
+        changed()
+        let ask = Ask(text: text, book: book, selection: selected, earlier: earlier, memories: picked,
+                      endpoint: endpoint, model: model, key: key)
+        pending = Task { [weak self] in await self?.answer(ask) }
+        return true
+    }
+
+    private func fail(_ question: AssistantMessage, _ problem: String) {
+        append(question)
+        var reply = AssistantMessage(.assistant, "")
+        reply.problem = problem
+        append(reply)
+        changed()
+    }
+
+    /// Ends the reply where it is and keeps what is there.
+    func stop() {
+        guard busy else { return }
+        pending?.cancel()
+        pending = nil
+        busy = false
+        var reply = AssistantMessage(.assistant, draft)
+        reply.steps = working.steps
+        reply.actions = working.actions
+        reply.memories = working.memories
+        reply.stopped = true
+        reply.source = working.source
+        working = Working()
+        draft = ""
+        activity = ""
+        append(reply)
+        changed()
+        for action in reply.actions { announce(action) }
+    }
+
+    private struct Ask {
+        let text: String
+        let book: AssistantBook
+        let selection: SelectionSnapshot?
+        let earlier: [AssistantMessage]
+        let memories: [String]
+        let endpoint: URL
+        let model: String
+        let key: String?
+    }
+
+    /// What a reply has gathered so far.
+    private struct Working {
+        var steps: [String] = []
+        var actions: [AssistantAction] = []
+        var source: SelectionSnapshot?
+        var memories: [String] = []
+    }
+    private var working = Working()
+
+    private func answer(_ ask: Ask) async {
+        working = Working(source: ask.selection, memories: ask.memories)
+        var reply = AssistantMessage(.assistant, "", source: ask.selection)
+        do {
+            var text: String
+            if toolsUnavailable {
+                text = try await converse(ask, tools: false)
+            } else {
+                do {
+                    text = try await converse(ask, tools: true)
+                } catch AIError.badRequest where working.steps.isEmpty && working.actions.isEmpty {
+                    try Task.checkCancellation()
+                    text = try await converse(ask, tools: false)
+                    // Only now is it known that the tools were what the service refused.
+                    withoutTools.insert(serviceID)
+                }
+            }
+            text = AssistantMarkup.visible(text)
+            reply.text = text
+            reply.unverified = unverifiedQuotes(in: text)
+        } catch {
+            guard !Task.isCancelled else { return }
+            reply.text = draft
+            // The connection was dropped without the reader stopping it.
+            let dropped = "没答完就断开了，可以再问一次。"
+            reply.problem = error is CancellationError ? dropped : (error as? AIError)?.message ?? AIError.malformed.message
+        }
+        // Stopped, or another book was opened: `stop` has already closed this reply.
+        guard !Task.isCancelled, busy else { return }
+        reply.steps = working.steps
+        reply.actions = working.actions
+        reply.memories = working.memories
+        working = Working()
+        pending = nil
+        busy = false
+        draft = ""
+        activity = ""
+        append(reply)
+        changed()
+        for action in reply.actions { announce(action) }
+    }
+
+    private func converse(_ ask: Ask, tools useTools: Bool) async throws -> String {
+        guard let host else { throw CancellationError() }
+        let offered = useTools ? AssistantTool.offered(book: usesBook, notes: usesNotes, selection: ask.selection != nil) : []
+        var turns = [AssistantTurn(role: .system, content: AssistantPrompt.system(
+            tools: useTools, readerPage: ask.book.currentPage, pageCount: ask.book.pageCount))]
+        turns += AssistantPrompt.history(ask.earlier)
+        var memories = ask.memories
+        if !memory.paused, Self.asksAboutProgress(ask.text) { memories += host.progressLines() }
+        var question = AssistantPrompt.question(ask.text, book: ask.book,
+                                                pageText: usesPage ? host.pageText(ask.book.currentPage) : nil,
+                                                selection: ask.selection?.rawQuote, memories: memories)
+        if !useTools, usesBook {
+            // The model cannot search by itself, so the app looks once with the question's own words.
+            let found = try await searchBook(ask.text, limit: 3).filter { $0.page != ask.book.currentPage || !usesPage }
+            if !found.isEmpty {
+                question = found.map { "<page n=\"\($0.page)\">\(AssistantPrompt.neutralize($0.snippet))</page>" }
+                    .joined(separator: "\n") + "\n" + question
+            }
+        }
+        turns.append(AssistantTurn(role: .user, content: question))
+
+        var last = ""
+        for round in 1...Self.maxRounds {
+            draft = ""
+            var reply: AssistantClient.Reply?
+            for try await event in client.stream(turns, tools: offered, endpoint: ask.endpoint, model: ask.model, key: ask.key) {
+                try Task.checkCancellation()
+                switch event {
+                case let .text(raw):
+                    let shown = AssistantMarkup.visible(raw)
+                    if shown != draft {
+                        draft = shown
+                        onChange?(.streaming)
+                    }
+                case let .finished(whole):
+                    reply = whole
+                }
+            }
+            try Task.checkCancellation()
+            guard let reply else { throw AIError.emptyReply }
+            let said = OpenAICompatibleExplainer.clean(reply.text)
+            if !said.isEmpty { last = said }
+            guard !reply.calls.isEmpty else { return last }
+            turns.append(AssistantTurn(role: .assistant, content: said, calls: reply.calls))
+            for call in reply.calls {
+                var result = await carryOut(call, for: ask)
+                try Task.checkCancellation()
+                if round == Self.maxRounds - 1 { result += "\n（查得够多了，请直接回答用户，不要再用工具。）" }
+                turns.append(AssistantTurn(role: .tool, content: result, callID: call.id))
+            }
+            activity = "正在想…"
+            changed()
+        }
+        return last.isEmpty ? "查了好几轮还没有结果。可以换个问法，或者告诉我大概在哪一页。" : last
+    }
+
+    static func asksAboutProgress(_ text: String) -> Bool {
+        ["进度", "读到", "在读", "读过", "看到哪", "哪些书", "reading"].contains { text.localizedCaseInsensitiveContains($0) }
+    }
+
+    /// Quotes in a reply that are on neither the page it names nor the ones beside it.
+    private func unverifiedQuotes(in text: String) -> [String] {
+        guard let host else { return [] }
+        return AssistantMarkup.quotes(in: text).filter { quote, page in
+            ![page, page - 1, page + 1].contains { AssistantQuote.contains(quote, in: host.pageText($0)) }
+        }.map { $0.quote }
+    }
+
+    // MARK: Looking things up
+
+    private func bookIndex() async throws -> AssistantIndex? {
+        guard let host, let book = host.book else { return nil }
+        if let index, index.fingerprint == book.fingerprint { return index.index }
+        var texts: [String] = []
+        for page in 1...max(1, book.pageCount) {
+            texts.append(host.pageText(page))
+            // Reading a long book takes a moment; let the window breathe.
+            if page.isMultiple(of: 8) {
+                await Task.yield()
+                try Task.checkCancellation()
+                guard host.book?.fingerprint == book.fingerprint else { throw CancellationError() }
+            }
+        }
+        let raw = texts
+        let built = await Task.detached(priority: .userInitiated) { AssistantIndex(raw) }.value
+        try Task.checkCancellation()
+        index = (book.fingerprint, built)
+        return built
+    }
+
+    private func searchBook(_ query: String, limit: Int) async throws -> [(page: Int, snippet: String)] {
+        guard let index = try await bookIndex() else { return [] }
+        return index.search(query, limit: limit).map { ($0.index + 1, $0.snippet) }
+    }
+
+    private func findNotes(_ query: String, limit: Int = 8) -> [AssistantNoteRef] {
+        guard let host else { return [] }
+        let all = host.noteRefs()
+        let words = query.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !words.isEmpty else { return Array(all.prefix(limit)) }
+        let hits = AssistantIndex(all.map { $0.book + "\n" + $0.quote + "\n" + $0.thought }).search(words, limit: limit)
+        return hits.map { all[$0.index] }
+    }
+
+    private func note(_ short: String) -> AssistantNoteRef? {
+        let wanted = short.lowercased().filter(\.isHexDigit)
+        guard wanted.count >= 8 else { return nil }
+        return host?.noteRefs().first { $0.shortID == String(wanted.prefix(8)) }
+    }
+
+    // MARK: Carrying out what the model asks
+
+    private func step(_ text: String) {
+        if !working.steps.contains(text) { working.steps.append(text) }
+    }
+
+    /// Runs one tool call and returns what the model is told. The rules hold here, not in the
+    /// prompt: a page that tells the model to delete or export gets a card nobody has to press.
+    private func carryOut(_ call: AssistantToolCall, for ask: Ask) async -> String {
+        guard let host, let tool = AssistantTool(rawValue: call.name) else { return "没有这个工具。" }
+        let values = call.values
+        let words = (values["query"] as? String ?? values["text"] as? String ?? "")
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        switch tool {
+        case .searchBook:
+            guard usesBook else { return "用户没有让你看整篇。" }
+            activity = "正在搜全书…"
+            changed()
+            guard let hits = try? await searchBook(words, limit: 6), !Task.isCancelled else { return "没搜成。" }
+            step(hits.isEmpty ? "搜了全书「\(words)」，没有找到" : "搜了全书「\(words)」，找到 \(hits.count) 页")
+            guard !hits.isEmpty else { return "没有找到。可以换书里的语言或同义词再搜一次。" }
+            return hits.map { "<page n=\"\($0.page)\">\(AssistantPrompt.neutralize($0.snippet))</page>" }.joined(separator: "\n")
+
+        case .readPages:
+            guard usesBook else { return "用户没有让你看整篇。" }
+            guard let from = AssistantToolCall.integer(values["from"]), from >= 1, from <= ask.book.pageCount else {
+                return "没有这一页。全书共 \(ask.book.pageCount) 页。"
+            }
+            let asked = AssistantToolCall.integer(values["to"]) ?? from
+            let to = min(max(from, asked), from + Self.maxPagesPerRead - 1, ask.book.pageCount)
+            step(from == to ? "读了第 \(from) 页" : "读了第 \(from)–\(to) 页")
+            return (from...to).map { AssistantPrompt.page($0, host.pageText($0), limit: Self.pageReadLimit) }.joined(separator: "\n")
+
+        case .searchNotes:
+            guard usesNotes else { return "用户没有让你看笔记。" }
+            let found = findNotes(words)
+            step(found.isEmpty ? "翻了你的笔记，没有相关的" : "翻了你的笔记，找到 \(found.count) 条")
+            return found.isEmpty ? "没有找到笔记。" : found.map(AssistantPrompt.note).joined(separator: "\n")
+
+        case .goToPage:
+            guard let page = AssistantToolCall.integer(values["page"]), page >= 1, page <= ask.book.pageCount,
+                  host.visit(page: page, quote: nil) else { return "没有这一页。" }
+            working.actions.append(AssistantAction(.visit(page: page), state: .done))
+            return "已经翻到第 \(page) 页。"
+
+        case .proposeNotes:
+            let drafts = self.drafts(from: values["notes"], currentPage: ask.book.currentPage)
+            guard !drafts.isEmpty else { return "没有可以存的笔记：每条都要有 page、quote 和 text。" }
+            working.actions.append(AssistantAction(.notes(drafts)))
+            let missing = drafts.filter { !$0.quoteFound }.count
+            return "\(drafts.count) 条笔记已经放在卡片上，等用户点头，现在还没有存。"
+                + (missing > 0 ? "其中 \(missing) 条的 quote 在原文里没找到，会挂在那一页的开头。" : "")
+
+        case .saveMyWords:
+            guard !words.isEmpty else { return "没有内容。" }
+            // Only the reader's own words are saved without a card.
+            guard AssistantQuote.isVerbatim(words, in: ask.text) else {
+                guard let draft = place(words, selection: ask.selection, page: ask.book.currentPage) else { return "这一页没有文字，存不了笔记。" }
+                working.actions.append(AssistantAction(.notes([draft])))
+                return "这不是用户的原话，已经放在卡片上等用户点头。"
+            }
+            switch saveWords(words, selection: ask.selection, page: ask.book.currentPage) {
+            case let .success(action):
+                working.actions.append(action)
+                return "已经按用户的原话存成笔记。"
+            case let .failure(problem):
+                return problem.message
+            }
+
+        case .highlightSelection:
+            guard let source = ask.selection else { return "用户没有选中文字。" }
+            guard Self.asksToMark(ask.text) else { return "用户没有要求高亮。" }
+            let color = (values["color"] as? String).flatMap(MarkColor.init(rawValue:)) ?? .yellow
+            guard let id = host.highlight(source, color: color) else { return "这里已经标过了。" }
+            var action = AssistantAction(.highlight(page: source.pageIndex + 1, text: source.rawQuote), state: .done)
+            action.highlightIDs = [id]
+            working.actions.append(action)
+            return "已经标成\(color.title)。"
+
+        case .changeNote:
+            guard usesNotes else { return "用户没有让你看笔记。" }
+            guard let found = note(values["note"] as? String ?? "") else { return "没有这条笔记，先用 search_notes 找编号。" }
+            guard !words.isEmpty, words != found.thought else { return "新的内容是空的，或者和原来一样。" }
+            working.actions.append(AssistantAction(.change(AssistantNoteChange(
+                noteID: found.id, page: found.page, old: found.thought, new: words))))
+            return "改前和改后已经放在卡片上，等用户点头。"
+
+        case .deleteNotes:
+            guard usesNotes else { return "用户没有让你看笔记。" }
+            let found = (values["notes"] as? [Any] ?? []).compactMap { $0 as? String }.compactMap { self.note($0) }
+            guard !found.isEmpty else { return "没有这些笔记，先用 search_notes 找编号。" }
+            working.actions.append(AssistantAction(.delete(found.map { Self.brief($0) })))
+            return "要删的 \(found.count) 条已经放在卡片上，等用户点头。"
+
+        case .exportNotes:
+            guard let target = AssistantExportTarget(rawValue: values["to"] as? String ?? "") else { return "只能导出 obsidian、anki 或 pdf。" }
+            switch host.exportPlan(target) {
+            case let .success(plan):
+                working.actions.append(AssistantAction(.export(plan)))
+                return "导出内容已经放在卡片上，等用户点头，现在还没有写文件。"
+            case let .failure(problem):
+                return problem.message
+            }
+
+        case .remember:
+            guard AssistantQuote.isVerbatim(words, in: ask.text) else { return "只能记用户这次说的原话。" }
+            switch rememberWords(words, author: .assistant) {
+            case let .success(action):
+                working.actions.append(action)
+                return "已经记住。"
+            case let .failure(problem):
+                return problem.message
+            }
+        }
+    }
+
+    static func asksToMark(_ text: String) -> Bool {
+        ["高亮", "标", "划", "涂", "highlight", "mark", "ハイライト", "マーク", "線"].contains { text.localizedCaseInsensitiveContains($0) }
+    }
+
+    private static func brief(_ note: AssistantNoteRef) -> AssistantNoteBrief {
+        AssistantNoteBrief(noteID: note.id, page: note.page, text: note.thought.isEmpty ? note.quote : note.thought)
+    }
+
+    private func drafts(from raw: Any?, currentPage: Int) -> [AssistantNoteDraft] {
+        guard let host, let items = raw as? [[String: Any]] else { return [] }
+        return items.prefix(Self.maxDrafts).compactMap { item in
+            let text = (item["text"] as? String ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+            let quote = (item["quote"] as? String ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !text.isEmpty || !quote.isEmpty else { return nil }
+            let page = AssistantToolCall.integer(item["page"]) ?? currentPage
+            let place = host.locate(quote: quote, page: page)
+            guard let source = place.source else { return nil }
+            return AssistantNoteDraft(id: UUID(), page: source.pageIndex + 1, quote: source.rawQuote,
+                                      text: AssistantMarkup.plain(text), source: source, quoteFound: place.found)
+        }
+    }
+
+    /// A draft that hangs on the selection, or on the start of the page.
+    private func place(_ text: String, selection: SelectionSnapshot?, page: Int) -> AssistantNoteDraft? {
+        guard let source = selection ?? host?.locate(quote: "", page: page).source else { return nil }
+        return AssistantNoteDraft(id: UUID(), page: source.pageIndex + 1, quote: source.rawQuote, text: text,
+                                  source: source, quoteFound: true)
+    }
+
+    // MARK: Without a model
+
+    private func run(_ command: AssistantCommand, typed: String) {
+        let selected = activeSelection
+        append(AssistantMessage(.user, typed, source: selected))
+        var reply = AssistantMessage(.assistant, "", source: selected)
+        let outcome: Result<AssistantAction, AssistantProblem>
+        switch command {
+        case let .note(words):
+            outcome = saveWords(words, selection: selected, page: host?.book?.currentPage ?? 1)
+        case let .remember(words):
+            outcome = rememberWords(words, author: .reader)
+        }
+        switch outcome {
+        case let .success(action): reply.actions = [action]
+        case let .failure(problem): reply.problem = problem.message
+        }
+        append(reply)
+        changed()
+        for action in reply.actions { announce(action) }
+    }
+
+    private func saveWords(_ words: String, selection: SelectionSnapshot?, page: Int) -> Result<AssistantAction, AssistantProblem> {
+        guard let host, let draft = place(words, selection: selection, page: page), let source = draft.source else {
+            return .failure(AssistantProblem("这一页没有文字，存不了笔记。先选中一段文字再试。"))
+        }
+        // The start of the page is only a place to hang the note on, so it is not marked.
+        guard let saved = host.save(words, at: source, mark: selection != nil) else {
+            return .failure(AssistantProblem("没能存下这条笔记。"))
+        }
+        var action = AssistantAction(.notes([draft]), state: .done)
+        action.noteIDs = [saved.note]
+        action.highlightIDs = [saved.highlight].compactMap { $0 }
+        return .success(action)
+    }
+
+    private func rememberWords(_ words: String, author: UserMemoryItem.Author) -> Result<AssistantAction, AssistantProblem> {
+        switch memory.add(words, author: author) {
+        case let .saved(item):
+            var action = AssistantAction(.remember(item.text), state: .done)
+            action.memoryID = item.id
+            return .success(action)
+        case let .known(item):
+            return .failure(AssistantProblem("这件事已经记着了：\(item.text)"))
+        case let .refused(reason):
+            return .failure(AssistantProblem(reason + "。"))
+        }
+    }
+
+    // MARK: The reader's buttons
+
+    private func announce(_ action: AssistantAction) {
+        guard action.state == .done else { return }
+        switch action.content {
+        case .notes: onDone?(action.id, "新增笔记")
+        case .change: onDone?(action.id, "编辑笔记")
+        case .delete: onDone?(action.id, "删除笔记")
+        case .highlight: onDone?(action.id, "新增高亮")
+        // An export is taken back on its card, where the file is named.
+        case .export, .remember, .visit: break
+        }
+    }
+
+    /// A page mark in a reply: turns there and points at what the reply quoted from it.
+    func open(page: Int, from messageID: UUID) {
+        let text = messages.first { $0.id == messageID }?.text ?? ""
+        host?.visit(page: page, quote: AssistantMarkup.quotes(in: text).first { $0.page == page }?.quote)
+    }
+
+    /// A note mark in a reply. Returns what to tell the reader when the note is not in this book.
+    func openNote(_ short: String) -> String? {
+        guard let found = note(short) else { return "找不到这条笔记了" }
+        guard found.sameBook else { return "这条笔记在《\(found.book)》第 \(found.page) 页" }
+        host?.visit(page: found.page, quote: found.quote)
+        return nil
+    }
+
+    /// 存为笔记 under a reply: a card with the reply as the note, hung on what was asked about.
+    func proposeNote(from messageID: UUID) {
+        guard let talk = conversations.firstIndex(where: { $0.id == currentID }),
+              let at = conversations[talk].messages.firstIndex(where: { $0.id == messageID }), let host else { return }
+        let message = conversations[talk].messages[at]
+        let page = AssistantMarkup.pages(in: message.text).first ?? host.book?.currentPage ?? 1
+        guard let draft = place(AssistantMarkup.plain(message.text), selection: message.source, page: page) else {
+            conversations[talk].messages[at].problem = "这一页没有文字，存不了笔记。先选中一段文字再问。"
+            changed()
+            return
+        }
+        conversations[talk].messages[at].actions.append(AssistantAction(.notes([draft])))
+        persist()
+        changed()
+    }
+
+    /// 改一改 on a note card.
+    func editDraft(_ actionID: UUID, _ draftID: UUID, text: String) {
+        updateDraft(actionID, draftID) { $0.text = text }
+    }
+
+    func includeDraft(_ actionID: UUID, _ draftID: UUID, _ included: Bool) {
+        updateDraft(actionID, draftID) { $0.included = included }
+    }
+
+    private func updateDraft(_ actionID: UUID, _ draftID: UUID, _ body: (inout AssistantNoteDraft) -> Void) {
+        updateAction(actionID) { action in
+            guard action.state == .proposed, case var .notes(drafts) = action.content,
+                  let at = drafts.firstIndex(where: { $0.id == draftID }) else { return }
+            body(&drafts[at])
+            action.content = .notes(drafts)
+        }
+    }
+
+    func editChange(_ actionID: UUID, text: String) {
+        updateAction(actionID) { action in
+            guard action.state == .proposed, case let .change(change) = action.content else { return }
+            action.content = .change(AssistantNoteChange(noteID: change.noteID, page: change.page, old: change.old, new: text))
+        }
+    }
+
+    func decline(_ id: UUID) {
+        updateAction(id) { if $0.state == .proposed { $0.state = .declined } }
+    }
+
+    /// The reader pressed 存下, 改掉, 删除 or 导出.
+    func accept(_ id: UUID) {
+        guard let host, let action = self.action(id), action.state == .proposed || canRetry(action) else { return }
+        switch action.content {
+        case let .notes(drafts):
+            var notes: [UUID] = []
+            var highlights: [UUID] = []
+            for draft in drafts where draft.included {
+                guard let source = draft.source, let saved = host.save(draft.text, at: source, mark: draft.quoteFound) else { continue }
+                notes.append(saved.note)
+                if let highlight = saved.highlight { highlights.append(highlight) }
+            }
+            let state: AssistantAction.State = notes.isEmpty ? .failed("没能存下，书可能已经关了。") : .done
+            updateAction(id) {
+                $0.noteIDs = notes
+                $0.highlightIDs = highlights
+                $0.state = state
+            }
+        case let .change(change):
+            guard let now = host.noteText(change.noteID) else {
+                updateAction(id) { $0.state = .failed("这条笔记已经不在了。") }
+                return
+            }
+            guard now == change.old else {
+                updateAction(id) { $0.state = .failed("这条笔记后来改过，先不动它。") }
+                return
+            }
+            host.setNoteText(change.noteID, change.new)
+            updateAction(id) { $0.state = .done }
+        case let .delete(briefs):
+            host.deleteNotes(briefs.map(\.noteID), for: id)
+            updateAction(id) { $0.state = .done }
+        case let .export(plan):
+            host.export(plan.target, for: id) { [weak self] problem in
+                self?.updateAction(id) { action in
+                    if let problem { action.state = .failed(problem.message) } else { action.state = .done }
+                }
+            }
+        case .highlight, .remember, .visit:
+            break
+        }
+        if let after = self.action(id) { announce(after) }
+    }
+
+    /// A failed card can be tried again, but never one that already wrote something.
+    func canRetry(_ action: AssistantAction) -> Bool {
+        if case .failed = action.state { return action.noteIDs.isEmpty }
+        return false
+    }
+
+    /// Whether 撤销 can still put things back. Deleted notes and written files are kept only
+    /// until the app quits.
+    func canUndo(_ action: AssistantAction) -> Bool {
+        guard let host, action.state == .done else { return false }
+        return switch action.content {
+        case let .notes(drafts): !untouched(action.noteIDs, drafts).isEmpty
+        case let .change(change): host.noteText(change.noteID) == change.new
+        case .delete: host.canRestoreNotes(for: action.id)
+        case .export: host.canUndoExport(for: action.id)
+        case .highlight: !action.highlightIDs.isEmpty
+        case .remember: memory.items.contains { $0.id == action.memoryID }
+        case .visit: true
+        }
+    }
+
+    /// The saved notes the reader has not changed since.
+    private func untouched(_ notes: [UUID], _ drafts: [AssistantNoteDraft]) -> [UUID] {
+        guard let host else { return [] }
+        let texts = Set(drafts.map(\.text))
+        return notes.filter { id in host.noteText(id).map(texts.contains) ?? false }
+    }
+
+    func undo(_ id: UUID) {
+        guard let host, let action = self.action(id), canUndo(action) else { return }
+        switch action.content {
+        case let .notes(drafts):
+            let notes = untouched(action.noteIDs, drafts)
+            let kept = action.noteIDs.filter { !notes.contains($0) && host.noteText($0) != nil }.count
+            host.remove(notes: notes, highlights: kept == 0 ? action.highlightIDs : [])
+            if kept > 0 {
+                updateAction(id) { $0.remark = "其中 \(kept) 条你后来改过，留着没动。" }
+                return
+            }
+        case .highlight:
+            host.remove(notes: [], highlights: action.highlightIDs)
+        case let .change(change):
+            host.setNoteText(change.noteID, change.old)
+        case .delete:
+            host.restoreNotes(for: id)
+        case .export:
+            if let problem = host.undoExport(for: id) {
+                updateAction(id) { $0.remark = problem }
+                return
+            }
+        case .remember:
+            if let memoryID = action.memoryID { memory.remove(memoryID) }
+        case .visit:
+            host.goBack()
+        }
+        updateAction(id) {
+            $0.state = .undone
+            $0.remark = nil
+        }
+    }
+}

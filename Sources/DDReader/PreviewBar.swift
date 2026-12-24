@@ -10,6 +10,9 @@ final class PreviewBar: NSStackView, NSTextFieldDelegate {
     let highlightButton = PillButton(title: "高亮", target: nil, action: nil)
     let noteButton = PillButton(title: "记一笔", target: nil, action: nil)
     let askButton = PillButton(title: "问精灵", target: nil, action: nil)
+    let assistantButton = PillButton(title: "问DD助手", target: nil, action: nil)
+    /// Opens DD助手 with the selection. Set by the app.
+    var onAskAssistant: (() -> Void)?
     /// Opens the companion's box about the selected text. Set by the app.
     var onAskCompanion: (() -> Void)?
     private let queryRow = NSStackView()
@@ -107,6 +110,10 @@ final class PreviewBar: NSStackView, NSTextFieldDelegate {
         askButton.action = #selector(askClicked)
         askButton.toolTip = "把选中的文字带去问读书精灵"
         askButton.setAccessibilityLabel("问精灵")
+        assistantButton.target = self
+        assistantButton.action = #selector(askAssistantClicked)
+        assistantButton.toolTip = "带着选中的文字打开DD助手"
+        assistantButton.setAccessibilityLabel("问DD助手")
         edges.target = self
         edges.action = #selector(moveBoundary)
         edges.setAccessibilityLabel("逐词调整范围")
@@ -117,18 +124,23 @@ final class PreviewBar: NSStackView, NSTextFieldDelegate {
         let sourceRow = NSStackView(views: [original, NSView(), locationPill, pin, close])
         sourceRow.spacing = 5
         for item in [query, expand] { queryRow.addArrangedSubview(item) }
-        for item in [highlightButton, noteButton, askButton, NSView()] { noteActionRow.addArrangedSubview(item) }
+        for item in [highlightButton, noteButton, askButton, assistantButton, NSView()] { noteActionRow.addArrangedSubview(item) }
         noteActionRow.spacing = 6
         noteActionRow.isHidden = true
+        // In a narrow sidebar the last button gives way instead of being cut in half.
+        noteActionRow.setVisibilityPriority(.detachOnlyIfNecessary, for: assistantButton)
+        noteActionRow.setClippingResistancePriority(.defaultLow, for: .horizontal)
         for item in [edges, preview] { rangeRow.addArrangedSubview(item) }
         rangeRow.spacing = 4
-        for item in [edges, preview, expand, highlightButton, noteButton, askButton] { item.controlSize = .small }
+        for item in [edges, preview, expand, highlightButton, noteButton, askButton, assistantButton] { item.controlSize = .small }
         highlightButton.tint = Theme.statusOrange
         highlightButton.restyle(symbol: "highlighter")
         noteButton.tint = Theme.statusBlue
         noteButton.restyle(symbol: "square.and.pencil")
         askButton.tint = Theme.statusGreen
         askButton.restyle(symbol: "bubble.left.and.text.bubble.right")
+        assistantButton.tint = Theme.statusBlue
+        assistantButton.restyle()
         // The note editor opens right under 记一笔, above the reference rows, and takes the
         // spare height while it is open; the dictionary, translation and AI rows stay below.
         for row in [sourceRow, hint, queryRow, noteActionRow, noteComposer, rangeRow, dictionaryRow, translationRow, aiRow] {
@@ -207,6 +219,15 @@ final class PreviewBar: NSStackView, NSTextFieldDelegate {
 
     @objc private func noteClicked() {
         openNoteComposer()
+    }
+
+    @objc private func askAssistantClicked() {
+        onAskAssistant?()
+    }
+
+    /// 接着问 under an AI explanation.
+    var onContinueInAssistant: ((ExplainRequest, String) -> Void)? {
+        didSet { aiRow.onContinue = onContinueInAssistant }
     }
 
     @objc private func askClicked() {
@@ -347,10 +368,11 @@ final class PreviewBar: NSStackView, NSTextFieldDelegate {
         hint.stringValue = message + (result?.needsReview == true ? " 请核对断词" : "")
         queryRow.isHidden = result == nil
         // 问精灵 needs no notes store, so the row shows whenever something is selected.
-        noteActionRow.isHidden = result == nil || (reader?.notes == nil && onAskCompanion == nil)
+        noteActionRow.isHidden = result == nil || (reader?.notes == nil && onAskCompanion == nil && onAskAssistant == nil)
         highlightButton.isHidden = reader?.notes == nil
         noteButton.isHidden = reader?.notes == nil
         askButton.isHidden = onAskCompanion == nil
+        assistantButton.isHidden = onAskAssistant == nil
         dictionaryRow.isHidden = result == nil
         rangeRow.isHidden = scope == nil
         edges.isHidden = scope == nil

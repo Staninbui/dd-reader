@@ -282,7 +282,8 @@ final class AnnotatedPDFExportController: NSObject {
         self.reader = reader
     }
 
-    func export() {
+    /// `then` runs after the copy was written.
+    func export(then: (@MainActor @Sendable () -> Void)? = nil) {
         guard let url = reader.currentURL, reader.view.document != nil else { return }
         reader.finishPageItemEditing()
         guard !reader.annotatedExportPlan().marks.isEmpty else {
@@ -303,14 +304,15 @@ final class AnnotatedPDFExportController: NSObject {
             guard let self, response == .OK, let destination = panel.url else { return }
             // The save panel's sheet must be gone before the next sheet can show.
             DispatchQueue.main.async {
-                MainActor.assumeIsolated { self.write(to: destination) }
+                MainActor.assumeIsolated { self.write(to: destination, then: then) }
             }
         }
     }
 
-    private func write(to destination: URL) {
+    private func write(to destination: URL, then: (@MainActor @Sendable () -> Void)?) {
         do {
             let summary = try reader.exportAnnotatedCopy(to: destination)
+            then?()
             let alert = NSAlert()
             alert.messageText = summary.title
             var info = "存成了「\(summary.fileURL.lastPathComponent)」，原文件没有改动。"

@@ -7,10 +7,13 @@ import AppKit
 final class AIExplainBar: NSStackView {
     let model: AIExplainModel
     private let action = NSButton(title: "AI 解释", target: nil, action: nil)
+    private let more = NSButton(title: "接着问", target: nil, action: nil)
     private let label = NSTextField(labelWithString: "AI 解释")
     private let scroll = NSTextView.scrollableTextView()
     private lazy var scrollHeight = scroll.heightAnchor.constraint(equalToConstant: Self.noteHeight)
     var onLayout: (() -> Void)?
+    /// Takes the selection and its explanation to DD助手. Set by the app; without it there is no button.
+    var onContinue: ((ExplainRequest, String) -> Void)? { didSet { render() } }
     var extraHeight: CGFloat { isHidden ? 0 : (scroll.isHidden ? 44 : scrollHeight.constant + 50) }
 
     /// Notes and errors are short; an answer gets room to read without scrolling at once.
@@ -27,11 +30,16 @@ final class AIExplainBar: NSStackView {
         action.controlSize = .small
         action.target = self
         action.action = #selector(performAction)
+        more.controlSize = .small
+        more.target = self
+        more.action = #selector(continueAsking)
+        more.toolTip = "在DD助手里接着问这段"
+        more.isHidden = true
         label.font = .systemFont(ofSize: 12, weight: .medium)
         label.textColor = Theme.textSecondary
         label.lineBreakMode = .byTruncatingTail
         label.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
-        let heading = NSStackView(views: [label, NSView(), action])
+        let heading = NSStackView(views: [label, NSView(), more, action])
         scroll.borderType = .noBorder
         scroll.drawsBackground = false
         scroll.hasVerticalScroller = true
@@ -74,6 +82,11 @@ final class AIExplainBar: NSStackView {
         }
     }
 
+    @objc private func continueAsking() {
+        guard case let .result(text) = model.state, let request = model.request else { return }
+        onContinue?(request, text)
+    }
+
     private func render() {
         let oldHeight = extraHeight
         let service = model.serviceLabel
@@ -109,6 +122,7 @@ final class AIExplainBar: NSStackView {
         label.stringValue = heading
         label.toolTip = heading
         action.title = title
+        if case .result = model.state { more.isHidden = onContinue == nil } else { more.isHidden = true }
         action.toolTip = model.request.map(Self.preview)
         scroll.isHidden = message.isEmpty
         if let text = scroll.documentView as? NSTextView {
