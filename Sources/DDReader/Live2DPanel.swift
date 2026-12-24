@@ -203,7 +203,9 @@ final class Live2DPanelController: NSWindowController, NSWindowDelegate {
     /// What she said last, kept so it can be copied or saved as a note.
     private var lastExchange: CompanionExchange?
     /// The book and its notes, for saving what she said. Set by the app.
-    weak var reader: Reader?
+    weak var reader: Reader? {
+        didSet { reader?.noteSaved = { [weak self] in self?.noteSaved() } }
+    }
     private var initiative = CompanionInitiative()
     private var initiativeTimer: Timer?
     private let voice = CompanionVoice()
@@ -217,6 +219,11 @@ final class Live2DPanelController: NSWindowController, NSWindowDelegate {
     private var quietCheckedAt = Date.distantPast
     /// Where the panel was, to tell which way a pet is being carried.
     private var lastX: CGFloat?
+    /// When a pet next does something of its own while it stands by.
+    private var nextFlourish = Date.distantFuture
+    private var openedAt = Date()
+    /// The last page was reached and cheered for, in this book.
+    private var cheered = false
     /// Languages she has already said she has no system voice for, this run.
     private var missingVoiceNoted: Set<String> = []
 
@@ -660,7 +667,8 @@ final class Live2DPanelController: NSWindowController, NSWindowDelegate {
             controls.isHidden = true
             return
         }
-        let selected = selectedCharacter ?? CompanionCharacter(key: defaults.string(forKey: Self.modelKey) ?? "")
+        let selected = selectedCharacter
+            ?? CompanionCharacter(key: defaults.string(forKey: Self.modelKey) ?? "")?.current(among: pixelCharacters.map(\.id))
         modelPopup.removeAllItems()
         for choice in choices {
             let item = NSMenuItem(title: choice.title, action: nil, keyEquivalent: "")
@@ -769,6 +777,7 @@ final class Live2DPanelController: NSWindowController, NSWindowDelegate {
             webView?.isHidden = true
             pixelStage.isHidden = false
             mood = PetMood()
+            nextFlourish = Self.flourishTime(after: Date())
             lastError = pixelStage.load(character) ? nil : "读不出「\(character.title)」的像素图（idle.png）"
             arrangeStage()
             // Pets and the other characters start at different sizes.
@@ -832,7 +841,7 @@ final class Live2DPanelController: NSWindowController, NSWindowDelegate {
     @objc private func pickMotion() {
         if pixelActive {
             let cycle = (motionPopup.selectedItem?.representedObject as? String).flatMap(PixelCycle.init(rawValue:)) ?? .idle
-            pixelStage.play(cycle, loops: [.jump, .read, .sleep].contains(cycle) ? 1 : 3)
+            pixelStage.play(cycle, loops: cycle.loops)
             return
         }
         guard let pair = motionPopup.selectedItem?.representedObject as? [String], pair.count == 2 else { return }
@@ -924,9 +933,28 @@ final class Live2DPanelController: NSWindowController, NSWindowDelegate {
     @objc private func pageTurned() {
         initiative.pageTurned(at: Date())
         guard isShown, readingBox.state == .on, let pdfView, let host else { return }
+        if reachedTheEnd(of: pdfView) { return }
         let page = host.convertToScreen(pdfView.convert(pdfView.bounds, to: nil))
         attention = (CGPoint(x: page.midX, y: page.midY), Date().addingTimeInterval(1.5))
         if Date().timeIntervalSince(lastReaction) > 30 { playTapMotion(petCycle: .read) }
+    }
+
+    /// Cheers once per book when the reader turns to its last page. A book that opens there
+    /// was finished before.
+    private func reachedTheEnd(of pdfView: PDFView) -> Bool {
+        guard petActive, !cheered, Date().timeIntervalSince(openedAt) > 5,
+              let document = pdfView.document, document.pageCount > 1,
+              let page = pdfView.currentPage, document.index(for: page) == document.pageCount - 1 else { return false }
+        cheered = true
+        lastReaction = Date()
+        pixelStage.play(pixelStage.has(.cheer) ? .cheer : .jump, loops: 2)
+        return true
+    }
+
+    /// The reader saved a note: a pet that can write takes one too.
+    private func noteSaved() {
+        guard petActive, isShown, readingBox.state == .on, pixelStage.has(.write) else { return }
+        pixelStage.play(.write)
     }
 
     @objc private func selectionChanged() {
@@ -1198,6 +1226,8 @@ final class Live2DPanelController: NSWindowController, NSWindowDelegate {
     @objc private func documentChanged() {
         history = []
         lastExchange = nil
+        openedAt = Date()
+        cheered = false
         initiative.greeted = false
         initiative.pageTurned(at: Date())
     }
@@ -1327,7 +1357,7 @@ final class Live2DPanelController: NSWindowController, NSWindowDelegate {
             initiative.spoke(at: Date())
             lastExchange = CompanionExchange(question: userLine, answer: line, speaker: asked.persona.name,
                                              documentFingerprint: asked.fingerprint, pageIndex: asked.pageIndex,
-                                             source: asked.source, stopped: stopped)
+                                             source: asked.source, stopped: stopped, plainAnswer: asked.persona.plain(line))
             if asked.nudge == .greeting { playTapMotion(petCycle: .wave) }
             if stopped {
                 // Stopped means quiet: no voice for the half line.
@@ -1429,6 +1459,9 @@ final class Live2DPanelController: NSWindowController, NSWindowDelegate {
     /// How long a pet looks sorry after something went wrong.
     static let troubleTime: TimeInterval = 5
 
+    /// Seldom enough not to pull the reader's eye off the page.
+    private static func flourishTime(after now: Date) -> Date { now.addingTimeInterval(.random(in: 60...150)) }
+
     /// Keeps a pet's state in step with the chat, the voice and the reader.
     private func updateMood() {
         guard petActive, isShown else { return }
@@ -1442,6 +1475,10 @@ final class Live2DPanelController: NSWindowController, NSWindowDelegate {
         mood.speaking = speaker.isSpeaking || pixelStage.isTalking || bubble.mode == .streaming
         mood.readsAlong = readingBox.state == .on
         pixelStage.settle(on: mood.cycle(at: now, hour: Calendar.current.component(.hour, from: now)))
+        if now >= nextFlourish {
+            nextFlourish = Self.flourishTime(after: now)
+            pixelStage.flourish()
+        }
     }
 
     private func followMouse() {

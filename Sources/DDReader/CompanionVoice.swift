@@ -79,8 +79,13 @@ struct CompanionVoiceProfile: Equatable, Sendable {
         case "hiyori": CompanionVoiceProfile(voicevoxSpeaker: "春日部つむぎ", voicevoxStyle: "ノーマル", pitch: 1.35, rate: 0.53)
         case "mao": CompanionVoiceProfile(voicevoxSpeaker: "四国めたん", voicevoxStyle: "ツンツン", pitch: 1.25, rate: 0.5)
         case "haru": CompanionVoiceProfile(voicevoxSpeaker: "冥鳴ひまり", voicevoxStyle: "ノーマル", pitch: 1.1, rate: 0.46)
-        case "cat", "catgirl": CompanionVoiceProfile(voicevoxSpeaker: "猫使ビィ", voicevoxStyle: "ノーマル", pitch: 1.4, rate: 0.5)
-        case "dog", "doggirl": CompanionVoiceProfile(voicevoxSpeaker: "雨晴はう", voicevoxStyle: "ノーマル", pitch: 1.3, rate: 0.54)
+        case "cat": CompanionVoiceProfile(voicevoxSpeaker: "猫使ビィ", voicevoxStyle: "ノーマル", pitch: 1.4, rate: 0.5)
+        case "dog": CompanionVoiceProfile(voicevoxSpeaker: "雨晴はう", voicevoxStyle: "ノーマル", pitch: 1.3, rate: 0.54)
+        case "ella", "catgirl": CompanionVoiceProfile(voicevoxSpeaker: "東北ずん子", voicevoxStyle: "ノーマル", pitch: 1.25, rate: 0.47)
+        case "ellie", "doggirl": CompanionVoiceProfile(voicevoxSpeaker: "満別花丸", voicevoxStyle: "ノーマル", pitch: 1.35, rate: 0.55)
+        case "turing": CompanionVoiceProfile(voicevoxSpeaker: "ナースロボ＿タイプＴ", voicevoxStyle: "ノーマル", pitch: 1.05, rate: 0.5)
+        case "yuanbao": CompanionVoiceProfile(voicevoxSpeaker: "栗田まろん", voicevoxStyle: "ノーマル", pitch: 1.15, rate: 0.42)
+        case "doctor": CompanionVoiceProfile(voicevoxSpeaker: "ちび式じい", voicevoxStyle: "ノーマル", pitch: 0.75, rate: 0.45)
         default: CompanionVoiceProfile(voicevoxSpeaker: "ずんだもん", voicevoxStyle: "ノーマル", pitch: 1.2, rate: 0.5)
         }
     }
@@ -152,7 +157,7 @@ struct CompanionVoiceSettings: Codable, Equatable, Sendable {
     /// an empty GPT-SoVITS entry to fill in.
     static func template() -> CompanionVoiceSettings {
         var characters: [String: Character] = [:]
-        for model in ["Hiyori", "Mao", "Haru", "cat", "dog"] {
+        for model in ["Hiyori", "Mao", "Haru"] + PixelLibrary.builtIn.map(\.id) {
             let profile = CompanionVoiceProfile.forModel(model)
             characters[model] = Character(
                 gptSoVITS: SoVITS(gptWeights: "", sovitsWeights: "", refAudio: "", promptText: "", promptLang: "zh", speed: 1.0),

@@ -120,21 +120,19 @@ struct PixelCompanionTests {
         #expect(animator.cycle == .idle)
     }
 
-    @Test func builtInCharactersAreThePetsAndTheGirls() throws {
+    private let everyone = ["cat", "dog", "ella", "ellie", "turing", "yuanbao", "doctor"]
+
+    @Test func theAppComesWithSevenPets() throws {
         let characters = PixelLibrary(root: try makeRoot()).characters()
-        #expect(characters.map(\.id) == ["cat", "dog", "catgirl", "doggirl"])
-        #expect(characters.map(\.title) == ["猫咪", "狗狗", "猫耳少女", "犬耳少女"])
-        #expect(characters.allSatisfy { $0.isBuiltIn })
-        #expect(characters.map { $0.atlas != nil } == [true, true, false, false])
-        for girl in characters.dropFirst(2) {
-            #expect(Set(girl.sheets.keys) == Set(PixelCycle.sideView))
-            for data in girl.sheets.values {
-                let sheet = try #require(PixelSheet(data: data))
-                #expect(sheet.cell == 64)
-                #expect(sheet.right.count == 4)
-                #expect(sheet.left.count == 4)
-            }
+        #expect(characters.map(\.id) == everyone)
+        #expect(characters.map(\.title) == ["味增", "旺财", "艾拉", "艾莉", "图灵", "元宝", "大象博士"])
+        for character in characters {
+            #expect(character.isBuiltIn)
+            #expect(character.atlas != nil, "\(character.id)")
+            // The picker and she herself use the same name.
+            #expect(CompanionPersona.forModel(character.id).name == character.title)
         }
+        #expect(Set(PixelPets.sheets.keys) == Set(everyone))
     }
 
     /// True when any pixel of the frame is solid.
@@ -143,11 +141,20 @@ struct PixelCompanionTests {
     }
 
     @Test func petsHaveAPictureForEveryState() throws {
-        for id in ["cat", "dog"] {
+        let shared: Set<PixelCycle> = [.idle, .gazeLeft, .gazeRight, .run, .wave, .jump, .sad, .listen, .think, .read, .talk, .sleep]
+        let own: [String: Set<PixelCycle>] = [
+            "cat": [], "dog": [],
+            "ella": [.cheer, .write, .stretch, .curtsy, .tea],
+            "ellie": [.cheer, .write, .stretch, .salute, .sway],
+            "turing": [.cheer, .write, .stretch, .solved],
+            "yuanbao": [.cheer, .write, .stretch, .bamboo],
+            "doctor": [.cheer, .write, .stretch, .glasses, .trumpet],
+        ]
+        for id in everyone {
             let atlas = try #require(PetAtlas.builtIn(id))
             let sheets = atlas.sheets()
-            // Walking is for the side-view characters only.
-            #expect(Set(sheets.keys) == Set(PixelCycle.allCases).subtracting([.walk]))
+            let extra = try #require(own[id])
+            #expect(Set(sheets.keys) == shared.union(extra), "\(id)")
             #expect(sheets[.talk]?.right.count == 8)
             for (cycle, sheet) in sheets {
                 #expect(sheet.cell == 96)
@@ -166,7 +173,7 @@ struct PixelCompanionTests {
             let idle = try #require(sheets[.idle])
             #expect(try pixels(idle.left[0]) == pixels(idle.right[0]))
         }
-        #expect(PetAtlas.builtIn("catgirl") == nil)
+        #expect(PetAtlas.builtIn("Rabbit") == nil)
     }
 
     @Test func anAtlasThatDoesNotFitIsEmpty() throws {
@@ -250,7 +257,11 @@ struct PixelCompanionTests {
 
     @MainActor
     @Test func aPetOnStageChangesWithItsMood() throws {
-        let characters = PixelLibrary(root: try makeRoot()).characters()
+        let root = try makeRoot()
+        let folder = root.appendingPathComponent("Rabbit", isDirectory: true)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        try png(try image([[red, red, red, red], [blue, blue, blue, blue]])).write(to: folder.appendingPathComponent("idle.png"))
+        let characters = PixelLibrary(root: root).characters()
         let stage = PixelStageView(frame: CGRect(x: 0, y: 0, width: 208, height: 312))
         defer { stage.stop() }
         #expect(stage.load(characters[0]))
@@ -275,7 +286,8 @@ struct PixelCompanionTests {
         #expect(stage.facingLeft)
 
         // A side-view character has no such states and turns around instead.
-        #expect(stage.load(characters[2]))
+        let rabbit = try #require(characters.last)
+        #expect(stage.load(rabbit))
         #expect(!stage.isPet)
         #expect(stage.animator == PixelAnimator())
         stage.settle(on: .think)
@@ -283,6 +295,36 @@ struct PixelCompanionTests {
         #expect(stage.animator == PixelAnimator())
         stage.face(towards: -0.5)
         #expect(stage.facingLeft)
+        stage.flourish()
+        #expect(stage.animator == PixelAnimator())
+    }
+
+    @MainActor
+    @Test func nowAndThenSheDoesSomethingOfHerOwn() throws {
+        let characters = PixelLibrary(root: try makeRoot()).characters()
+        let stage = PixelStageView(frame: CGRect(x: 0, y: 0, width: 208, height: 312))
+        stage.reducesMotion = { false }
+        defer { stage.stop() }
+        let ella = try #require(characters.first { $0.id == "ella" })
+        #expect(stage.load(ella))
+        // Not while she is saying hello.
+        stage.flourish()
+        #expect(stage.animator.cycle == .wave)
+        stage.settle(on: .read)
+        stage.play(.idle)
+        stage.flourish()
+        #expect([.stretch, .curtsy, .tea].contains(stage.animator.cycle))
+        #expect(stage.animator.base == .read)
+        // Listening comes first, and she stays with it.
+        stage.settle(on: .listen)
+        #expect(stage.animator.cycle == .listen)
+        stage.flourish()
+        #expect(stage.animator.cycle == .listen)
+        // The cat has nothing of the kind.
+        #expect(stage.load(characters[0]))
+        stage.play(.idle)
+        stage.flourish()
+        #expect(stage.animator.cycle == .idle)
     }
 
     @Test func ownSheetsReplaceThePlaceholderAndAddCharacters() throws {
@@ -294,7 +336,7 @@ struct PixelCompanionTests {
             try sheet.write(to: file)
         }
         let characters = PixelLibrary(root: root).characters()
-        #expect(characters.map(\.id) == ["cat", "dog", "catgirl", "doggirl", "Rabbit"])
+        #expect(characters.map(\.id) == everyone + ["Rabbit"])
         let cat = characters[0]
         #expect(!cat.isBuiltIn)
         #expect(cat.atlas == nil)
@@ -302,7 +344,7 @@ struct PixelCompanionTests {
         // A folder without an idle sheet does not count, so the dog stays the app's own.
         #expect(characters[1].isBuiltIn)
         #expect(characters[1].atlas != nil)
-        #expect(characters[4].title == "Rabbit")
+        #expect(characters.last?.title == "Rabbit")
     }
 
     @Test func pixelRootFollowsTheEnvironment() {
@@ -326,14 +368,20 @@ struct PixelCompanionTests {
         #expect(!CompanionCharacter.live2D("Haru").isPixel)
     }
 
-    @Test func catAndDogHaveTheirOwnPersonaAndVoice() {
-        #expect(CompanionPersona.forModel("cat").name == "猫咪")
-        #expect(CompanionPersona.forModel("dog").name == "狗狗")
-        #expect(CompanionPersona.forModel("catgirl") == CompanionPersona.forModel("cat"))
-        #expect(CompanionVoiceProfile.forModel("doggirl") == CompanionVoiceProfile.forModel("dog"))
+    @Test func replacedCharactersGiveWayUnlessTheReaderKeepsThem() {
+        #expect(CompanionCharacter.pixel("catgirl").current(among: everyone) == .pixel("ella"))
+        #expect(CompanionCharacter.pixel("doggirl").current(among: everyone) == .pixel("ellie"))
+        #expect(CompanionCharacter.pixel("catgirl").current(among: everyone + ["catgirl"]) == .pixel("catgirl"))
+        #expect(CompanionCharacter.pixel("cat").current(among: everyone) == .pixel("cat"))
+        #expect(CompanionCharacter.live2D("Haru").current(among: everyone) == .live2D("Haru"))
+    }
+
+    @Test func everyPetHasItsOwnVoice() {
         #expect(CompanionVoiceProfile.forModel("cat").voicevoxSpeaker == "猫使ビィ")
         #expect(CompanionVoiceProfile.forModel("dog").voicevoxSpeaker == "雨晴はう")
-        #expect(CompanionVoiceProfile.forModel("cat") != CompanionVoiceProfile.forModel("dog"))
+        #expect(Set(everyone.map { CompanionVoiceProfile.forModel($0).voicevoxSpeaker }).count == everyone.count)
+        let template = CompanionVoiceSettings.template()
+        for id in everyone { #expect(template.character(id)?.voicevoxSpeaker == CompanionVoiceProfile.forModel(id).voicevoxSpeaker) }
     }
 
     @Test func spriteScalesByWholePixels() {
