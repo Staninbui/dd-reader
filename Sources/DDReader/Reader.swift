@@ -900,11 +900,14 @@ final class Reader: NSObject {
         }
     }
 
+    /// Told when a note is saved, for the companion.
+    var noteSaved: (() -> Void)?
+
     @discardableResult
     func saveNote(from snapshot: SelectionSnapshot, thought: String,
                   translation: String?, translationSource: String?) -> ReadingNote? {
         guard let notes, let fingerprint = currentFingerprint, let doc = view.document else { return nil }
-        return notes.addNote(
+        let note = notes.addNote(
             documentFingerprint: fingerprint,
             documentTitle: currentDisplayName,
             pageCount: doc.pageCount,
@@ -914,6 +917,8 @@ final class Reader: NSObject {
             translation: translation,
             translationSource: translationSource
         )
+        noteSaved?()
+        return note
     }
 
     func updateNoteThought(id: UUID, thought: String, undoManager: UndoManager?) {

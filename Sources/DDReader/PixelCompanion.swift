@@ -9,6 +9,9 @@ import QuartzCore
 enum PixelCycle: String, CaseIterable, Sendable {
     case idle, walk, run, jump
     case wave, read, listen, think, talk, sad, sleep
+    case cheer, write, stretch
+    /// Each of these belongs to one character.
+    case curtsy, tea, salute, sway, solved, bamboo, glasses, trumpet
     /// Standing by with the eyes to one side.
     case gazeLeft, gazeRight
 
@@ -16,6 +19,23 @@ enum PixelCycle: String, CaseIterable, Sendable {
 
     /// Shown in place of `idle`, never chosen by hand.
     var isGaze: Bool { self == .gazeLeft || self == .gazeRight }
+
+    /// Done now and then of her own accord, while nothing else is going on.
+    var isFlourish: Bool {
+        switch self {
+        case .stretch, .curtsy, .tea, .salute, .sway, .solved, .bamboo, .glasses, .trumpet: true
+        default: false
+        }
+    }
+
+    /// How often it is repeated when played once.
+    var loops: Int {
+        switch self {
+        case .jump, .read, .sleep, .write, .stretch, .curtsy, .tea, .salute, .solved, .glasses: 1
+        case .trumpet: 2
+        default: 3
+        }
+    }
 
     var title: String {
         switch self {
@@ -30,6 +50,17 @@ enum PixelCycle: String, CaseIterable, Sendable {
         case .talk: "说话"
         case .sad: "难过"
         case .sleep: "睡觉"
+        case .cheer: "给你加油"
+        case .write: "记笔记"
+        case .stretch: "伸懒腰"
+        case .curtsy: "提裙行礼"
+        case .tea: "喝红茶"
+        case .salute: "敬礼"
+        case .sway: "晃双马尾"
+        case .solved: "想通了"
+        case .bamboo: "啃竹子"
+        case .glasses: "推眼镜"
+        case .trumpet: "扬鼻子"
         case .gazeLeft: "看左边"
         case .gazeRight: "看右边"
         }
@@ -42,8 +73,8 @@ enum PixelCycle: String, CaseIterable, Sendable {
         case .idle, .gazeLeft, .gazeRight, .think: 0.22
         case .walk: 0.18
         case .run: 0.12
-        case .jump, .wave, .talk: 0.15
-        case .listen, .sad: 0.25
+        case .jump, .wave, .talk, .cheer, .sway: 0.15
+        case .listen, .sad, .write, .stretch, .curtsy, .tea, .salute, .solved, .bamboo, .glasses, .trumpet: 0.25
         case .read, .sleep: 0.4
         }
     }
@@ -73,6 +104,13 @@ enum CompanionCharacter: Equatable, Sendable {
     var isPixel: Bool {
         if case .pixel = self { return true }
         return false
+    }
+
+    /// The one to show for a saved choice: a character that has been replaced gives way to
+    /// its successor, unless the reader keeps their own art under the old name.
+    func current(among ids: [String]) -> CompanionCharacter {
+        guard case let .pixel(id) = self, !ids.contains(id), let next = PixelLibrary.successors[id] else { return self }
+        return .pixel(next)
     }
 
     /// Reads a saved key. A bare name, as earlier versions saved it, is a Live2D model.
@@ -109,7 +147,7 @@ struct PetAtlas: Equatable, Sendable {
     /// The pets the app comes with, by id.
     static func builtIn(_ id: String) -> PetAtlas? {
         guard let text = PixelPets.sheets[id], let png = Data(base64Encoded: text) else { return nil }
-        return PetAtlas(png: png, cellWidth: PixelPets.cellWidth, cellHeight: PixelPets.cellHeight, rows: PixelPets.rows)
+        return PetAtlas(png: png, cellWidth: PixelPets.cellWidth, cellHeight: PixelPets.cellHeight, rows: PixelPets.rows(id))
     }
 
     /// Cuts the picture into its animations. Empty when it cannot be read or is too small.
@@ -143,14 +181,19 @@ struct PixelCharacter: Equatable, Sendable {
     var atlas: PetAtlas?
 }
 
-/// Pixel characters on this Mac. The cat and dog pets and the two girls with cat and dog
-/// ears are always there, drawn by the app until their own sheets are put in their folders:
+/// Pixel characters on this Mac. The app's own seven are always there, drawn by the app
+/// until their own sheets are put in their folders:
 ///
 ///     <root>/cat/idle.png, walk.png, run.png, jump.png
 ///     <root>/dog/…
 ///     <root>/<any other name>/idle.png …   (an extra character)
 struct PixelLibrary: Sendable {
-    static let builtIn: [(id: String, title: String)] = [("cat", "猫咪"), ("dog", "狗狗"), ("catgirl", "猫耳少女"), ("doggirl", "犬耳少女")]
+    static let builtIn: [(id: String, title: String)] = [
+        ("cat", "味增"), ("dog", "旺财"), ("ella", "艾拉"), ("ellie", "艾莉"),
+        ("turing", "图灵"), ("yuanbao", "元宝"), ("doctor", "大象博士"),
+    ]
+    /// The girls the app came with before, and who took their places.
+    static let successors = ["catgirl": "ella", "doggirl": "ellie"]
 
     let root: URL
 
@@ -173,9 +216,7 @@ struct PixelLibrary: Sendable {
             if let own = ownSheets(id) {
                 result.append(PixelCharacter(id: id, title: title, sheets: own, isBuiltIn: false))
             } else {
-                let atlas = PetAtlas.builtIn(id)
-                result.append(PixelCharacter(id: id, title: title, sheets: atlas == nil ? Self.sideViewSheets(id) : [:],
-                                             isBuiltIn: true, atlas: atlas))
+                result.append(PixelCharacter(id: id, title: title, sheets: [:], isBuiltIn: true, atlas: PetAtlas.builtIn(id)))
             }
         }
         let builtInIDs = Set(Self.builtIn.map(\.id))
@@ -198,18 +239,6 @@ struct PixelLibrary: Sendable {
             }
         }
         return sheets[.idle] == nil ? nil : sheets
-    }
-
-    /// The girls' art. It was made as the first cat and dog, and is still filed under those names.
-    static func sideViewSheets(_ id: String) -> [PixelCycle: Data] {
-        let name = id == "catgirl" ? "cat" : id == "doggirl" ? "dog" : id
-        var sheets: [PixelCycle: Data] = [:]
-        for cycle in PixelCycle.sideView {
-            if let text = PixelPlaceholders.sheets[name]?[cycle.rawValue], let data = Data(base64Encoded: text) {
-                sheets[cycle] = data
-            }
-        }
-        return sheets
     }
 }
 
@@ -509,6 +538,15 @@ final class PixelStageView: NSView {
     func stop() {
         timer?.invalidate()
         timer = nil
+    }
+
+    func has(_ cycle: PixelCycle) -> Bool { sheets[cycle] != nil }
+
+    /// Does one of the things only this character does, if she has any and nothing is going on.
+    func flourish() {
+        guard isPet, !animator.isPlaying, animator.base == .idle || animator.base == .read, !reducesMotion(),
+              let cycle = cycles.filter(\.isFlourish).randomElement() else { return }
+        play(cycle, loops: cycle.loops)
     }
 
     /// The cycles this character has, for the motion picker.
