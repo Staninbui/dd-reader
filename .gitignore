@@ -26,3 +26,6 @@ notion-send-queue.json
 
 # The sample document shipped with the app
 !Resources/Sample/welcome.pdf
+
+# Python caches from Scripts/
+__pycache__/

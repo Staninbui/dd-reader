@@ -234,11 +234,23 @@ VOICEVOX 的每个角色有各自的使用条款,公开使用生成的声音时�
 
 内存一栏的「网页进程」读的是 WebKit 未公开的进程号,只用于这个原型;显卡进程的占用要在活动监视器里看。
 
-### 小猫、小狗和像素角色(试验)
+### 七个像素角色(试验)
 
-不装 Live2D 也能用。角色列表里有四个像素角色:「猫咪」和「狗狗」是两只小宠物,「猫耳少女」和「犬耳少女」是侧面站着的女孩。聊天、漫画气泡、主动搭话、声音和按住说话都和 Live2D 角色一样。
+不装 Live2D 也能用。角色列表里有七个角色,都正面看着你。聊天、漫画气泡、主动搭话、声音和按住说话都和 Live2D 角色一样。
 
-**小宠物会跟着你在做的事变样子:**
+| 角色 | 是谁 | 说话习惯 | 自己的动作 |
+| --- | --- | --- | --- |
+| 味增 | 小猫 | 句尾带「喵」,日语「にゃ」 | |
+| 旺财 | 小狗 | 句尾带「汪」,日语「わん」 | |
+| 艾拉 | 穿洛丽塔裙的女孩 | 温柔有礼,日语「ですわ」 | 提裙行礼、喝红茶 |
+| 艾莉 | 双马尾、穿校服的女孩 | 元气班长,「划重点!」「冲呀!」,日语「だよっ」 | 敬礼、晃双马尾 |
+| 图灵 | 机器人 | 开口先「哔」,日语「ピピッ…デス」 | 想通了(灯泡亮) |
+| 元宝 | 熊猫 | 慢悠悠,「嗯～」「不急嘛」,日语「だよぉ」 | 啃竹子 |
+| 大象博士 | 戴眼镜的大象 | 「咳咳,依老夫看」,日语「じゃ」 | 推眼镜、扬鼻子 |
+
+口癖一次回答只出现一次,公式、数字、术语和引用的原文里不加。把它的话存成笔记时会去掉口癖。换角色只换口气。
+
+**它们会跟着你在做的事变样子:**
 
 | 你在做什么 | 它会 |
 | --- | --- |
@@ -249,27 +261,26 @@ VOICEVOX 的每个角色有各自的使用条款,公开使用生成的声音时�
 | 等它回答 | 托着下巴想 |
 | 它在说话 | 嘴巴跟着声音开合 |
 | 没连上模型 | 难过一会儿 |
+| 存了一条笔记 | 也拿出小本子记一笔(小猫小狗没有这个动作) |
+| 翻到最后一页 | 给你加油,一本书一次(小猫小狗是跳起来) |
+| 过一会儿没什么事 | 偶尔伸个懒腰,或者做自己的动作(小猫小狗没有) |
 | 双击它 | 跳起来开心一下 |
 | 拖着它走 | 跟着跑 |
 | 十分钟没动静(夜里 11 点到 5 点是四分钟) | 趴下睡觉,你回来时醒来挥手 |
 
-控制栏的「动作」里可以单独看每个动作,打开控制栏时小宠物会站到控制栏上面,收起后回到打开前的大小。滚轮调大小,小宠物和其他角色的大小分开记。系统打开「减弱动态效果」时,每种状态只显示一张静止的图。
+控制栏的「动作」里可以单独看每个动作,打开控制栏时角色会站到控制栏上面,收起后回到打开前的大小。滚轮调大小,这七个角色和其他角色的大小分开记。系统打开「减弱动态效果」时,每种状态只显示一张静止的图。
 
-两个女孩不对口型,说话时会轻轻上下跳;双击跳一下;鼠标在哪边就转向哪边。
-
-小猫小狗是 DD Reader 原创的,由 `Scripts/make-pixel-pets.py` 逐帧画出来,写进 `Sources/DDReader/PixelPets.swift`,总览图在 `Resources/Pixel/pets/`。女孩们是用 [nb3-pixel-character-craft](https://github.com/cayden970207/nb3-pixel-character-craft) 的 CC0 侧视骨架加 Nano Banana 3 生成的(定妆图在 `Resources/Pixel/art/`)。
+七个角色都是 DD Reader 原创的,由 `Scripts/make-pixel-pets.py` 逐帧画出来(小猫小狗在 `pixel_pets.py`,另外五个在 `pixel_cast.py`),写进 `Sources/DDReader/PixelPets.swift`,总览图在 `Resources/Pixel/pets/`。以前的「猫耳少女」和「犬耳少女」换成了艾拉和艾莉,原来选了她们的会自动换过来。
 
 想换成自己的图:
 
-1. 用 nb3-pixel-character-craft 的 `side2`(`side_chibi_64`)做出精灵表,每个动作一张 PNG:4 帧,每帧 64×64,上一行朝右、下一行朝左(256×128)。只有朝右一行(256×64)也可以,朝左会自动镜像。
-2. 右键角色选「打开像素角色文件夹」,把图放进 `cat/`、`dog/`、`catgirl/` 或 `doggirl/`:`idle.png`(必须有)、`walk.png`、`run.png`、`jump.png`。文件夹在 `~/Library/Application Support/DDReader/Pixel/`,设置环境变量 `DDREADER_PIXEL_DIR` 可以换位置。
+1. 用 [nb3-pixel-character-craft](https://github.com/cayden970207/nb3-pixel-character-craft) 的 `side2`(`side_chibi_64`)做出精灵表,每个动作一张 PNG:4 帧,每帧 64×64,上一行朝右、下一行朝左(256×128)。只有朝右一行(256×64)也可以,朝左会自动镜像。它的 CC0 侧视骨架在 `Resources/Pixel/mannequin/`。
+2. 右键角色选「打开像素角色文件夹」,把图放进 `cat/`、`dog/`、`ella/`、`ellie/`、`turing/`、`yuanbao/` 或 `doctor/`:`idle.png`(必须有)、`walk.png`、`run.png`、`jump.png`。文件夹在 `~/Library/Application Support/DDReader/Pixel/`,设置环境变量 `DDREADER_PIXEL_DIR` 可以换位置。
 3. 在控制栏或右键菜单里重新选一次这个角色。
 
-放了自己的 `idle.png` 以后,这个角色只用你的图。另建一个文件夹(比如 `rabbit/idle.png`)就多一个角色,名字就是文件夹名。
+放了自己的 `idle.png` 以后,这个角色只用你的图,侧面站着,说话时轻轻上下跳,鼠标在哪边就转向哪边。另建一个文件夹(比如 `rabbit/idle.png`)就多一个角色,名字就是文件夹名。
 
-声音:小猫和猫耳少女默认用 VOICEVOX 的猫使ビィ,小狗和犬耳少女用雨晴はう;没开 VOICEVOX 时用系统语音,两边的音调不同。要换,在 `companion-voices.json` 里按 `cat`、`dog`、`catgirl`、`doggirl` 写。
-
-女孩图的来源:`Resources/Pixel/mannequin/` 是 nb3-pixel-character-craft 的侧视骨架(CC0 1.0),`Scripts/make-pixel-placeholders.py` 的 `--embed` 模式把 `Resources/Pixel/placeholders/` 里的成品嵌进 `Sources/DDReader/PixelPlaceholders.swift`。
+声音:开着 VOICEVOX 时,日语默认用猫使ビィ(味增)、雨晴はう(旺财)、東北ずん子(艾拉)、満別花丸(艾莉)、ナースロボ＿タイプＴ(图灵)、栗田まろん(元宝)和ちび式じい(大象博士);没开时用系统语音,每个角色的音调和语速不同。要换,在 `companion-voices.json` 里按上面的文件夹名写。
 
 ## 数据与隐私
 
@@ -319,7 +330,7 @@ swift test --filter NotionF16Tests
 | `Sources/DDReader/` | 应用源码(AppKit、PDFKit) |
 | `Tests/DDReaderTests/` | 测试 |
 | `Scripts/` | 运行脚本、图标生成、测试样例生成 |
-| `Resources/` | 应用图标;`Pixel/` 是小猫小狗的总览图和侧面角色的骨架、成品图 |
+| `Resources/` | 应用图标;`Pixel/` 是七个像素角色的总览图和侧面骨架 |
 | `docs/` | 产品规划与分功能的开发、验收清单 |
 
 ## 参与

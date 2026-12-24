@@ -176,12 +176,14 @@ struct CompanionExchange: Equatable, Sendable {
     let source: SelectionSnapshot?
     /// She was stopped before she finished.
     let stopped: Bool
+    /// Her answer without her habits of speech, when she has any.
+    var plainAnswer: String?
 
-    /// The note's text: the question, then her answer under her name.
+    /// The note's text: the question, then her answer under her name, in plain words.
     var noteThought: String {
         var lines: [String] = []
         if let question, !question.isEmpty { lines.append("我问：\(question)") }
-        lines.append("\(speaker)：\(answer)" + (stopped ? "（没说完）" : ""))
+        lines.append("\(speaker)：\(plainAnswer ?? answer)" + (stopped ? "（没说完）" : ""))
         return lines.joined(separator: "\n")
     }
 
