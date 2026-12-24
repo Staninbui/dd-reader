@@ -11,14 +11,22 @@ Run with: uv run --with pillow --with numpy --with scipy Scripts/make-pixel-pets
 
 import base64, io
 from pathlib import Path
+import numpy as np
 from PIL import Image
 from pixel_cast import CAST, cast_rows
-from pixel_pets import CAT, DOG, H, W, rows
+from pixel_pets import CAT, DOG, H, OUT, W, rows
 
 ROOT = Path(__file__).resolve().parent.parent
 PREVIEWS = ROOT / "Resources/Pixel/pets"
 SWIFT = ROOT / "Sources/DDReader/PixelPets.swift"
 COLUMNS = 8
+
+
+def cut_off(picture):
+    """True when something other than the outline touches the edge of the frame."""
+    a = np.array(picture)
+    edge = np.concatenate([a[0], a[-1], a[:, 0], a[:, -1]])
+    return bool(((edge[:, 3] > 0) & (edge[:, :3] != OUT).any(axis=1)).any())
 
 
 def main():
@@ -31,6 +39,7 @@ def main():
         for row, (_, seconds, frames) in enumerate(states):
             assert len(seconds) == len(frames) <= COLUMNS
             for column, picture in enumerate(frames):
+                assert not cut_off(picture), (name, states[row][0], column)
                 atlas.paste(picture, (column * W, row * H))
         atlas = atlas.quantize(64, method=Image.Quantize.FASTOCTREE, dither=Image.Dither.NONE)
         png = io.BytesIO()

@@ -45,6 +45,7 @@ def pic(P, **k):
     g.update(k)
     G = type("G", (), g)
     c, K = C(), P["kind"]
+    G.rot *= {"doctor": 0.55, "ellie": 0.6}.get(K, 1)  # wide heads have little room to tilt
     girl = K in GIRL
     dy = -G.air
     # what is held brings the hands to it
@@ -64,6 +65,7 @@ def pic(P, **k):
     if G.lie:
         hy0 = 66 + G.hy
     piv = (hx0, hy0 + 20)
+    front_of = hy0 + (26 if K == "turing" else 14)  # hands above this are drawn over the head
     R = lambda pts: rotp(pts, piv, G.rot)
     by = 80 + dy + G.by
 
@@ -89,9 +91,9 @@ def pic(P, **k):
     if K == "doctor":
         for sd in (-1, 1):
             f = sw * 0.16
-            e = R(rotp(ell(hx0 + sd * 31, hy0 + 1, 14.5, 21, p=2.2), (hx0 + sd * 20, hy0 - 6), sd * f))
+            e = R(rotp(ell(hx0 + sd * 30.5, hy0 + 1, 13.8, 21, p=2.2), (hx0 + sd * 20, hy0 - 6), sd * f))
             c.part(c.poly(e), P["base"], P["shade"], sh=(2, 3))
-            c.paint(c.poly(R(rotp(ell(hx0 + sd * 32, hy0 + 2, 9.5, 15, p=2.2), (hx0 + sd * 20, hy0 - 6), sd * f))), P["ear"])
+            c.paint(c.poly(R(rotp(ell(hx0 + sd * 31.5, hy0 + 2, 9, 15, p=2.2), (hx0 + sd * 20, hy0 - 6), sd * f))), P["ear"])
     if K == "yuanbao":
         for sd in (-1, 1):
             c.part(c.poly(R(ell(hx0 + sd * 23, hy0 - 19, 9, 8.5))), P["dark"], P["darkS"], P["darkL"], sh=(2, 2), lt=(1, 1))
@@ -104,9 +106,9 @@ def pic(P, **k):
         c.part(c.poly(ell(p[0], p[1], r + 0.3, r)), col, colS, sh=(1, 1))
 
     def arm(side, to):
-        sx, sy = cx + side * {"ella": 10, "ellie": 10, "turing": 17, "yuanbao": 15, "doctor": 14}[K], by - (12 if girl else 7)
+        sx, sy = cx + side * {"ella": 10, "ellie": 10, "turing": 17, "yuanbao": 15 + G.sq, "doctor": 14}[K], by - (12 if girl else 7)
         if to is None:
-            to = (cx + side * (18 if girl else 19), by + (3 if girl else 5))
+            to = (cx + side * ((18 if girl else 19) + G.sq), by + (3 if girl else 5))
             if G.run is not None:
                 to = (cx + side * 19, by - 2 - side * math.sin(t) * 6)
         ctrl = ((sx + to[0]) / 2 + side * 3, (sy + to[1]) / 2 + 1)
@@ -227,7 +229,7 @@ def pic(P, **k):
         arm(-1, G.armL), arm(1, G.armR)
     if not G.lie and front and G.prop != "book":
         for sd, a in ((-1, G.armL), (1, G.armR)):
-            if a is None or a[1] > hy0 + 14:
+            if a is None or a[1] > front_of:
                 arm(sd, a)
 
     if G.lie:  # face down on a pillow, looking at the reader
@@ -435,7 +437,7 @@ def pic(P, **k):
     # ---------------------------------------------------------------- arms raised past the face, props
     if not G.lie and front and G.prop != "book":
         for sd, a in ((-1, G.armL), (1, G.armR)):
-            if a is not None and a[1] <= hy0 + 14:
+            if a is not None and a[1] <= front_of:
                 arm(sd, a)
     pad = {"ella": ("skin", "skinS"), "ellie": ("skin", "skinS"), "turing": ("base", "shade"), "yuanbao": ("dark", "darkS"), "doctor": ("base", "shade")}[K]
     if G.prop == "book":
@@ -531,7 +533,7 @@ def cast_rows(P):
     yield "run", [.075] * 8, [F(run=i / 8, sway=wave(i, 8) * (.45 if girl else 1.1), rot=.03 * wave(i, 8), eyes="happy" if K == "yuanbao" else "open", mouth="open") for i in range(8)]
     yield "wave", [.14] * 4, [F(armR=(82 + [0, 4, 6, 4][i], 52 + [4, 0, 2, 0][i]), rot=[-.03, -.06, -.08, -.06][i], eyes="happy", mouth="open", sway=wave(i, 4) * .7) for i in range(4)]
     up = (18, 50), (78, 50)
-    high = .5 if K == "turing" else 1
+    high = {"turing": .35, "ellie": .8}.get(K, 1)
     yield "jump", [.1, .11, .16, .11, .2], [
         F(sq=2.5, by=3.5, eyes="happy"),
         F(air=5 * high, eyes="happy", mouth="open", armL=(22, 60), armR=(74, 60), fx="heart", ft=0, sway=-.5),
