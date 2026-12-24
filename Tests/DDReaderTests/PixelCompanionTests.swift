@@ -388,6 +388,17 @@ struct PixelCompanionTests {
         #expect(Live2DPanelController.origin(for: CGSize(width: 311, height: 312), asked: asked) == CGPoint(x: 891, y: 40))
     }
 
+    /// Round 4 on a Mac: at the top of the screen the panel was pushed down and stayed there.
+    @Test func theWheelStopsAtTheTopOfTheScreen() {
+        #expect(Live2DPanelController.height(from: 312, scrolled: 0, least: 240, room: 829) == 312)
+        #expect(Live2DPanelController.height(from: 800, scrolled: 50, least: 240, room: 829) == 829)
+        #expect(Live2DPanelController.height(from: 800, scrolled: 50, least: 240, room: 2000) == 900)
+        #expect(Live2DPanelController.height(from: 312, scrolled: -500, least: 240, room: 829) == 240)
+        #expect(Live2DPanelController.height(from: 633, scrolled: -500, least: 460, room: 829) == 460)
+        // With no room at all, the least height still holds.
+        #expect(Live2DPanelController.height(from: 300, scrolled: 0, least: 240, room: 100) == 240)
+    }
+
     /// Round 2 on a Mac: scrolling to resize left an open balloon where the head used to be.
     @MainActor @Test func anOpenBalloonFollowsTheHead() {
         let screen = NSScreen.main?.visibleFrame ?? CGRect(x: 0, y: 0, width: 1200, height: 800)

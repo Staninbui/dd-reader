@@ -241,7 +241,7 @@ final class Live2DPanelController: NSWindowController, NSWindowDelegate {
     static let defaultSize = NSSize(width: 300, height: 450)
     /// A pet is a small companion: at this height it stands at twice its drawn size.
     static let petHeight: CGFloat = 312
-    static let heightRange: ClosedRange<CGFloat> = 240...900
+    nonisolated static let heightRange: ClosedRange<CGFloat> = 240...900
     /// The least height with the controls open.
     static let controlsHeight: CGFloat = 460
     private static let dockKey = "live2d.dock"
@@ -445,17 +445,26 @@ final class Live2DPanelController: NSWindowController, NSWindowDelegate {
 
     private func resize(by delta: CGFloat) {
         guard let panel = window else { return }
-        // A pet standing on the open controls needs the room they made.
+        // A pet standing on the open controls needs the room they made. Closing them brings
+        // back the size it had before, so what the wheel does meanwhile is not remembered.
         let roomy = petActive && !controls.isHidden
-        let least = roomy ? Self.controlsHeight : Self.heightRange.lowerBound
-        let height = min(Self.heightRange.upperBound, max(least, panel.frame.height * exp(delta * 0.01)))
-        // At that least height the size is the controls' doing, not the reader's choice.
-        if !roomy || height > least { defaults.set(Double(height), forKey: heightDefault) }
+        let top = (panel.screen ?? NSScreen.main)?.visibleFrame.maxY ?? .infinity
+        let height = Self.height(from: panel.frame.height, scrolled: delta,
+                                 least: roomy ? Self.controlsHeight : Self.heightRange.lowerBound,
+                                 room: top - panel.frame.minY)
+        if !roomy { defaults.set(Double(height), forKey: heightDefault) }
         let size = CGSize(width: (height * 2 / 3).rounded(), height: height.rounded())
         placing = true
         fit(panel, to: CGRect(x: panel.frame.maxX - size.width, y: panel.frame.minY, width: size.width, height: size.height))
         placing = false
         bubbleFollows()
+    }
+
+    /// The height after the wheel moved by `delta`. It stops at the top of the screen: the
+    /// system would push a taller panel down, and it would stay down when made small again.
+    nonisolated static func height(from current: CGFloat, scrolled delta: CGFloat, least: CGFloat, room: CGFloat) -> CGFloat {
+        let most = max(least, min(heightRange.upperBound, room))
+        return min(most, max(least, current * exp(delta * 0.01)))
     }
 
     @objc private func resetPlacement() {
