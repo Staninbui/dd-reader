@@ -1,0 +1,207 @@
+=== 2503.01234v2.pdf  页面 458.9×594.0  旋转 0
+string 前 300 字: arXiv:2503.01234v2 [cs.CL] 3 M\nar 2025\nSp\narse Routing for Long-\nContext Re\na\nding Models\nMik\nOk\nd\na\na\na\n1, Per Lindqvist2, Ash\nUniversity of Somewhere\nR\no1\na\na\nAb\nstra\nct\nWe study models th\na\nt re\na\nd long documents a\nnd\ncomp\nare them with the b\naselines of Seki a\nnd\nPetit.\n1 Introduction\nRe\na\nders
+selectionsByLine 共 222 段，前 12 段:
+   1 x=40.5 y=542.8 w=99.3 h=6.7  [Times-Bold 6.7]  "arXiv:2503.01234v2 [cs.CL] 3 M"
+   2 x=139.7 y=542.8 w=23.4 h=6.7  [Times-Bold 6.7]  "ar 2025"
+   3 x=130.1 y=505.3 w=19.8 h=15.7  [Times-Bold 15.7]  "Sp"
+   4 x=149.9 y=505.3 w=179.0 h=15.7  [Times-Bold 15.7]  "arse Routing for Long-"
+   5 x=132.6 y=485.1 w=86.8 h=15.7  [Times-Bold 15.7]  "Context Re"
+   6 x=219.4 y=485.1 w=9.2 h=15.7  [Times-Bold 15.7]  "a"
+   7 x=228.6 y=485.1 w=97.7 h=15.7  [Times-Bold 15.7]  "ding Models"
+   8 x=142.4 y=460.5 w=17.2 h=9.0  [Times-Bold 9.0]  "Mik"
+   9 x=166.9 y=460.5 w=12.4 h=9.0  [Times-Bold 9.0]  "Ok"
+  10 x=184.3 y=460.5 w=5.7 h=9.0  [Times-Bold 9.0]  "d"
+  11 x=159.6 y=460.5 w=5.0 h=9.0  [Times-Bold 9.0]  "a"
+  12 x=179.3 y=460.5 w=5.0 h=9.0  [Times-Bold 9.0]  "a"
+
+=== Designing Quiet Software.pdf  页面 458.9×594.0  旋转 0
+string 前 300 字: Designing Quiet\nSoftw\nare\nM\nara\nEllison
+selectionsByLine 共 6 段，前 12 段:
+   1 x=37.5 y=490.0 w=374.5 h=48.0  [Helvetica-Bold 48.0]  "Designing Quiet"
+   2 x=37.5 y=434.5 w=139.2 h=48.0  [Helvetica-Bold 48.0]  "Softw"
+   3 x=176.2 y=434.5 w=76.6 h=48.0  [Helvetica-Bold 48.0]  "are"
+   4 x=37.5 y=46.5 w=15.8 h=19.5  [Helvetica 19.5]  "M"
+   5 x=53.3 y=46.5 w=29.0 h=19.5  [Helvetica 19.5]  "ara"
+   6 x=86.7 y=46.5 w=60.8 h=19.5  [Helvetica 19.5]  "Ellison"
+
+=== S1000-9825-24.pdf  页面 458.9×594.0  旋转 0
+string 前 300 字: 虚构学报 2024 年 3 月\n多模态检索中的弱对齐问\n题\n沈知远 陈立 周念安\n虚构大学 计算机学院\n摘 要\n本文讨论\n图像和文字只有部分对应时的检索方法。\n1 Introduction\nRe\na\nders move between figures a\nnd text m\nny\na\ntimes\nbefore\na\nclaim settles. We logged e\nch\na\nreturn\nnd comp\na\nared its length with the dist\nnce\na\non the p\na\nge. The eﬀect holds for short\na\nnd long\ndocume
+selectionsByLine 共 197 段，前 12 段:
+   1 x=40.5 y=542.8 w=66.2 h=6.7  [Times-Bold 6.7]  "虚构学报 2024 年 3 月"
+   2 x=135.0 y=505.3 w=173.2 h=15.7  [Times-Bold 15.7]  "多模态检索中的弱对齐问"
+   3 x=308.2 y=505.3 w=15.8 h=15.7  [Times-Bold 15.7]  "题"
+   4 x=191.2 y=483.8 w=76.6 h=9.0  [Times-Bold 9.0]  "沈知远 陈立 周念安"
+   5 x=194.8 y=469.9 w=69.4 h=7.5  [Times-Bold 7.5]  "虚构大学 计算机学院"
+   6 x=40.5 y=437.3 w=20.3 h=9.0  [Times-Bold 9.0]  "摘 要"
+   7 x=40.5 y=424.1 w=30.0 h=7.5  [Times-Bold 7.5]  "本文讨论"
+   8 x=70.5 y=424.1 w=135.0 h=7.5  [Times-Bold 7.5]  "图像和文字只有部分对应时的检索方法。"
+   9 x=40.5 y=405.0 w=66.5 h=9.0  [Times-Bold 9.0]  "1 Introduction"
+  10 x=40.5 y=391.9 w=9.4 h=7.5  [Times-Bold 7.5]  "Re"
+  11 x=49.8 y=391.9 w=4.2 h=7.5  [Times-Bold 7.5]  "a"
+  12 x=54.0 y=391.9 w=114.3 h=7.5  [Times-Bold 7.5]  "ders move between figures a"
+
+=== b7781.pdf  页面 458.9×594.0  旋转 0
+string 前 300 字: 小城植物图鉴\n周念安
+selectionsByLine 共 2 段，前 12 段:
+   1 x=37.5 y=490.0 w=288.0 h=48.0  [Helvetica-Bold 48.0]  "小城植物图鉴"
+   2 x=37.5 y=46.5 w=58.5 h=19.5  [Helvetica 19.5]  "周念安"
+
+=== chi22-0417.pdf  页面 458.9×594.0  旋转 0
+string 前 300 字: Copyright © 2022 b\ny the\na\nuthors\nWhy Re\na\nders Rere\nd: B\na\na\ncktra\nTechnic\nal PDFs\ncking in\nNora Solberg, Kei Y\na\nm\nEx\na\nmple University\nne\na\nAb\nRe\nstra\nct\na\nders go\nb\na\nck more often th\na\nn they notice.\n1 Introduction\nRe\na\nders move between figures a\nnd text m\nny\na\ntimes\nbefore\na\nclaim settles. We
+selectionsByLine 共 222 段，前 12 段:
+   1 x=40.5 y=542.8 w=62.5 h=6.7  [Times-Bold 6.7]  "Copyright © 2022 b"
+   2 x=102.9 y=542.8 w=16.1 h=6.7  [Times-Bold 6.7]  "y the"
+   3 x=120.8 y=542.8 w=3.8 h=6.7  [Times-Bold 6.7]  "a"
+   4 x=124.5 y=542.8 w=21.6 h=6.7  [Times-Bold 6.7]  "uthors"
+   5 x=78.5 y=505.3 w=61.2 h=15.7  [Times-Bold 15.7]  "Why Re"
+   6 x=139.6 y=505.3 w=9.2 h=15.7  [Times-Bold 15.7]  "a"
+   7 x=148.8 y=505.3 w=76.1 h=15.7  [Times-Bold 15.7]  "ders Rere"
+   8 x=234.1 y=505.3 w=30.7 h=15.7  [Times-Bold 15.7]  "d: B"
+   9 x=224.9 y=505.3 w=9.2 h=15.7  [Times-Bold 15.7]  "a"
+  10 x=264.9 y=505.3 w=9.2 h=15.7  [Times-Bold 15.7]  "a"
+  11 x=274.1 y=505.3 w=41.7 h=15.7  [Times-Bold 15.7]  "cktra"
+  12 x=168.7 y=485.1 w=63.3 h=15.7  [Times-Bold 15.7]  "Technic"
+
+=== lec04.pdf  页面 720.0×404.9  旋转 0
+string 前 300 字: 分布式系统\n第 4 讲 · 一致性
+selectionsByLine 共 2 段，前 12 段:
+   1 x=45.8 y=312.0 w=170.2 h=34.0  [Helvetica-Bold 34.0]  "分布式系统"
+   2 x=45.8 y=269.5 w=146.3 h=19.6  [Helvetica 19.6]  "第 4 讲 · 一致性"
+
+=== main-final(3).pdf  页面 458.9×594.0  旋转 0
+string 前 300 字: Journ\nal of Invented Re\na\nding Rese\narch, Vol. 4, 2021\nHow Children Le\nAn Eye-Tra\narn to Skim:\ncking Study\nH\naruno Seki, Luc Petit\nInstitute for M\na\nde-Up Studies\nAb\nstra\nct\nWe record eye movements during silent re\na\nof 48 children.\nding\n1 Introduction\nRe\na\nders move between figures a\nnd text m\nny\na
+selectionsByLine 共 210 段，前 12 段:
+   1 x=40.5 y=542.8 w=18.5 h=6.7  [Times-Bold 6.7]  "Journ"
+   2 x=59.0 y=542.8 w=55.4 h=6.7  [Times-Bold 6.7]  "al of Invented Re"
+   3 x=114.4 y=542.8 w=3.8 h=6.7  [Times-Bold 6.7]  "a"
+   4 x=118.1 y=542.8 w=31.8 h=6.7  [Times-Bold 6.7]  "ding Rese"
+   5 x=149.9 y=542.8 w=55.7 h=6.7  [Times-Bold 6.7]  "arch, Vol. 4, 2021"
+   6 x=113.3 y=505.3 w=134.4 h=15.7  [Times-Bold 15.7]  "How Children Le"
+   7 x=139.5 y=485.1 w=86.2 h=15.7  [Times-Bold 15.7]  "An Eye-Tra"
+   8 x=247.6 y=505.3 w=98.0 h=15.7  [Times-Bold 15.7]  "arn to Skim:"
+   9 x=225.7 y=485.1 w=93.8 h=15.7  [Times-Bold 15.7]  "cking Study"
+  10 x=180.4 y=462.8 w=7.7 h=9.0  [Times-Bold 9.0]  "H"
+  11 x=187.9 y=462.8 w=90.7 h=9.0  [Times-Bold 9.0]  "aruno Seki, Luc Petit"
+  12 x=175.7 y=448.9 w=53.2 h=7.5  [Times-Bold 7.5]  "Institute for M"
+
+=== p1187-weiss.pdf  页面 458.9×594.0  旋转 0
+string 前 300 字: Proceedings of the Im\na\ngin\nary Conference on D\nt\na\na\n, 2019\nA Field Guide to C\na\nche-Friendly H\nash Joins\nJon\nas Weiss, Tolu Adeb\nEx\na\nmple Lab\na\nyo, Lin Chen\ns\nAb\nstra\nct\nH\nash joins miss the c\na\nche more often th\na\na\nuthors expect.\nn their\n1 Introduction\nRe\na\nders move between figures a\nnd text m
+selectionsByLine 共 220 段，前 12 段:
+   1 x=40.5 y=542.8 w=72.1 h=6.7  [Times-Bold 6.7]  "Proceedings of the Im"
+   2 x=112.6 y=542.8 w=3.8 h=6.7  [Times-Bold 6.7]  "a"
+   3 x=116.3 y=542.8 w=10.5 h=6.7  [Times-Bold 6.7]  "gin"
+   4 x=126.8 y=542.8 w=67.4 h=6.7  [Times-Bold 6.7]  "ary Conference on D"
+   5 x=197.9 y=542.8 w=2.5 h=6.7  [Times-Bold 6.7]  "t"
+   6 x=194.2 y=542.8 w=3.8 h=6.7  [Times-Bold 6.7]  "a"
+   7 x=200.4 y=542.8 w=3.8 h=6.7  [Times-Bold 6.7]  "a"
+   8 x=204.2 y=542.8 w=18.8 h=6.7  [Times-Bold 6.7]  ", 2019"
+   9 x=58.3 y=505.3 w=142.1 h=15.7  [Times-Bold 15.7]  "A Field Guide to C"
+  10 x=200.4 y=505.3 w=9.2 h=15.7  [Times-Bold 15.7]  "a"
+  11 x=209.6 y=505.3 w=119.6 h=15.7  [Times-Bold 15.7]  "che-Friendly H"
+  12 x=328.9 y=505.3 w=71.8 h=15.7  [Times-Bold 15.7]  "ash Joins"
+
+=== sample-form.pdf  页面 458.9×594.0  旋转 0
+string 前 300 字: 書\n類提出票（見本）\n項目\n項目\n項目\n項目\n項目\n項目\n項目\n項目\n項目
+selectionsByLine 共 11 段，前 12 段:
+   1 x=168.7 y=534.4 w=13.5 h=13.5  [Times-Bold 13.5]  "書"
+   2 x=182.2 y=534.4 w=108.0 h=13.5  [Times-Bold 13.5]  "類提出票（見本）"
+   3 x=47.2 y=501.8 w=18.0 h=9.0  [Times-Bold 9.0]  "項目"
+   4 x=47.2 y=462.0 w=18.0 h=9.0  [Times-Bold 9.0]  "項目"
+   5 x=47.2 y=422.3 w=18.0 h=9.0  [Times-Bold 9.0]  "項目"
+   6 x=47.2 y=382.5 w=18.0 h=9.0  [Times-Bold 9.0]  "項目"
+   7 x=47.2 y=342.8 w=18.0 h=9.0  [Times-Bold 9.0]  "項目"
+   8 x=47.2 y=303.0 w=18.0 h=9.0  [Times-Bold 9.0]  "項目"
+   9 x=47.2 y=263.3 w=18.0 h=9.0  [Times-Bold 9.0]  "項目"
+  10 x=47.2 y=223.5 w=18.0 h=9.0  [Times-Bold 9.0]  "項目"
+  11 x=47.2 y=183.8 w=18.0 h=9.0  [Times-Bold 9.0]  "項目"
+
+=== 数据库/3583780.pdf  页面 458.9×594.0  旋转 0
+string 前 300 字: Copyright © 2023 b\ny the\na\nuthors\nMemory B\na\nndwidth Ceilings in Column Stores\nEv\nNovák, R\na\na\nvi Iyer\nEx\na\nmple University\nAb\nstra\nct\nColumn stores stop sc\naling when memory\nb\na\nndwidth runs out.\n1 Introduction\nRe\na\nders move between figures a\nnd text m\nny\na\ntimes\nreturn\non the p\nbefore\na\nclaim set
+selectionsByLine 共 212 段，前 12 段:
+   1 x=40.5 y=542.8 w=62.5 h=6.7  [Times-Bold 6.7]  "Copyright © 2023 b"
+   2 x=102.9 y=542.8 w=16.1 h=6.7  [Times-Bold 6.7]  "y the"
+   3 x=120.8 y=542.8 w=3.8 h=6.7  [Times-Bold 6.7]  "a"
+   4 x=124.5 y=542.8 w=21.6 h=6.7  [Times-Bold 6.7]  "uthors"
+   5 x=44.9 y=505.3 w=82.4 h=15.7  [Times-Bold 15.7]  "Memory B"
+   6 x=127.2 y=505.3 w=9.2 h=15.7  [Times-Bold 15.7]  "a"
+   7 x=136.4 y=505.3 w=277.7 h=15.7  [Times-Bold 15.7]  "ndwidth Ceilings in Column Stores"
+   8 x=184.7 y=483.8 w=10.6 h=9.0  [Times-Bold 9.0]  "Ev"
+   9 x=202.5 y=483.8 w=39.4 h=9.0  [Times-Bold 9.0]  "Novák, R"
+  10 x=195.2 y=483.8 w=5.0 h=9.0  [Times-Bold 9.0]  "a"
+  11 x=241.9 y=483.8 w=5.0 h=9.0  [Times-Bold 9.0]  "a"
+  12 x=246.8 y=483.8 w=27.5 h=9.0  [Times-Bold 9.0]  "vi Iyer"
+
+=== 数据库/The Lantern Compiler Book.pdf  页面 458.9×594.0  旋转 0
+string 前 300 字: The L\na\nntern\nCompiler Book\nTess Brightw\na\nter
+selectionsByLine 共 7 段，前 12 段:
+   1 x=37.5 y=490.0 w=127.2 h=48.0  [Helvetica-Bold 48.0]  "The L"
+   2 x=164.7 y=490.0 w=28.4 h=48.0  [Helvetica-Bold 48.0]  "a"
+   3 x=193.1 y=490.0 w=129.6 h=48.0  [Helvetica-Bold 48.0]  "ntern"
+   4 x=37.5 y=434.5 w=349.9 h=48.0  [Helvetica-Bold 48.0]  "Compiler Book"
+   5 x=37.5 y=46.5 w=115.2 h=19.5  [Helvetica 19.5]  "Tess Brightw"
+   6 x=152.5 y=46.5 w=11.0 h=19.5  [Helvetica 19.5]  "a"
+   7 x=163.2 y=46.5 w=25.4 h=19.5  [Helvetica 19.5]  "ter"
+
+=== 数据库/broken.pdf: 打不开
+
+=== 数据库/download (7).pdf  页面 458.9×594.0  旋转 0
+string 前 300 字: Copyright © 2023 b\ny the\na\nuthors\nMemory B\na\nndwidth Ceilings in Column Stores\nEv\nNovák, R\na\na\nvi Iyer\nEx\na\nmple University\nAb\nstra\nct\nColumn stores stop sc\naling when memory\nb\na\nndwidth runs out.\n1 Introduction\nRe\na\nders move between figures a\nnd text m\nny\na\ntimes\nreturn\non the p\nbefore\na\nclaim set
+selectionsByLine 共 212 段，前 12 段:
+   1 x=40.5 y=542.8 w=62.5 h=6.7  [Times-Bold 6.7]  "Copyright © 2023 b"
+   2 x=102.9 y=542.8 w=16.1 h=6.7  [Times-Bold 6.7]  "y the"
+   3 x=120.8 y=542.8 w=3.8 h=6.7  [Times-Bold 6.7]  "a"
+   4 x=124.5 y=542.8 w=21.6 h=6.7  [Times-Bold 6.7]  "uthors"
+   5 x=44.9 y=505.3 w=82.4 h=15.7  [Times-Bold 15.7]  "Memory B"
+   6 x=127.2 y=505.3 w=9.2 h=15.7  [Times-Bold 15.7]  "a"
+   7 x=136.4 y=505.3 w=277.7 h=15.7  [Times-Bold 15.7]  "ndwidth Ceilings in Column Stores"
+   8 x=184.7 y=483.8 w=10.6 h=9.0  [Times-Bold 9.0]  "Ev"
+   9 x=202.5 y=483.8 w=39.4 h=9.0  [Times-Bold 9.0]  "Novák, R"
+  10 x=195.2 y=483.8 w=5.0 h=9.0  [Times-Bold 9.0]  "a"
+  11 x=241.9 y=483.8 w=5.0 h=9.0  [Times-Bold 9.0]  "a"
+  12 x=246.8 y=483.8 w=27.5 h=9.0  [Times-Bold 9.0]  "vi Iyer"
+
+=== 数据库/vldb21-122.pdf  页面 458.9×594.0  旋转 0
+string 前 300 字: Proceedings of the Im\na\ngin\nary Conference on D\nt\na\na\n, 2021\nQuery Pla\nnning Under Skewed Worklo\na\nds\nTolu Adeb\nyo, Ev\na\nEx\na\nmple Lab\nNovák\na\ns\nAb\nstra\nct\nSkew bre\na\nks the estim\na\ntes th\na\nt pla\nnners rely on.\n1 Introduction\nRe\na\nders move between figures a\nnd text m\nny\na\ntimes\nbefore\na\nclaim sett
+selectionsByLine 共 221 段，前 12 段:
+   1 x=40.5 y=542.8 w=72.1 h=6.7  [Times-Bold 6.7]  "Proceedings of the Im"
+   2 x=112.6 y=542.8 w=3.8 h=6.7  [Times-Bold 6.7]  "a"
+   3 x=116.3 y=542.8 w=10.5 h=6.7  [Times-Bold 6.7]  "gin"
+   4 x=126.8 y=542.8 w=67.4 h=6.7  [Times-Bold 6.7]  "ary Conference on D"
+   5 x=197.9 y=542.8 w=2.5 h=6.7  [Times-Bold 6.7]  "t"
+   6 x=194.2 y=542.8 w=3.8 h=6.7  [Times-Bold 6.7]  "a"
+   7 x=200.4 y=542.8 w=3.8 h=6.7  [Times-Bold 6.7]  "a"
+   8 x=204.2 y=542.8 w=18.8 h=6.7  [Times-Bold 6.7]  ", 2021"
+   9 x=62.0 y=505.3 w=78.3 h=15.7  [Times-Bold 15.7]  "Query Pla"
+  10 x=140.3 y=505.3 w=229.3 h=15.7  [Times-Bold 15.7]  "nning Under Skewed Worklo"
+  11 x=369.5 y=505.3 w=9.2 h=15.7  [Times-Bold 15.7]  "a"
+  12 x=378.8 y=505.3 w=18.2 h=15.7  [Times-Bold 15.7]  "ds"
+
+=== 海岸线上的数学.pdf  页面 458.9×594.0  旋转 0
+string 前 300 字: 海岸线上的数学\n林若川
+selectionsByLine 共 2 段，前 12 段:
+   1 x=37.5 y=490.0 w=336.0 h=48.0  [Helvetica-Bold 48.0]  "海岸线上的数学"
+   2 x=37.5 y=46.5 w=58.5 h=19.5  [Helvetica 19.5]  "林若川"
+
+
+##### 附：characterBounds(at:) 的序号是否和 page.string 一致（旧代码依赖这一点）
+chi22-0417.pdf "Why" 首字母 序号 34，前面有 4 个换行：selection x=78.5 y=505.3；characterBounds(序号) x=119.3 y=509.3；characterBounds(序号-换行数) x=78.7 y=508.9
+main-final(3).pdf "How" 首字母 序号 55，前面有 5 个换行：selection x=113.3 y=505.3；characterBounds(序号) x=165.1 y=509.3；characterBounds(序号-换行数) x=113.6 y=509.3
+p1187-weiss.pdf "Field" 首字母 序号 63，前面有 8 个换行：selection x=74.0 y=505.3；characterBounds(序号) x=138.3 y=506.0；characterBounds(序号-换行数) x=74.2 y=509.3
+2503.01234v2.pdf "Routing" 首字母 序号 47，前面有 3 个换行：selection x=187.6 y=505.3；characterBounds(序号) x=217.3 y=509.3；characterBounds(序号-换行数) x=187.9 y=509.3
+
+##### 附：按 fba04c5 的拼行规则，chi22-0417.pdf 标题和作者一带拼出的行（| 分开的是各段，按处理顺序带 x 范围）
+y=505.3 x=78.5–380.5  "Why Re"(78.5–139.7) | "a"(139.6–148.8) | "ders Rere"(148.8–225.0) | "d: B"(234.1–264.9) | "a"(264.9–274.1) | "cktra"(274.1–315.8) | "cking in"(315.8–380.5)
+y=505.3 x=224.9–234.1  "a"(224.9–234.1)
+y=485.1 x=168.7–290.3  "Technic"(168.7–231.9) | "al PDFs"(231.9–290.3)
+y=462.8 x=172.5–286.4  "Nora Solberg, Kei Y"(172.5–257.6) | "a"(256.8–261.9) | "m"(261.8–270.6) | "ne"(275.6–286.4)
+y=448.9 x=193.9–265.1  "Ex"(193.9–203.0) | "a"(203.0–207.1) | "mple University"(207.1–265.1)
+y=462.8 x=270.6–275.6  "a"(270.6–275.6)
+
+##### 附：按 fba04c5 的拼行规则，2503.01234v2.pdf 标题和作者一带拼出的行（| 分开的是各段，按处理顺序带 x 范围）
+y=505.3 x=130.1–328.9  "Sp"(130.1–149.9) | "arse Routing for Long-"(149.9–328.9)
+y=485.1 x=132.6–326.4  "Context Re"(132.6–219.5) | "a"(219.4–228.6) | "ding Models"(228.6–326.4)
+y=460.5 x=142.4–189.9  "Mik"(142.4–159.6) | "Ok"(166.9–179.3) | "d"(184.3–189.9)
+y=460.5 x=159.6–164.6  "a"(159.6–164.6)
+y=460.5 x=179.3–316.6  "a"(179.3–184.3) | "a"(189.9–194.9) | "1, Per Lindqvist2, Ash"(194.9–288.4) | "R"(295.7–302.1) | "o1"(307.1–316.6)
+y=446.6 x=183.8–275.2  "University of Somewhere"(183.8–275.2)
+y=460.5 x=288.4–307.1  "a"(288.4–293.4) | "a"(302.1–307.1)
