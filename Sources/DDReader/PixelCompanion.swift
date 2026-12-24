@@ -3,10 +3,19 @@ import Foundation
 import ImageIO
 import QuartzCore
 
-/// The animations a side-view pixel character has, as nb3-pixel-character-craft's `side2`
-/// perspective exports them: four frames each, facing right, mirrored for left.
+/// The animations a pixel character can have. A side-view character has the four `sideView`
+/// ones, as nb3-pixel-character-craft's `side2` perspective exports them: four frames each,
+/// facing right, mirrored for left. A pet has one for every state it can be in.
 enum PixelCycle: String, CaseIterable, Sendable {
     case idle, walk, run, jump
+    case wave, read, listen, think, talk, sad, sleep
+    /// Standing by with the eyes to one side.
+    case gazeLeft, gazeRight
+
+    static let sideView: [PixelCycle] = [.idle, .walk, .run, .jump]
+
+    /// Shown in place of `idle`, never chosen by hand.
+    var isGaze: Bool { self == .gazeLeft || self == .gazeRight }
 
     var title: String {
         switch self {
@@ -14,16 +23,28 @@ enum PixelCycle: String, CaseIterable, Sendable {
         case .walk: "走路"
         case .run: "跑步"
         case .jump: "跳一下"
+        case .wave: "打招呼"
+        case .read: "看书"
+        case .listen: "听你说"
+        case .think: "想一想"
+        case .talk: "说话"
+        case .sad: "难过"
+        case .sleep: "睡觉"
+        case .gazeLeft: "看左边"
+        case .gazeRight: "看右边"
         }
     }
 
     /// Seconds per frame, from the skill's import guide (walk 180 ms is its sweet spot).
+    /// A pet's sheet carries its own times.
     var frameInterval: TimeInterval {
         switch self {
-        case .idle: 0.22
+        case .idle, .gazeLeft, .gazeRight, .think: 0.22
         case .walk: 0.18
         case .run: 0.12
-        case .jump: 0.15
+        case .jump, .wave, .talk: 0.15
+        case .listen, .sad: 0.25
+        case .read, .sleep: 0.4
         }
     }
 }
@@ -72,24 +93,64 @@ enum CompanionCharacter: Equatable, Sendable {
     }
 }
 
-/// One pixel character: its sheets by cycle. A sheet holds 64×64 frames in a row facing
-/// right, and optionally a second row facing left.
+/// A pet's picture: every state in one image, a row for each, frames from the left.
+struct PetAtlas: Equatable, Sendable {
+    struct Row: Equatable, Sendable {
+        let cycle: PixelCycle
+        /// Seconds each frame stays up; as many as there are frames.
+        let durations: [TimeInterval]
+    }
+
+    let png: Data
+    let cellWidth: Int
+    let cellHeight: Int
+    let rows: [Row]
+
+    /// The pets the app comes with, by id.
+    static func builtIn(_ id: String) -> PetAtlas? {
+        guard let text = PixelPets.sheets[id], let png = Data(base64Encoded: text) else { return nil }
+        return PetAtlas(png: png, cellWidth: PixelPets.cellWidth, cellHeight: PixelPets.cellHeight, rows: PixelPets.rows)
+    }
+
+    /// Cuts the picture into its animations. Empty when it cannot be read or is too small.
+    func sheets() -> [PixelCycle: PixelSheet] {
+        guard let image = PixelSheet.image(from: png) else { return [:] }
+        var result: [PixelCycle: PixelSheet] = [:]
+        for (index, row) in rows.enumerated() {
+            guard !row.durations.isEmpty, row.durations.count * cellWidth <= image.width,
+                  (index + 1) * cellHeight <= image.height else { return [:] }
+            let frames = row.durations.indices.compactMap { column in
+                image.cropping(to: CGRect(x: column * cellWidth, y: index * cellHeight, width: cellWidth, height: cellHeight))
+            }
+            // A pet faces the reader, so only running has a direction.
+            guard frames.count == row.durations.count,
+                  let sheet = PixelSheet(frames: frames, durations: row.durations, mirrored: row.cycle == .run) else { return [:] }
+            result[row.cycle] = sheet
+        }
+        return result
+    }
+}
+
+/// One pixel character: a pet with its atlas, or a side-view character with its sheets by
+/// cycle. A sheet holds 64×64 frames in a row facing right, and optionally a second row
+/// facing left.
 struct PixelCharacter: Equatable, Sendable {
     let id: String
     let title: String
     let sheets: [PixelCycle: Data]
-    /// True while it still shows the recoloured mannequin, not art of its own.
-    let isPlaceholder: Bool
+    /// True for art that comes with the app.
+    let isBuiltIn: Bool
+    var atlas: PetAtlas?
 }
 
-/// Pixel characters on this Mac. The cat and the dog are always there, drawn from the
-/// CC0 mannequins until their own sheets are put in their folders:
+/// Pixel characters on this Mac. The cat and dog pets and the two girls with cat and dog
+/// ears are always there, drawn by the app until their own sheets are put in their folders:
 ///
 ///     <root>/cat/idle.png, walk.png, run.png, jump.png
 ///     <root>/dog/…
 ///     <root>/<any other name>/idle.png …   (an extra character)
 struct PixelLibrary: Sendable {
-    static let builtIn: [(id: String, title: String)] = [("cat", "猫咪"), ("dog", "狗狗")]
+    static let builtIn: [(id: String, title: String)] = [("cat", "猫咪"), ("dog", "狗狗"), ("catgirl", "猫耳少女"), ("doggirl", "犬耳少女")]
 
     let root: URL
 
@@ -110,16 +171,18 @@ struct PixelLibrary: Sendable {
         var result: [PixelCharacter] = []
         for (id, title) in Self.builtIn {
             if let own = ownSheets(id) {
-                result.append(PixelCharacter(id: id, title: title, sheets: own, isPlaceholder: false))
+                result.append(PixelCharacter(id: id, title: title, sheets: own, isBuiltIn: false))
             } else {
-                result.append(PixelCharacter(id: id, title: title, sheets: Self.placeholder(id), isPlaceholder: true))
+                let atlas = PetAtlas.builtIn(id)
+                result.append(PixelCharacter(id: id, title: title, sheets: atlas == nil ? Self.sideViewSheets(id) : [:],
+                                             isBuiltIn: true, atlas: atlas))
             }
         }
         let builtInIDs = Set(Self.builtIn.map(\.id))
         let names = (try? FileManager.default.contentsOfDirectory(atPath: root.path)) ?? []
         for name in names.sorted() where !name.hasPrefix(".") && !builtInIDs.contains(name) {
             if let own = ownSheets(name) {
-                result.append(PixelCharacter(id: name, title: name, sheets: own, isPlaceholder: false))
+                result.append(PixelCharacter(id: name, title: name, sheets: own, isBuiltIn: false))
             }
         }
         return result
@@ -137,10 +200,12 @@ struct PixelLibrary: Sendable {
         return sheets[.idle] == nil ? nil : sheets
     }
 
-    static func placeholder(_ id: String) -> [PixelCycle: Data] {
+    /// The girls' art. It was made as the first cat and dog, and is still filed under those names.
+    static func sideViewSheets(_ id: String) -> [PixelCycle: Data] {
+        let name = id == "catgirl" ? "cat" : id == "doggirl" ? "dog" : id
         var sheets: [PixelCycle: Data] = [:]
-        for cycle in PixelCycle.allCases {
-            if let text = PixelPlaceholders.sheets[id]?[cycle.rawValue], let data = Data(base64Encoded: text) {
+        for cycle in PixelCycle.sideView {
+            if let text = PixelPlaceholders.sheets[name]?[cycle.rawValue], let data = Data(base64Encoded: text) {
                 sheets[cycle] = data
             }
         }
@@ -156,9 +221,13 @@ struct PixelSheet {
         let rows: Int
     }
 
+    /// Width of a frame. Side-view frames are square; a pet's are a little taller.
     let cell: Int
+    let cellHeight: Int
     let right: [CGImage]
     let left: [CGImage]
+    /// Seconds each frame stays up, or empty to go by the cycle's own pace.
+    let durations: [TimeInterval]
 
     /// How a sheet of this size is cut. Four frames in a row is the usual case: two rows
     /// (right, then left) or one row facing right. Other square grids are read the same way.
@@ -176,10 +245,30 @@ struct PixelSheet {
         return nil
     }
 
+    static func image(from data: Data) -> CGImage? {
+        guard let source = CGImageSourceCreateWithData(data as CFData, nil) else { return nil }
+        return CGImageSourceCreateImageAtIndex(source, 0, nil)
+    }
+
     init?(data: Data) {
-        guard let source = CGImageSourceCreateWithData(data as CFData, nil),
-              let image = CGImageSourceCreateImageAtIndex(source, 0, nil) else { return nil }
+        guard let image = Self.image(from: data) else { return nil }
         self.init(image: image)
+    }
+
+    /// Frames already cut. Unless `mirrored`, they look the same whichever way she faces.
+    init?(frames: [CGImage], durations: [TimeInterval], mirrored: Bool) {
+        guard let first = frames.first else { return nil }
+        let left = mirrored ? frames.compactMap(Self.mirrored) : frames
+        guard left.count == frames.count else { return nil }
+        cell = first.width
+        cellHeight = first.height
+        right = frames
+        self.left = left
+        self.durations = durations
+    }
+
+    func duration(of frame: Int, in cycle: PixelCycle) -> TimeInterval {
+        durations.indices.contains(frame) ? durations[frame] : cycle.frameInterval
     }
 
     init?(image: CGImage) {
@@ -199,8 +288,10 @@ struct PixelSheet {
             }
         }
         self.cell = layout.cell
+        self.cellHeight = layout.cell
         self.right = right
         self.left = left
+        self.durations = []
     }
 
     /// The frame flipped left to right, pixel for pixel.
@@ -217,12 +308,16 @@ struct PixelSheet {
     }
 }
 
-/// Which frame of which cycle is showing. Anything but idle plays its loops and then
-/// goes back to standing.
+/// Which frame of which cycle is showing. One cycle goes on and on underneath; anything
+/// played on top runs its loops and then gives way to it again.
 struct PixelAnimator: Equatable, Sendable {
+    var base: PixelCycle = .idle
     var cycle: PixelCycle = .idle
     var frame = 0
     var loopsLeft = 0
+
+    /// True while something is played on top of the base cycle.
+    var isPlaying: Bool { loopsLeft > 0 }
 
     mutating func play(_ cycle: PixelCycle, loops: Int = 1) {
         self.cycle = cycle
@@ -230,28 +325,86 @@ struct PixelAnimator: Equatable, Sendable {
         loopsLeft = cycle == .idle ? 0 : max(1, loops)
     }
 
+    /// Changes the cycle underneath. A hello or a jump is finished first; other things
+    /// being played make way at once.
+    mutating func settle(on cycle: PixelCycle) {
+        base = cycle
+        if isPlaying, self.cycle == .wave || self.cycle == .jump { return }
+        rest()
+    }
+
+    /// Back to the base cycle now.
+    mutating func rest() {
+        cycle = base
+        frame = 0
+        loopsLeft = 0
+    }
+
     /// Moves on one frame in a cycle of `count` frames.
     mutating func advance(frameCount count: Int) {
         frame += 1
         guard frame >= max(1, count) else { return }
         frame = 0
-        guard cycle != .idle else { return }
+        guard isPlaying else { return }
         loopsLeft -= 1
-        if loopsLeft <= 0 { play(.idle) }
+        if loopsLeft <= 0 { rest() }
     }
 }
 
-/// Draws a pixel character standing at the bottom of the panel, scaled by whole pixels
-/// with no smoothing. She bobs while she talks instead of moving her mouth.
+/// What a pet is doing, worked out from what the reader and she are doing right now.
+struct PetMood: Equatable, Sendable {
+    /// The reader is talking to her.
+    var listening = false
+    /// She was asked something and has not started to answer.
+    var thinking = false
+    var speaking = false
+    /// Something went wrong: the model did not answer.
+    var troubledUntil = Date.distantPast
+    /// The reader just selected some text.
+    var curiousUntil = Date.distantPast
+    /// Seconds since the mouse or keyboard was last used.
+    var quiet: TimeInterval = 0
+    /// She takes out her own book while the reader is reading.
+    var readsAlong = true
+
+    static let readAfter: TimeInterval = 8
+    static let sleepAfter: TimeInterval = 10 * 60
+    static let nightSleepAfter: TimeInterval = 4 * 60
+
+    static func isNight(hour: Int) -> Bool { hour >= 23 || hour < 5 }
+
+    func cycle(at now: Date, hour: Int) -> PixelCycle {
+        if listening { return .listen }
+        if thinking { return .think }
+        if troubledUntil > now { return .sad }
+        if speaking { return .talk }
+        if curiousUntil > now { return .listen }
+        if quiet >= (Self.isNight(hour: hour) ? Self.nightSleepAfter : Self.sleepAfter) { return .sleep }
+        if readsAlong, quiet >= Self.readAfter { return .read }
+        return .idle
+    }
+}
+
+/// Draws a pixel character standing at the bottom of the panel, with no smoothing. A pet
+/// moves its mouth, follows the mouse with its eyes and changes with its mood; a side-view
+/// character turns around and bobs while she talks.
 @MainActor
 final class PixelStageView: NSView {
     private let sprite = CALayer()
     private var sheets: [PixelCycle: PixelSheet] = [:]
     private(set) var animator = PixelAnimator()
     private(set) var facingLeft = false
+    /// True for a character with a picture for every state.
+    private(set) var isPet = false
+    /// Where a pet's eyes are: -1 left, 0 ahead, 1 right.
+    private(set) var gaze = 0
+    private var level = 0.0
     private var talkingUntil = Date.distantPast
+    private var runningUntil = Date.distantPast
     private var lastAdvance = Date.distantPast
     private var timer: Timer?
+    /// The system's "reduce motion" setting: states still change, but nothing keeps moving.
+    var reducesMotion: () -> Bool = { NSWorkspace.shared.accessibilityDisplayShouldReduceMotion }
 
     override init(frame frameRect: NSRect) {
         super.init(frame: frameRect)
@@ -274,8 +427,6 @@ final class PixelStageView: NSView {
 
     var isLoaded: Bool { sheets[.idle] != nil }
 
-    var cellSize: Int { sheets[.idle]?.cell ?? 64 }
-
     var isTalking: Bool { Date() < talkingUntil }
 
     /// The largest whole-pixel scale that fits the view.
@@ -284,32 +435,62 @@ final class PixelStageView: NSView {
         return max(1, floor(min(size.width, size.height) / CGFloat(cell)))
     }
 
+    /// The same for a pet, in steps of one pixel of the screen, so on a Retina display
+    /// half sizes stay sharp too.
+    nonisolated static func scale(width: Int, height: Int, in size: CGSize, backing: CGFloat) -> CGFloat {
+        guard width > 0, height > 0 else { return 1 }
+        let steps = max(1, backing)
+        return max(1, floor(min(size.width / CGFloat(width), size.height / CGFloat(height)) * steps) / steps)
+    }
+
     /// Where the sprite stands: centred, near the bottom.
     nonisolated static func spriteFrame(cell: Int, in bounds: CGRect) -> CGRect {
         let side = CGFloat(cell) * scale(cell: cell, in: bounds.size)
         return CGRect(x: (bounds.midX - side / 2).rounded(), y: bounds.minY + 6, width: side, height: side)
     }
 
-    /// Just above her head on the left, where the balloon's tail points, in view coordinates.
-    var headPoint: CGPoint {
-        let frame = Self.spriteFrame(cell: cellSize, in: bounds)
-        return CGPoint(x: frame.minX + frame.width * 0.3, y: frame.minY + frame.height * 0.9)
+    private func spriteScale(for sheet: PixelSheet) -> CGFloat {
+        isPet ? Self.scale(width: sheet.cell, height: sheet.cellHeight, in: bounds.size, backing: window?.backingScaleFactor ?? 2)
+            : Self.scale(cell: sheet.cell, in: bounds.size)
     }
 
-    /// Shows `character`, standing. False when its idle sheet cannot be read.
+    private func spriteRect(for sheet: PixelSheet) -> CGRect {
+        guard isPet else { return Self.spriteFrame(cell: sheet.cell, in: bounds) }
+        let scale = spriteScale(for: sheet)
+        let width = CGFloat(sheet.cell) * scale
+        return CGRect(x: (bounds.midX - width / 2).rounded(), y: bounds.minY + 6, width: width, height: CGFloat(sheet.cellHeight) * scale)
+    }
+
+    /// Just above her head on the left, where the balloon's tail points, in view coordinates.
+    var headPoint: CGPoint {
+        guard let sheet = sheets[.idle] else { return CGPoint(x: bounds.midX, y: bounds.midY) }
+        let rect = spriteRect(for: sheet)
+        return CGPoint(x: rect.minX + rect.width * 0.3, y: rect.minY + rect.height * 0.9)
+    }
+
+    /// Shows `character`, standing. A pet says hello first. False when its picture cannot be read.
     @discardableResult
     func load(_ character: PixelCharacter) -> Bool {
         var loaded: [PixelCycle: PixelSheet] = [:]
-        for (cycle, data) in character.sheets {
-            if let sheet = PixelSheet(data: data) { loaded[cycle] = sheet }
+        if let atlas = character.atlas {
+            loaded = atlas.sheets()
+        } else {
+            for (cycle, data) in character.sheets {
+                if let sheet = PixelSheet(data: data) { loaded[cycle] = sheet }
+            }
         }
         sheets = loaded
+        isPet = character.atlas != nil
         animator = PixelAnimator()
+        facingLeft = false
+        gaze = 0
+        runningUntil = .distantPast
         guard isLoaded else {
             stop()
             sprite.contents = nil
             return false
         }
+        if isPet { play(.wave, loops: 2) }
         show()
         start()
         return true
@@ -317,9 +498,12 @@ final class PixelStageView: NSView {
 
     func start() {
         guard timer == nil, isLoaded else { return }
-        timer = Timer.scheduledTimer(withTimeInterval: 0.04, repeats: true) { [weak self] _ in
+        let timer = Timer(timeInterval: 0.04, repeats: true) { [weak self] _ in
             MainActor.assumeIsolated { self?.tick() }
         }
+        // Common modes: she keeps moving while a menu is open or the window is being resized.
+        RunLoop.main.add(timer, forMode: .common)
+        self.timer = timer
     }
 
     func stop() {
@@ -327,9 +511,10 @@ final class PixelStageView: NSView {
         timer = nil
     }
 
-    var cycles: [PixelCycle] { PixelCycle.allCases.filter { sheets[$0] != nil } }
+    /// The cycles this character has, for the motion picker.
+    var cycles: [PixelCycle] { PixelCycle.allCases.filter { sheets[$0] != nil && !$0.isGaze } }
 
-    /// Plays `cycle` `loops` times, then stands again.
+    /// Plays `cycle` `loops` times, then goes back to what she was doing.
     func play(_ cycle: PixelCycle, loops: Int = 1) {
         guard sheets[cycle] != nil else { return }
         animator.play(cycle, loops: loops)
@@ -337,14 +522,45 @@ final class PixelStageView: NSView {
         show()
     }
 
-    /// The voice's or the typing's loudness: she bobs while it is above a whisper.
+    /// What she does from now on. Something she has no picture for is shown as standing.
+    func settle(on wanted: PixelCycle) {
+        let next = sheets[wanted] == nil ? .idle : wanted
+        guard next != animator.base else { return }
+        let woke = animator.base == .sleep && next == .idle
+        animator.settle(on: next)
+        lastAdvance = Date()
+        if woke {
+            play(.wave)
+        } else {
+            show()
+        }
+    }
+
+    /// The window is being moved by `dx`: a pet runs along.
+    func carried(by dx: CGFloat) {
+        guard isPet, sheets[.run] != nil else { return }
+        if abs(dx) >= 1 { facingLeft = dx < 0 }
+        runningUntil = Date().addingTimeInterval(0.25)
+        if animator.cycle != .run { play(.run) }
+    }
+
+    /// The voice's or the typing's loudness, 0…1.
     func talk(_ level: Double) {
         guard level > 0.08 else { return }
+        self.level = level
         talkingUntil = Date().addingTimeInterval(0.25)
     }
 
     /// Turns toward a look direction in -1…1, with a dead zone so she does not flicker.
+    /// A pet only moves its eyes.
     func face(towards x: CGFloat) {
+        if isPet {
+            let next = Self.gaze(from: gaze, towards: x)
+            guard next != gaze else { return }
+            gaze = next
+            show()
+            return
+        }
         let left: Bool
         if x < -0.12 {
             left = true
@@ -358,31 +574,98 @@ final class PixelStageView: NSView {
         show()
     }
 
+    /// Eyes go to a side past 0.25 and come back within 0.15.
+    nonisolated static func gaze(from current: Int, towards x: CGFloat) -> Int {
+        if x < -0.25 { return -1 }
+        if x > 0.25 { return 1 }
+        if abs(x) < 0.15 { return 0 }
+        return CGFloat(current) * x > 0 ? current : 0
+    }
+
+    /// The mouth for a loudness: 0 shut, 1 small, 2 open, 3 wide.
+    nonisolated static func mouth(level: Double) -> Int {
+        level < 0.12 ? 0 : level < 0.3 ? 1 : level < 0.6 ? 2 : 3
+    }
+
+    /// Frame of the talk row at `time`: a pose of four frames, swapped every 0.4 s, and a
+    /// mouth in it. Without a loudness to go by, the mouth moves on its own.
+    nonisolated static func talkFrame(at time: TimeInterval, level: Double?) -> Int {
+        let pose = Int((time / 0.4).rounded(.down)) % 2
+        let improvised = [2, 1, 3, 0, 2, 3, 1, 0]
+        let shape = level.map { Self.mouth(level: $0) } ?? improvised[Int((time / 0.12).rounded(.down)) % improvised.count]
+        return pose * 4 + shape
+    }
+
+    /// True while a pet's mouth is driven by the sound instead of by the row's own order.
+    private var speaksLive: Bool {
+        isPet && animator.cycle == .talk && !animator.isPlaying && sheets[.talk]?.right.count == 8
+    }
+
+    private var shownCycle: PixelCycle {
+        guard animator.cycle == .idle, gaze != 0 else { return animator.cycle }
+        let side: PixelCycle = gaze < 0 ? .gazeLeft : .gazeRight
+        return sheets[side] == nil ? .idle : side
+    }
+
     private func tick() {
-        guard let sheet = sheets[animator.cycle] else {
-            animator.play(.idle)
+        let now = Date()
+        let elapsed = now.timeIntervalSince(lastAdvance)
+        if runningUntil != .distantPast {
+            if now <= runningUntil {
+                if animator.cycle == .run { animator.loopsLeft = 2 }
+            } else {
+                // Set down.
+                runningUntil = .distantPast
+                facingLeft = false
+                if animator.cycle == .run {
+                    animator.rest()
+                    lastAdvance = now
+                    show()
+                    return
+                }
+            }
+        }
+        if reducesMotion() {
+            // One still picture per state; what is played on top stays up for a moment.
+            guard animator.isPlaying, elapsed >= 1.2 else { return }
+            animator.rest()
+            lastAdvance = now
+            show()
             return
         }
-        let interval = animator.cycle == .idle && isTalking ? 0.12 : animator.cycle.frameInterval
-        let now = Date()
-        guard now.timeIntervalSince(lastAdvance) >= interval else { return }
+        if speaksLive {
+            guard elapsed >= 0.08 else { return }
+            lastAdvance = now
+            show()
+            return
+        }
+        guard let sheet = sheets[animator.cycle] else {
+            animator.rest()
+            return
+        }
+        let bobbing = !isPet && animator.cycle == .idle && isTalking
+        guard elapsed >= (bobbing ? 0.12 : sheet.duration(of: animator.frame, in: animator.cycle)) else { return }
         lastAdvance = now
         animator.advance(frameCount: sheet.right.count)
         show()
     }
 
     private func show() {
-        guard let sheet = sheets[animator.cycle] ?? sheets[.idle] else { return }
+        guard let sheet = sheets[shownCycle] ?? sheets[.idle] else { return }
         let frames = facingLeft ? sheet.left : sheet.right
         guard !frames.isEmpty else { return }
-        var frame = Self.spriteFrame(cell: sheet.cell, in: bounds)
-        if animator.cycle == .idle, isTalking, animator.frame % 2 == 0 {
-            frame.origin.y += Self.scale(cell: sheet.cell, in: bounds.size)
+        var index = animator.frame
+        if speaksLive {
+            index = reducesMotion() ? 2 : Self.talkFrame(at: Date().timeIntervalSinceReferenceDate, level: isTalking ? level : nil)
+        }
+        var rect = spriteRect(for: sheet)
+        if !isPet, animator.cycle == .idle, isTalking, animator.frame % 2 == 0 {
+            rect.origin.y += spriteScale(for: sheet)
         }
         CATransaction.begin()
         CATransaction.setDisableActions(true)
-        sprite.contents = frames[min(animator.frame, frames.count - 1)]
-        sprite.frame = frame
+        sprite.contents = frames[min(index, frames.count - 1)]
+        sprite.frame = rect
         CATransaction.commit()
     }
 }

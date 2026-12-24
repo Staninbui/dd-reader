@@ -2,6 +2,7 @@ import Testing
 import Foundation
 import CoreGraphics
 import ImageIO
+import AppKit
 @testable import DDReader
 
 struct PixelCompanionTests {
@@ -119,21 +120,169 @@ struct PixelCompanionTests {
         #expect(animator.cycle == .idle)
     }
 
-    @Test func builtInCatAndDogUsePlaceholders() throws {
-        let library = PixelLibrary(root: try makeRoot())
-        let characters = library.characters()
-        #expect(characters.map(\.id) == ["cat", "dog"])
-        #expect(characters.map(\.title) == ["猫咪", "狗狗"])
-        for character in characters {
-            #expect(character.isPlaceholder)
-            #expect(Set(character.sheets.keys) == Set(PixelCycle.allCases))
-            for data in character.sheets.values {
+    @Test func builtInCharactersAreThePetsAndTheGirls() throws {
+        let characters = PixelLibrary(root: try makeRoot()).characters()
+        #expect(characters.map(\.id) == ["cat", "dog", "catgirl", "doggirl"])
+        #expect(characters.map(\.title) == ["猫咪", "狗狗", "猫耳少女", "犬耳少女"])
+        #expect(characters.allSatisfy { $0.isBuiltIn })
+        #expect(characters.map { $0.atlas != nil } == [true, true, false, false])
+        for girl in characters.dropFirst(2) {
+            #expect(Set(girl.sheets.keys) == Set(PixelCycle.sideView))
+            for data in girl.sheets.values {
                 let sheet = try #require(PixelSheet(data: data))
                 #expect(sheet.cell == 64)
                 #expect(sheet.right.count == 4)
                 #expect(sheet.left.count == 4)
             }
         }
+    }
+
+    /// True when any pixel of the frame is solid.
+    private func hasPicture(_ image: CGImage) throws -> Bool {
+        try pixels(image).contains { $0.contains { $0 & 0xff != 0 } }
+    }
+
+    @Test func petsHaveAPictureForEveryState() throws {
+        for id in ["cat", "dog"] {
+            let atlas = try #require(PetAtlas.builtIn(id))
+            let sheets = atlas.sheets()
+            // Walking is for the side-view characters only.
+            #expect(Set(sheets.keys) == Set(PixelCycle.allCases).subtracting([.walk]))
+            #expect(sheets[.talk]?.right.count == 8)
+            for (cycle, sheet) in sheets {
+                #expect(sheet.cell == 96)
+                #expect(sheet.cellHeight == 104)
+                #expect(sheet.durations.count == sheet.right.count)
+                #expect(sheet.durations.allSatisfy { $0 > 0 })
+                #expect(sheet.left.count == sheet.right.count)
+                for frame in sheet.right { #expect(try hasPicture(frame), "\(id) \(cycle)") }
+            }
+            // Eyes to a side keep step with standing, so she does not jump when they move.
+            #expect(sheets[.gazeLeft]?.durations == sheets[.idle]?.durations)
+            #expect(sheets[.gazeRight]?.durations == sheets[.idle]?.durations)
+            // Running has a direction; standing looks the same either way.
+            let run = try #require(sheets[.run])
+            #expect(try pixels(run.left[0]) == pixels(run.right[0]).map { Array($0.reversed()) })
+            let idle = try #require(sheets[.idle])
+            #expect(try pixels(idle.left[0]) == pixels(idle.right[0]))
+        }
+        #expect(PetAtlas.builtIn("catgirl") == nil)
+    }
+
+    @Test func anAtlasThatDoesNotFitIsEmpty() throws {
+        let picture = try png(try image([[red, blue], [green, green]]))
+        let good = PetAtlas(png: picture, cellWidth: 1, cellHeight: 1,
+                            rows: [.init(cycle: .idle, durations: [1, 2]), .init(cycle: .run, durations: [1])])
+        #expect(Set(good.sheets().keys) == [.idle, .run])
+        #expect(good.sheets()[.idle]?.duration(of: 1, in: .idle) == 2)
+        let tooWide = PetAtlas(png: picture, cellWidth: 1, cellHeight: 1, rows: [.init(cycle: .idle, durations: [1, 1, 1])])
+        #expect(tooWide.sheets().isEmpty)
+        let tooTall = PetAtlas(png: picture, cellWidth: 1, cellHeight: 3, rows: [.init(cycle: .idle, durations: [1])])
+        #expect(tooTall.sheets().isEmpty)
+        #expect(PetAtlas(png: Data("no".utf8), cellWidth: 1, cellHeight: 1, rows: []).sheets().isEmpty)
+    }
+
+    @Test func animatorReturnsToTheBaseCycle() {
+        var animator = PixelAnimator()
+        animator.settle(on: .think)
+        #expect(animator.cycle == .think)
+        animator.advance(frameCount: 1)
+        #expect(animator.cycle == .think)
+        // A jump is finished before a new state shows.
+        animator.play(.jump)
+        animator.settle(on: .talk)
+        #expect(animator.cycle == .jump)
+        animator.advance(frameCount: 1)
+        #expect(animator.cycle == .talk)
+        // Leafing through the book makes way at once.
+        animator.play(.read)
+        animator.settle(on: .listen)
+        #expect(animator.cycle == .listen)
+        #expect(!animator.isPlaying)
+    }
+
+    @Test func moodPicksWhatMattersMost() {
+        let now = Date()
+        var mood = PetMood()
+        #expect(mood.cycle(at: now, hour: 14) == .idle)
+        mood.quiet = PetMood.readAfter
+        #expect(mood.cycle(at: now, hour: 14) == .read)
+        mood.readsAlong = false
+        #expect(mood.cycle(at: now, hour: 14) == .idle)
+        mood.readsAlong = true
+        mood.quiet = PetMood.nightSleepAfter
+        #expect(mood.cycle(at: now, hour: 14) == .read)
+        #expect(mood.cycle(at: now, hour: 23) == .sleep)
+        #expect(mood.cycle(at: now, hour: 4) == .sleep)
+        #expect(mood.cycle(at: now, hour: 5) == .read)
+        mood.quiet = PetMood.sleepAfter
+        #expect(mood.cycle(at: now, hour: 14) == .sleep)
+        mood.curiousUntil = now.addingTimeInterval(1)
+        #expect(mood.cycle(at: now, hour: 14) == .listen)
+        #expect(mood.cycle(at: now.addingTimeInterval(2), hour: 14) == .sleep)
+        mood.speaking = true
+        #expect(mood.cycle(at: now, hour: 14) == .talk)
+        mood.troubledUntil = now.addingTimeInterval(1)
+        #expect(mood.cycle(at: now, hour: 14) == .sad)
+        mood.thinking = true
+        #expect(mood.cycle(at: now, hour: 14) == .think)
+        mood.listening = true
+        #expect(mood.cycle(at: now, hour: 14) == .listen)
+    }
+
+    @Test func eyesHoldStillNearTheEdge() {
+        #expect(PixelStageView.gaze(from: 0, towards: 0.2) == 0)
+        #expect(PixelStageView.gaze(from: 0, towards: 0.3) == 1)
+        #expect(PixelStageView.gaze(from: 1, towards: 0.2) == 1)
+        #expect(PixelStageView.gaze(from: 1, towards: 0.1) == 0)
+        #expect(PixelStageView.gaze(from: 1, towards: -0.2) == 0)
+        #expect(PixelStageView.gaze(from: 1, towards: -0.3) == -1)
+    }
+
+    @Test func mouthFollowsTheSound() {
+        #expect([0, 0.2, 0.5, 0.9].map { PixelStageView.mouth(level: $0) } == [0, 1, 2, 3])
+        #expect(PixelStageView.talkFrame(at: 0, level: 0.9) == 3)
+        #expect(PixelStageView.talkFrame(at: 0.5, level: 0.9) == 7)
+        let improvised = Set((0..<200).map { PixelStageView.talkFrame(at: Double($0) * 0.05, level: nil) })
+        #expect(improvised.isSubset(of: Set(0..<8)))
+        #expect(improvised.count > 4)
+    }
+
+    @MainActor
+    @Test func aPetOnStageChangesWithItsMood() throws {
+        let characters = PixelLibrary(root: try makeRoot()).characters()
+        let stage = PixelStageView(frame: CGRect(x: 0, y: 0, width: 208, height: 312))
+        defer { stage.stop() }
+        #expect(stage.load(characters[0]))
+        #expect(stage.isPet)
+        // She says hello, then settles.
+        #expect(stage.animator.cycle == .wave)
+        #expect(stage.cycles == [.idle, .run, .jump, .wave, .read, .listen, .think, .talk, .sad, .sleep])
+        stage.settle(on: .think)
+        #expect(stage.animator.cycle == .wave)
+        #expect(stage.animator.base == .think)
+        stage.play(.read)
+        stage.settle(on: .sleep)
+        #expect(stage.animator.cycle == .sleep)
+        // Woken up, she waves.
+        stage.settle(on: .idle)
+        #expect(stage.animator.cycle == .wave)
+        stage.face(towards: 0.8)
+        #expect(stage.gaze == 1)
+        #expect(!stage.facingLeft)
+        stage.carried(by: -5)
+        #expect(stage.animator.cycle == .run)
+        #expect(stage.facingLeft)
+
+        // A side-view character has no such states and turns around instead.
+        #expect(stage.load(characters[2]))
+        #expect(!stage.isPet)
+        #expect(stage.animator == PixelAnimator())
+        stage.settle(on: .think)
+        stage.carried(by: -5)
+        #expect(stage.animator == PixelAnimator())
+        stage.face(towards: -0.5)
+        #expect(stage.facingLeft)
     }
 
     @Test func ownSheetsReplaceThePlaceholderAndAddCharacters() throws {
@@ -145,13 +294,15 @@ struct PixelCompanionTests {
             try sheet.write(to: file)
         }
         let characters = PixelLibrary(root: root).characters()
-        #expect(characters.map(\.id) == ["cat", "dog", "Rabbit"])
+        #expect(characters.map(\.id) == ["cat", "dog", "catgirl", "doggirl", "Rabbit"])
         let cat = characters[0]
-        #expect(!cat.isPlaceholder)
+        #expect(!cat.isBuiltIn)
+        #expect(cat.atlas == nil)
         #expect(Set(cat.sheets.keys) == [.idle, .walk])
-        // A folder without an idle sheet does not count, so the dog keeps its placeholder.
-        #expect(characters[1].isPlaceholder)
-        #expect(characters[2].title == "Rabbit")
+        // A folder without an idle sheet does not count, so the dog stays the app's own.
+        #expect(characters[1].isBuiltIn)
+        #expect(characters[1].atlas != nil)
+        #expect(characters[4].title == "Rabbit")
     }
 
     @Test func pixelRootFollowsTheEnvironment() {
@@ -178,6 +329,8 @@ struct PixelCompanionTests {
     @Test func catAndDogHaveTheirOwnPersonaAndVoice() {
         #expect(CompanionPersona.forModel("cat").name == "猫咪")
         #expect(CompanionPersona.forModel("dog").name == "狗狗")
+        #expect(CompanionPersona.forModel("catgirl") == CompanionPersona.forModel("cat"))
+        #expect(CompanionVoiceProfile.forModel("doggirl") == CompanionVoiceProfile.forModel("dog"))
         #expect(CompanionVoiceProfile.forModel("cat").voicevoxSpeaker == "猫使ビィ")
         #expect(CompanionVoiceProfile.forModel("dog").voicevoxSpeaker == "雨晴はう")
         #expect(CompanionVoiceProfile.forModel("cat") != CompanionVoiceProfile.forModel("dog"))
@@ -189,5 +342,84 @@ struct PixelCompanionTests {
         #expect(PixelStageView.scale(cell: 64, in: CGSize(width: 40, height: 40)) == 1)
         let frame = PixelStageView.spriteFrame(cell: 64, in: CGRect(x: 0, y: 0, width: 300, height: 450))
         #expect(frame == CGRect(x: 22, y: 6, width: 256, height: 256))
+        // A pet's panel at its own size draws it twice as large; half steps only on Retina.
+        #expect(PixelStageView.scale(width: 96, height: 104, in: CGSize(width: 208, height: 312), backing: 2) == 2)
+        #expect(PixelStageView.scale(width: 96, height: 104, in: CGSize(width: 160, height: 240), backing: 2) == 1.5)
+        #expect(PixelStageView.scale(width: 96, height: 104, in: CGSize(width: 160, height: 240), backing: 1) == 1)
+    }
+
+    @MainActor @Test func aPetStillHasRoomOnTopOfTheControls() {
+        // The controls take about 180 of the panel's 460 points.
+        let height = Live2DPanelController.controlsHeight - 180
+        #expect(PixelStageView.scale(width: 96, height: 104, in: CGSize(width: 307, height: height), backing: 1) == 2)
+        #expect(PixelStageView.scale(width: 96, height: 104, in: CGSize(width: 307, height: height), backing: 2) == 2.5)
+    }
+
+    /// Round 3 on a Mac: hidden controls kept the panel 311 wide, so each notch of the
+    /// wheel pushed the cat further to the right.
+    @MainActor @Test func aHiddenBoxDoesNotKeepThePanelWide() {
+        let panel = NSWindow(contentRect: CGRect(x: 0, y: 0, width: 208, height: 312),
+                             styleMask: [.borderless], backing: .buffered, defer: false)
+        panel.isReleasedWhenClosed = false
+        guard let content = panel.contentView else { return }
+        let box = CompanionBox()
+        box.translatesAutoresizingMaskIntoConstraints = false
+        content.addSubview(box)
+        box.isHidden = true
+        box.side = box.leadingAnchor.constraint(equalTo: content.leadingAnchor, constant: 8)
+        NSLayoutConstraint.activate([
+            box.widthAnchor.constraint(greaterThanOrEqualToConstant: 295),
+            box.trailingAnchor.constraint(equalTo: content.trailingAnchor, constant: -8),
+            box.bottomAnchor.constraint(equalTo: content.bottomAnchor, constant: -8)
+        ])
+        panel.layoutIfNeeded()
+        #expect(box.side?.isActive == false)
+        #expect(panel.frame.width == 208)
+        box.isHidden = false
+        #expect(box.side?.isActive == true)
+        box.isHidden = true
+        #expect(box.side?.isActive == false)
+        panel.close()
+    }
+
+    @Test func aPanelThatComesOutWiderKeepsItsRightSide() {
+        let asked = CGRect(x: 994, y: 40, width: 208, height: 312)
+        #expect(Live2DPanelController.origin(for: asked.size, asked: asked) == asked.origin)
+        #expect(Live2DPanelController.origin(for: CGSize(width: 311, height: 312), asked: asked) == CGPoint(x: 891, y: 40))
+    }
+
+    /// Round 4 on a Mac: at the top of the screen the panel was pushed down and stayed there.
+    @Test func theWheelStopsAtTheTopOfTheScreen() {
+        #expect(Live2DPanelController.height(from: 312, scrolled: 0, least: 240, room: 829) == 312)
+        #expect(Live2DPanelController.height(from: 800, scrolled: 50, least: 240, room: 829) == 829)
+        #expect(Live2DPanelController.height(from: 800, scrolled: 50, least: 240, room: 2000) == 900)
+        #expect(Live2DPanelController.height(from: 312, scrolled: -500, least: 240, room: 829) == 240)
+        #expect(Live2DPanelController.height(from: 633, scrolled: -500, least: 460, room: 829) == 460)
+        // With no room at all, the least height still holds.
+        #expect(Live2DPanelController.height(from: 300, scrolled: 0, least: 240, room: 100) == 240)
+    }
+
+    /// Round 2 on a Mac: scrolling to resize left an open balloon where the head used to be.
+    @MainActor @Test func anOpenBalloonFollowsTheHead() {
+        let screen = NSScreen.main?.visibleFrame ?? CGRect(x: 0, y: 0, width: 1200, height: 800)
+        let parent = NSWindow(contentRect: CGRect(x: screen.midX, y: screen.midY, width: 208, height: 312),
+                              styleMask: [.borderless], backing: .buffered, defer: false)
+        parent.isReleasedWhenClosed = false
+        let bubble = CompanionBubble()
+        var head = CGPoint(x: screen.midX, y: screen.midY)
+        bubble.anchor = { head }
+        bubble.follow()
+        #expect(!bubble.isBusy)
+        bubble.say("你好", parent: parent, typing: false)
+        let before = bubble.frame
+        head.x -= 40
+        head.y += 60
+        bubble.follow()
+        #expect(bubble.frame.size == before.size)
+        #expect(bubble.frame.minX == before.minX - 40)
+        #expect(bubble.frame.minY == before.minY + 60)
+        #expect(bubble.currentLine == "你好")
+        bubble.hide()
+        parent.close()
     }
 }

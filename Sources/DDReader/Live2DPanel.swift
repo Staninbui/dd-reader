@@ -52,6 +52,20 @@ final class CompanionPanel: NSPanel {
     override var canBecomeKey: Bool { true }
 }
 
+/// A box over the lower part of the character. It reaches both sides of the panel only
+/// while it shows: a hidden view's constraints still count, and the controls' would keep
+/// the panel wider than a small character asks for.
+final class CompanionBox: NSVisualEffectView {
+    /// Ties the box to the panel's left side.
+    var side: NSLayoutConstraint? {
+        didSet { side?.isActive = !isHidden }
+    }
+
+    override var isHidden: Bool {
+        didSet { side?.isActive = !isHidden }
+    }
+}
+
 /// Covers the character. Dragging moves the whole window, a click opens the chat box,
 /// pressing and holding talks to her by voice, a double-click plays a motion, the scroll
 /// wheel resizes and a right-click opens the companion menu.
@@ -199,6 +213,10 @@ final class Live2DPanelController: NSWindowController, NSWindowDelegate {
     private var wantsListening = false
     private var listeningByKey = false
     private var keyMonitor: Any?
+    private var mood = PetMood()
+    private var quietCheckedAt = Date.distantPast
+    /// Where the panel was, to tell which way a pet is being carried.
+    private var lastX: CGFloat?
     /// Languages she has already said she has no system voice for, this run.
     private var missingVoiceNoted: Set<String> = []
 
@@ -214,13 +232,21 @@ final class Live2DPanelController: NSWindowController, NSWindowDelegate {
     let dragSurface = CompanionDragSurface()
     let pixelStage = PixelStageView()
     private let stage = NSView()
-    private let setupBox = NSVisualEffectView()
-    private let controls = NSVisualEffectView()
+    private let setupBox = CompanionBox()
+    private let controls = CompanionBox()
+    /// The pixel character stands on the bottom of the panel, or on top of the controls.
+    private lazy var standsOnPanel = pixelStage.bottomAnchor.constraint(equalTo: stage.bottomAnchor)
+    private lazy var standsOnControls = pixelStage.bottomAnchor.constraint(equalTo: controls.topAnchor)
 
     static let defaultSize = NSSize(width: 300, height: 450)
-    static let heightRange: ClosedRange<CGFloat> = 240...900
+    /// A pet is a small companion: at this height it stands at twice its drawn size.
+    static let petHeight: CGFloat = 312
+    nonisolated static let heightRange: ClosedRange<CGFloat> = 240...900
+    /// The least height with the controls open.
+    static let controlsHeight: CGFloat = 460
     private static let dockKey = "live2d.dock"
     private static let heightKey = "live2d.height"
+    private static let petHeightKey = "live2d.petHeight"
     private static let modelKey = "live2d.model"
     private static let frequencyKey = "live2d.initiative"
     private static let voiceKey = "live2d.voice"
@@ -343,9 +369,15 @@ final class Live2DPanelController: NSWindowController, NSWindowDelegate {
     }
 
     private var savedHeight: CGFloat {
-        let value = defaults.double(forKey: Self.heightKey)
-        return value > 0 ? min(Self.heightRange.upperBound, max(Self.heightRange.lowerBound, value)) : Self.defaultSize.height
+        let value = defaults.double(forKey: heightDefault)
+        guard value > 0 else { return petActive ? Self.petHeight : Self.defaultSize.height }
+        return min(Self.heightRange.upperBound, max(Self.heightRange.lowerBound, value))
     }
+
+    private var petActive: Bool { pixelActive && pixelStage.isPet }
+
+    /// Pets are small, so their size is remembered apart from the other characters'.
+    private var heightDefault: String { petActive ? Self.petHeightKey : Self.heightKey }
 
     /// The panel's frame for a reader at `host`, given where it is docked.
     nonisolated static func frame(host: CGRect, dock: CGPoint, height: CGFloat) -> CGRect {
@@ -361,13 +393,42 @@ final class Live2DPanelController: NSWindowController, NSWindowDelegate {
         guard let panel = window else { return }
         placing = true
         defer { placing = false }
-        let height = max(savedHeight, controls.isHidden ? 0 : 460)
+        arrangeStage()
+        let height = max(savedHeight, controls.isHidden ? 0 : Self.controlsHeight)
         if let host {
-            panel.setFrame(Self.frame(host: host.frame, dock: dock, height: height), display: true)
+            fit(panel, to: Self.frame(host: host.frame, dock: dock, height: height))
         } else {
             panel.setContentSize(NSSize(width: (height * 2 / 3).rounded(), height: height))
             panel.center()
         }
+        bubbleFollows()
+    }
+
+    /// Gives the panel `frame`. When its contents need more width, it keeps its right side
+    /// where it was asked to be and grows to the left, so it never walks out of the reader.
+    private func fit(_ panel: NSWindow, to frame: CGRect) {
+        panel.setFrame(frame, display: true)
+        panel.layoutIfNeeded()
+        let origin = Self.origin(for: panel.frame.size, asked: frame)
+        if panel.frame.origin != origin { panel.setFrameOrigin(origin) }
+    }
+
+    nonisolated static func origin(for size: CGSize, asked frame: CGRect) -> CGPoint {
+        CGPoint(x: frame.maxX - size.width, y: frame.minY)
+    }
+
+    /// A pet is too short to look over the controls, so it stands on them while they are open.
+    private func arrangeStage() {
+        let raised = petActive && !controls.isHidden
+        guard standsOnControls.isActive != raised else { return }
+        (raised ? standsOnPanel : standsOnControls).isActive = false
+        (raised ? standsOnControls : standsOnPanel).isActive = true
+    }
+
+    /// The balloon only finds her head when its text changes, so it is told when she changes size.
+    private func bubbleFollows() {
+        window?.contentView?.layoutSubtreeIfNeeded()
+        bubble.follow()
     }
 
     @objc private func hostResized() {
@@ -375,23 +436,41 @@ final class Live2DPanelController: NSWindowController, NSWindowDelegate {
     }
 
     func windowDidMove(_ notification: Notification) {
+        let x = window?.frame.minX
+        defer { lastX = x }
         guard !placing, let host, let panel = window else { return }
         dock = Self.dock(host: host.frame, panel: panel.frame)
+        if pixelActive, let x, let lastX { pixelStage.carried(by: x - lastX) }
     }
 
     private func resize(by delta: CGFloat) {
         guard let panel = window else { return }
-        let height = min(Self.heightRange.upperBound, max(Self.heightRange.lowerBound, panel.frame.height * exp(delta * 0.01)))
-        defaults.set(Double(height), forKey: Self.heightKey)
+        // A pet standing on the open controls needs the room they made. Closing them brings
+        // back the size it had before, so what the wheel does meanwhile is not remembered.
+        let roomy = petActive && !controls.isHidden
+        let top = (panel.screen ?? NSScreen.main)?.visibleFrame.maxY ?? .infinity
+        let height = Self.height(from: panel.frame.height, scrolled: delta,
+                                 least: roomy ? Self.controlsHeight : Self.heightRange.lowerBound,
+                                 room: top - panel.frame.minY)
+        if !roomy { defaults.set(Double(height), forKey: heightDefault) }
         let size = CGSize(width: (height * 2 / 3).rounded(), height: height.rounded())
         placing = true
-        panel.setFrame(CGRect(x: panel.frame.maxX - size.width, y: panel.frame.minY, width: size.width, height: size.height), display: true)
+        fit(panel, to: CGRect(x: panel.frame.maxX - size.width, y: panel.frame.minY, width: size.width, height: size.height))
         placing = false
+        bubbleFollows()
+    }
+
+    /// The height after the wheel moved by `delta`. It stops at the top of the screen: the
+    /// system would push a taller panel down, and it would stay down when made small again.
+    nonisolated static func height(from current: CGFloat, scrolled delta: CGFloat, least: CGFloat, room: CGFloat) -> CGFloat {
+        let most = max(least, min(heightRange.upperBound, room))
+        return min(most, max(least, current * exp(delta * 0.01)))
     }
 
     @objc private func resetPlacement() {
         defaults.removeObject(forKey: Self.dockKey)
         defaults.removeObject(forKey: Self.heightKey)
+        defaults.removeObject(forKey: Self.petHeightKey)
         place()
     }
 
@@ -438,7 +517,7 @@ final class Live2DPanelController: NSWindowController, NSWindowDelegate {
         expressionPopup.action = #selector(pickExpression)
         motionPopup.target = self
         motionPopup.action = #selector(pickMotion)
-        lineField.placeholderString = "让她说一句话，看口型"
+        lineField.placeholderString = "写一句话念出来，看口型"
         lineField.stringValue = "今天读到第几页啦？我陪你一起看。"
         lineField.target = self
         lineField.action = #selector(speakLine)
@@ -473,6 +552,9 @@ final class Live2DPanelController: NSWindowController, NSWindowDelegate {
             view.widthAnchor.constraint(equalTo: stack.widthAnchor).isActive = true
         }
 
+        for box in [setupBox, controls] {
+            box.side = box.leadingAnchor.constraint(equalTo: content.leadingAnchor, constant: 8)
+        }
         NSLayoutConstraint.activate([
             stage.topAnchor.constraint(equalTo: content.topAnchor),
             stage.leadingAnchor.constraint(equalTo: content.leadingAnchor),
@@ -481,13 +563,12 @@ final class Live2DPanelController: NSWindowController, NSWindowDelegate {
             pixelStage.topAnchor.constraint(equalTo: stage.topAnchor),
             pixelStage.leadingAnchor.constraint(equalTo: stage.leadingAnchor),
             pixelStage.trailingAnchor.constraint(equalTo: stage.trailingAnchor),
-            pixelStage.bottomAnchor.constraint(equalTo: stage.bottomAnchor),
+            standsOnPanel,
             dragSurface.topAnchor.constraint(equalTo: stage.topAnchor),
             dragSurface.leadingAnchor.constraint(equalTo: stage.leadingAnchor),
             dragSurface.trailingAnchor.constraint(equalTo: stage.trailingAnchor),
             dragSurface.bottomAnchor.constraint(equalTo: stage.bottomAnchor),
 
-            setupBox.leadingAnchor.constraint(equalTo: content.leadingAnchor, constant: 8),
             setupBox.trailingAnchor.constraint(equalTo: content.trailingAnchor, constant: -8),
             setupBox.bottomAnchor.constraint(equalTo: content.bottomAnchor, constant: -8),
             setupStack.topAnchor.constraint(equalTo: setupBox.topAnchor, constant: 12),
@@ -495,7 +576,6 @@ final class Live2DPanelController: NSWindowController, NSWindowDelegate {
             setupStack.leadingAnchor.constraint(equalTo: setupBox.leadingAnchor, constant: 12),
             setupStack.trailingAnchor.constraint(equalTo: setupBox.trailingAnchor, constant: -12),
 
-            controls.leadingAnchor.constraint(equalTo: content.leadingAnchor, constant: 8),
             controls.trailingAnchor.constraint(equalTo: content.trailingAnchor, constant: -8),
             controls.bottomAnchor.constraint(equalTo: content.bottomAnchor, constant: -8),
             stack.topAnchor.constraint(equalTo: controls.topAnchor, constant: 10),
@@ -513,7 +593,7 @@ final class Live2DPanelController: NSWindowController, NSWindowDelegate {
             item.target = self
             if let on { item.state = on ? .on : .off }
         }
-        add("和她说话…", #selector(talkFromMenu))
+        add("和精灵说话…", #selector(talkFromMenu))
         let talkItem = menu.addItem(withTitle: "主动搭话", action: nil, keyEquivalent: "")
         let talkMenu = NSMenu(title: "主动搭话")
         for frequency in CompanionInitiative.Frequency.allCases {
@@ -523,13 +603,13 @@ final class Live2DPanelController: NSWindowController, NSWindowDelegate {
             item.state = initiative.frequency == frequency ? .on : .off
         }
         talkItem.submenu = talkMenu
-        let hint = menu.addItem(withTitle: "按住她或按住 ⌥空格 说话", action: nil, keyEquivalent: "")
+        let hint = menu.addItem(withTitle: "按住精灵或按住 ⌥空格 说话", action: nil, keyEquivalent: "")
         hint.isEnabled = false
         let voiceItem = menu.addItem(withTitle: "声音和语言", action: nil, keyEquivalent: "")
         voiceItem.submenu = voiceMenu()
         if lastExchange != nil {
-            add("复制她刚才的话", #selector(copyLastLine))
-            add("把她刚才的话存为笔记", #selector(saveLastLineAsNote))
+            add("复制精灵刚才的话", #selector(copyLastLine))
+            add("把精灵刚才的话存为笔记", #selector(saveLastLineAsNote))
         }
         if !history.isEmpty { add("忘掉刚才的对话", #selector(forgetChat)) }
         menu.addItem(.separator())
@@ -688,7 +768,11 @@ final class Live2DPanelController: NSWindowController, NSWindowDelegate {
             resetConversation()
             webView?.isHidden = true
             pixelStage.isHidden = false
+            mood = PetMood()
             lastError = pixelStage.load(character) ? nil : "读不出「\(character.title)」的像素图（idle.png）"
+            arrangeStage()
+            // Pets and the other characters start at different sizes.
+            if isShown, host != nil { place() }
             fill(expressions: [], motions: [:])
             fillPixelMotions()
             updateStats()
@@ -702,6 +786,7 @@ final class Live2DPanelController: NSWindowController, NSWindowDelegate {
                 return
             }
             webView.isHidden = false
+            if isShown, host != nil { place() }
             guard ready else { return }
             defaults.set(choice.key, forKey: Self.modelKey)
             resetConversation()
@@ -747,7 +832,7 @@ final class Live2DPanelController: NSWindowController, NSWindowDelegate {
     @objc private func pickMotion() {
         if pixelActive {
             let cycle = (motionPopup.selectedItem?.representedObject as? String).flatMap(PixelCycle.init(rawValue:)) ?? .idle
-            pixelStage.play(cycle, loops: cycle == .jump ? 1 : 3)
+            pixelStage.play(cycle, loops: [.jump, .read, .sleep].contains(cycle) ? 1 : 3)
             return
         }
         guard let pair = motionPopup.selectedItem?.representedObject as? [String], pair.count == 2 else { return }
@@ -762,10 +847,11 @@ final class Live2DPanelController: NSWindowController, NSWindowDelegate {
         return usable.keys.filter { $0.lowercased() != "idle" }.sorted().first
     }
 
-    private func playTapMotion() {
+    /// A pet plays `petCycle`; the others have one motion for every occasion.
+    private func playTapMotion(petCycle: PixelCycle = .jump) {
         if pixelActive {
             lastReaction = Date()
-            pixelStage.play(.jump)
+            pixelStage.play(pixelStage.isPet ? petCycle : .jump)
             return
         }
         guard let group = Self.reactionGroup(in: motionGroups), let count = motionGroups[group] else { return }
@@ -786,6 +872,9 @@ final class Live2DPanelController: NSWindowController, NSWindowDelegate {
             window?.makeKey()
             updateStats()
         } else {
+            arrangeStage()
+            // Back to her own size: the controls had made room for themselves.
+            if host != nil { place() }
             host?.makeKey()
         }
     }
@@ -837,7 +926,7 @@ final class Live2DPanelController: NSWindowController, NSWindowDelegate {
         guard isShown, readingBox.state == .on, let pdfView, let host else { return }
         let page = host.convertToScreen(pdfView.convert(pdfView.bounds, to: nil))
         attention = (CGPoint(x: page.midX, y: page.midY), Date().addingTimeInterval(1.5))
-        if Date().timeIntervalSince(lastReaction) > 30 { playTapMotion() }
+        if Date().timeIntervalSince(lastReaction) > 30 { playTapMotion(petCycle: .read) }
     }
 
     @objc private func selectionChanged() {
@@ -850,6 +939,7 @@ final class Live2DPanelController: NSWindowController, NSWindowDelegate {
         let inView = pdfView.convert(bounds, from: page)
         let onScreen = host.convertToScreen(pdfView.convert(inView, to: nil))
         attention = (CGPoint(x: onScreen.midX, y: onScreen.midY), Date().addingTimeInterval(3))
+        mood.curiousUntil = Date().addingTimeInterval(3)
     }
 
     // MARK: Chat
@@ -941,11 +1031,11 @@ final class Live2DPanelController: NSWindowController, NSWindowDelegate {
             item.state = on ? .on : .off
             item.indentationLevel = 1
         }
-        section("她的声音")
+        section("精灵的声音")
         for mode in CompanionVoiceMode.allCases {
             choice(mode.title, #selector(pickVoiceMode(_:)), mode.rawValue, on: mode == voiceMode)
         }
-        section("她说的语言")
+        section("精灵说的语言")
         for option in CompanionLanguage.allCases {
             choice(option.title, #selector(pickLanguage(_:)), option.rawValue, on: option == language)
         }
@@ -1071,7 +1161,7 @@ final class Live2DPanelController: NSWindowController, NSWindowDelegate {
     private func lineMenu() -> NSMenu? {
         // Only on her reply itself, not on an error or a line she said without the model.
         guard let exchange = lastExchange, bubble.currentLine.hasPrefix(exchange.answer) else { return nil }
-        let menu = NSMenu(title: "她的话")
+        let menu = NSMenu(title: "精灵的话")
         for (title, action) in [("复制", #selector(copyLastLine)), ("存为笔记", #selector(saveLastLineAsNote))] {
             menu.addItem(withTitle: title, action: action, keyEquivalent: "").target = self
         }
@@ -1159,6 +1249,7 @@ final class Live2DPanelController: NSWindowController, NSWindowDelegate {
             if let nudge {
                 say(nudge.offlineLine(persona: persona, page: context.pageNumber, language: language))
             } else {
+                mood.troubledUntil = Date().addingTimeInterval(Self.troubleTime)
                 say(reason)
             }
         case let .ready(endpoint, model, key):
@@ -1237,7 +1328,7 @@ final class Live2DPanelController: NSWindowController, NSWindowDelegate {
             lastExchange = CompanionExchange(question: userLine, answer: line, speaker: asked.persona.name,
                                              documentFingerprint: asked.fingerprint, pageIndex: asked.pageIndex,
                                              source: asked.source, stopped: stopped)
-            if asked.nudge == .greeting { playTapMotion() }
+            if asked.nudge == .greeting { playTapMotion(petCycle: .wave) }
             if stopped {
                 // Stopped means quiet: no voice for the half line.
                 if let panel = window { bubble.say(line, parent: panel, typing: false) }
@@ -1251,6 +1342,7 @@ final class Live2DPanelController: NSWindowController, NSWindowDelegate {
                 return
             }
             let message = (error as? AIError)?.message ?? AIError.malformed.message
+            mood.troubledUntil = Date().addingTimeInterval(Self.troubleTime)
             say("呜，我这边出错了：\(message)")
         }
     }
@@ -1319,7 +1411,10 @@ final class Live2DPanelController: NSWindowController, NSWindowDelegate {
     private func startTimers() {
         followTimer?.invalidate()
         followTimer = Timer.scheduledTimer(withTimeInterval: 1.0 / 30, repeats: true) { [weak self] _ in
-            MainActor.assumeIsolated { self?.followMouse() }
+            MainActor.assumeIsolated {
+                self?.updateMood()
+                self?.followMouse()
+            }
         }
         statsTimer?.invalidate()
         statsTimer = Timer.scheduledTimer(withTimeInterval: 1, repeats: true) { [weak self] _ in
@@ -1329,6 +1424,24 @@ final class Live2DPanelController: NSWindowController, NSWindowDelegate {
         initiativeTimer = Timer.scheduledTimer(withTimeInterval: 5, repeats: true) { [weak self] _ in
             MainActor.assumeIsolated { self?.checkInitiative() }
         }
+    }
+
+    /// How long a pet looks sorry after something went wrong.
+    static let troubleTime: TimeInterval = 5
+
+    /// Keeps a pet's state in step with the chat, the voice and the reader.
+    private func updateMood() {
+        guard petActive, isShown else { return }
+        let now = Date()
+        if now.timeIntervalSince(quietCheckedAt) >= 1, let anyInput = CGEventType(rawValue: ~0) {
+            quietCheckedAt = now
+            mood.quiet = CGEventSource.secondsSinceLastEventType(.combinedSessionState, eventType: anyInput)
+        }
+        mood.listening = wantsListening
+        mood.thinking = bubble.mode == .thinking
+        mood.speaking = speaker.isSpeaking || pixelStage.isTalking || bubble.mode == .streaming
+        mood.readsAlong = readingBox.state == .on
+        pixelStage.settle(on: mood.cycle(at: now, hour: Calendar.current.component(.hour, from: now)))
     }
 
     private func followMouse() {
@@ -1379,8 +1492,8 @@ final class Live2DPanelController: NSWindowController, NSWindowDelegate {
         statsLabel.textColor = Theme.textSecondary
         if pixelActive, case let .pixel(id)? = selectedCharacter {
             let own = Self.footprint(of: getpid()).map { ByteCountFormatter.string(fromByteCount: Int64($0), countStyle: .memory) } ?? "?"
-            let placeholder = pixelCharacters.first { $0.id == id }?.isPlaceholder == true
-            statsLabel.stringValue = "像素角色 · \(pixelStage.cellSize)×\(pixelStage.cellSize) · \(placeholder ? "占位图" : "自己的图")\n内存：本程序 \(own)"
+            let builtIn = pixelCharacters.first { $0.id == id }?.isBuiltIn == true
+            statsLabel.stringValue = "像素角色 · \(pixelStage.isPet ? "宠物" : "侧面角色") · \(builtIn ? "自带的图" : "自己的图")\n内存：本程序 \(own)"
             return
         }
         let model = models.first { $0.name == selectedCharacter?.personaKey }
