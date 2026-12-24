@@ -318,7 +318,7 @@ final class IconButton: NSButton {
 }
 
 /// Tinted capsule button (高亮 / 记一笔 …) or, when `prominent`, a filled primary action.
-final class PillButton: NSButton {
+class PillButton: NSButton {
     var tint: NSColor = .controlAccentColor { didSet { restyle() } }
     var prominent = false { didSet { restyle() } }
 

@@ -202,6 +202,8 @@ final class Live2DPanelController: NSWindowController, NSWindowDelegate {
     private var stopRequested = false
     /// What she said last, kept so it can be copied or saved as a note.
     private var lastExchange: CompanionExchange?
+    /// Takes the reader's question and her answer to DD助手. Set by the app.
+    var onAskAssistant: ((CompanionExchange) -> Void)?
     /// The book and its notes, for saving what she said. Set by the app.
     weak var reader: Reader?
     private var initiative = CompanionInitiative()
@@ -389,6 +391,13 @@ final class Live2DPanelController: NSWindowController, NSWindowDelegate {
         CGPoint(x: host.maxX - panel.maxX, y: panel.minY - host.minY)
     }
 
+    /// Width DD助手 takes on the right. The character stands beside it, not on its input box.
+    var hostInset: CGFloat = 0 { didSet { if hostInset != oldValue, isShown { place() } } }
+
+    private func standing(in host: CGRect) -> CGRect {
+        CGRect(x: host.minX, y: host.minY, width: max(200, host.width - hostInset), height: host.height)
+    }
+
     private func place() {
         guard let panel = window else { return }
         placing = true
@@ -396,7 +405,7 @@ final class Live2DPanelController: NSWindowController, NSWindowDelegate {
         arrangeStage()
         let height = max(savedHeight, controls.isHidden ? 0 : Self.controlsHeight)
         if let host {
-            fit(panel, to: Self.frame(host: host.frame, dock: dock, height: height))
+            fit(panel, to: Self.frame(host: standing(in: host.frame), dock: dock, height: height))
         } else {
             panel.setContentSize(NSSize(width: (height * 2 / 3).rounded(), height: height))
             panel.center()
@@ -439,7 +448,7 @@ final class Live2DPanelController: NSWindowController, NSWindowDelegate {
         let x = window?.frame.minX
         defer { lastX = x }
         guard !placing, let host, let panel = window else { return }
-        dock = Self.dock(host: host.frame, panel: panel.frame)
+        dock = Self.dock(host: standing(in: host.frame), panel: panel.frame)
         if pixelActive, let x, let lastX { pixelStage.carried(by: x - lastX) }
     }
 
@@ -610,6 +619,7 @@ final class Live2DPanelController: NSWindowController, NSWindowDelegate {
         if lastExchange != nil {
             add("复制精灵刚才的话", #selector(copyLastLine))
             add("把精灵刚才的话存为笔记", #selector(saveLastLineAsNote))
+            if onAskAssistant != nil { add("让DD助手细说", #selector(askAssistantAboutLastLine)) }
         }
         if !history.isEmpty { add("忘掉刚才的对话", #selector(forgetChat)) }
         menu.addItem(.separator())
@@ -1172,6 +1182,10 @@ final class Live2DPanelController: NSWindowController, NSWindowDelegate {
         guard let exchange = lastExchange else { return }
         NSPasteboard.general.clearContents()
         NSPasteboard.general.setString(exchange.copyText, forType: .string)
+    }
+
+    @objc private func askAssistantAboutLastLine() {
+        if let lastExchange { onAskAssistant?(lastExchange) }
     }
 
     /// Keeps what she said in the book's notes: the selection it was about as the quote,

@@ -2,7 +2,7 @@ import PDFKit
 
 // Both presentations use the same panel, editor, and in-flight dictionary request.
 final class ReadingWorkspace: NSView {
-    enum SidebarTab: Int { case query = 0, notes = 1 }
+    enum SidebarTab: Int { case query = 0, notes = 1, assistant = 2 }
     /// Tall enough for a regular-size segmented control with icons.
     static let sidebarHeaderHeight: CGFloat = 38
 
@@ -16,6 +16,18 @@ final class ReadingWorkspace: NSView {
     private let sidebarClose = NSButton()
     private(set) var sidebarTab: SidebarTab = .query
     private var stacked = false
+    /// DD助手, once the app has installed it. It has its own open state: lookups keep showing in
+    /// the floating card while it is open, so an answer is never covered by a word.
+    private(set) var assistant: NSView?
+    private(set) var assistantOpen = false
+    /// Something is docked on the right: the lookup panel, the notes or DD助手.
+    var sidebarOpen: Bool { panel.pinned || assistantOpen }
+    /// The width the reader dragged the sidebar to. Nil keeps the automatic width.
+    var sidebarWidth: CGFloat? { didSet { if sidebarWidth != oldValue { arrange() } } }
+    var onSidebarWidth: ((CGFloat) -> Void)?
+    private let resizer = SidebarResizer()
+    private let handle = SidebarHandle(label: "打开DD助手 ⌘J")
+    private var dragStart: CGFloat = 0
     let card = NSScrollView()
     private final class Content: NSView {
         override var isFlipped: Bool { true }
@@ -90,6 +102,24 @@ final class ReadingWorkspace: NSView {
         addSubview(notesSidebar)
         addSubview(outlineDivider)
         addSubview(rightDivider)
+        addSubview(resizer)
+        resizer.isHidden = true
+        resizer.onStart = { [weak self] in
+            guard let self else { return }
+            self.dragStart = self.bounds.width - self.reader.view.frame.maxX
+        }
+        resizer.onDrag = { [weak self] moved in
+            guard let self else { return }
+            self.sidebarWidth = Self.width(asked: self.dragStart + moved, in: self.bounds.width)
+        }
+        resizer.onEnd = { [weak self] in
+            guard let self, let width = self.sidebarWidth else { return }
+            self.onSidebarWidth?(width)
+        }
+        addSubview(handle, positioned: .below, relativeTo: cardBackdrop)
+        handle.isHidden = true
+        handle.target = self
+        handle.action = #selector(openAssistantFromEdge)
 
         notesSidebar.onNotesCountChange = { [weak self] count in
             self?.sidebarTabs.setLabel(count > 0 ? "笔记 (\(count))" : "笔记", forSegment: 1)
@@ -189,7 +219,17 @@ final class ReadingWorkspace: NSView {
         reader.view.noticeBottom = ReaderHUD.bottomMargin + ReaderHUD.height + 12
     }
 
+    private func placeHandle() {
+        handle.isHidden = sidebarOpen || assistant == nil || reader.view.document == nil
+        // Always-on scroll bars sit at the same edge and must stay reachable.
+        let scroller = NSScroller.preferredScrollerStyle == .legacy
+            ? NSScroller.scrollerWidth(for: .regular, scrollerStyle: .legacy) : 0
+        handle.frame = CGRect(origin: CGPoint(x: bounds.maxX - SidebarHandle.size.width - scroller, y: floor(bounds.height * 0.55)),
+                              size: SidebarHandle.size)
+    }
+
     @objc private func refreshOutline() {
+        placeHandle()
         observeScroll()
         outline.update()
     }
@@ -210,12 +250,18 @@ final class ReadingWorkspace: NSView {
     }
 
     func selectSidebarTab(_ tab: SidebarTab) {
+        if tab == .assistant {
+            showAssistant()
+            return
+        }
         if tab == .query {
             notesSidebar.flushPendingEdits()
         }
+        let leavingAssistant = assistantOpen
+        assistantOpen = false
         sidebarTab = tab
         sidebarTabs.selectedSegment = tab.rawValue
-        if tab == .notes && !panel.pinned {
+        if (tab == .notes || leavingAssistant) && !panel.pinned {
             panel.togglePin()
         }
         if tab == .notes {
@@ -247,8 +293,55 @@ final class ReadingWorkspace: NSView {
         selectSidebarTab(tab)
     }
 
-    @objc private func closeRightSidebar() {
+    // MARK: DD助手
+
+    /// Adds the third tab. Without this call the sidebar has only 查询 and 笔记.
+    func installAssistant(_ view: NSView) {
+        guard assistant == nil else { return }
+        assistant = view
+        view.isHidden = true
+        addSubview(view, positioned: .below, relativeTo: resizer)
+        sidebarTabs.segmentCount = 3
+        sidebarTabs.setLabel("DD助手", forSegment: SidebarTab.assistant.rawValue)
+        sidebarTabs.setToolTip("DD助手 ⌘J", forSegment: SidebarTab.assistant.rawValue)
+        arrange()
+    }
+
+    func showAssistant() {
+        guard assistant != nil else { return }
+        notesSidebar.flushPendingEdits()
         if panel.pinned {
+            // One layout for the whole switch, so the page does not jump twice.
+            layingOut = true
+            panel.togglePin()
+            layingOut = false
+        }
+        assistantOpen = true
+        sidebarTab = .assistant
+        sidebarTabs.selectedSegment = SidebarTab.assistant.rawValue
+        arrange()
+    }
+
+    func closeAssistant() {
+        guard assistantOpen else { return }
+        assistantOpen = false
+        sidebarTab = .query
+        sidebarTabs.selectedSegment = SidebarTab.query.rawValue
+        arrange()
+        window?.makeFirstResponder(reader.view)
+    }
+
+    @objc private func openAssistantFromEdge() { showAssistant() }
+
+    /// Wide enough for the tabs, never so wide that the page has no room.
+    static func width(asked: CGFloat, in total: CGFloat) -> CGFloat {
+        floor(min(max(280, asked), 520, max(280, total - 360)))
+    }
+
+    @objc private func closeRightSidebar() {
+        if assistantOpen {
+            closeAssistant()
+        } else if panel.pinned {
             togglePin()
         }
     }
@@ -279,8 +372,16 @@ final class ReadingWorkspace: NSView {
         layingOut = true
         defer { layingOut = false }
         let view = reader.view
-        let width = panel.pinned ? min(360, max(280, floor(bounds.width * 0.34))) : 0
-        stacked = !outline.isHidden && panel.pinned && bounds.width - width < 410
+        // The lookup panel was pinned from its own button or with ⇧⌘S: it takes the sidebar.
+        if assistantOpen && panel.pinned {
+            assistantOpen = false
+            sidebarTab = .query
+            sidebarTabs.selectedSegment = SidebarTab.query.rawValue
+        }
+        let docked = sidebarOpen
+        let automatic = min(360, max(280, floor(bounds.width * 0.34)))
+        let width = docked ? sidebarWidth.map { Self.width(asked: $0, in: bounds.width) } ?? automatic : 0
+        stacked = !outline.isHidden && docked && bounds.width - width < 410
         let left = outline.isHidden || stacked ? 0 : min(245, max(164, floor(bounds.width * 0.22)))
         let frame = CGRect(x: left, y: 0, width: max(1, bounds.width - width - left), height: bounds.height)
         let top = min(220, floor(bounds.height * 0.38))
@@ -295,10 +396,10 @@ final class ReadingWorkspace: NSView {
             let before = clip?.bounds.origin
             let saved = returnPosition
             returnPosition = nil
-            let unchanged = wasPinned && !panel.pinned && pinnedDocument === view.document &&
+            let unchanged = wasPinned && !docked && pinnedDocument === view.document &&
                 saved?.pinned == clip?.bounds && saved?.size == bounds.size && saved?.scale == view.scaleFactor
-            reader.resizeViewport(to: frame, pinned: panel.pinned, restoring: unchanged ? saved?.original : nil)
-            if panel.pinned && !wasPinned, let before, let clip {
+            reader.resizeViewport(to: frame, pinned: docked, restoring: unchanged ? saved?.original : nil)
+            if docked && !wasPinned, let before, let clip {
                 pinnedDocument = view.document
                 returnPosition = (before, clip.bounds, bounds.size, view.scaleFactor)
             }
@@ -307,13 +408,16 @@ final class ReadingWorkspace: NSView {
         outlineBackdrop.isHidden = outline.isHidden
         outlineDivider.isHidden = outline.isHidden || stacked
         outlineDivider.frame = CGRect(x: outline.frame.maxX - 1, y: 0, width: 1, height: bounds.height)
-        rightBackdrop.isHidden = !panel.pinned
+        rightBackdrop.isHidden = !docked
         rightBackdrop.frame = CGRect(x: frame.maxX, y: 0, width: width, height: stacked ? bounds.height - top : bounds.height)
-        rightDivider.isHidden = !panel.pinned
+        rightDivider.isHidden = !docked
         rightDivider.frame = CGRect(x: frame.maxX, y: 0, width: 1, height: bounds.height)
+        resizer.isHidden = !docked
+        resizer.frame = CGRect(x: frame.maxX - 3, y: 0, width: SidebarResizer.width, height: rightBackdrop.frame.height)
+        placeHandle()
         outline.update()
-        wasPinned = panel.pinned
-        onPin?(panel.pinned)
+        wasPinned = docked
+        onPin?(docked)
         let searchWidth = min(340, max(200, frame.width - 20))
         let searchHeight: CGFloat = 36
         searchBar.frame = CGRect(
@@ -346,7 +450,7 @@ final class ReadingWorkspace: NSView {
         let selected = anchor()
         let hideFloatingForSearch = !panel.pinned && suppressFloatingCardForSearch &&
             searchBar.isOpen && !reader.search.matches.isEmpty
-        let showPinnedTabs = panel.pinned && reader.notes != nil
+        let showPinnedTabs = assistantOpen || (panel.pinned && reader.notes != nil)
         let showingNotes = showPinnedTabs && sidebarTab == .notes
 
         sidebarHeader.isHidden = !showPinnedTabs
@@ -361,6 +465,11 @@ final class ReadingWorkspace: NSView {
             notesSidebar.frame = CGRect(x: reader.view.frame.maxX, y: 0,
                                         width: rightWidth, height: max(0, rightHeight - headerHeight))
             notesSidebar.layoutSubtreeIfNeeded()
+        }
+        assistant?.isHidden = !assistantOpen
+        if assistantOpen {
+            assistant?.frame = CGRect(x: reader.view.frame.maxX, y: 0,
+                                      width: rightWidth, height: max(0, rightHeight - headerHeight))
         }
 
         if showingNotes {

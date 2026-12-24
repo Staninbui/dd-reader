@@ -16,7 +16,8 @@ private func makeToolbar(_ target: ToolbarTarget) -> MainToolbar {
         target: target, library: #selector(ToolbarTarget.noop), outline: #selector(ToolbarTarget.noop), history: #selector(ToolbarTarget.noop),
         recent: #selector(ToolbarTarget.noop), open: #selector(ToolbarTarget.noop),
         mode: #selector(ToolbarTarget.modeChanged), window: target,
-        find: #selector(ToolbarTarget.noop), notes: #selector(ToolbarTarget.noop)))
+        find: #selector(ToolbarTarget.noop), notes: #selector(ToolbarTarget.noop),
+        assistant: #selector(ToolbarTarget.noop)))
 }
 
 @MainActor
@@ -40,7 +41,7 @@ struct ToolbarTests {
         let defaults = main.toolbarDefaultItemIdentifiers(main.toolbar)
         #expect(defaults == [MainToolbar.ID.library, MainToolbar.ID.outline, MainToolbar.ID.history, MainToolbar.ID.recent,
                              MainToolbar.ID.open, .flexibleSpace, MainToolbar.ID.title, MainToolbar.ID.mode,
-                             .flexibleSpace, MainToolbar.ID.find, MainToolbar.ID.notes])
+                             .flexibleSpace, MainToolbar.ID.find, MainToolbar.ID.notes, MainToolbar.ID.assistant])
         let allowed = Set(main.toolbarAllowedItemIdentifiers(main.toolbar))
         #expect(Set(defaults).isSubset(of: allowed))
         #expect(allowed.contains(.space))
@@ -51,7 +52,8 @@ struct ToolbarTests {
         let expected: [NSToolbarItem.Identifier: String] = [
             MainToolbar.ID.library: "书库", MainToolbar.ID.outline: "目录", MainToolbar.ID.history: "后退/前进",
             MainToolbar.ID.recent: "最近", MainToolbar.ID.open: "打开",
-            MainToolbar.ID.mode: "选择模式", MainToolbar.ID.find: "查找", MainToolbar.ID.notes: "笔记"
+            MainToolbar.ID.mode: "选择模式", MainToolbar.ID.find: "查找", MainToolbar.ID.notes: "笔记",
+            MainToolbar.ID.assistant: "DD助手"
         ]
         for (id, label) in expected {
             let made = try #require(item(main, id), "missing \(id.rawValue)")
@@ -130,6 +132,17 @@ struct ToolbarTests {
                                 willBeInsertedIntoToolbar: false)
         #expect(copy !== live)
         #expect(main.recentItem === live)
+    }
+
+    @Test func assistantButtonShowsWhatWaits() {
+        let main = makeToolbar(ToolbarTarget())
+        main.updateAssistant(waiting: 2, showing: true)
+        #expect(main.assistantButton.title == "2")
+        #expect(main.assistantButton.state == .on)
+        #expect(main.assistantButton.accessibilityLabel() == "DD助手，2 件事等你决定")
+        main.updateAssistant(waiting: 0, showing: false)
+        #expect(main.assistantButton.title.isEmpty)
+        #expect(main.assistantButton.state == .off)
     }
 
     @Test func notesButtonShowsCountAndState() {

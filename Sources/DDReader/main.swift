@@ -35,7 +35,12 @@ final class Application: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         target: self, library: #selector(toggleLibrary), outline: #selector(toggleOutline), history: #selector(travelHistory(_:)),
         recent: #selector(toggleRecentPopover), open: #selector(choose), mode: #selector(changeMode),
         window: window, find: #selector(ReadingWindow.openSearch),
-        notes: #selector(ReadingWindow.toggleNotesSidebar)))
+        notes: #selector(ReadingWindow.toggleNotesSidebar), assistant: #selector(toggleAssistant)))
+    private let assistantSession = AssistantSession()
+    private lazy var assistantBridge = AssistantBridge(reader: reader, notes: notes, history: history, vocabulary: vocabulary,
+                                                       obsidian: obsidianExport, anki: ankiExport, annotatedPDF: annotatedPDFExport)
+    private lazy var assistantPanel = AssistantPanel(session: assistantSession)
+    private var memoryWindow: UserMemoryWindowController?
     private lazy var welcome = WelcomeView(openTarget: self, openAction: #selector(choose), sampleAction: #selector(openSample))
     private lazy var libraryView = LibraryView(store: library, notes: notes, welcome: welcome)
     private var notesCount = 0
@@ -166,6 +171,11 @@ final class Application: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         action("返回正文", #selector(ReadingWindow.returnToText), "\r", shift: true)
         lookupGestureMenu.install(in: lookup)
         translationLanguageMenu.install(in: lookup)
+        let assistantMenu = submenu("DD助手")
+        assistantMenu.addItem(withTitle: "显示或隐藏DD助手", action: #selector(toggleAssistant), keyEquivalent: "j").target = self
+        assistantMenu.addItem(withTitle: "新对话", action: #selector(newAssistantChat), keyEquivalent: "").target = self
+        assistantMenu.addItem(.separator())
+        assistantMenu.addItem(withTitle: "关于你的记忆…", action: #selector(openMemoryWindow), keyEquivalent: "").target = self
         let companion = submenu("精灵")
         let live2D = companion.addItem(withTitle: "显示或隐藏精灵（Live2D 原型）", action: #selector(toggleLive2DPrototype), keyEquivalent: "j")
         live2D.keyEquivalentModifierMask = [.command, .shift]
@@ -240,6 +250,7 @@ final class Application: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         window.toolbarStyle = .unified
         window.toolbar = toolbar.toolbar
         toolbar.addLibraryItemOnce()
+        toolbar.addAssistantItemOnce()
 
         hud.pageField.target = self
         hud.pageField.action = #selector(jump)
@@ -256,6 +267,7 @@ final class Application: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         workspace.onPin = { [weak self] _ in self?.updateNotesButton() }
         workspace.notesSidebar.reload()
         workspace.panel.onAskCompanion = { [weak self] in self?.askCompanionAboutSelection() }
+        installAssistant(in: workspace)
 
         window.library = libraryView
         for item in [workspace, libraryView] as [NSView] { item.translatesAutoresizingMaskIntoConstraints = false }
@@ -341,6 +353,9 @@ final class Application: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         // These work on the page, which the library covers.
         let onPage = [#selector(previousLocation), #selector(nextLocation), #selector(toggleOutline), #selector(editPage)]
         if window.showsLibrary, let action = menuItem.action, onPage.contains(action) { return false }
+        if menuItem.action == #selector(toggleAssistant) || menuItem.action == #selector(newAssistantChat) {
+            return reader.view.document != nil
+        }
         return true
     }
 
@@ -361,6 +376,7 @@ final class Application: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         notes.flushDrafts()
         vocabulary.flush()
         library.flush()
+        assistantSession.flush()
         notionSendCoordinator.stopMonitoring()
     }
 
@@ -460,6 +476,102 @@ final class Application: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
     private func updateNotesButton() {
         let showing = workspace.map { $0.panel.pinned && $0.sidebarTab == .notes } ?? false
         toolbar.updateNotes(count: notesCount, showing: showing)
+        toolbar.updateAssistant(waiting: assistantSession.waiting, showing: workspace?.assistantOpen ?? false)
+    }
+
+    // MARK: - DD助手
+
+    private static let assistantOpenKey = "DDReader.assistantOpen"
+    private static let sidebarWidthKey = "DDReader.sidebarWidth"
+
+    private func installAssistant(in workspace: ReadingWorkspace) {
+        let defaults = UserDefaults.standard
+        let wasOpen = defaults.bool(forKey: Self.assistantOpenKey)
+        assistantSession.host = assistantBridge
+        assistantBridge.beforeNotes = { [weak workspace] in workspace?.notesSidebar.flushPendingEdits() }
+        let panel = assistantPanel
+        panel.onAskConsent = { [weak self] in _ = self?.askToTurnOn(.assistant) }
+        panel.onOpenMemory = { [weak self] in self?.openMemoryWindow() }
+        panel.onReveal = { [weak self] action in self?.assistantBridge.reveal(action) }
+        panel.onLeave = { [weak self] in
+            guard let self else { return }
+            self.window.makeFirstResponder(self.reader.view)
+        }
+        panel.onNotice = { [weak self] text in self?.reader.view.showNotice(text) }
+        assistantSession.onDone = { [weak self] id, name in
+            guard let self, let undoManager = self.window.undoManager else { return }
+            // ⌘Z does what 撤销 on the card does, and nothing when that was already pressed.
+            undoManager.registerUndo(withTarget: self.assistantSession) { $0.undo(id) }
+            undoManager.setActionName(name)
+        }
+        panel.onWaiting = { [weak self] _ in self?.updateNotesButton() }
+        workspace.installAssistant(panel)
+        if let width = defaults.object(forKey: Self.sidebarWidthKey) as? Double { workspace.sidebarWidth = CGFloat(width) }
+        workspace.onSidebarWidth = { UserDefaults.standard.set(Double($0), forKey: Self.sidebarWidthKey) }
+        let documentChange = reader.onDocumentStateChange
+        reader.onDocumentStateChange = { [weak self] in
+            documentChange?()
+            self?.assistantSession.bookChanged()
+        }
+        notes.addObserver { [weak self] in self?.assistantPanel.notesChanged() }
+        for name in [Notification.Name.PDFViewPageChanged, .PDFViewSelectionChanged] {
+            NotificationCenter.default.addObserver(self, selector: #selector(assistantViewChanged), name: name, object: reader.view)
+        }
+        workspace.panel.onAskAssistant = { [weak self] in self?.showAssistant() }
+        workspace.panel.onContinueInAssistant = { [weak self] request, answer in
+            self?.continueInAssistant(question: "这段是什么意思？", source: self?.reader.currentSelectionSnapshot(),
+                                      quote: request.selection, answer: answer)
+        }
+        if wasOpen { workspace.showAssistant() }
+        let pinned = workspace.onPin
+        workspace.onPin = { [weak self, weak workspace] docked in
+            pinned?(docked)
+            self?.keepCompanionOffAssistant()
+            UserDefaults.standard.set(workspace?.assistantOpen ?? false, forKey: Self.assistantOpenKey)
+        }
+        updateNotesButton()
+    }
+
+    private func keepCompanionOffAssistant() {
+        guard let workspace, let live2DPanel else { return }
+        live2DPanel.hostInset = workspace.assistantOpen ? workspace.bounds.width - reader.view.frame.maxX : 0
+    }
+
+    @objc private func assistantViewChanged() { assistantPanel.pageOrSelectionChanged() }
+
+    /// DD助手 (⌘J): opens the panel ready for typing, or puts it away.
+    @objc private func toggleAssistant() {
+        if workspace?.assistantOpen == true, !window.showsLibrary {
+            workspace?.closeAssistant()
+        } else {
+            showAssistant()
+        }
+    }
+
+    private func showAssistant() {
+        guard reader.view.document != nil else { return }
+        if window.showsLibrary { hideLibrary() }
+        workspace?.showAssistant()
+        assistantPanel.render()
+        assistantPanel.focus()
+    }
+
+    @objc private func newAssistantChat() {
+        assistantSession.startNew()
+        showAssistant()
+    }
+
+    /// 接着问 and 让DD助手细说: what was already said comes along as the start of a new chat.
+    private func continueInAssistant(question: String, source: SelectionSnapshot?, quote: String?, answer: String) {
+        guard assistantSession.adopt(question: question, source: source, quote: quote, answer: answer) else { return }
+        showAssistant()
+    }
+
+    @objc private func openMemoryWindow() {
+        if memoryWindow == nil {
+            memoryWindow = UserMemoryWindowController { [weak self] in self?.assistantBridge.progressLines() ?? [] }
+        }
+        memoryWindow?.showWindow(self)
     }
 
     /// `swift run` has no bundle, so load the checked-in icon from the source tree.
@@ -811,7 +923,17 @@ final class Application: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         if let live2DPanel { return live2DPanel }
         let panel = Live2DPanelController(host: window, pdfView: reader.view)
         panel.reader = reader
+        panel.onAskAssistant = { [weak self] exchange in
+            guard let self else { return }
+            guard exchange.documentFingerprint == self.reader.currentFingerprint else {
+                self.reader.view.showNotice("换了一本书，先回到原来那本再问")
+                return
+            }
+            self.continueInAssistant(question: exchange.question ?? "说说这一页", source: exchange.source, quote: nil,
+                                     answer: exchange.answer)
+        }
         live2DPanel = panel
+        keepCompanionOffAssistant()
         return panel
     }
 
@@ -822,12 +944,18 @@ final class Application: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
             access.setEnabled(feature, false)
             return
         }
+        _ = askToTurnOn(feature)
+    }
+
+    /// Shows what a feature sends and turns it on when the reader agrees.
+    private func askToTurnOn(_ feature: OnlineFeature) -> Bool {
+        let access = OnlineAccess.shared
         let alert = NSAlert()
         alert.messageText = "打开「\(feature.title)」？"
         alert.informativeText = feature.consent + "\n\n可以随时在「DD Reader › 联网功能」里关掉。"
         alert.addButton(withTitle: "打开")
         alert.addButton(withTitle: "取消")
-        guard alert.runModal() == .alertFirstButtonReturn else { return }
+        guard alert.runModal() == .alertFirstButtonReturn else { return false }
         access.setEnabled(feature, true)
         if access.lastSaveFailed {
             let warning = NSAlert()
@@ -835,6 +963,7 @@ final class Application: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
             warning.informativeText = "这次打开仍然有效，但重启后会恢复为关闭。"
             warning.runModal()
         }
+        return true
     }
 
     @objc private func openNotionSendQueueMenu() {
