@@ -3,7 +3,7 @@ import AppKit
 /// 关于你的记忆: everything DD助手 and the reading companion remember about the reader, to look
 /// through, correct and delete.
 @MainActor
-final class UserMemoryWindowController: NSWindowController, NSTextFieldDelegate {
+final class UserMemoryWindowController: NSWindowController, NSSearchFieldDelegate {
     private let store: UserMemoryStore
     private let progress: () -> [String]
     let searchField = NSSearchField()
