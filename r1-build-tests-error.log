@@ -1,0 +1,9 @@
+/private/tmp/ddr-library/src/Tests/DDReaderTests/LibraryTests.swift:410:21: error: 'LibraryItem' is ambiguous for type lookup in this context
+408 |         let (view, window, _) = try makeView(filled(folder))
+409 |         defer { window.close() }
+410 |         var opened: LibraryItem?
+    |                     `- error: 'LibraryItem' is ambiguous for type lookup in this context
+411 |         view.onOpen = { opened = $0 }
+412 |         view.search(for: "file6")
+
+DDReader.LibraryItem:1:17: note: found this candidate
