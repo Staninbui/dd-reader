@@ -1,0 +1,6 @@
+pixel-1: ✔ Test run with 20 tests in 1 suite passed after 0.159 seconds.
+pixel-2: ✔ Test run with 20 tests in 1 suite passed after 0.161 seconds.
+pixel-3: ✔ Test run with 20 tests in 1 suite passed after 0.178 seconds.
+voice: ✔ Test run with 22 tests in 1 suite passed after 0.117 seconds.
+all: ✔ Test run with 521 tests in 50 suites passed after 31.028 seconds.
+column: ✔ Test run with 8 tests in 1 suite passed after 1.456 seconds.

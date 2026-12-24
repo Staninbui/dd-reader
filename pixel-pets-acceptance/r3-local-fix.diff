@@ -1,0 +1,13 @@
+diff --git a/Tests/DDReaderTests/PixelCompanionTests.swift b/Tests/DDReaderTests/PixelCompanionTests.swift
+index 935b329..a6842ff 100644
+--- a/Tests/DDReaderTests/PixelCompanionTests.swift
++++ b/Tests/DDReaderTests/PixelCompanionTests.swift
+@@ -348,7 +348,7 @@ struct PixelCompanionTests {
+         #expect(PixelStageView.scale(width: 96, height: 104, in: CGSize(width: 160, height: 240), backing: 1) == 1)
+     }
+ 
+-    @Test func aPetStillHasRoomOnTopOfTheControls() {
++    @MainActor @Test func aPetStillHasRoomOnTopOfTheControls() {
+         // The controls take about 180 of the panel's 460 points.
+         let height = Live2DPanelController.controlsHeight - 180
+         #expect(PixelStageView.scale(width: 96, height: 104, in: CGSize(width: 307, height: height), backing: 1) == 2)

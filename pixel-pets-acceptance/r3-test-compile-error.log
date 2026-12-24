@@ -1,0 +1,1 @@
+/private/tmp/ddr-pets/Tests/DDReaderTests/PixelCompanionTests.swift:353:44: error: main actor-isolated class property 'controlsHeight' can not be referenced from a nonisolated context
