@@ -36,7 +36,7 @@ enum AssistantTool: String, CaseIterable, Sendable {
         switch self {
         case .searchBook: "在用户打开的这本书里按关键词找相关的页。关键词用书的语言写，英文书用英文词。"
         case .readPages: "读这本书的几页原文，一次最多 4 页。页码是文件页，从 1 开始。"
-        case .searchNotes: "找用户自己写过的笔记，包括别的书里的。"
+        case .searchNotes: "找用户自己写过的笔记、便签和文本框，包括别的书里的。"
         case .searchLibrary: "在用户的书库里找书和论文：按书名、作者、合集和开头几页的文字找。query 留空就列出最近读的。只有书目和进度，没有正文。"
         case .suggestBooks: "把一本或几本书的「打开」按钮放到回答下面，让用户自己点。books 是 search_library 给出的编号。"
         case .goToPage: "把书翻到某一页给用户看。只在用户要求翻页时用。"
@@ -332,6 +332,16 @@ struct AssistantCallParts {
 
 // MARK: - Prompt
 
+extension PageItemKind {
+    /// How it is named to the model, whatever the app's language.
+    var nameForModel: String {
+        switch self {
+        case .sticky: "便签" // kept: for the model
+        case .textBox: "文本框" // kept: for the model
+        }
+    }
+}
+
 /// What the model is told and shown. Everything read from a book or a note sits inside tags
 /// and is called material; the rules that matter are kept by the app, not by these words.
 enum AssistantPrompt {
@@ -401,6 +411,10 @@ enum AssistantPrompt {
 
     static func note(_ note: AssistantNoteRef) -> String {
         let place = note.sameBook ? "这本书" : "《\(neutralize(note.book))》"
+        if let kind = note.kind {
+            return "<note id=\"\(note.shortID)\" from=\"\(place)\" page=\"\(note.page)\" kind=\"\(kind.nameForModel)\">"
+                + "写在页面上的：\(clip(neutralize(note.thought), 600))</note>"
+        }
         var words = "原文：\(clip(neutralize(note.quote), 300))"
         if !note.thought.isEmpty { words += "\n想法：\(clip(neutralize(note.thought), 600))" }
         return "<note id=\"\(note.shortID)\" from=\"\(place)\" page=\"\(note.page)\">\(words)</note>"

@@ -70,15 +70,21 @@ final class AssistantBridge: AssistantHosting {
         beforeNotes?()
         let here = libraryIsShown() ? [] : reader.currentFingerprint.map { notes.notes(for: $0) } ?? []
         let known = Set(here.map(\.id))
-        func refs(_ list: [ReadingNote], sameBook: Bool) -> [AssistantNoteRef] {
-            list.sorted { $0.updatedAt > $1.updatedAt }.map { note in
-                AssistantNoteRef(id: note.id, book: NotionNoteSendPayload.strippedBookName(from: note.documentTitle),
-                                 sameBook: sameBook, page: note.source.pageIndex + 1,
-                                 quote: note.source.normalizedQuote, thought: note.thought,
-                                 fingerprint: note.documentFingerprint)
-            }
+        let open = libraryIsShown() ? nil : reader.currentFingerprint
+        var refs: [(ref: AssistantNoteRef, at: Date)] = (here + notes.notes.filter { !known.contains($0.id) }).map { note in
+            (ref: AssistantNoteRef(id: note.id, book: NotionNoteSendPayload.strippedBookName(from: note.documentTitle),
+                                   sameBook: known.contains(note.id), page: note.source.pageIndex + 1,
+                                   quote: note.source.normalizedQuote, thought: note.thought,
+                                   fingerprint: note.documentFingerprint), at: note.updatedAt)
         }
-        return refs(here, sameBook: true) + refs(notes.notes.filter { !known.contains($0.id) }, sameBook: false)
+        for item in notes.writtenPageItems {
+            let name = notes.documents[item.documentFingerprint]?.displayName ?? tr("未命名文档")
+            let ref = AssistantNoteRef(id: item.id, book: NotionNoteSendPayload.strippedBookName(from: name),
+                                       sameBook: item.documentFingerprint == open, page: item.pageIndex + 1, quote: "",
+                                       thought: item.text, fingerprint: item.documentFingerprint, kind: item.kind)
+            refs.append((ref: ref, at: item.updatedAt))
+        }
+        return refs.sorted { $0.ref.sameBook != $1.ref.sameBook ? $0.ref.sameBook : $0.at > $1.at }.map(\.ref)
     }
 
     func progressLines() -> [String] { ReadingProgressMemory.lines(history.records, limit: 6) }
@@ -87,6 +93,7 @@ final class AssistantBridge: AssistantHosting {
         guard let library else { return [] }
         var counts: [String: Int] = [:]
         for note in notes.notes { counts[note.documentFingerprint, default: 0] += 1 }
+        for item in notes.writtenPageItems { counts[item.documentFingerprint, default: 0] += 1 }
         return library.items.sorted { $0.lastTouched > $1.lastTouched }.map { item in
             AssistantLibraryBook(
                 id: item.id, fingerprint: item.fingerprint, title: item.shownTitle, authors: item.authorLine,
@@ -133,6 +140,14 @@ final class AssistantBridge: AssistantHosting {
         }
         keepingFocus { reader.jump("\(page)") }
         return true
+    }
+
+    @discardableResult
+    func visitNote(_ note: AssistantNoteRef) -> Bool {
+        guard note.kind != nil else { return visit(page: note.page, quote: note.quote) }
+        var found = false
+        keepingFocus { found = reader.jumpToPageItem(id: note.id) }
+        return found
     }
 
     func goBack() {

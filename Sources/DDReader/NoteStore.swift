@@ -671,21 +671,23 @@ final class NoteStore {
 
     func notedDocuments() -> [NotedDocumentSummary] {
         let grouped = Dictionary(grouping: notes, by: \.documentFingerprint)
+        let items = Dictionary(grouping: writtenPageItems, by: \.documentFingerprint)
         var summaries: [NotedDocumentSummary] = []
-        for (fp, docNotes) in grouped where !docNotes.isEmpty {
+        for fp in Set(grouped.keys).union(items.keys) {
+            let docNotes = grouped[fp] ?? [], docItems = items[fp] ?? []
             // Skip fingerprints that have already been linked into a newer target document so users see the active one.
             let meta = documents[fp]
             let displayName = meta?.displayName ?? docNotes.first?.documentTitle ?? tr("未命名文档")
             let lastPath = meta?.lastPath ?? ""
             let pageCount = meta?.pageCount ?? docNotes.first?.pageCount ?? 1
             let available = !lastPath.isEmpty && FileManager.default.isReadableFile(atPath: lastPath)
-            let updatedAt = max(meta?.updatedAt ?? .distantPast, docNotes.map(\.updatedAt).max() ?? .distantPast)
+            let updatedAt = (docNotes.map(\.updatedAt) + docItems.map(\.updatedAt)).reduce(meta?.updatedAt ?? .distantPast, max)
             summaries.append(NotedDocumentSummary(
                 fingerprint: fp,
                 displayName: displayName,
                 lastPath: lastPath,
                 pageCount: pageCount,
-                noteCount: docNotes.count,
+                noteCount: docNotes.count + docItems.count,
                 fileAvailable: available,
                 updatedAt: updatedAt
             ))

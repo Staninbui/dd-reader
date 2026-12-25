@@ -10,7 +10,7 @@ struct AssistantBook: Equatable, Sendable {
     let pageCount: Int
 }
 
-/// One of the reader's notes, from this book or another.
+/// One of the reader's notes, sticky notes or text boxes, from this book or another.
 struct AssistantNoteRef: Equatable, Sendable {
     let id: UUID
     let book: String
@@ -20,6 +20,9 @@ struct AssistantNoteRef: Equatable, Sendable {
     let thought: String
     /// The book it hangs on, to open it from the library.
     var fingerprint = ""
+    /// Set for a sticky note or text box: it has a place on the page and no quote. Those are
+    /// read and shown here; the reader changes them on the page.
+    var kind: PageItemKind?
 
     /// How the model names a note: short, and useless outside this app.
     var shortID: String { String(id.uuidString.prefix(8)).lowercased() }
