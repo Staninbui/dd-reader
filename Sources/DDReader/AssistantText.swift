@@ -146,7 +146,9 @@ enum AssistantStyle {
         case let .page(number):
             // A page the book does not have is shown, but leads nowhere.
             guard number >= 1, number <= pageCount else {
-                return NSAttributedString(string: "（第 \(number) 页，书里没有这一页）", attributes: style)
+                // In the library there is no book to turn pages in.
+                let words = pageCount == 0 ? "（第 \(number) 页）" : "（第 \(number) 页，书里没有这一页）"
+                return NSAttributedString(string: words, attributes: style)
             }
             return mark(.page(number), "第 \(number) 页", style)
         case let .note(id):
@@ -269,7 +271,8 @@ final class AssistantInputView: NSTextView {
     var onSubmit: (() -> Void)?
     var onCancel: (() -> Void)?
     var onEdit: (() -> Void)?
-    var placeholder = "问这本书，或者「记一笔：…」" { didSet { needsDisplay = true } }
+    var onFocus: ((Bool) -> Void)?
+    var placeholder = "" { didSet { needsDisplay = true } }
 
     override func keyDown(with event: NSEvent) {
         // Enter and Esc belong to the input method while it is composing.
@@ -289,6 +292,18 @@ final class AssistantInputView: NSTextView {
         default:
             super.keyDown(with: event)
         }
+    }
+
+    override func becomeFirstResponder() -> Bool {
+        let accepted = super.becomeFirstResponder()
+        if accepted { onFocus?(true) }
+        return accepted
+    }
+
+    override func resignFirstResponder() -> Bool {
+        let accepted = super.resignFirstResponder()
+        if accepted { onFocus?(false) }
+        return accepted
     }
 
     override func didChangeText() {

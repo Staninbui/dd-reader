@@ -9,8 +9,9 @@ enum OnlineFeature: String, CaseIterable, Sendable {
     case aiExplanation
     /// Send the page on screen and the chat to the AI service when chatting with the companion.
     case readingCompanion
-    /// Send the page, pages it looks up and the chat to the AI service when asking DD助手.
-    case assistant
+    /// Send the page, pages it looks up, library titles and the chat to the AI service when asking
+    /// DD助手. Named anew when the library was added, so an earlier yes does not cover it.
+    case assistant = "assistantAndLibrary"
 
     var title: String {
         switch self {
@@ -31,7 +32,7 @@ enum OnlineFeature: String, CaseIterable, Sendable {
         case .readingCompanion:
             "打开后，读书精灵可以用你在「AI 解释设置」里填写的云端服务聊天。你和精灵说话时，以及精灵主动搭话时，会发送当前这一页的文字（约 \(CompanionContext.pageLimit(local: false)) 字以内）、选中的文字、页码、最近几轮对话，以及「关于你的记忆」里和你们聊的事有关的几条。不会发送文件名、路径或笔记。主动搭话可以在精灵的右键菜单里关掉。费用由你的服务账户承担，精灵说的话可能出错。本机模型不需要打开这个开关。"
         case .assistant:
-            "打开后，DD助手可以用你在「AI 解释设置」里填写的云端服务回答。只有你提问时才会发送：你的问题和前面的对话、书名、当前这一页的文字、选中的文字，以及和问题有关的几条记忆。为了回答，它可能再读这本书的别的页，或者翻你的笔记，读到的内容也会发过去。输入框上面的「第几页」「整篇」「我的笔记」可以分别关掉。不会发送 PDF 文件、文件路径，也不会发送密码和 key。费用由你的服务账户承担，长对话和搜全书会多花一些，回答可能出错。本机模型不需要打开这个开关。"
+            "打开后，DD助手可以用你选的云端服务回答。只有你提问时才会发送：你的问题和前面的对话、书名、当前这一页的文字、选中的文字，以及和问题有关的几条记忆。为了回答，它可能再读这本书的别的页，或者翻你的笔记，读到的内容也会发过去。在书库里提问时，会发送书库里有多少份文件、最近读的几本的书名和进度；它找书时，还会看到找到的那几本的作者、合集和开头约 240 字。输入框里的「第几页」「整篇」「我的笔记」「书库」可以分别关掉。填 key 和选模型时，会向这个服务要一次模型列表。不会发送 PDF 文件、文件路径，也不会发送密码和 key。费用由你的服务账户承担，长对话和搜全书会多花一些，回答可能出错。本机模型不需要打开这个开关。"
         }
     }
 }

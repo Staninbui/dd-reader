@@ -333,6 +333,18 @@ final class ReadingWorkspace: NSView {
 
     @objc private func openAssistantFromEdge() { showAssistant() }
 
+    /// Takes the panel back from beside the library.
+    func reclaimAssistant() {
+        guard let assistant, assistant.superview !== self else { return }
+        addSubview(assistant, positioned: .below, relativeTo: resizer)
+        arrange()
+    }
+
+    /// The sidebar's width as it is, or would be when it opens.
+    var dockedWidth: CGFloat {
+        sidebarWidth.map { Self.width(asked: $0, in: bounds.width) } ?? min(360, max(280, floor(bounds.width * 0.34)))
+    }
+
     /// Wide enough for the tabs, never so wide that the page has no room.
     static func width(asked: CGFloat, in total: CGFloat) -> CGFloat {
         floor(min(max(280, asked), 520, max(280, total - 360)))
@@ -379,8 +391,7 @@ final class ReadingWorkspace: NSView {
             sidebarTabs.selectedSegment = SidebarTab.query.rawValue
         }
         let docked = sidebarOpen
-        let automatic = min(360, max(280, floor(bounds.width * 0.34)))
-        let width = docked ? sidebarWidth.map { Self.width(asked: $0, in: bounds.width) } ?? automatic : 0
+        let width = docked ? dockedWidth : 0
         stacked = !outline.isHidden && docked && bounds.width - width < 410
         let left = outline.isHidden || stacked ? 0 : min(245, max(164, floor(bounds.width * 0.22)))
         let frame = CGRect(x: left, y: 0, width: max(1, bounds.width - width - left), height: bounds.height)
@@ -466,10 +477,13 @@ final class ReadingWorkspace: NSView {
                                         width: rightWidth, height: max(0, rightHeight - headerHeight))
             notesSidebar.layoutSubtreeIfNeeded()
         }
-        assistant?.isHidden = !assistantOpen
-        if assistantOpen {
-            assistant?.frame = CGRect(x: reader.view.frame.maxX, y: 0,
-                                      width: rightWidth, height: max(0, rightHeight - headerHeight))
+        // While the library is on screen the panel stands beside it instead.
+        if let assistant, assistant.superview === self {
+            assistant.isHidden = !assistantOpen
+            if assistantOpen {
+                assistant.frame = CGRect(x: reader.view.frame.maxX, y: 0,
+                                         width: rightWidth, height: max(0, rightHeight - headerHeight))
+            }
         }
 
         if showingNotes {

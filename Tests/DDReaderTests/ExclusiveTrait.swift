@@ -44,6 +44,7 @@ private let temporaryStoreDirectory: URL = {
                              ("DDREADER_ONLINE_ACCESS_PATH", "online-access.json"),
                              ("DDREADER_AI_CONFIG_PATH", "ai-service.json"),
                              ("DDREADER_ASSISTANT_PATH", "assistant"),
+                             ("DDREADER_ASSISTANT_MODEL_PATH", "assistant-model.json"),
                              ("DDREADER_USER_MEMORY_PATH", "user-memory.json"),
                              ("DDREADER_TRANSLATION_LANGUAGES_PATH", "translation-languages.json")] {
         setenv(variable, directory.appendingPathComponent(file).path, 1)

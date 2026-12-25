@@ -303,7 +303,6 @@ final class MainToolbar: NSObject, NSToolbarDelegate {
         findItem.isEnabled = documentOpen || inLibrary
         findItem.toolTip = inLibrary ? "搜索书库 ⌘F" : "文内查找 ⌘F"
         notesButton.isEnabled = !inLibrary
-        assistantButton.isEnabled = !inLibrary
         modeGroup?.isEnabled = documentOpen
         applyHistoryState()
         let name = documentName.map {

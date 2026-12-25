@@ -18,9 +18,44 @@ struct AssistantNoteRef: Equatable, Sendable {
     let page: Int
     let quote: String
     let thought: String
+    /// The book it hangs on, to open it from the library.
+    var fingerprint = ""
 
     /// How the model names a note: short, and useless outside this app.
     var shortID: String { String(id.uuidString.prefix(8)).lowercased() }
+}
+
+/// A file in the library as the assistant sees it: what is known about it, not what is in it.
+struct AssistantLibraryBook: Equatable, Sendable {
+    let id: UUID
+    let fingerprint: String
+    let title: String
+    var authors = ""
+    var year: Int?
+    var kind = ""
+    /// Where reading stopped, counted from one. Nil when it was never opened.
+    var page: Int?
+    var pageCount = 0
+    var finished = false
+    var notes = 0
+    var collections: [String] = []
+    /// The first pages, only for searching and for a short piece in a search result.
+    var opening = ""
+
+    var shortID: String { String(id.uuidString.prefix(8)).lowercased() }
+
+    /// `读到第 12 页，共 200 页`
+    var progressLine: String {
+        if finished { return "读完了" }
+        guard let page else { return "还没开始读" }
+        return pageCount > 0 ? "读到第 \(page) 页，共 \(pageCount) 页" : "读到第 \(page) 页"
+    }
+}
+
+/// Where a conversation belongs: one book, or the library when no book is on screen.
+enum AssistantPlace {
+    static let library = "library"
+    static let libraryTitle = "书库"
 }
 
 // MARK: - What the assistant can propose or do
@@ -68,6 +103,13 @@ enum AssistantExportTarget: String, Codable, CaseIterable, Sendable {
     }
 }
 
+/// A book the assistant suggests, with a button that opens it.
+struct AssistantBookBrief: Codable, Equatable, Sendable {
+    let id: UUID
+    let title: String
+    let detail: String
+}
+
 /// What an export would write, worked out by the app before anything is written.
 struct AssistantExportPlan: Codable, Equatable, Sendable {
     let target: AssistantExportTarget
@@ -93,6 +135,8 @@ struct AssistantAction: Codable, Equatable, Identifiable, Sendable {
         case highlight(page: Int, text: String)
         case remember(String)
         case visit(page: Int)
+        /// Books to open. Nothing waits for an answer: the button is there when the reader wants it.
+        case books([AssistantBookBrief])
     }
 
     enum State: Codable, Equatable, Sendable {
@@ -129,7 +173,9 @@ struct AssistantAction: Codable, Equatable, Identifiable, Sendable {
         case let .highlight(page, _): "高亮第 \(page) 页选中的文字"
         case .remember: "记住一件事"
         case let .visit(page): "翻到第 \(page) 页"
+        case let .books(list): "列出 \(list.count) 本书的打开按钮"
         }
+        if case .books = content { return what }
         let outcome: String = switch state {
         case .proposed: "等用户点头"
         case .done: "已完成"
@@ -175,17 +221,48 @@ struct AssistantConversation: Codable, Equatable, Identifiable, Sendable {
     let id: UUID
     let createdAt: Date
     var messages: [AssistantMessage]
+    /// The book's title when the talk began. Files from the first version do not have it.
+    var book: String?
+    var archived: Bool?
 
-    init(at date: Date = Date()) {
+    init(at date: Date = Date(), book: String? = nil) {
         id = UUID()
         createdAt = date
         messages = []
+        self.book = book
     }
+
+    var isArchived: Bool { archived == true }
+    var touchedAt: Date { messages.last?.createdAt ?? createdAt }
 
     var title: String {
         let first = messages.first { $0.role == .user }?.text ?? "新对话"
         let line = ExplainRequest.collapse(first)
         return line.count > 24 ? String(line.prefix(24)) + "…" : line
+    }
+}
+
+/// One line of 全部对话.
+struct AssistantTalkRow: Equatable, Identifiable, Sendable {
+    let id: UUID
+    let place: String
+    let title: String
+    let book: String
+    let date: Date
+    let archived: Bool
+
+    /// `刚刚`, `20 分钟前`, `3 小时前`, `昨天`, `3 天前`, then the date.
+    static func when(_ date: Date, now: Date = Date(), calendar: Calendar = .current) -> String {
+        let seconds = now.timeIntervalSince(date)
+        if seconds < 60 { return "刚刚" }
+        if seconds < 3600 { return "\(Int(seconds / 60)) 分钟前" }
+        let days = calendar.dateComponents([.day], from: calendar.startOfDay(for: date), to: calendar.startOfDay(for: now)).day ?? 0
+        if days <= 0 { return "\(Int(seconds / 3600)) 小时前" }
+        if days == 1 { return "昨天" }
+        if days < 7 { return "\(days) 天前" }
+        let parts = calendar.dateComponents([.year, .month, .day], from: date)
+        let day = "\(parts.month ?? 0) 月 \(parts.day ?? 0) 日"
+        return parts.year == calendar.component(.year, from: now) ? day : "\(parts.year ?? 0) 年 \(day)"
     }
 }
 
@@ -358,8 +435,9 @@ final class AssistantChatStore {
         var conversations: [AssistantConversation]
     }
 
-    /// Older talks beyond this many are dropped from a book's file.
+    /// Older talks beyond this many are dropped from a book's file. Archived ones count apart.
     static let keep = 30
+    static let keepArchived = 100
 
     let directory: URL
     private(set) var lastSaveFailed = false
@@ -384,6 +462,14 @@ final class AssistantChatStore {
         return directory.appendingPathComponent((name.isEmpty ? "unknown" : name) + ".json")
     }
 
+    /// Every place that has talks, by its fingerprint.
+    func places() -> [String] {
+        let files = (try? FileManager.default.contentsOfDirectory(at: directory, includingPropertiesForKeys: nil)) ?? []
+        return files.filter { $0.pathExtension == "json" }.map { $0.deletingPathExtension().lastPathComponent }
+            // Files set aside have a second extension.
+            .filter { !$0.contains(".") }.sorted()
+    }
+
     /// Newest first.
     func load(_ fingerprint: String) -> [AssistantConversation] {
         let url = file(fingerprint)
@@ -400,7 +486,17 @@ final class AssistantChatStore {
     }
 
     func save(_ conversations: [AssistantConversation], for fingerprint: String) {
-        let kept = Array(conversations.filter { !$0.messages.isEmpty }.prefix(Self.keep))
+        var open = 0
+        var put = 0
+        let kept = conversations.filter { talk in
+            guard !talk.messages.isEmpty else { return false }
+            if talk.isArchived {
+                put += 1
+                return put <= Self.keepArchived
+            }
+            open += 1
+            return open <= Self.keep
+        }
         let url = file(fingerprint)
         if kept.isEmpty {
             try? FileManager.default.removeItem(at: url)
