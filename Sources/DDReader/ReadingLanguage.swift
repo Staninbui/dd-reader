@@ -93,6 +93,12 @@ struct ReadingLanguage: Hashable, Sendable {
         let wide = text.unicodeScalars.filter { LanguageDetector.isCJK($0) }.count
         return wide >= 10
     }
+
+    /// Too long to be an idiom, so no dictionary is asked about it. “On the other hand” still is.
+    static func isWholeSentence(_ text: String) -> Bool {
+        if text.split(whereSeparator: \.isWhitespace).count > 6 { return true }
+        return text.unicodeScalars.filter { LanguageDetector.isCJK($0) }.count >= 10
+    }
 }
 
 /// Which language a piece of text is in. Script decides first, because kana, hangul

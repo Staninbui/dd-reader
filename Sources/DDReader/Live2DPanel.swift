@@ -349,6 +349,12 @@ final class Live2DPanelController: NSWindowController, NSWindowDelegate {
 
     var isShown: Bool { window?.isVisible == true }
 
+    /// The screen the character and her balloon take, for the lookup card to keep out of.
+    var occupied: [CGRect] {
+        guard isShown, let window else { return [] }
+        return [window.frame] + (bubble.frame.map { [$0] } ?? [])
+    }
+
     /// Shows the character on the reading window without taking focus from the page.
     override func showWindow(_ sender: Any?) {
         guard let panel = window else { return }

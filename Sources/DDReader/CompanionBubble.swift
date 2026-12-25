@@ -231,6 +231,8 @@ final class CompanionBubble: NSObject, NSTextFieldDelegate {
     }
 
     var isBusy: Bool { mode != .hidden }
+    /// Where the balloon is on the screen, while it is up.
+    var frame: CGRect? { mode != .hidden && panel.isVisible ? panel.frame : nil }
 
     /// The line up in the balloon now, once she has started saying it.
     var currentLine: String { mode == .line ? full : "" }

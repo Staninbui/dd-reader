@@ -12,6 +12,8 @@ final class AIExplainBar: NSStackView {
     private let scroll = NSTextView.scrollableTextView()
     private lazy var scrollHeight = scroll.heightAnchor.constraint(equalToConstant: Self.noteHeight)
     var onLayout: (() -> Void)?
+    /// Put away with the rest of the details.
+    var folded = false { didSet { if folded != oldValue { render() } } }
     /// Takes the selection and its explanation to DD助手. Set by the app; without it there is no button.
     var onContinue: ((ExplainRequest, String) -> Void)? { didSet { render() } }
     var extraHeight: CGFloat { isHidden ? 0 : (scroll.isHidden ? 44 : scrollHeight.constant + 50) }
@@ -118,7 +120,7 @@ final class AIExplainBar: NSStackView {
             title = tr("重试")
             message = reason
         }
-        isHidden = model.state == .off || model.request == nil
+        isHidden = folded || model.state == .off || model.request == nil
         label.stringValue = heading
         label.toolTip = heading
         action.title = title

@@ -11,15 +11,24 @@ struct TranslationTests {
         return view.subviews.lazy.compactMap { button(name, $0) }.first
     }
 
-    @Test func selectionOffersTranslationWithoutChangingPDF() throws {
+    @Test func selectionOffersTranslationWithoutChangingPDF() async throws {
         _ = NSApplication.shared
         let reader = Reader()
-        let panel = PreviewBar(reader: reader)
+        let session = DictionarySession(service: TestDictionary(["throughput": "throughput noun 吞吐量"]), speaker: Speaker())
+        let service = FixtureTranslator()
+        let model = TranslationModel(service: service)
+        let panel = PreviewBar(reader: reader, dictionary: session, translation: model)
         reader.view.document = PDFDocument(data: ColumnSample.rows.pdf())
         let page = try #require(reader.view.currentPage)
         reader.preview(at: reader.view.convert(CGPoint(x: 230, y: 714), from: page))
         let selection = try #require(reader.view.currentSelection)
+        await session.search("throughput").value
+        // The entry explains it already, so nothing is translated until asked for.
+        #expect(service.inputs.isEmpty)
+        panel.showDetails(true)
         try #require(button("翻译选区", panel)).performClick(nil)
+        await model.pending?.value
+        #expect(service.inputs == ["throughput"])
         #expect(reader.view.currentSelection === selection)
         reader.expandSentence()
         #expect(reader.previewResult?.raw == ColumnSample.left.joined(separator: "\n"))
@@ -183,10 +192,11 @@ extension TranslationTests {
         await model.pending?.value
         space.togglePin()
         space.layoutSubtreeIfNeeded()
-        let bar = try #require(space.panel.arrangedSubviews.compactMap { $0 as? TranslationBar }.first)
-        let offset = space.panel.convert(bar.bounds, from: bar)
+        let lead = space.panel.lead
+        #expect(lead.translatedText.hasPrefix("译："))
+        let offset = space.panel.convert(lead.bounds, from: lead)
         let distance = space.panel.isFlipped ? offset.minY : space.panel.bounds.maxY - offset.maxY
-        #expect(distance < 275)
+        #expect(distance < 40)
     }
 
     @Test nonisolated func numericPrefixIsNotAnExactMatch() async throws {

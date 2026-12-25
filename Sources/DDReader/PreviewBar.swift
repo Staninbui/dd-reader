@@ -1,8 +1,19 @@
 import PDFKit
 
+/// The lookup card. It opens with the answer alone: a sentence's translation, or the first line
+/// or two of a word's entry, over the buttons that keep it. 详情 opens the rest: the box to
+/// correct the text in, the edges of a sentence, the whole entry, and AI 解释. In the pinned
+/// sidebar there is room, so the rest is always there.
 final class PreviewBar: NSStackView, NSTextFieldDelegate {
     private let dictionary: DictionarySession
-    private let original = NSTextField(labelWithString: "")
+    /// The looked-up word, or for a sentence only which language goes into which: the sentence
+    /// itself is marked on the page.
+    private let heading = NSTextField(labelWithString: "")
+    private let sound = NSTextField(labelWithString: "")
+    private let say = IconButton(symbol: "speaker.wave.2.fill", label: tr("发音"))
+    private let more = NSButton(title: tr("详情"), target: nil, action: nil)
+    private let headRow = NSStackView()
+    let lead = LookupLead()
     private let query = NSTextField()
     private let location = NSTextField(labelWithString: "")
     private let preview = NSButton(title: tr("预览选区"), target: nil, action: nil)
@@ -36,16 +47,39 @@ final class PreviewBar: NSStackView, NSTextFieldDelegate {
     var onUserPreview: (() -> Void)?
     private(set) var pinned = false
     private(set) var hasContent = false
+    /// Opened with 详情. A new selection starts closed again.
+    private(set) var detailed = false
+    var showsDetails: Bool { pinned || detailed }
+    /// What is looked up now, as last selected or corrected.
+    private(set) var queryText = ""
+    private var contentWidth: CGFloat = 336
+    /// The dictionary may still turn out to have nothing in the reader's language, and then the
+    /// translation is asked for. Off for words only passed over with the button held.
+    private var mayTranslate = false
+    /// Several parts change together: the top of the card is written once, at the end.
+    private var updating = false
+    static let headHeight: CGFloat = 24
+
+    /// The card's height at the width it was fitted to, with 10 above and below the rows.
     var preferredHeight: CGFloat {
-        if reader?.previewResult == nil { return 94 + noteComposer.extraHeight }
-        return 204
-            + (noteActionRow.isHidden ? 0 : 28)
-            + translationRow.extraHeight
-            + aiRow.extraHeight
-            + dictionaryRow.extraHeight
-            + (edges.isHidden ? 0 : 28)
-            + (hint.isHidden ? 0 : 34)
-            + noteComposer.extraHeight
+        var rows: [CGFloat] = [Self.headHeight]
+        if !lead.isHidden { rows.append(lead.height) }
+        if !hint.isHidden { rows.append(ceil(hint.intrinsicContentSize.height)) }
+        if !rangeRow.isHidden { rows.append(22) }
+        if !queryRow.isHidden { rows.append(24) }
+        if !noteActionRow.isHidden { rows.append(24) }
+        if !dictionaryRow.isHidden { rows.append(dictionaryRow.cardHeight) }
+        return 20 + rows.reduce(0, +) + spacing * CGFloat(rows.count - 1)
+            + noteComposer.extraHeight + translationRow.extraHeight + aiRow.extraHeight
+    }
+
+    /// Wraps the text for a card of this width, so that its height is right before it is laid out.
+    func fit(width: CGFloat) {
+        guard width > 60, abs(width - contentWidth) > 0.5 else { return }
+        contentWidth = width
+        lead.fit(width: width)
+        hint.preferredMaxLayoutWidth = width
+        fitHead()
     }
     private let edges = NSSegmentedControl(labels: [tr("起点 ←"), tr("起点 →"), tr("终点 ←"), tr("终点 →")],
                                           trackingMode: .momentary, target: nil, action: nil)
@@ -74,18 +108,30 @@ final class PreviewBar: NSStackView, NSTextFieldDelegate {
         spacing = 5
         query.usesSingleLineMode = true
         query.font = .systemFont(ofSize: 14, weight: .medium)
-        original.font = .systemFont(ofSize: 12)
-        original.textColor = Theme.textSecondary
+        heading.lineBreakMode = .byTruncatingTail
+        heading.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+        sound.font = .systemFont(ofSize: 12)
+        sound.textColor = Theme.textSecondary
+        sound.lineBreakMode = .byTruncatingTail
+        sound.setContentCompressionResistancePriority(.init(240), for: .horizontal)
         hint.font = .systemFont(ofSize: 12)
         hint.textColor = Theme.textSecondary
-        for button in [pin, close] { button.target = self }
+        hint.isSelectable = false
+        hint.preferredMaxLayoutWidth = contentWidth
+        for button in [pin, close, say] { button.target = self }
+        say.action = #selector(speak)
+        more.controlSize = .small
+        more.isBordered = false
+        more.font = .systemFont(ofSize: 12, weight: .medium)
+        more.contentTintColor = .controlAccentColor
+        more.imagePosition = .imageTrailing
+        more.target = self
+        more.action = #selector(toggleDetails)
         close.action = #selector(closePanel)
         pin.action = #selector(togglePin)
         updatePin()
         preview.target = self
         preview.action = #selector(showSelection)
-        original.lineBreakMode = .byTruncatingTail
-        original.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
         location.font = .monospacedDigitSystemFont(ofSize: 12, weight: .medium)
         location.textColor = Theme.textSecondary
         query.setAccessibilityLabel(tr("查询文本"))
@@ -121,9 +167,10 @@ final class PreviewBar: NSStackView, NSTextFieldDelegate {
         let locationPill = SurfaceView(fill: Theme.insetSurface, radius: 8)
         locationPill.embed(location, insets: NSEdgeInsets(top: 1, left: 6, bottom: 1, right: 6))
         self.locationPill = locationPill
-        let sourceRow = NSStackView(views: [original, NSView(), locationPill, pin, close])
-        sourceRow.spacing = 5
-        for item in [query, expand] { queryRow.addArrangedSubview(item) }
+        for item in [heading, sound, say, NSView(), expand, more, pin, close] { headRow.addArrangedSubview(item) }
+        headRow.spacing = 5
+        headRow.heightAnchor.constraint(equalToConstant: Self.headHeight).isActive = true
+        for item in [query, locationPill] { queryRow.addArrangedSubview(item) }
         for item in [highlightButton, noteButton, askButton, assistantButton, NSView()] { noteActionRow.addArrangedSubview(item) }
         noteActionRow.spacing = 6
         noteActionRow.isHidden = true
@@ -143,13 +190,24 @@ final class PreviewBar: NSStackView, NSTextFieldDelegate {
         assistantButton.imagePosition = .noImage
         // The note editor opens right under 记一笔, above the reference rows, and takes the
         // spare height while it is open; the dictionary, translation and AI rows stay below.
-        for row in [sourceRow, hint, queryRow, noteActionRow, noteComposer, rangeRow, dictionaryRow, translationRow, aiRow] {
+        for row in [headRow, lead, hint, rangeRow, queryRow, noteActionRow, noteComposer, dictionaryRow, translationRow, aiRow] {
             addArrangedSubview(row)
             row.widthAnchor.constraint(equalTo: widthAnchor).isActive = true
         }
         translationRow.onLayout = { [weak self] in self?.relayout() }
         aiRow.onLayout = { [weak self] in self?.relayout() }
         dictionaryRow.onLayout = { [weak self] in self?.relayout() }
+        translationRow.host = self
+        translationRow.onStateChange = { [weak self] in self?.refreshLead() }
+        dictionaryRow.onRender = { [weak self] in
+            self?.refreshLead()
+            self?.translateIfUnexplained()
+        }
+        lead.onAction = { [weak self] in
+            guard let self else { return }
+            self.window?.makeFirstResponder(self.reader?.view)
+            self.translationRow.lead()
+        }
         translationRow.onTranslationChange = { [weak self] text in
             self?.noteComposer.updateAvailableTranslation(text)
         }
@@ -186,6 +244,131 @@ final class PreviewBar: NSStackView, NSTextFieldDelegate {
     override func layout() {
         shortenActions()
         super.layout()
+        // Outside the workspace nobody fits the card to its width first.
+        if bounds.width > 60, abs(bounds.width - contentWidth) > 0.5 {
+            fit(width: bounds.width)
+            DispatchQueue.main.async { [weak self] in self?.onLayout?() }
+        }
+    }
+
+    // MARK: The top of the card
+
+    @objc private func speak() {
+        window?.makeFirstResponder(reader?.view)
+        dictionaryRow.speak()
+    }
+
+    @objc private func toggleDetails() {
+        window?.makeFirstResponder(reader?.view)
+        showDetails(!detailed)
+    }
+
+    func showDetails(_ open: Bool) {
+        detailed = open
+        updateRows()
+        refreshLead()
+        relayout()
+    }
+
+    /// Which rows are there, from the selection and from 详情.
+    private func updateRows() {
+        let result = reader?.previewResult
+        let pending = reader?.needsConfirmation == true
+        let scope = reader?.sentence
+        rangeRow.isHidden = scope == nil || !(showsDetails || pending)
+        edges.isHidden = scope == nil
+        // An uncertain word break is corrected in the box, so it is there right away.
+        queryRow.isHidden = result == nil || !(showsDetails || result?.needsReview == true)
+        dictionaryRow.isHidden = result == nil || pending || !showsDetails
+        translationRow.folded = !showsDetails
+        aiRow.folded = !showsDetails
+        lead.expanded = showsDetails
+    }
+
+    private func leadContent() -> LookupLead.Content {
+        var content = LookupLead.Content()
+        guard reader?.previewResult != nil, reader?.needsConfirmation != true, !queryText.isEmpty else { return content }
+        let asked = translationRow.automatic
+        if asked, let text = translationRow.currentTranslatedText { content.translation = text }
+        let entry = dictionary.found && !dictionary.isSentence
+        // The whole entry is right below while the details are open.
+        if entry, !showsDetails { content.gloss = Gloss.short(dictionary.definition).lines.joined(separator: "\n") }
+        guard content.translation.isEmpty, !entry else { return content }
+        if asked {
+            let status = translationRow.status
+            content.note = status.message
+            if translationRow.isStuck { content.action = status.title }
+        } else if !showsDetails {
+            content.note = dictionary.definition
+            // Nothing by itself for a doubtful selection, but one press away.
+            if translationRow.hasSource, !translationRow.pair.isIdentity, !dictionary.searching {
+                content.action = translationRow.status.title
+            }
+        }
+        return content
+    }
+
+    private func refreshLead() {
+        guard !updating else { return }
+        let before = lead.isHidden ? 0 : lead.height
+        lead.show(leadContent())
+        lead.isHidden = lead.content.isEmpty
+        refreshHead()
+        if before != (lead.isHidden ? 0 : lead.height) { relayout() }
+    }
+
+    private func refreshHead() {
+        let shown = reader?.previewResult != nil
+        let whole = shown && ReadingLanguage.isWholeSentence(queryText)
+        if !shown {
+            heading.stringValue = tr("查询")
+        } else if whole, translationRow.hasSource {
+            heading.stringValue = translationRow.names
+        } else {
+            heading.stringValue = queryText.split(whereSeparator: \.isWhitespace).joined(separator: " ")
+        }
+        let named = shown && !whole
+        heading.font = named ? .systemFont(ofSize: 15, weight: .semibold) : .systemFont(ofSize: 12, weight: .medium)
+        heading.textColor = named ? .labelColor : Theme.textSecondary
+        heading.toolTip = shown ? reader?.previewResult?.raw : nil
+        say.isHidden = !shown || !dictionaryRow.canSpeak
+        expand.isHidden = !shown
+        more.isHidden = !shown || pinned
+        let title = detailed ? tr("收起") : lead.isCut ? tr("展开全文") : tr("详情")
+        if more.title != title { more.title = title }
+        more.image = Theme.symbol(detailed ? "chevron.up" : "chevron.down", title, size: 10)
+        more.toolTip = detailed ? tr("只留译文或释义") : tr("完整词条、改选区、重新翻译和 AI 解释")
+        fitHead()
+    }
+
+    /// How the word is said, and the form the entry is under when that is another one.
+    /// It gives way when the word and the buttons need the room.
+    private func fitHead() {
+        var said: [String] = []
+        if dictionary.found, !dictionary.isSentence {
+            let mark = Gloss.short(dictionary.definition).sound
+            let base = dictionary.term.caseInsensitiveCompare(PhraseCandidates.cleaned(queryText)) == .orderedSame ? "" : dictionary.term
+            let both = [base, mark].filter { !$0.isEmpty }
+            said = both.isEmpty ? [] : [both.joined(separator: "  ")] + both
+        }
+        let buttons = ([say, expand, more, pin, close] as [NSView]).filter { !$0.isHidden }
+        let taken: CGFloat = buttons.reduce(0) { $0 + ceil($1.intrinsicContentSize.width) + headRow.spacing }
+        // The two gaps are beside the word and before the empty view that pushes the buttons right.
+        let room = contentWidth - taken - ceil(heading.intrinsicContentSize.width) - headRow.spacing * 2
+        let font = sound.font ?? .systemFont(ofSize: 12)
+        // A label is a few points wider than its text.
+        let fitting = said.first { ceil(($0 as NSString).size(withAttributes: [.font: font]).width) + 4 <= room }
+        sound.stringValue = fitting ?? ""
+        sound.isHidden = fitting == nil
+    }
+
+    /// A word with no entry, or with one in another language, gets a translation on top.
+    private func translateIfUnexplained() {
+        guard !updating, mayTranslate, !dictionary.searching, !dictionary.term.isEmpty else { return }
+        mayTranslate = false
+        guard !dictionary.isSentence, !translationRow.automatic, translationRow.hasSource else { return }
+        if dictionary.found && Gloss.explains(dictionary.definition, in: translationRow.pair.target) { return }
+        translationRow.lead()
     }
 
     /// Where the row is too narrow for its words, buttons go down to their pictures one after another,
@@ -307,6 +490,8 @@ final class PreviewBar: NSStackView, NSTextFieldDelegate {
         pinned.toggle()
         updatePin()
         isHidden = !pinned && !hasContent
+        updateRows()
+        refreshLead()
         relayout()
     }
 
@@ -340,17 +525,28 @@ final class PreviewBar: NSStackView, NSTextFieldDelegate {
     }
 
     func controlTextDidChange(_ notification: Notification) {
+        mayTranslate = false
+        queryText = query.stringValue
+        updating = true
         dictionary.clear()
         translationRow.show(nil)
         aiRow.show(nil)
+        updating = false
+        refreshLead()
         relayout()
     }
 
     @objc private func finishEditing() {
         if reader?.previewResult != nil && reader?.needsConfirmation != true {
-            dictionary.search(query.stringValue, context: lookupContext)
-            translationRow.show(query.stringValue, automatic: reader?.sentence != nil)
-            aiRow.show(aiRequest(query.stringValue))
+            queryText = query.stringValue
+            updating = true
+            mayTranslate = true
+            dictionary.search(queryText, context: lookupContext)
+            translationRow.show(queryText, automatic: reader?.sentence != nil || ReadingLanguage.isSentenceLike(queryText))
+            aiRow.show(aiRequest(queryText))
+            updating = false
+            refreshLead()
+            translateIfUnexplained()
             relayout()
         }
         window?.makeFirstResponder(reader?.view)
@@ -400,22 +596,26 @@ final class PreviewBar: NSStackView, NSTextFieldDelegate {
         let pending = reader?.needsConfirmation == true
         hasContent = result != nil || !message.isEmpty
         isHidden = !hasContent && !pinned
+        if result == nil { detailed = false }
+        queryText = result?.query ?? ""
+        mayTranslate = false
+        updating = true
         defer {
             syncLocationPill()
+            updateRows()
+            updating = false
+            refreshLead()
+            translateIfUnexplained()
             relayout()
         }
         hint.isHidden = result != nil && message.isEmpty && result?.needsReview != true
         hint.stringValue = message + (result?.needsReview == true ? tr(" 请核对断词") : "")
-        queryRow.isHidden = result == nil
         // 问精灵 needs no notes store, so the row shows whenever something is selected.
         noteActionRow.isHidden = result == nil || (reader?.notes == nil && onAskCompanion == nil && onAskAssistant == nil)
         highlightButton.isHidden = reader?.notes == nil
         noteButton.isHidden = reader?.notes == nil
         askButton.isHidden = onAskCompanion == nil
         assistantButton.isHidden = onAskAssistant == nil
-        dictionaryRow.isHidden = result == nil
-        rangeRow.isHidden = scope == nil
-        edges.isHidden = scope == nil
         if result == nil {
             if !noteComposer.isHidden {
                 reader?.notes?.flushDrafts()
@@ -454,6 +654,7 @@ final class PreviewBar: NSStackView, NSTextFieldDelegate {
         if let result, !pending, !tracking {
             let automatic = !result.needsReview && (scope != nil ||
                 (message.isEmpty && ReadingLanguage.isSentenceLike(result.query)))
+            mayTranslate = !result.needsReview && message.isEmpty
             translationRow.show(result.query, automatic: automatic)
         } else {
             translationRow.show(nil)
@@ -462,7 +663,6 @@ final class PreviewBar: NSStackView, NSTextFieldDelegate {
         aiRow.show(result != nil && !pending ? aiRequest(result?.query ?? "") : nil)
         query.isEnabled = result != nil && !pending
         query.stringValue = result?.query ?? ""
-        original.toolTip = result?.raw
         location.toolTip = result?.lines.map { line in
             let r = line.bounds
             return tr("第 \(line.pageIndex + 1) 页  \(NSStringFromRange(line.range))  ") +
@@ -474,12 +674,10 @@ final class PreviewBar: NSStackView, NSTextFieldDelegate {
             case .free: tr("允许跨栏拖选，切回「同栏查询」恢复锁栏")
             default: tr("双击或长按左键查词，拖选松手即查询，Esc 取消。按住 ⌥ 悬停取词，⌥ 拖选锁定同栏")
             }
-            original.stringValue = tr("查询")
             hint.stringValue = message.isEmpty ? help : message
             location.stringValue = ""
             return
         }
-        original.stringValue = tr("原文  ") + result.lines.map(\.source).joined(separator: " ↵ ")
         if let last = result.lines.last, last.pageIndex != first.pageIndex {
             let low = min(first.pageIndex, last.pageIndex) + 1
             let high = max(first.pageIndex, last.pageIndex) + 1

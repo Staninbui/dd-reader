@@ -17,6 +17,15 @@ final class DictionarySession {
     private(set) var choices: [String] = []
     private(set) var definition = ""
     private(set) var source = ""
+    /// A whole sentence is on show. The dictionary has no entry for one and is not asked;
+    /// its words can be picked from `choices`.
+    private(set) var isSentence = false
+    /// The sentence itself, with no word of it picked yet.
+    var isIdleSentence: Bool { isSentence && term == choices.first }
+    /// The dictionary is still being asked.
+    private(set) var searching = false
+    /// The dictionary had an entry.
+    var found: Bool { !source.isEmpty }
     /// Whether the panel is showing the etymology tab. Wiktionary is only asked while it is.
     private(set) var etymologyVisible = false
     private(set) var etymologyEntries: [EtymologyEntry] = []
@@ -55,6 +64,8 @@ final class DictionarySession {
         pending = nil
         requestedTerm = ""
         context = nil
+        isSentence = false
+        searching = false
         stop()
         term = ""
         choices = []
@@ -74,6 +85,9 @@ final class DictionarySession {
         self.context = context
         let language = languages.language(of: text, hint: languageHint?())
         choices = PhraseCandidates.choices(text, language: language)
+        isSentence = ReadingLanguage.isWholeSentence(text)
+        // The sentence without its full stop is no word to pick.
+        if isSentence, let whole = choices.first { choices = [whole] + choices.dropFirst().filter { !$0.contains(" ") } }
         return select(choices.first ?? "")
     }
 
@@ -85,9 +99,15 @@ final class DictionarySession {
         term = requested
         if !requested.isEmpty { language = languages.language(of: requested, hint: languageHint?()) }
         source = ""
-        definition = requested.isEmpty ? "" : tr("正在查词…")
+        searching = !requested.isEmpty && !isIdleSentence
+        definition = searching ? tr("正在查词…") : ""
         resetEtymology()
         onChange?()
+        guard searching else {
+            let nothing = Task<Void, Never> {}
+            pending = nothing
+            return nothing
+        }
         let task = Task { [weak self, service, language] in
             guard !requested.isEmpty, !Task.isCancelled else { return }
             let result = await Self.resolve(requested, using: service, language: language)
@@ -99,6 +119,7 @@ final class DictionarySession {
             term = result.match
             source = result.source
             definition = result.text
+            searching = false
             definitionReady = true
             // A phrase can be answered by its headword's entry, whose origin is the headword's.
             if !result.source.isEmpty, !result.match.contains(" "),

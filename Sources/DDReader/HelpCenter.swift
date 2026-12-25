@@ -8,7 +8,7 @@ enum HelpCenter {
     static let homepage = URL(string: "https://github.com/Staninbui/dd-reader")!
 
     static var quickStartSteps: [(title: String, text: String)] { [
-        (tr("双击一个单词"), tr("右边显示系统词典的释义，可以发音。查过的词会记下来，可以导出成 Anki 生词卡。")),
+        (tr("双击一个单词"), tr("旁边先给出一两行释义，可以发音，点「详情」看完整词条。查过的词会记下来，可以导出成 Anki 生词卡。")),
         (tr("拖选一句话再松开"), tr("显示整句翻译（用 Mac 自带的设备端翻译，不联网）。选一个词后按 ⇧⌘D 扩到整句。")),
         (tr("高亮、记一笔"), tr("选中后点「高亮」或「记一笔」写想法。点页面上的标记可以换颜色、删除，都能撤销。")),
         (tr("笔记带走"), tr("⇧⌘L 打开笔记侧栏；⇧⌘E 导出到 Obsidian；⌥⌘E 导出生词卡到 Anki；「文件 › 导出带批注的 PDF」另存一份。"))

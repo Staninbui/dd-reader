@@ -277,6 +277,10 @@ final class Application: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         workspace.onPin = { [weak self] _ in self?.updateNotesButton() }
         workspace.notesSidebar.reload()
         workspace.panel.onAskCompanion = { [weak self] in self?.askCompanionAboutSelection() }
+        workspace.obstacles = { [weak self] in
+            guard let self, let panel = self.live2DPanel else { return [] }
+            return panel.occupied.map { self.reader.view.convert(self.window.convertFromScreen($0), from: nil) }
+        }
         installAssistant(in: workspace)
 
         window.library = libraryView
@@ -989,6 +993,7 @@ final class Application: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
     /// 问精灵 in the lookup bar: her box opens, and an empty Enter asks about the selection.
     private func askCompanionAboutSelection() {
         companionPanel().askAboutSelection()
+        workspace?.keepCardClear()
     }
 
     private func companionPanel() -> Live2DPanelController {

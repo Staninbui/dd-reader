@@ -111,15 +111,30 @@ extension LanguageTable {
         en Dictionary
         ja 辞書
 
-        候选范围
-        繁 候選範圍
-        en Suggested range
-        ja 候補の範囲
+        选一个词查释义
+        繁 選一個詞查釋義
+        en Pick a word to look up
+        ja 単語を選んで調べる
 
-        范围预览
-        繁 範圍預覽
-        en Range preview
-        ja 範囲のプレビュー
+        详情
+        繁 詳情
+        en More
+        ja 詳しく
+
+        展开全文
+        繁 顯示全文
+        en Show All
+        ja 全文を表示
+
+        只留译文或释义
+        繁 只留譯文或釋義
+        en Show only the answer
+        ja 訳または語釈だけを表示
+
+        完整词条、改选区、重新翻译和 AI 解释
+        繁 完整詞條、調整選取範圍、重新翻譯和 AI 解釋
+        en The whole entry, the edges of the selection, translating again and AI Explanation
+        ja 項目の全文、選択範囲の調整、再翻訳、AI解説
 
         正在查词…
         繁 正在查詞…
@@ -355,11 +370,6 @@ extension LanguageTable {
         繁 按兩下或長按左鍵查詞，拖選鬆手即查詢，Esc 取消。按住 ⌥ 停留取詞，⌥ 拖選鎖定同欄
         en Double-click or press and hold to look up a word. Drag and let go to look up text, Esc to cancel. Hold ⌥ and hover for one word, ⌥-drag to stay in one column.
         ja ダブルクリックか長押しで単語を調べます。ドラッグして放すとその範囲を調べ、Escで取り消します。⌥を押しながらポインタを合わせると単語を取得し、⌥ドラッグで同じ段に限ります
-
-        原文 ␣
-        繁 原文 ␣
-        en Original␣␣
-        ja 原文␣␣
 
         第 {0}–{1} 页  ·  {2} 行
         繁 第 {0}–{1} 頁  ·  {2} 行

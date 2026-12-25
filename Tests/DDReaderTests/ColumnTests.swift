@@ -39,9 +39,7 @@ struct ColumnTests {
                 #expect(result.raw == r.view.currentSelection?.string)
                 let bar = PreviewBar(reader: r)
                 r.previewSelection()
-                let sourceRow = try #require(bar.arrangedSubviews.first as? NSStackView)
-                let label = try #require(sourceRow.arrangedSubviews.first as? NSTextField)
-                #expect(label.stringValue == "原文  " + expected.joined(separator: " ↵ "))
+                #expect(bar.queryText == expected.joined(separator: " "))
                 for (line, content) in zip(result.lines, expected) {
                     let page = try #require(r.view.document?.page(at: line.pageIndex))
                     #expect(page.selection(for: line.range)?.bounds(for: page) == line.bounds)

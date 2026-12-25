@@ -1,0 +1,347 @@
+import PDFKit
+import Testing
+@testable import ColumnSamples
+@testable import DDReader
+
+/// The card beside a selection opens with the answer, stays small, and leaves the next line readable.
+@MainActor
+@Suite(.exclusive)
+struct LookupCardTests {
+    private static let sentence = ColumnSample.left.joined(separator: " ")
+
+    private struct Rig {
+        let reader: Reader
+        let dictionary: TestDictionary
+        let session: DictionarySession
+        let service: FixtureTranslator
+        let model: TranslationModel
+        let space: ReadingWorkspace
+        var panel: PreviewBar { space.panel }
+    }
+
+    private func rig(_ entries: [String: String], document: PDFDocument? = nil,
+                     size: CGSize = CGSize(width: 900, height: 760)) throws -> Rig {
+        _ = NSApplication.shared
+        let reader = Reader()
+        let dictionary = TestDictionary(entries)
+        let session = DictionarySession(service: dictionary, speaker: Speaker())
+        let service = FixtureTranslator()
+        let model = TranslationModel(service: service)
+        let space = ReadingWorkspace(reader: reader, dictionary: session, translation: model)
+        // The four buttons under a selection, as in the app.
+        space.panel.onAskCompanion = {}
+        space.panel.onAskAssistant = {}
+        space.frame.size = size
+        space.layoutSubtreeIfNeeded()
+        reader.view.document = try #require(document ?? PDFDocument(data: ColumnSample.rows.pdf()))
+        reader.view.layoutDocumentView()
+        return Rig(reader: reader, dictionary: dictionary, session: session, service: service, model: model, space: space)
+    }
+
+    private func select(_ text: String, in rig: Rig) throws {
+        let page = try #require(rig.reader.view.currentPage)
+        let range = (try #require(page.string) as NSString).range(of: text)
+        try #require(range.location != NSNotFound)
+        rig.reader.view.currentSelection = page.selection(for: range)
+        rig.reader.previewSelection()
+    }
+
+    /// Waits for the dictionary, and for the translation it may lead to.
+    private func settle(_ rig: Rig) async throws {
+        try await waitUntil { !rig.session.searching }
+        await rig.model.pending?.value
+        rig.space.layoutSubtreeIfNeeded()
+    }
+
+    private func views<T: NSView>(_ type: T.Type, in root: NSView) -> [T] {
+        guard !root.isHidden else { return [] }
+        return ((root as? T).map { [$0] } ?? []) + root.subviews.flatMap { views(type, in: $0) }
+    }
+
+    private func texts(in root: NSView) -> [String] {
+        guard !root.isHidden else { return [] }
+        let own = [(root as? NSTextField)?.stringValue, (root as? NSTextView)?.string, (root as? NSPopUpButton)?.titleOfSelectedItem]
+        return own.compactMap { $0 }.filter { !$0.isEmpty } + root.subviews.flatMap(texts(in:))
+    }
+
+    // MARK: What comes first
+
+    @Test func aSentenceShowsItsTranslationAndNothingElse() async throws {
+        let rig = try rig([:])
+        try select("throughput", in: rig)
+        rig.reader.expandSentence()
+        try await settle(rig)
+        #expect(rig.panel.lead.translatedText == "译：" + Self.sentence)
+        let shown = texts(in: rig.panel)
+        #expect(!shown.contains { $0.contains("未找到") || $0.contains("未检测到") }, "\(shown)")
+        // The sentence is marked on the page; the card does not repeat it.
+        #expect(!shown.contains { $0.hasPrefix("As the batch") }, "\(shown)")
+        #expect(rig.panel.arrangedSubviews.compactMap { $0 as? DictionaryBar }.allSatisfy(\.isHidden))
+        #expect(rig.space.card.frame.height < 180, "\(rig.space.card.frame.height)")
+        #expect(await !rig.dictionary.requests.contains { $0.hasPrefix("As the batch") }, "no dictionary holds a sentence")
+    }
+
+    @Test func aWordShowsAShortDefinition() async throws {
+        let rig = try rig(["throughput": "throughput | ˈθruːpʊt | noun 吞吐量；生产能力 the amount of material passing through: high throughput."])
+        try select("throughput", in: rig)
+        try await settle(rig)
+        #expect(rig.panel.lead.content.gloss.contains("吞吐量"))
+        #expect(rig.panel.lead.content.translation.isEmpty && rig.service.inputs.isEmpty)
+        #expect(texts(in: rig.panel).contains { $0.contains("ˈθruːpʊt") })
+        #expect(rig.space.card.frame.height < 140, "\(rig.space.card.frame.height)")
+    }
+
+    @Test func anEntryInAnotherLanguageGetsATranslationOnTop() async throws {
+        let rig = try rig(["throughput": peopleEntry])
+        try select("throughput", in: rig)
+        try await settle(rig)
+        #expect(rig.panel.lead.translatedText == "译：throughput")
+        #expect(rig.panel.lead.content.gloss.contains("human beings in general"))
+        #expect(rig.space.card.frame.height < 170, "\(rig.space.card.frame.height)")
+    }
+
+    @Test func aWordNoDictionaryHasIsTranslated() async throws {
+        let rig = try rig(["other": "other noun"])
+        try select("throughput", in: rig)
+        try await settle(rig)
+        #expect(rig.panel.lead.translatedText == "译：throughput")
+        #expect(!texts(in: rig.panel).contains { $0.contains("未找到") })
+    }
+
+    @Test func withoutAnyAnswerItSaysWhyAndOffersTheDownload() async throws {
+        let rig = try rig(["other": "other noun"])
+        rig.service.availability = .missing
+        try select("throughput", in: rig)
+        try await settle(rig)
+        #expect(rig.panel.lead.content.note.contains("语言包"))
+        #expect(rig.panel.lead.content.action == "下载语言包")
+        rig.panel.lead.onAction?()
+        await rig.model.pending?.value
+        #expect(rig.service.downloads == 1)
+        #expect(rig.panel.lead.translatedText == "译：throughput")
+    }
+
+    @Test func aFailedTranslationCanBeTriedAgainFromTheCard() async throws {
+        let rig = try rig([:])
+        rig.service.availability = .unsupported
+        try select("throughput", in: rig)
+        rig.reader.expandSentence()
+        try await settle(rig)
+        #expect(!rig.panel.lead.isHidden && rig.panel.lead.content.action == "重新检查")
+        rig.service.availability = .installed
+        rig.panel.lead.onAction?()
+        await rig.model.pending?.value
+        #expect(rig.panel.lead.translatedText.hasPrefix("译："))
+    }
+
+    @Test func anIdiomIsStillLookedUp() async throws {
+        let session = DictionarySession(service: TestDictionary(["on the other hand": "on the other hand 另一方面"]), speaker: Speaker())
+        await session.search("on the other hand").value
+        #expect(session.found && !session.isSentence)
+        await session.search("On the other hand the device has seven words").value
+        #expect(session.isSentence && !session.found && !session.searching)
+        #expect(session.choices.contains("device") && session.choices.filter { $0.contains(" ") }.count == 1)
+        await session.search("注意力机制让模型找到关键的词").value
+        #expect(session.isSentence)
+    }
+
+    // MARK: 详情
+
+    @Test func detailsHoldTheRestAndCloseWithTheNextWord() async throws {
+        let rig = try rig(["throughput": peopleEntry, "levels": peopleEntry])
+        try select("throughput", in: rig)
+        try await settle(rig)
+        let entry = try #require(rig.panel.arrangedSubviews.compactMap { $0 as? DictionaryBar }.first)
+        #expect(entry.isHidden && !rig.panel.detailed)
+        let small = rig.space.card.frame.height
+        rig.panel.showDetails(true)
+        rig.space.layoutSubtreeIfNeeded()
+        #expect(!entry.isHidden && rig.panel.preferredHeight > small + 100)
+        #expect(rig.panel.lead.content.gloss.isEmpty, "the entry is right below")
+        rig.reader.dismissPreview()
+        try select("levels", in: rig)
+        #expect(!rig.panel.detailed && entry.isHidden)
+        // The pinned sidebar has the room for everything.
+        rig.space.togglePin()
+        #expect(!entry.isHidden && rig.panel.showsDetails)
+        rig.space.togglePin()
+        #expect(entry.isHidden)
+    }
+
+    @Test func aSentencesEdgesStayOpenWhileTheyAreMoved() async throws {
+        let rig = try rig(["throughput": "throughput noun 吞吐量"])
+        try select("throughput", in: rig)
+        rig.reader.expandSentence()
+        rig.panel.showDetails(true)
+        rig.reader.adjustSentence(startEdge: true, by: 1)
+        #expect(rig.panel.detailed)
+        #expect(!views(NSSegmentedControl.self, in: rig.panel).filter { $0.segmentCount == 4 }.isEmpty)
+        try await settle(rig)
+        // Its words are offered one by one, without the sentence as the first of them.
+        let menu = try #require(views(NSPopUpButton.self, in: rig.panel).first)
+        #expect(menu.titleOfSelectedItem == "选一个词查释义")
+        menu.selectItem(withTitle: "throughput")
+        menu.sendAction(menu.action, to: menu.target)
+        try await settle(rig)
+        #expect(rig.session.term == "throughput" && rig.session.found)
+        #expect(rig.panel.lead.translatedText.hasPrefix("译："), "the sentence's translation stays")
+    }
+
+    @Test func aCandidateAsksForItsRangeFirst() throws {
+        let rig = try rig([:], document: PDFDocument(data: SentenceSample.pdf()))
+        try select("calculation", in: rig)
+        rig.reader.expandSentence()
+        try #require(rig.reader.needsConfirmation)
+        #expect(rig.panel.lead.isHidden)
+        #expect(!views(NSSegmentedControl.self, in: rig.panel).filter { $0.segmentCount == 4 }.isEmpty)
+        #expect(views(NSButton.self, in: rig.panel).contains { $0.title == "确认范围" })
+    }
+
+    // MARK: Size and place
+
+    /// The height is worked out before the rows are laid out, so the two must agree.
+    @Test func theCardIsAsTallAsItsRows() async throws {
+        for (entry, sentence, open) in [(peopleEntry, false, false), (peopleEntry, false, true), (peopleEntry, true, false),
+                                        (peopleEntry, true, true), ("throughput noun 吞吐量", false, false)] {
+            let rig = try rig(["throughput": entry])
+            try select("throughput", in: rig)
+            if sentence { rig.reader.expandSentence() }
+            rig.panel.showDetails(open)
+            try await settle(rig)
+            // A row that learns its width in the first pass reports its height in the next turn.
+            try await Task.sleep(for: .milliseconds(50))
+            rig.space.layoutSubtreeIfNeeded()
+            let rows = rig.panel.arrangedSubviews.filter { !$0.isHidden }.map { rig.panel.convert($0.bounds, from: $0) }
+            let used = try #require(rows.map(\.maxY).max()) - (try #require(rows.map(\.minY).min()))
+            let spare = rig.panel.preferredHeight - 20 - used
+            #expect(spare > -2 && spare < 14, "sentence \(sentence), open \(open): \(spare) to spare")
+        }
+    }
+
+    @Test func aLongTranslationIsFoldedAndCanBeOpened() {
+        _ = NSApplication.shared
+        let lead = LookupLead()
+        lead.fit(width: 336)
+        lead.show(.init(translation: String(repeating: "很长的译文，", count: 80)))
+        let folded = lead.height
+        #expect(lead.isCut && folded < 200)
+        lead.expanded = true
+        #expect(!lead.isCut && lead.height > folded + 100)
+        lead.expanded = false
+        lead.show(.init(translation: "短译文。"))
+        #expect(!lead.isCut && lead.height < 30)
+        lead.show(.init(gloss: "noun  " + String(repeating: "long meaning ", count: 30) + "\nverb  another"))
+        #expect(lead.height < 44, "two lines: \(lead.height)")
+    }
+
+    @Test func belowTheLineItLeavesTheNextOnesFree() {
+        let bounds = CGRect(x: 0, y: 0, width: 900, height: 700)
+        let line = CGRect(x: 100, y: 640, width: 500, height: 18)
+        let card = ReadingWorkspace.placement(in: bounds, anchor: line, height: 130, nextLines: [26, 52])
+        #expect(card.maxY == line.minY - 52 - 9)
+        // With less room one line, and in the end none, rather than covering the selection.
+        for (height, free) in [(590, 26), (610, 0)] as [(CGFloat, CGFloat)] {
+            let tight = ReadingWorkspace.placement(in: bounds, anchor: line, height: height, nextLines: [26, 52])
+            #expect(tight.maxY == line.minY - free - 9 && bounds.contains(tight), "\(height)")
+        }
+        // Lower on the page it stands above, over what has been read.
+        let middle = line.offsetBy(dx: 0, dy: -300)
+        #expect(ReadingWorkspace.placement(in: bounds, anchor: middle, height: 130, nextLines: [26, 52]).minY == middle.maxY + 9)
+    }
+
+    @Test func itMovesOutFromUnderTheCompanion() {
+        let bounds = CGRect(x: 0, y: 0, width: 1000, height: 700)
+        let line = CGRect(x: 520, y: 300, width: 200, height: 18)
+        let box = CGRect(x: 640, y: 330, width: 260, height: 120)
+        let card = ReadingWorkspace.placement(in: bounds, anchor: line, height: 130, avoiding: [box])
+        #expect(!card.intersects(box) && bounds.contains(card) && !card.intersects(line))
+        #expect(card.width == 360)
+        // Nowhere to go: it stays by its line.
+        let everywhere = ReadingWorkspace.placement(in: bounds, anchor: line, height: 130, avoiding: [bounds])
+        #expect(everywhere.minY == line.maxY + 9)
+    }
+
+    @Test func atTheTopOfThePageTheNextLinesStayReadable() async throws {
+        let lines = ["The first line has a word to look up here.", "The second line is what comes next.",
+                     "The third line goes on from there.", "The fourth line may be covered."]
+        let rig = try rig(["word": "word noun 词；单词"], document: try WordTests().sample(lines))
+        let view = rig.reader.view
+        view.scaleFactor = 1.4
+        let page = try #require(view.currentPage)
+        view.go(to: PDFDestination(page: page, at: CGPoint(x: 0, y: 724)))
+        view.layoutDocumentView()
+        let text = try #require(page.string) as NSString
+        func onScreen(_ words: String) throws -> CGRect {
+            let part = try #require(page.selection(for: text.range(of: words)))
+            return rig.space.convert(view.convert(part.bounds(for: page), from: page), from: view)
+        }
+        try select("word", in: rig)
+        try await settle(rig)
+        let word = try onScreen("word")
+        try #require(rig.space.bounds.maxY - word.maxY < 100, "the word is near the top: \(word)")
+        let card = rig.space.card.frame
+        #expect(card.maxY < word.minY)
+        #expect(!card.intersects(try onScreen(lines[1])) && !card.intersects(try onScreen(lines[2])), "\(card)")
+    }
+
+    // MARK: Four languages
+
+    @Test func theTopRowFitsInEveryLanguage() async throws {
+        for language in AppLanguage.allCases {
+            try await AppLanguage.$forNow.withValue(language) {
+                for sentence in [false, true] {
+                    let rig = try rig(["throughput": peopleEntry])
+                    try select("throughput", in: rig)
+                    if sentence { rig.reader.expandSentence() }
+                    try await settle(rig)
+                    for pinned in [false, true] {
+                        if pinned {
+                            rig.space.sidebarWidth = 280
+                            rig.space.togglePin()
+                            rig.space.layoutSubtreeIfNeeded()
+                        }
+                        let row = try #require(rig.panel.arrangedSubviews.first)
+                        let buttons = views(NSButton.self, in: row)
+                        #expect(buttons.count >= (pinned ? 4 : 5), "\(language)")
+                        for button in buttons {
+                            let frame = row.convert(button.bounds, from: button)
+                            #expect(frame.width >= button.intrinsicContentSize.width - 1, "\(language) \(pinned) \(button.title)")
+                            #expect(frame.minX >= 0 && frame.maxX <= row.bounds.width + 1, "\(language) \(pinned) \(button.title)")
+                        }
+                        let word = try #require(views(NSTextField.self, in: row).first)
+                        #expect(word.frame.width >= min(40, word.intrinsicContentSize.width - 1), "\(language) \(pinned)")
+                    }
+                }
+            }
+        }
+    }
+
+    // MARK: The short definition
+
+    @Test func theShortDefinitionKeepsTheMeaning() {
+        let people = Gloss.short(peopleEntry)
+        #expect(people.sound == "ˈpēp(ə)l")
+        #expect(people.lines.count == 2)
+        #expect(people.lines.first == "noun  human beings in general or considered collectively")
+        #expect(people.lines.last?.hasPrefix("verb  inhabit") == true, "\(people.lines)")
+
+        let chinese = Gloss.short("吞吐量；生产能力\n\nthroughput | BrE ˈθruːpʊt, AmE ˈθruˌpʊt | noun 吞吐量；生产能力")
+        #expect(chinese.sound == "ˈθruˌpʊt")
+        #expect(chinese.lines.first?.hasSuffix("吞吐量；生产能力") == true && chinese.lines.count == 1)
+
+        #expect(Gloss.short("water noun liquid. ORIGIN Old English wæter.").lines == ["noun  liquid"])
+        #expect(Gloss.short("ひと【人】 ①人間。人類。② 世間の人。").lines == ["人間。人類。", "世間の人。"])
+        #expect(Gloss.short("steady").lines == ["steady"])
+        #expect(Gloss.short("").lines.isEmpty)
+        #expect(Gloss.short(String(repeating: "word ", count: 200)).lines.first.map { $0.count < 170 } == true)
+    }
+
+    @Test nonisolated func anEntryExplainsOnlyInItsOwnLanguage() {
+        #expect(Gloss.explains("throughput noun 吞吐量", in: "zh-Hans"))
+        #expect(!Gloss.explains("throughput noun the amount of material", in: "zh-Hans"))
+        #expect(!Gloss.explains("throughput 名詞 処理量のこと", in: "zh-Hans"))
+        #expect(Gloss.explains("throughput 名詞 処理量のこと", in: "ja"))
+        #expect(Gloss.explains("throughput noun the amount of material or items passing through a system", in: "en"))
+        #expect(!Gloss.explains("ひと【人】 人間。人類。世間の人。", in: "en"))
+    }
+}

@@ -16,6 +16,7 @@ struct DictionaryTests {
         let end = reader.view.convert(CGPoint(x: 89, y: 692), from: page)
         reader.preview(from: start, to: end)
         #expect(reader.previewResult?.raw == "levels off")
+        footer.showDetails(true)
         func menu(in view: NSView) -> NSPopUpButton? {
             if let popup = view as? NSPopUpButton, popup.itemTitles.contains("levels off") { return popup }
             return view.subviews.lazy.compactMap { menu(in: $0) }.first
