@@ -12,18 +12,18 @@ final class NotionSettingsWindowController: NSWindowController, NSTableViewDataS
     private lazy var feedbackBanner = StatusBanner(content: fullWidthStack([statusLabel, detailLabel, nextStepLabel], spacing: 3))
 
     let tokenField = NSSecureTextField()
-    let connectButton = NSButton(title: "连接并检查", target: nil, action: nil)
-    let recheckButton = NSButton(title: "重新检查", target: nil, action: nil)
-    let disconnectButton = NSButton(title: "断开连接", target: nil, action: nil)
+    let connectButton = NSButton(title: tr("连接并检查"), target: nil, action: nil)
+    let recheckButton = NSButton(title: tr("重新检查"), target: nil, action: nil)
+    let disconnectButton = NSButton(title: tr("断开连接"), target: nil, action: nil)
 
-    let selectedTargetLabel = NSTextField(wrappingLabelWithString: "当前目标：未选择")
-    let verifyTargetButton = NSButton(title: "检查目标", target: nil, action: nil)
+    let selectedTargetLabel = NSTextField(wrappingLabelWithString: tr("当前目标：未选择"))
+    let verifyTargetButton = NSButton(title: tr("检查目标"), target: nil, action: nil)
     let searchField = NSTextField()
-    let searchButton = NSButton(title: "搜索目标", target: nil, action: nil)
-    let loadMoreButton = NSButton(title: "加载更多", target: nil, action: nil)
+    let searchButton = NSButton(title: tr("搜索目标"), target: nil, action: nil)
+    let loadMoreButton = NSButton(title: tr("加载更多"), target: nil, action: nil)
     let tableView = NSTableView()
     private let scrollView = NSScrollView()
-    private let emptyTargetsLabel = NSTextField(labelWithString: "连接后可在此搜索并选择已授权的页面或数据源")
+    private let emptyTargetsLabel = NSTextField(labelWithString: tr("连接后可在此搜索并选择已授权的页面或数据源"))
 
     init(controller: NotionConnectionController) {
         self.controller = controller
@@ -33,7 +33,7 @@ final class NotionSettingsWindowController: NSWindowController, NSTableViewDataS
             backing: .buffered,
             defer: false
         )
-        win.title = "Notion 设置"
+        win.title = tr("Notion 设置")
         win.backgroundColor = Theme.chrome
         win.isReleasedWhenClosed = false
         win.minSize = NSSize(width: 480, height: 440)
@@ -56,10 +56,10 @@ final class NotionSettingsWindowController: NSWindowController, NSTableViewDataS
     private func buildUI() {
         guard let content = window?.contentView else { return }
 
-        let heading = NSTextField(labelWithString: "Notion 连接与目标")
+        let heading = NSTextField(labelWithString: tr("Notion 连接与目标"))
         heading.font = .systemFont(ofSize: 15, weight: .semibold)
 
-        let caption = NSTextField(wrappingLabelWithString: "个人集成令牌仅保存在本机系统钥匙串（不同步）。连接检查与目标选择只读取信息；只有在你确认发送笔记时才会写入。")
+        let caption = NSTextField(wrappingLabelWithString: tr("个人集成令牌仅保存在本机系统钥匙串（不同步）。连接检查与目标选择只读取信息；只有在你确认发送笔记时才会写入。"))
         caption.font = .systemFont(ofSize: 11.5)
         caption.textColor = Theme.textSecondary
 
@@ -70,33 +70,34 @@ final class NotionSettingsWindowController: NSWindowController, NSTableViewDataS
         nextStepLabel.textColor = Theme.textSecondary
 
         // Token row (masked NSSecureTextField; cleared on success)
-        let tokenCaption = NSTextField(labelWithString: "个人集成令牌：")
+        let tokenCaption = NSTextField(labelWithString: tr("个人集成令牌："))
         tokenCaption.font = .systemFont(ofSize: 12, weight: .medium)
-        tokenField.placeholderString = "粘贴 Notion 内部集成令牌（验证通过后自动清空输入框）"
-        tokenField.setAccessibilityLabel("Notion 个人集成令牌")
+        tokenField.placeholderString = tr("粘贴 Notion 内部集成令牌")
+        tokenField.setAccessibilityLabel(tr("Notion 个人集成令牌"))
+        tokenField.toolTip = tr("令牌存进本机钥匙串，验证通过后输入框自动清空")
         tokenField.delegate = self
 
         connectButton.bezelStyle = .rounded
         connectButton.target = self
         connectButton.action = #selector(connectClicked)
-        connectButton.setAccessibilityLabel("连接并检查")
+        connectButton.setAccessibilityLabel(tr("连接并检查"))
 
         recheckButton.bezelStyle = .rounded
         recheckButton.target = self
         recheckButton.action = #selector(recheckClicked)
-        recheckButton.setAccessibilityLabel("重新检查连接")
+        recheckButton.setAccessibilityLabel(tr("重新检查连接"))
 
         disconnectButton.bezelStyle = .rounded
         disconnectButton.target = self
         disconnectButton.action = #selector(disconnectClicked)
-        disconnectButton.setAccessibilityLabel("断开连接")
+        disconnectButton.setAccessibilityLabel(tr("断开连接"))
 
         let tokenActionRow = NSStackView(views: [connectButton, recheckButton, disconnectButton, NSView()])
         tokenActionRow.orientation = .horizontal
         tokenActionRow.spacing = 8
 
         // Target section
-        let targetHeader = NSTextField(labelWithString: "目标页面 / 数据源")
+        let targetHeader = NSTextField(labelWithString: tr("目标页面 / 数据源"))
         targetHeader.font = .systemFont(ofSize: 13, weight: .semibold)
 
         selectedTargetLabel.font = .systemFont(ofSize: 12)
@@ -104,15 +105,15 @@ final class NotionSettingsWindowController: NSWindowController, NSTableViewDataS
         verifyTargetButton.bezelStyle = .rounded
         verifyTargetButton.target = self
         verifyTargetButton.action = #selector(verifyTargetClicked)
-        verifyTargetButton.setAccessibilityLabel("检查已选目标")
+        verifyTargetButton.setAccessibilityLabel(tr("检查已选目标"))
 
         let selectedRow = NSStackView(views: [selectedTargetLabel, NSView(), verifyTargetButton])
         selectedRow.orientation = .horizontal
         selectedRow.alignment = .centerY
         selectedRow.spacing = 8
 
-        searchField.placeholderString = "按关键字过滤可访问的页面或数据源…"
-        searchField.setAccessibilityLabel("过滤 Notion 目标")
+        searchField.placeholderString = tr("按关键字过滤可访问的页面或数据源…")
+        searchField.setAccessibilityLabel(tr("过滤 Notion 目标"))
         searchField.delegate = self
         searchButton.controlSize = .small
         searchButton.bezelStyle = .rounded
@@ -137,7 +138,7 @@ final class NotionSettingsWindowController: NSWindowController, NSTableViewDataS
         tableView.delegate = self
         tableView.target = self
         tableView.action = #selector(rowClicked)
-        tableView.setAccessibilityLabel("Notion 可访问目标列表")
+        tableView.setAccessibilityLabel(tr("Notion 可访问目标列表"))
 
         scrollView.documentView = tableView
         scrollView.hasVerticalScroller = true
@@ -167,7 +168,7 @@ final class NotionSettingsWindowController: NSWindowController, NSTableViewDataS
         let fb = controller.feedback
         statusLabel.stringValue = fb.title
         detailLabel.stringValue = fb.message
-        nextStepLabel.stringValue = "下一步：\(fb.nextStep)"
+        nextStepLabel.stringValue = tr("下一步：\(fb.nextStep)")
 
         switch fb.category {
         case .connected:
@@ -192,11 +193,11 @@ final class NotionSettingsWindowController: NSWindowController, NSTableViewDataS
             tokenField.stringValue = ""
         }
         if needsReconnect {
-            tokenField.placeholderString = "已保存令牌已失效，请粘贴新令牌重新连接"
+            tokenField.placeholderString = tr("已保存令牌已失效，请粘贴新令牌重新连接")
         } else if isConnected {
-            tokenField.placeholderString = "已连接（令牌已存入本机钥匙串，输入新令牌可替换）"
+            tokenField.placeholderString = tr("已连接，输入新令牌可替换")
         } else {
-            tokenField.placeholderString = "粘贴 Notion 内部集成令牌（验证通过后自动清空输入框）"
+            tokenField.placeholderString = tr("粘贴 Notion 内部集成令牌")
         }
 
         connectButton.isEnabled = !isConnecting
@@ -204,10 +205,10 @@ final class NotionSettingsWindowController: NSWindowController, NSTableViewDataS
         disconnectButton.isEnabled = canUseSaved || isConnecting
 
         if let target = controller.selectedTarget {
-            selectedTargetLabel.stringValue = "当前目标：\(target.title)（\(target.kind.displayName)）"
+            selectedTargetLabel.stringValue = tr("当前目标：\(target.title)（\(target.kind.displayName)）")
             verifyTargetButton.isEnabled = canUseSaved
         } else {
-            selectedTargetLabel.stringValue = "当前目标：未选择"
+            selectedTargetLabel.stringValue = tr("当前目标：未选择")
             verifyTargetButton.isEnabled = false
         }
 
@@ -217,13 +218,13 @@ final class NotionSettingsWindowController: NSWindowController, NSTableViewDataS
         loadMoreButton.isHidden = !controller.hasMoreTargets
 
         if !canUseSaved {
-            emptyTargetsLabel.stringValue = "连接后可在此搜索并选择已授权的页面或数据源"
+            emptyTargetsLabel.stringValue = tr("连接后可在此搜索并选择已授权的页面或数据源")
             emptyTargetsLabel.isHidden = false
         } else if controller.isSearchingTargets {
-            emptyTargetsLabel.stringValue = "正在搜索可访问的目标…"
+            emptyTargetsLabel.stringValue = tr("正在搜索可访问的目标…")
             emptyTargetsLabel.isHidden = false
         } else if controller.searchResults.isEmpty {
-            emptyTargetsLabel.stringValue = "未找到可访问的页面或数据源（请先在 Notion 页面右上角「…」→「添加连接」授权此集成）"
+            emptyTargetsLabel.stringValue = tr("未找到可访问的页面或数据源（请先在 Notion 页面右上角「…」→「添加连接」授权此集成）")
             emptyTargetsLabel.isHidden = false
         } else {
             emptyTargetsLabel.isHidden = true

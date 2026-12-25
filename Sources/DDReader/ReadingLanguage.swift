@@ -6,36 +6,39 @@ import PDFKit
 struct ReadingLanguage: Hashable, Sendable {
     /// The BCP 47 code the Translation framework takes: en, ja, zh-Hans …
     let code: String
-    /// Full Chinese name for menus and messages.
-    let name: String
+    /// Its names in Simplified Chinese, which the tables know in the other languages.
+    private let chineseName: String
+    private let chineseShort: String
+    /// Full name for menus and messages.
+    var name: String { tr(stored: chineseName) }
     /// One or two characters for the 英→简中 label.
-    let short: String
+    var short: String { tr(stored: chineseShort) }
     /// Speech voice locales that read this language, best first.
     let voiceLocales: [String]
     /// Any other voice locale starting with this prefix also reads it.
     let voicePrefix: String?
 
-    static let english = ReadingLanguage(code: "en", name: "英语", short: "英",
+    static let english = ReadingLanguage(code: "en", chineseName: "英语", chineseShort: "英", // kept
                                          voiceLocales: ["en-US", "en-GB"], voicePrefix: "en-")
-    static let japanese = ReadingLanguage(code: "ja", name: "日语", short: "日",
+    static let japanese = ReadingLanguage(code: "ja", chineseName: "日语", chineseShort: "日", // kept
                                           voiceLocales: ["ja-JP"], voicePrefix: "ja-")
-    static let korean = ReadingLanguage(code: "ko", name: "韩语", short: "韩",
+    static let korean = ReadingLanguage(code: "ko", chineseName: "韩语", chineseShort: "韩", // kept
                                         voiceLocales: ["ko-KR"], voicePrefix: "ko-")
-    static let simplifiedChinese = ReadingLanguage(code: "zh-Hans", name: "简体中文", short: "简中",
+    static let simplifiedChinese = ReadingLanguage(code: "zh-Hans", chineseName: "简体中文", chineseShort: "简中", // kept
                                                    voiceLocales: ["zh-CN"], voicePrefix: nil)
-    static let traditionalChinese = ReadingLanguage(code: "zh-Hant", name: "繁体中文", short: "繁中",
+    static let traditionalChinese = ReadingLanguage(code: "zh-Hant", chineseName: "繁体中文", chineseShort: "繁中", // kept
                                                     voiceLocales: ["zh-TW", "zh-HK"], voicePrefix: nil)
-    static let french = ReadingLanguage(code: "fr", name: "法语", short: "法",
+    static let french = ReadingLanguage(code: "fr", chineseName: "法语", chineseShort: "法", // kept
                                         voiceLocales: ["fr-FR", "fr-CA"], voicePrefix: "fr-")
-    static let german = ReadingLanguage(code: "de", name: "德语", short: "德",
+    static let german = ReadingLanguage(code: "de", chineseName: "德语", chineseShort: "德", // kept
                                         voiceLocales: ["de-DE"], voicePrefix: "de-")
-    static let spanish = ReadingLanguage(code: "es", name: "西班牙语", short: "西",
+    static let spanish = ReadingLanguage(code: "es", chineseName: "西班牙语", chineseShort: "西", // kept
                                          voiceLocales: ["es-ES", "es-MX"], voicePrefix: "es-")
-    static let italian = ReadingLanguage(code: "it", name: "意大利语", short: "意",
+    static let italian = ReadingLanguage(code: "it", chineseName: "意大利语", chineseShort: "意", // kept
                                          voiceLocales: ["it-IT"], voicePrefix: "it-")
-    static let portuguese = ReadingLanguage(code: "pt", name: "葡萄牙语", short: "葡",
+    static let portuguese = ReadingLanguage(code: "pt", chineseName: "葡萄牙语", chineseShort: "葡", // kept
                                             voiceLocales: ["pt-BR", "pt-PT"], voicePrefix: "pt-")
-    static let russian = ReadingLanguage(code: "ru", name: "俄语", short: "俄",
+    static let russian = ReadingLanguage(code: "ru", chineseName: "俄语", chineseShort: "俄", // kept
                                          voiceLocales: ["ru-RU"], voicePrefix: "ru-")
 
     /// Languages a book can be in, in menu order.
@@ -71,13 +74,13 @@ struct ReadingLanguage: Hashable, Sendable {
         return preferred + others.sorted()
     }
 
-    /// Short Chinese title for a voice locale in the 发音 menu.
+    /// Short title for a voice locale in the 发音 menu.
     static func voiceTitle(_ locale: String) -> String {
         let titles = [
-            "en-US": "美式", "en-GB": "英式", "en-AU": "澳式", "en-IE": "爱尔兰", "en-IN": "印度", "en-ZA": "南非",
-            "ja-JP": "日语", "ko-KR": "韩语", "zh-CN": "普通话", "zh-TW": "台湾国语", "zh-HK": "粤语",
-            "fr-FR": "法国", "fr-CA": "加拿大", "de-DE": "德语", "es-ES": "西班牙", "es-MX": "墨西哥",
-            "it-IT": "意大利语", "pt-BR": "巴西", "pt-PT": "葡萄牙", "ru-RU": "俄语"
+            "en-US": tr("美式"), "en-GB": tr("英式"), "en-AU": tr("澳式"), "en-IE": tr("爱尔兰"), "en-IN": tr("印度"), "en-ZA": tr("南非"),
+            "ja-JP": tr("日语"), "ko-KR": tr("韩语"), "zh-CN": tr("普通话"), "zh-TW": tr("台湾国语"), "zh-HK": tr("粤语"),
+            "fr-FR": tr("法国"), "fr-CA": tr("加拿大"), "de-DE": tr("德语"), "es-ES": tr("西班牙"), "es-MX": tr("墨西哥"),
+            "it-IT": tr("意大利语"), "pt-BR": tr("巴西"), "pt-PT": tr("葡萄牙"), "ru-RU": tr("俄语")
         ]
         return titles[locale] ?? locale
     }
@@ -262,7 +265,9 @@ final class TranslationLanguages {
     }
 
     private let storageURL: URL
-    private(set) var target = ReadingLanguage.simplifiedChinese.code
+    private(set) var target = TranslationLanguages.defaultTarget
+    /// Until the reader picks one, translations go into the language of the menus.
+    static var defaultTarget: String { AppLanguage.current.rawValue }
     /// Nil means 自动识别.
     private(set) var sourceOverride: String?
     private var observers: [@MainActor () -> Void] = []
@@ -312,6 +317,11 @@ final class TranslationLanguages {
         sourceOverride ?? LanguageDetector.detect(text, hint: hint)
     }
 
+    /// Keeps what is only a default so far, so that another language for the menus leaves it alone.
+    func writeDownDefaults() {
+        if !FileManager.default.fileExists(atPath: storageURL.path) { save() }
+    }
+
     private func changed() {
         save()
         for observer in observers { observer() }
@@ -352,8 +362,8 @@ final class TranslationLanguageMenu: NSObject {
 
     func install(in menu: NSMenu) {
         menu.addItem(.separator())
-        let targetItem = menu.addItem(withTitle: "翻译成", action: nil, keyEquivalent: "")
-        let targetMenu = NSMenu(title: "翻译成")
+        let targetItem = menu.addItem(withTitle: tr("翻译成"), action: nil, keyEquivalent: "")
+        let targetMenu = NSMenu(title: tr("翻译成"))
         targetItem.submenu = targetMenu
         targetItems = ReadingLanguage.targets.map { language in
             let item = targetMenu.addItem(withTitle: language.name, action: #selector(chooseTarget(_:)), keyEquivalent: "")
@@ -361,11 +371,11 @@ final class TranslationLanguageMenu: NSObject {
             item.representedObject = language.code
             return item
         }
-        let sourceItem = menu.addItem(withTitle: "原文语言", action: nil, keyEquivalent: "")
-        sourceItem.toolTip = "自动识别读不准时，可以固定原文语言"
-        let sourceMenu = NSMenu(title: "原文语言")
+        let sourceItem = menu.addItem(withTitle: tr("原文语言"), action: nil, keyEquivalent: "")
+        sourceItem.toolTip = tr("自动识别读不准时，可以固定原文语言")
+        let sourceMenu = NSMenu(title: tr("原文语言"))
         sourceItem.submenu = sourceMenu
-        let automatic = sourceMenu.addItem(withTitle: "自动识别", action: #selector(chooseSource(_:)), keyEquivalent: "")
+        let automatic = sourceMenu.addItem(withTitle: tr("自动识别"), action: #selector(chooseSource(_:)), keyEquivalent: "")
         automatic.target = self
         sourceMenu.addItem(.separator())
         sourceItems = [automatic] + ReadingLanguage.all.map { language in

@@ -64,15 +64,15 @@ final class DocumentSearch: NSObject {
         case .idle:
             return ""
         case .searching:
-            guard !matches.isEmpty, let index = currentIndex else { return "搜索中…" }
+            guard !matches.isEmpty, let index = currentIndex else { return tr("搜索中…") }
             return "\(index + 1) / \(matches.count)…"
         case .ready:
             guard !matches.isEmpty, let index = currentIndex else { return "" }
             return "\(index + 1) / \(matches.count)"
         case .noMatches:
-            return "无匹配"
+            return tr("无匹配")
         case .noTextLayer:
-            return "无文字层"
+            return tr("无文字层")
         }
     }
 

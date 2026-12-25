@@ -11,13 +11,13 @@ final class NotionSendQueueWindowController: NSWindowController, NSTableViewData
 
     private let bannerLabel = NSTextField(wrappingLabelWithString: "")
     private var bannerView: StatusBanner?
-    private let resumeQueueButton = NSButton(title: "恢复队列", target: nil, action: nil)
-    private let retrySaveButton = NSButton(title: "重试保存队列", target: nil, action: nil)
-    private let reconcileAllButton = NSButton(title: "核对待确认", target: nil, action: nil)
+    private let resumeQueueButton = NSButton(title: tr("恢复队列"), target: nil, action: nil)
+    private let retrySaveButton = NSButton(title: tr("重试保存队列"), target: nil, action: nil)
+    private let reconcileAllButton = NSButton(title: tr("核对待确认"), target: nil, action: nil)
     private let tableView = NSTableView()
     var tableViewForTest: NSTableView { tableView }
     private let scrollView = NSScrollView()
-    private let emptyLabel = NSTextField(labelWithString: "暂无 Notion 发送任务")
+    private let emptyLabel = NSTextField(labelWithString: tr("暂无 Notion 发送任务"))
 
     private var tasks: [NotionSendTask] = []
 
@@ -29,7 +29,7 @@ final class NotionSendQueueWindowController: NSWindowController, NSTableViewData
             backing: .buffered,
             defer: false
         )
-        win.title = "Notion 发送队列"
+        win.title = tr("Notion 发送队列")
         win.backgroundColor = Theme.chrome
         win.isReleasedWhenClosed = false
         win.minSize = NSSize(width: 600, height: 380)
@@ -52,7 +52,7 @@ final class NotionSendQueueWindowController: NSWindowController, NSTableViewData
     private func buildUI() {
         guard let content = window?.contentView else { return }
 
-        let heading = NSTextField(labelWithString: "Notion 发送队列与核对状态")
+        let heading = NSTextField(labelWithString: tr("Notion 发送队列与核对状态"))
         heading.font = .systemFont(ofSize: 14, weight: .semibold)
 
         bannerLabel.font = .systemFont(ofSize: 12)
@@ -62,19 +62,19 @@ final class NotionSendQueueWindowController: NSWindowController, NSTableViewData
         resumeQueueButton.bezelStyle = .rounded
         resumeQueueButton.target = self
         resumeQueueButton.action = #selector(resumeQueueClicked)
-        resumeQueueButton.setAccessibilityLabel("恢复发送队列")
+        resumeQueueButton.setAccessibilityLabel(tr("恢复发送队列"))
 
         reconcileAllButton.controlSize = .small
         reconcileAllButton.bezelStyle = .rounded
         reconcileAllButton.target = self
         reconcileAllButton.action = #selector(reconcileAllClicked)
-        reconcileAllButton.setAccessibilityLabel("核对待确认任务")
+        reconcileAllButton.setAccessibilityLabel(tr("核对待确认任务"))
 
         retrySaveButton.controlSize = .small
         retrySaveButton.bezelStyle = .rounded
         retrySaveButton.target = self
         retrySaveButton.action = #selector(retrySaveClicked)
-        retrySaveButton.setAccessibilityLabel("重试保存发送队列")
+        retrySaveButton.setAccessibilityLabel(tr("重试保存发送队列"))
 
         let bannerRow = NSStackView(views: [bannerLabel, NSView(), retrySaveButton, reconcileAllButton, resumeQueueButton])
         bannerRow.orientation = .horizontal
@@ -91,7 +91,7 @@ final class NotionSendQueueWindowController: NSWindowController, NSTableViewData
         tableView.intercellSpacing = NSSize(width: 0, height: 6)
         tableView.dataSource = self
         tableView.delegate = self
-        tableView.setAccessibilityLabel("发送队列任务列表")
+        tableView.setAccessibilityLabel(tr("发送队列任务列表"))
 
         scrollView.documentView = tableView
         scrollView.hasVerticalScroller = true
@@ -134,12 +134,12 @@ final class NotionSendQueueWindowController: NSWindowController, NSTableViewData
             return lhs.updatedAt > rhs.updatedAt
         }
 
-        let onlineText = coordinator.networkMonitor.isReachable ? "网络在线" : "离线"
+        let onlineText = coordinator.networkMonitor.isReachable ? tr("网络在线") : tr("离线")
         if let saveErr = coordinator.queueStore.lastSaveError {
             if coordinator.queueStore.hasUnpersistedPostSendState {
-                bannerLabel.stringValue = "队列保存失败（已阻止自动重发，防重复写入）：\(saveErr)"
+                bannerLabel.stringValue = tr("队列保存失败（已阻止自动重发，防重复写入）：\(saveErr)")
             } else {
-                bannerLabel.stringValue = "队列保存失败：\(saveErr)"
+                bannerLabel.stringValue = tr("队列保存失败：\(saveErr)")
             }
             setBannerStyle(symbol: "exclamationmark.triangle.fill", color: Theme.statusRed)
             retrySaveButton.isHidden = false
@@ -150,7 +150,7 @@ final class NotionSendQueueWindowController: NSWindowController, NSTableViewData
             retrySaveButton.isHidden = true
             resumeQueueButton.isHidden = true
         } else if let pause = coordinator.queueStore.pauseReason {
-            bannerLabel.stringValue = "队列已暂停：\(pause.message)"
+            bannerLabel.stringValue = tr("队列已暂停：\(pause.message)")
             setBannerStyle(symbol: "exclamationmark.triangle.fill", color: Theme.statusRed)
             retrySaveButton.isHidden = true
             resumeQueueButton.isHidden = false
@@ -159,19 +159,19 @@ final class NotionSendQueueWindowController: NSWindowController, NSTableViewData
             let df = DateFormatter()
             df.dateFormat = "HH:mm:ss"
             let pendingCount = tasks.filter { $0.status == .pending }.count
-            bannerLabel.stringValue = "Notion 限流冷却中（\(df.string(from: rl)) 前全队列暂停请求，待发送 \(pendingCount) 条）"
+            bannerLabel.stringValue = tr("Notion 限流冷却中（\(df.string(from: rl)) 前全队列暂停请求，待发送 \(pendingCount) 条）")
             setBannerStyle(symbol: "clock.fill", color: Theme.statusOrange)
             retrySaveButton.isHidden = true
             resumeQueueButton.isHidden = true
         } else if !coordinator.networkMonitor.isReachable {
-            bannerLabel.stringValue = "\(onlineText) · 有 \(tasks.filter { $0.status == .pending }.count) 条待发送任务，联网恢复后将按顺序自动发送。"
+            bannerLabel.stringValue = tr("\(onlineText) · 有 \(tasks.filter { $0.status == .pending }.count) 条待发送任务，联网恢复后将按顺序自动发送。")
             setBannerStyle(symbol: "clock.fill", color: Theme.statusOrange)
             retrySaveButton.isHidden = true
             resumeQueueButton.isHidden = true
         } else {
             let pendingCount = tasks.filter { $0.status == .pending }.count
             let unconfCount = tasks.filter { $0.status == .unconfirmed }.count
-            bannerLabel.stringValue = "\(onlineText) · 待发送 \(pendingCount) 条 · 待确认 \(unconfCount) 条"
+            bannerLabel.stringValue = tr("\(onlineText) · 待发送 \(pendingCount) 条 · 待确认 \(unconfCount) 条")
             setBannerStyle(symbol: "checkmark.circle.fill", color: Theme.statusGreen)
             retrySaveButton.isHidden = true
             resumeQueueButton.isHidden = true
@@ -240,11 +240,11 @@ final class NotionSendQueueWindowController: NSWindowController, NSTableViewData
         let note = coordinator.noteStore.notes.first(where: { $0.id == task.noteID })
         let noteTitle: String
         if let note {
-            noteTitle = "「\(note.source.normalizedQuote)」"
+            noteTitle = tr("「\(note.source.normalizedQuote)」")
         } else if task.noteDeletedLocally {
-            noteTitle = "（本地笔记已删除 · Local ID: \(task.noteID.uuidString.prefix(8))…）"
+            noteTitle = tr("（本地笔记已删除 · Local ID: \(task.noteID.uuidString.prefix(8))…）")
         } else {
-            noteTitle = "（笔记 ID: \(task.noteID.uuidString.prefix(8))…）"
+            noteTitle = tr("（笔记 ID: \(task.noteID.uuidString.prefix(8))…）")
         }
         cell.configure(
             task: task,
@@ -294,12 +294,12 @@ private final class QueueTaskRowView: NSTableCellView {
     private let statusLabel = NSTextField(labelWithString: "")
     private let detailLabel = NSTextField(labelWithString: "")
 
-    private let cancelButton = NSButton(title: "取消", target: nil, action: nil)
-    private let retryButton = NSButton(title: "手动重试", target: nil, action: nil)
-    private let reconcileButton = NSButton(title: "核对远端", target: nil, action: nil)
-    private let confirmSentButton = NSButton(title: "确认已发送", target: nil, action: nil)
-    private let confirmUnsentRetryButton = NSButton(title: "确认未发送并重试", target: nil, action: nil)
-    private let openNotionButton = NSButton(title: "在 Notion 中查看", target: nil, action: nil)
+    private let cancelButton = NSButton(title: tr("取消"), target: nil, action: nil)
+    private let retryButton = NSButton(title: tr("手动重试"), target: nil, action: nil)
+    private let reconcileButton = NSButton(title: tr("核对远端"), target: nil, action: nil)
+    private let confirmSentButton = NSButton(title: tr("确认已发送"), target: nil, action: nil)
+    private let confirmUnsentRetryButton = NSButton(title: tr("确认未发送并重试"), target: nil, action: nil)
+    private let openNotionButton = NSButton(title: tr("在 Notion 中查看"), target: nil, action: nil)
 
     private var task: NotionSendTask?
     var targetTextForTest: String { targetLabel.stringValue }
@@ -395,14 +395,14 @@ private final class QueueTaskRowView: NSTableCellView {
         self.onOpenInNotion = onOpenInNotion
 
         titleLabel.stringValue = noteSummary
-        let lidInfo = task.localIDPropertyID != nil ? "已映射 Local ID" : "未映射 Local ID"
-        targetLabel.stringValue = "绑定目标：\(task.targetTitle) (ID: \(task.targetDataSourceID)) · 尝试 \(task.attemptCount) 次 · \(lidInfo)"
+        let lidInfo = task.localIDPropertyID != nil ? tr("已映射 Local ID") : tr("未映射 Local ID")
+        targetLabel.stringValue = tr("绑定目标：\(task.targetTitle) (ID: \(task.targetDataSourceID)) · 尝试 \(task.attemptCount) 次 · \(lidInfo)")
 
         var statusText = task.status.displayText
         if let nextAt = task.nextAttemptAt, task.status == .pending || task.status == .unconfirmed {
             let df = DateFormatter()
             df.dateFormat = "HH:mm:ss"
-            statusText += "（下次：\(df.string(from: nextAt))）"
+            statusText += tr("（下次：\(df.string(from: nextAt))）")
         }
         statusLabel.stringValue = statusText
         let color: NSColor = switch task.status {
@@ -415,7 +415,7 @@ private final class QueueTaskRowView: NSTableCellView {
         statusLabel.textColor = color
         statusPill.fill = color.withAlphaComponent(0.12)
 
-        let detail = task.reconcileBlockedReason ?? task.lastError ?? task.remotePageID.map { "远端页面 ID：\($0)" } ?? ""
+        let detail = task.reconcileBlockedReason ?? task.lastError ?? task.remotePageID.map { tr("远端页面 ID：\($0)") } ?? ""
         detailLabel.isHidden = detail.isEmpty
         detailLabel.stringValue = detail
 

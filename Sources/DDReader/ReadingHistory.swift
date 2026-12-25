@@ -490,21 +490,21 @@ final class ReadingHistory: NSObject {
                     let point = CGPoint(x: bounds.midX, y: bounds.midY)
                     let fraction = CGPoint(x: CGFloat(loc.fractionX), y: CGFloat(loc.fractionY))
                     scrollPoint(point, on: page, toFraction: fraction, chapterY: bounds.maxY)
-                    view.showNotice("文档内容已变动，已按原文定位到第 \(pageIndex + 1) 页")
+                    view.showNotice(tr("文档内容已变动，已按原文定位到第 \(pageIndex + 1) 页"))
                     return .relocatedByAnchor(pageNumber: pageIndex + 1)
                 case let .ambiguous(count, _):
                     if let first = doc.page(at: 0) {
                         view.go(to: first)
                         reader.navigation.syncLocation(page: first, chapterY: nil)
                     }
-                    view.showNotice("文档内容已变动，原引文出现 \(count) 处无法唯一定位，已停留在第 1 页")
+                    view.showNotice(tr("文档内容已变动，原引文出现 \(count) 处无法唯一定位，已停留在第 1 页"))
                     return .ambiguousAnchor(matchCount: count)
                 case .notFound:
                     if let first = doc.page(at: 0) {
                         view.go(to: first)
                         reader.navigation.syncLocation(page: first, chapterY: nil)
                     }
-                    view.showNotice("文档内容已变动，未找到上次阅读的原文位置，已停留在第 1 页")
+                    view.showNotice(tr("文档内容已变动，未找到上次阅读的原文位置，已停留在第 1 页"))
                     return .missingAnchor
                 }
             }
@@ -512,7 +512,7 @@ final class ReadingHistory: NSObject {
                 view.go(to: first)
                 reader.navigation.syncLocation(page: first, chapterY: nil)
             }
-            view.showNotice("文档内容已变动，无法核对原位置，已停留在第 1 页")
+            view.showNotice(tr("文档内容已变动，无法核对原位置，已停留在第 1 页"))
             return .missingAnchor
         }
 

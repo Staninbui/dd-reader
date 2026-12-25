@@ -147,12 +147,12 @@ enum AssistantStyle {
             // A page the book does not have is shown, but leads nowhere.
             guard number >= 1, number <= pageCount else {
                 // In the library there is no book to turn pages in.
-                let words = pageCount == 0 ? "（第 \(number) 页）" : "（第 \(number) 页，书里没有这一页）"
+                let words = pageCount == 0 ? tr("（第 \(number) 页）") : tr("（第 \(number) 页，书里没有这一页）")
                 return NSAttributedString(string: words, attributes: style)
             }
-            return mark(.page(number), "第 \(number) 页", style)
+            return mark(.page(number), tr("第 \(number) 页"), style)
         case let .note(id):
-            return mark(.note(id), "你的笔记", style)
+            return mark(.note(id), tr("你的笔记"), style)
         }
     }
 
@@ -272,7 +272,8 @@ final class AssistantInputView: NSTextView {
     var onCancel: (() -> Void)?
     var onEdit: (() -> Void)?
     var onFocus: ((Bool) -> Void)?
-    var placeholder = "" { didSet { needsDisplay = true } }
+    /// The same hint in shorter and shorter words; the first that fits the box is drawn.
+    var placeholders: [String] = [] { didSet { needsDisplay = true } }
 
     override func keyDown(with event: NSEvent) {
         // Enter and Esc belong to the input method while it is composing.
@@ -322,6 +323,7 @@ final class AssistantInputView: NSTextView {
         let padding = textContainer?.lineFragmentPadding ?? 0
         let area = NSRect(x: origin.x + padding, y: origin.y, width: max(0, bounds.width - 2 * (origin.x + padding)),
                           height: bounds.height)
-        (placeholder as NSString).draw(with: area, options: [.usesLineFragmentOrigin], attributes: attributes)
+        let hint = FittingText.pick(placeholders, font: font ?? AssistantStyle.body, width: area.width)
+        (hint as NSString).draw(with: area, options: [.usesLineFragmentOrigin], attributes: attributes)
     }
 }

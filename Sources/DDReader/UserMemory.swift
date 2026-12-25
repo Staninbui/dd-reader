@@ -13,9 +13,9 @@ struct UserMemoryItem: Codable, Equatable, Identifiable, Sendable {
 
         var title: String {
             switch self {
-            case .told: "你让我记的"
-            case .habit: "做事习惯"
-            case .learned: "关于你"
+            case .told: tr("你让我记的")
+            case .habit: tr("做事习惯")
+            case .learned: tr("关于你")
             }
         }
     }
@@ -26,9 +26,9 @@ struct UserMemoryItem: Codable, Equatable, Identifiable, Sendable {
 
         var title: String {
             switch self {
-            case .reader: "你写的"
-            case .assistant: "DD助手记下"
-            case .companion: "精灵记下"
+            case .reader: tr("你写的")
+            case .assistant: tr("DD助手记下")
+            case .companion: tr("精灵记下")
             }
         }
     }
@@ -47,15 +47,15 @@ enum UserMemoryRules {
 
     /// Why `text` is not remembered, or nil when it may be.
     static func refusal(_ text: String) -> String? {
-        let folded = text.folding(options: [.caseInsensitive, .widthInsensitive], locale: nil)
-        if folded.range(of: #"密码(?!学)|口令|验证码|password|passcode|api key"#, options: .regularExpression) != nil {
-            return "密码和验证码不能记"
+        let folded = Script.simplified(text).folding(options: [.caseInsensitive, .widthInsensitive], locale: nil)
+        if folded.range(of: #"密码(?!学)|口令|验证码|password|passcode|api key|パスワ[ーｰ]ド|暗証番号"#, options: .regularExpression) != nil {
+            return tr("密码和验证码不能记")
         }
-        if folded.range(of: #"身份证|护照号|社保号|驾照号|银行卡|信用卡|卡号|\d[\d\s-]{9,}\d"#, options: .regularExpression) != nil {
-            return "证件和卡号不能记"
+        if folded.range(of: #"身份证|护照号|社保号|驾照号|银行卡|信用卡|卡号|passport (no|number)|social security|driver.?s licen[cs]e (no|number)|credit card|パスポート番号|マイナンバー|クレジットカ[ーｰ]ド|\d[\d\s-]{9,}\d"#, options: .regularExpression) != nil {
+            return tr("证件和卡号不能记")
         }
-        if folded.range(of: #"确诊|诊断为|病历|工资|薪水|存款|欠款|负债|家庭住址|住址|家住"#, options: .regularExpression) != nil {
-            return "健康、收入和住址这类事不记"
+        if folded.range(of: #"确诊|诊断为|病历|工资|薪水|存款|欠款|负债|家庭住址|住址|家住|\b(diagnosed|salary|in debt|home address|i live at)\b|診断され|年収|給料|借金|住所"#, options: .regularExpression) != nil {
+            return tr("健康、收入和住址这类事不记")
         }
         return nil
     }
@@ -134,9 +134,9 @@ final class UserMemoryStore {
     @discardableResult
     func add(_ raw: String, kind: UserMemoryItem.Kind = .told, author: UserMemoryItem.Author,
              at now: Date = Date()) -> Outcome {
-        guard !paused else { return .refused("记忆已经暂停，可以在「关于你的记忆」里打开") }
+        guard !paused else { return .refused(tr("记忆已经暂停，可以在「关于你的记忆」里打开")) }
         let text = String(ExplainRequest.collapse(raw).prefix(UserMemoryRules.longest))
-        guard !text.isEmpty else { return .refused("没有内容可以记") }
+        guard !text.isEmpty else { return .refused(tr("没有内容可以记")) }
         if let reason = UserMemoryRules.refusal(text) { return .refused(reason) }
         if let known = items.first(where: { $0.text == text }) { return .known(known) }
         let item = UserMemoryItem(id: UUID(), kind: kind, text: text, author: author, createdAt: now, updatedAt: now)
@@ -148,9 +148,9 @@ final class UserMemoryStore {
     /// Returns why the new wording was not taken, or nil.
     @discardableResult
     func update(_ id: UUID, text raw: String, at now: Date = Date()) -> String? {
-        guard let index = items.firstIndex(where: { $0.id == id }) else { return "这一条已经不在了" }
+        guard let index = items.firstIndex(where: { $0.id == id }) else { return tr("这一条已经不在了") }
         let text = String(ExplainRequest.collapse(raw).prefix(UserMemoryRules.longest))
-        guard !text.isEmpty else { return "没有内容可以记" }
+        guard !text.isEmpty else { return tr("没有内容可以记") }
         if let reason = UserMemoryRules.refusal(text) { return reason }
         items[index].text = text
         items[index].author = .reader
@@ -240,7 +240,7 @@ final class UserMemoryStore {
 enum ReadingProgressMemory {
     static func line(_ record: ReadingRecord) -> String {
         let title = NotionNoteSendPayload.strippedBookName(from: record.displayName)
-        return "《\(title)》读到第 \(record.location.pageIndex + 1) 页，共 \(record.pageCount) 页"
+        return tr("《\(title)》读到第 \(record.location.pageIndex + 1) 页，共 \(record.pageCount) 页")
     }
 
     static func lines(_ records: [ReadingRecord], limit: Int) -> [String] {

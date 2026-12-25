@@ -191,7 +191,7 @@ final class Navigation: NSObject {
         guard let reader, let view else { return }
         guard let doc = view.document, let destination, let page = destination.page,
               page.document === doc, doc.index(for: page) < doc.pageCount else {
-            view.showNotice("无法定位链接目标")
+            view.showNotice(tr("无法定位链接目标"))
             return
         }
         if document !== doc { reset() }
@@ -200,7 +200,7 @@ final class Navigation: NSObject {
         if point.x == kPDFDestinationUnspecifiedValue { point.x = box.minX }
         if point.y == kPDFDestinationUnspecifiedValue { point.y = box.maxY }
         guard box.insetBy(dx: -1, dy: -1).contains(point) else {
-            view.showNotice("目标超出页面范围")
+            view.showNotice(tr("目标超出页面范围"))
             return
         }
         if let origin = position(at: link, click: click) { past.append(origin) }
@@ -349,11 +349,11 @@ final class NoteEmphasisOverlay: NSView {
 private class NoticePill: FloatingSurface {
     let stack = NSStackView()
 
-    init(message: String) {
+    /// `success`: something was done, rather than something to know.
+    init(message: String, success: Bool) {
         super.init(material: .hudWindow, radius: 16)
-        let success = message.hasPrefix("已")
         let icon = NSImageView(image: Theme.symbol(success ? "checkmark.circle.fill" : "info.circle.fill",
-                                                   success ? "完成" : "提示", size: 13, weight: .medium))
+                                                   success ? tr("完成") : tr("提示"), size: 13, weight: .medium))
         icon.contentTintColor = success ? Theme.statusGreen : Theme.textSecondary
         icon.setContentHuggingPriority(.required, for: .horizontal)
         icon.setContentCompressionResistancePriority(.required, for: .horizontal)
@@ -393,7 +393,7 @@ private final class ActionToastView: NoticePill {
 
     init(message: String, actionTitle: String, onAction: @escaping () -> Void) {
         self.onAction = onAction
-        super.init(message: message)
+        super.init(message: message, success: true)
         let button = PillButton(title: actionTitle, target: self, action: #selector(trigger))
         button.controlSize = .small
         button.restyle()
@@ -455,11 +455,11 @@ extension ReadingView {
         dismiss(marker, after: 1.25)
     }
 
-    func showNotice(_ text: String) {
+    func showNotice(_ text: String, success: Bool = false) {
         returnMarker?.removeFromSuperview()
         navigationNotice?.removeFromSuperview()
         undoNotice?.removeFromSuperview()
-        let notice = PassiveNoticePill(message: text)
+        let notice = PassiveNoticePill(message: text, success: success)
         notice.setAccessibilityLabel(text)
         notice.place(in: self, bottom: noticeBottom)
         navigationNotice = notice
@@ -468,7 +468,7 @@ extension ReadingView {
         dismiss(notice, after: 1.35)
     }
 
-    func showUndoNotice(_ text: String, actionTitle: String = "撤销", onAction: @escaping () -> Void) {
+    func showUndoNotice(_ text: String, actionTitle: String = tr("撤销"), onAction: @escaping () -> Void) {
         navigationNotice?.removeFromSuperview()
         undoNotice?.removeFromSuperview()
         let toast = ActionToastView(message: text, actionTitle: actionTitle, onAction: onAction)

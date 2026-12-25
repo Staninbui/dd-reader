@@ -70,9 +70,9 @@ final class NotionConnectionController {
             selectedTarget = nil
             feedback = NotionUserFeedback(
                 category: .disconnected,
-                title: "未连接",
+                title: tr("未连接"),
                 message: issue.message,
-                nextStep: "请重新输入个人集成令牌并连接，不影响本地阅读与笔记。"
+                nextStep: tr("请重新输入个人集成令牌并连接，不影响本地阅读与笔记。")
             )
             notifyChange()
             return
@@ -98,9 +98,9 @@ final class NotionConnectionController {
         guard !token.isEmpty else {
             feedback = NotionUserFeedback(
                 category: .invalidCredentials,
-                title: "请输入令牌",
-                message: "集成令牌为空，未发起连接请求。",
-                nextStep: "请粘贴个人集成令牌后再点击「连接并检查」。"
+                title: tr("请输入令牌"),
+                message: tr("集成令牌为空，未发起连接请求。"),
+                nextStep: tr("请粘贴个人集成令牌后再点击「连接并检查」。")
             )
             notifyChange()
             return
@@ -278,9 +278,9 @@ final class NotionConnectionController {
                 ))
                 self.feedback = NotionUserFeedback(
                     category: .connected,
-                    title: "已选择目标",
-                    message: "目标「\(verified.title)」（\(verified.kind.displayName)）可只读访问。",
-                    nextStep: "可在笔记卡片的「⋯」菜单中选择「Notion 发送预览」查看待发送内容。"
+                    title: tr("已选择目标"),
+                    message: tr("目标「\(verified.title)」（\(verified.kind.displayName)）可只读访问。"),
+                    nextStep: tr("可在笔记卡片的「⋯」菜单中选择「Notion 发送预览」查看待发送内容。")
                 )
                 self.notifyChange()
             } catch let err as NotionClientError {
@@ -327,9 +327,9 @@ final class NotionConnectionController {
                 ))
                 self.feedback = NotionUserFeedback(
                     category: .connected,
-                    title: "目标正常可访问",
-                    message: "已确认目标「\(verified.title)」（\(verified.kind.displayName)）可用。",
-                    nextStep: "可在笔记侧栏预览待发送内容。"
+                    title: tr("目标正常可访问"),
+                    message: tr("已确认目标「\(verified.title)」（\(verified.kind.displayName)）可用。"),
+                    nextStep: tr("可在笔记侧栏预览待发送内容。")
                 )
                 self.notifyChange()
             } catch let err as NotionClientError {
@@ -386,7 +386,7 @@ final class NotionConnectionController {
             }
             return (token, nil)
         }
-        return (nil, "\(feedback.title)：\(feedback.message)")
+        return (nil, tr("\(feedback.title)：\(feedback.message)"))
     }
 
     /// Transitions connection state to `.needsReconnect` on 401 without deleting the saved Keychain token.
@@ -579,9 +579,9 @@ final class NotionConnectionController {
             if case .invalidCredentials = error {
                 feedback = NotionUserFeedback(
                     category: .invalidCredentials,
-                    title: "新令牌无效",
-                    message: "Notion 拒绝了新输入的集成令牌（401 unauthorized），新令牌未保存。",
-                    nextStep: "请核对新令牌后再试，或保留/断开现有连接。"
+                    title: tr("新令牌无效"),
+                    message: tr("Notion 拒绝了新输入的集成令牌（401 unauthorized），新令牌未保存。"),
+                    nextStep: tr("请核对新令牌后再试，或保留/断开现有连接。")
                 )
             } else {
                 feedback = error.toUserFeedback()

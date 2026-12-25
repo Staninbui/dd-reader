@@ -55,19 +55,19 @@ struct SentenceScope {
         if stops.contains(where: { left <= $0 && $0 < right }) {
             start = left
             end = right
-            warning = "选区跨句，请确认范围"
+            warning = tr("选区跨句，请确认范围")
         } else {
             start = stops.last(where: { $0 < left }).map { $0 + 1 } ?? 0
             end = stops.first(where: { $0 >= right }) ?? units.count - 1
             let beginsMidSentence = start == 0 && paragraph.query.first?.isLowercase == true
             let interval = NSUnionRange(units[start], units[end])
             if beginsMidSentence || !stops.contains(end) {
-                warning = "句界不明，可能跨栏或跨页，请确认"
+                warning = tr("句界不明，可能跨栏或跨页，请确认")
             } else if boundaries[end] == .uncertain || (start > 0 && boundaries[start - 1] == .uncertain) {
                 // A tentative split affects the candidate on either side.
-                warning = "缩写或变量处句界不明，请确认范围"
+                warning = tr("缩写或变量处句界不明，请确认范围")
             } else if paragraph.needsReview && text.substring(with: interval).contains("\n") {
-                warning = "断词不确定，请确认范围"
+                warning = tr("断词不确定，请确认范围")
             }
         }
     }

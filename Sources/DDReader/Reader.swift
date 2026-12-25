@@ -31,8 +31,8 @@ final class Reader: NSObject {
 
         var errorDescription: String? {
             switch self {
-            case .unreadable: "无法读取 PDF，请选择有效的本地 PDF 文件。"
-            case .locked: "文档已锁定，请先解锁后再打开。"
+            case .unreadable: tr("无法读取 PDF，请选择有效的本地 PDF 文件。")
+            case .locked: tr("文档已锁定，请先解锁后再打开。")
             }
         }
     }
@@ -300,7 +300,7 @@ final class Reader: NSObject {
     func expandSentence() {
         guard sentence == nil, let document = view.document, let selection = view.currentSelection,
               !selection.pages.isEmpty else {
-            if sentence == nil { onPreview?(nil, "请先选择单词或短语") }
+            if sentence == nil { onPreview?(nil, tr("请先选择单词或短语")) }
             return
         }
         guard selection.pages.allSatisfy(hasTextLayer) else {
@@ -310,7 +310,7 @@ final class Reader: NSObject {
         guard let scope = SentenceScope(selection, wasQuery: selection === querySelection, document: document),
               let candidate = scope.selection() else {
             needsConfirmation = true
-            previewSelection(message: "可能跨页、跨栏或跨区，请在同栏重新选择")
+            previewSelection(message: tr("可能跨页、跨栏或跨区，请在同栏重新选择"))
             return
         }
         apply(candidate, scope: scope, owned: true)
@@ -328,7 +328,7 @@ final class Reader: NSObject {
         guard sentence != nil, needsConfirmation else { return }
         sentence?.warning = nil
         needsConfirmation = false
-        previewSelection(message: "已确认范围")
+        previewSelection(message: tr("已确认范围"))
     }
 
     func restoreSelection() {
@@ -358,11 +358,11 @@ final class Reader: NSObject {
         dismissPreview()
         view.clearSelection()
         if let page = view.page(for: point, nearest: false), !hasTextLayer(page) {
-            onPreview?(nil, "本页无文字层，无法取词")
+            onPreview?(nil, tr("本页无文字层，无法取词"))
             return
         }
         guard let selection = WordPreview.word(at: point, in: view) else {
-            onPreview?(nil, "此处没有可提取的词")
+            onPreview?(nil, tr("此处没有可提取的词"))
             return
         }
         view.currentSelection = selection
@@ -404,13 +404,13 @@ final class Reader: NSObject {
         let pages = selection?.pages ?? [view.currentPage].compactMap { $0 }
         if pages.contains(where: { !hasTextLayer($0) }) {
             dismissPreview()
-            onPreview?(nil, "本页无文字层，无法取词")
+            onPreview?(nil, tr("本页无文字层，无法取词"))
             return
         }
         guard let document = view.document, let selection,
               let result = WordPreview(selection, document: document) else {
             dismissPreview()
-            onPreview?(nil, "未找到可提取的选区")
+            onPreview?(nil, tr("未找到可提取的选区"))
             return
         }
         previewedSelection = selection
@@ -434,7 +434,7 @@ final class Reader: NSObject {
             let first = fullLine(a), second = fullLine(b)
             return first.maxX < second.minX || second.maxX < first.minX
         }
-        onPreview?(result, jumps ? "请确认跨栏或跨区选区" : "")
+        onPreview?(result, jumps ? tr("请确认跨栏或跨区选区") : "")
     }
 
     func jump(_ text: String) {
@@ -522,7 +522,7 @@ final class Reader: NSObject {
     }
 
     var currentDisplayName: String {
-        currentURL?.lastPathComponent ?? "未命名文档"
+        currentURL?.lastPathComponent ?? tr("未命名文档")
     }
 
     func currentSelectionSnapshot() -> SelectionSnapshot? {
@@ -681,7 +681,7 @@ final class Reader: NSObject {
         let existing = notes.highlights(for: fingerprint).filter { $0.anchorKey == snapshot.anchorKey }
         if !existing.isEmpty {
             if existing.allSatisfy({ $0.kind == kind }) {
-                view.showNotice("此处已高亮")
+                view.showNotice(tr("此处已高亮"))
             } else {
                 restyleHighlights(ids: existing.map(\.id), to: kind, undoManager: undoManager)
             }
@@ -717,7 +717,7 @@ final class Reader: NSObject {
         }
         let changed = restyleHighlights(ids: hits.map(\.id), to: kind, undoManager: undoManager,
                                         preferenceBefore: preferenceBefore)
-        if changed == 0 { view.showNotice("此处已是\(kind.title)") }
+        if changed == 0 { view.showNotice(tr("此处已是\(kind.title)")) }
         return changed
     }
 
@@ -773,8 +773,8 @@ final class Reader: NSObject {
             target.restoreMarkKinds(previous, preference: preference, undoManager: undoManager)
         }
         if undoManager?.isUndoing != true && undoManager?.isRedoing != true {
-            undoManager?.setActionName("更改标记样式")
-            view.showUndoNotice("已改为\(kind.title)") { [weak undoManager] in undoManager?.undo() }
+            undoManager?.setActionName(tr("更改标记样式"))
+            view.showUndoNotice(tr("已改为\(kind.title)")) { [weak undoManager] in undoManager?.undo() }
         }
         return previous.count
     }
@@ -798,7 +798,7 @@ final class Reader: NSObject {
             target.restoreMarkKinds(redo, preference: flipped, undoManager: undoManager)
         }
         if undoManager?.isUndoing != true && undoManager?.isRedoing != true {
-            undoManager?.setActionName("更改标记样式")
+            undoManager?.setActionName(tr("更改标记样式"))
         }
     }
 
@@ -859,10 +859,10 @@ final class Reader: NSObject {
             target.restoreHighlightsBatch(removed, undoManager: undoManager)
         }
         if undoManager?.isUndoing != true && undoManager?.isRedoing != true {
-            undoManager?.setActionName("移除高亮")
+            undoManager?.setActionName(tr("移除高亮"))
             let msg = remainingAtPoint > 0
-                ? "已移除高亮（此处还有 \(remainingAtPoint) 条高亮）"
-                : "已移除高亮"
+                ? tr("已移除高亮（此处还有 \(remainingAtPoint) 条高亮）")
+                : tr("已移除高亮")
             view.showUndoNotice(msg) { [weak undoManager] in undoManager?.undo() }
         }
         return removed.count
@@ -883,7 +883,7 @@ final class Reader: NSObject {
             _ = target.removeHighlightsBatch(ids: entries.map(\.highlight.id), undoManager: undoManager)
         }
         if undoManager?.isUndoing != true && undoManager?.isRedoing != true {
-            undoManager?.setActionName("移除高亮")
+            undoManager?.setActionName(tr("移除高亮"))
         }
     }
 
@@ -896,7 +896,7 @@ final class Reader: NSObject {
             _ = target.removeHighlightsBatch(ids: [highlight.id], undoManager: undoManager)
         }
         if undoManager?.isUndoing != true && undoManager?.isRedoing != true {
-            undoManager?.setActionName("新增高亮")
+            undoManager?.setActionName(tr("新增高亮"))
         }
     }
 
@@ -938,7 +938,7 @@ final class Reader: NSObject {
             target.restoreNoteThought(id: id, thought: previousThought, updatedAt: previousUpdatedAt, undoManager: undoManager)
         }
         if undoManager?.isUndoing != true && undoManager?.isRedoing != true {
-            undoManager?.setActionName("编辑笔记")
+            undoManager?.setActionName(tr("编辑笔记"))
         }
     }
 
@@ -948,8 +948,8 @@ final class Reader: NSObject {
             target.restoreNote(removed.note, at: removed.index, undoManager: undoManager)
         }
         if undoManager?.isUndoing != true && undoManager?.isRedoing != true {
-            undoManager?.setActionName("删除笔记")
-            view.showUndoNotice("已删除笔记") { [weak undoManager] in undoManager?.undo() }
+            undoManager?.setActionName(tr("删除笔记"))
+            view.showUndoNotice(tr("已删除笔记")) { [weak undoManager] in undoManager?.undo() }
         }
     }
 
@@ -960,7 +960,7 @@ final class Reader: NSObject {
             target.deleteNote(id: note.id, undoManager: undoManager)
         }
         if undoManager?.isUndoing != true && undoManager?.isRedoing != true {
-            undoManager?.setActionName("删除笔记")
+            undoManager?.setActionName(tr("删除笔记"))
         }
     }
 
@@ -995,7 +995,7 @@ final class Reader: NSObject {
         case let .ambiguous(_, candidates):
             return .ambiguous(candidates)
         case .notFound:
-            view.showNotice("未能在此文档中找到该笔记的原文位置")
+            view.showNotice(tr("未能在此文档中找到该笔记的原文位置"))
             return .notFound
         }
     }
@@ -1100,7 +1100,7 @@ final class Reader: NSObject {
             target.revertDocumentLink(link, summary: summary, undoManager: undoManager)
         }
         if undoManager?.isUndoing != true && undoManager?.isRedoing != true {
-            undoManager?.setActionName("关联旧版本笔记")
+            undoManager?.setActionName(tr("关联旧版本笔记"))
         }
         onDocumentStateChange?()
     }
@@ -1122,7 +1122,7 @@ final class Reader: NSObject {
             target.applyDocumentLink(link, summary: summary, undoManager: undoManager)
         }
         if undoManager?.isUndoing != true && undoManager?.isRedoing != true {
-            undoManager?.setActionName("关联旧版本笔记")
+            undoManager?.setActionName(tr("关联旧版本笔记"))
         }
         onDocumentStateChange?()
     }
@@ -1139,7 +1139,7 @@ final class Reader: NSObject {
             thought: thought,
             includeTranslation: includeTranslation,
             translation: translation,
-            translationSource: translation != nil ? "Apple 设备端翻译" : nil
+            translationSource: translation != nil ? ReadingNote.appleTranslation : nil
         )
     }
 
@@ -1246,7 +1246,11 @@ final class ReadingView: PDFView {
         let title = item.title.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
         let blockedTitles: Set<String> = [
             "remove highlight", "add note", "remove note", "remove underline", "remove strikethrough",
-            "移除高亮", "删除高亮", "添加注释", "移除注释", "删除注释", "添加附注", "移除附注"
+            // kept: begin, PDFKit's own menu titles
+            "移除高亮", "删除高亮", "添加注释", "移除注释", "删除注释", "添加附注", "移除附注",
+            "移除醒目標示", "移除標示", "加入備註", "移除備註", "移除底線", "移除刪除線",
+            "ハイライトを削除", "ハイライトを取り除く", "メモを追加", "メモを削除", "注釈を追加", "注釈を削除", "下線を削除", "取り消し線を削除"
+            // kept: end
         ]
         return blockedTitles.contains(title)
     }
@@ -1310,7 +1314,7 @@ final class ReadingView: PDFView {
         }
         Self.normalizeSeparators(in: menu)
 
-        let item = NSMenuItem(title: "移除高亮", action: #selector(removeHighlightFromContextMenu(_:)), keyEquivalent: "")
+        let item = NSMenuItem(title: tr("移除高亮"), action: #selector(removeHighlightFromContextMenu(_:)), keyEquivalent: "")
         item.target = self
         item.representedObject = ContextHighlightHit(pageIndex: hit.pageIndex, pagePoint: hit.pagePoint)
         let restyle = Self.markStyleMenuItem(
@@ -1331,8 +1335,8 @@ final class ReadingView: PDFView {
     /// "改为" submenu on a mark: five highlight colors, underline, strikethrough; the mark's own kind is checked.
     private static func markStyleMenuItem(current: MarkKind?, target: AnyObject, action: Selector,
                                           hit: ContextHighlightHit) -> NSMenuItem {
-        let parent = NSMenuItem(title: "改为", action: nil, keyEquivalent: "")
-        let sub = NSMenu(title: "改为")
+        let parent = NSMenuItem(title: tr("改为"), action: nil, keyEquivalent: "")
+        let sub = NSMenu(title: tr("改为"))
         for kind in MarkKind.menuChoices {
             let choice = sub.addItem(withTitle: kind.title, action: action, keyEquivalent: "")
             choice.target = target

@@ -234,7 +234,7 @@ final class AssistantBridge: AssistantHosting {
     func exportPlan(_ target: AssistantExportTarget) -> Result<AssistantExportPlan, AssistantProblem> {
         switch target {
         case .obsidian:
-            guard let book = obsidianBook() else { return .failure(AssistantProblem("这本书还没有笔记，没有可以导出的。")) }
+            guard let book = obsidianBook() else { return .failure(AssistantProblem(tr("这本书还没有笔记，没有可以导出的。"))) }
             let settings = obsidianSettings.settings
             let count = book.notes.count + book.writtenPageItems.count
             guard let folder = settings.folderURL else {
@@ -250,15 +250,15 @@ final class AssistantBridge: AssistantHosting {
                                                 newCount: fresh, updates: existing != nil, needsFolder: false))
         case .anki:
             let entries = ankiEntries()
-            guard !entries.isEmpty else { return .failure(AssistantProblem("这本书里还没有查过的词，没有生词卡可以导出。")) }
-            let name = AnkiExporter.fileName(forBook: book?.title ?? "未命名文档")
+            guard !entries.isEmpty else { return .failure(AssistantProblem(tr("这本书里还没有查过的词，没有生词卡可以导出。"))) }
+            let name = AnkiExportSettings.fileName(forBook: book?.title ?? tr("未命名文档"), in: ankiSettings.settings.folderURL)
             let folder = ankiSettings.settings.folderURL
             let exists = folder.map { FileManager.default.fileExists(atPath: $0.appendingPathComponent(name).path) } ?? false
             return .success(AssistantExportPlan(target: target, file: name, count: entries.count, newCount: nil,
                                                 updates: exists, needsFolder: folder == nil))
         case .pdf:
             let count = reader.annotatedExportPlan().marks.count
-            guard count > 0 else { return .failure(AssistantProblem("这本书还没有标记或笔记，没有可以导出的。")) }
+            guard count > 0 else { return .failure(AssistantProblem(tr("这本书还没有标记或笔记，没有可以导出的。"))) }
             return .success(AssistantExportPlan(target: target, file: "", count: count, newCount: nil, updates: false, needsFolder: false))
         }
     }
@@ -287,7 +287,7 @@ final class AssistantBridge: AssistantHosting {
                     return
                 }
                 guard let book = obsidianBook(), let folder = obsidianSettings.settings.folderURL else {
-                    done(AssistantProblem("这本书还没有笔记，没有可以导出的。"))
+                    done(AssistantProblem(tr("这本书还没有笔记，没有可以导出的。")))
                     return
                 }
                 let exporter = ObsidianExporter(settings: obsidianSettings.settings)
@@ -300,7 +300,7 @@ final class AssistantBridge: AssistantHosting {
                     anki.chooseFolder { [weak self] in self?.export(target, for: action, done: done) }
                     return
                 }
-                let name = AnkiExporter.fileName(forBook: book?.title ?? "未命名文档")
+                let name = AnkiExportSettings.fileName(forBook: book?.title ?? tr("未命名文档"), in: ankiSettings.settings.folderURL)
                 let old = try? Data(contentsOf: folder.appendingPathComponent(name))
                 let result = try AnkiExporter(settings: ankiSettings.settings).export(ankiEntries(), fileName: name)
                 try keep(result.fileURL, before: old, for: action)
@@ -310,7 +310,7 @@ final class AssistantBridge: AssistantHosting {
             }
             done(nil)
         } catch {
-            done(AssistantProblem("没能导出：" + error.localizedDescription))
+            done(AssistantProblem(tr("没能导出：\(error.localizedDescription)")))
         }
     }
 
@@ -321,9 +321,9 @@ final class AssistantBridge: AssistantHosting {
     func canUndoExport(for action: UUID) -> Bool { written[action] != nil }
 
     func undoExport(for action: UUID) -> String? {
-        guard let file = written[action] else { return "已经不能撤销了。" }
-        guard let now = try? Data(contentsOf: file.url) else { return "文件已经不在原来的地方了。" }
-        guard now == file.after else { return "导出以后文件又改过，没有动它。" }
+        guard let file = written[action] else { return tr("已经不能撤销了。") }
+        guard let now = try? Data(contentsOf: file.url) else { return tr("文件已经不在原来的地方了。") }
+        guard now == file.after else { return tr("导出以后文件又改过，没有动它。") }
         do {
             if let before = file.before {
                 try before.write(to: file.url, options: .atomic)
@@ -331,7 +331,7 @@ final class AssistantBridge: AssistantHosting {
                 try FileManager.default.trashItem(at: file.url, resultingItemURL: nil)
             }
         } catch {
-            return "没能把文件放回去。"
+            return tr("没能把文件放回去。")
         }
         written[action] = nil
         return nil

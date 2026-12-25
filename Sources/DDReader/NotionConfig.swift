@@ -6,8 +6,8 @@ enum NotionTargetKind: String, Codable, Equatable, Sendable {
 
     var displayName: String {
         switch self {
-        case .page: "页面"
-        case .dataSource: "数据源"
+        case .page: tr("页面")
+        case .dataSource: tr("数据源")
         }
     }
 }
@@ -53,15 +53,15 @@ enum NotionLogicalField: String, Codable, CaseIterable, Equatable, Hashable, Sen
 
     var displayName: String {
         switch self {
-        case .title: "标题 (Name)"
-        case .book: "书名 (Book)"
-        case .chapter: "章节 (Chapter)"
-        case .page: "页码 (Page)"
-        case .quote: "引文 (Quote)"
-        case .rawQuote: "原始引文 (Raw Quote)"
-        case .thought: "想法 (Thought)"
-        case .translation: "译文 (Translation)"
-        case .localID: "本地 ID (Local ID)"
+        case .title: tr("标题 (Name)")
+        case .book: tr("书名 (Book)")
+        case .chapter: tr("章节 (Chapter)")
+        case .page: tr("页码 (Page)")
+        case .quote: tr("引文 (Quote)")
+        case .rawQuote: tr("原始引文 (Raw Quote)")
+        case .thought: tr("想法 (Thought)")
+        case .translation: tr("译文 (Translation)")
+        case .localID: tr("本地 ID (Local ID)")
         }
     }
 
@@ -178,9 +178,9 @@ final class NotionConfigStore {
         var message: String {
             switch self {
             case .corruptData:
-                "Notion 配置文件无法解析，已按未连接处理（原配置文件未被覆盖）。"
+                tr("Notion 配置文件无法解析，已按未连接处理（原配置文件未被覆盖）。")
             case let .unsupportedVersion(ver):
-                "Notion 配置文件版本（v\(ver)）不受支持，已按未连接处理（原配置文件未被覆盖）。"
+                tr("Notion 配置文件版本（v\(ver)）不受支持，已按未连接处理（原配置文件未被覆盖）。")
             }
         }
     }

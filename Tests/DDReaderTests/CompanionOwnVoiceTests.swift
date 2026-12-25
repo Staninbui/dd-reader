@@ -198,7 +198,9 @@ struct CompanionOwnVoiceTests {
         #expect(Set(book.keys) == Set(PixelLibrary.builtIn.map(\.id)))
         for (id, _) in PixelLibrary.builtIn {
             let persona = CompanionPersona.forModel(id)
-            for language in CompanionLanguage.allCases {
+            // Their own voices were made for Chinese and Japanese; English has the system's.
+            #expect(book[id]?.speech(.english) == nil)
+            for language in [CompanionLanguage.chinese, .japanese] {
                 let lines = [CompanionNudge.greeting, .selection].map { $0.offlineLine(persona: persona, page: 1, language: language) }
                 #expect(book[id]?.speech(language)?.keep == lines, "\(id) \(language)")
                 // Her own voice is chosen by what the line is written in.

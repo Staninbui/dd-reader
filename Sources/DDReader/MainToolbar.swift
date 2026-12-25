@@ -44,14 +44,14 @@ final class MainToolbar: NSObject, NSToolbarDelegate {
         let toolTip: String
     }
 
-    static let modeSegments: [ModeSegment] = [
-        .init(mode: .normal, symbol: "text.cursor", label: "普通",
-              toolTip: "普通：长按滑查，⌥ 单击取词"),
-        .init(mode: .column, symbol: "rectangle.split.2x1", label: "同栏",
-              toolTip: "同栏：拖选只在同一栏内查询"),
-        .init(mode: .free, symbol: "rectangle.dashed", label: "自由",
-              toolTip: "自由：拖出任意选区查询")
-    ]
+    static var modeSegments: [ModeSegment] { [
+        .init(mode: .normal, symbol: "text.cursor", label: tr("普通"),
+              toolTip: tr("普通：长按滑查，⌥ 单击取词")),
+        .init(mode: .column, symbol: "rectangle.split.2x1", label: tr("同栏"),
+              toolTip: tr("同栏：拖选只在同一栏内查询")),
+        .init(mode: .free, symbol: "rectangle.dashed", label: tr("自由"),
+              toolTip: tr("自由：拖出任意选区查询"))
+    ] }
 
     /// Every SF Symbol the toolbar shows, so a test can check that each one exists.
     static let symbolNames: [String] = ["books.vertical", "sidebar.left", "chevron.left", "chevron.right",
@@ -67,11 +67,17 @@ final class MainToolbar: NSObject, NSToolbarDelegate {
 
     /// Width the window needs for everything except the title, per display mode.
     /// The title gets what is left. Estimated, not measured: tune on a real Mac.
-    static func reservedWidth(for mode: NSToolbar.DisplayMode) -> CGFloat {
-        switch mode {
+    static func reservedWidth(for mode: NSToolbar.DisplayMode, in language: AppLanguage = .current) -> CGFloat {
+        // The words under the items are longer in English and Japanese.
+        let words: CGFloat = switch language {
+        case .simplified, .traditional: 0
+        case .english: 96
+        case .japanese: 80
+        }
+        return switch mode {
         case .iconOnly: 690
-        case .labelOnly: 745
-        default: 803
+        case .labelOnly: 745 + words
+        default: 803 + words
         }
     }
 
@@ -102,22 +108,22 @@ final class MainToolbar: NSObject, NSToolbarDelegate {
         notesButton.bezelStyle = .toolbar
         notesButton.controlSize = .large
         notesButton.setButtonType(.pushOnPushOff)
-        notesButton.image = Self.symbol("note.text", "笔记")
+        notesButton.image = Self.symbol("note.text", tr("笔记"))
         notesButton.imagePosition = .imageOnly
         notesButton.title = ""
-        notesButton.toolTip = "笔记侧栏 ⇧⌘L"
-        notesButton.setAccessibilityLabel("笔记侧栏")
+        notesButton.toolTip = tr("笔记侧栏 ⇧⌘L")
+        notesButton.setAccessibilityLabel(tr("笔记侧栏"))
         notesButton.target = actions.window
         notesButton.action = actions.notes
 
         assistantButton.bezelStyle = .toolbar
         assistantButton.controlSize = .large
         assistantButton.setButtonType(.pushOnPushOff)
-        assistantButton.image = Self.symbol("text.bubble", "DD助手")
+        assistantButton.image = Self.symbol("text.bubble", tr("DD助手"))
         assistantButton.imagePosition = .imageOnly
         assistantButton.title = ""
-        assistantButton.toolTip = "DD助手 ⌘J"
-        assistantButton.setAccessibilityLabel("DD助手")
+        assistantButton.toolTip = tr("DD助手 ⌘J")
+        assistantButton.setAccessibilityLabel(tr("DD助手"))
         assistantButton.target = actions.target
         assistantButton.action = actions.assistant
 
@@ -145,43 +151,43 @@ final class MainToolbar: NSObject, NSToolbarDelegate {
         switch identifier {
         case ID.library:
             let item = NSToolbarItem(itemIdentifier: identifier)
-            configure(item, "books.vertical", "书库", "我的书库 ⌘B", actions.library)
+            configure(item, "books.vertical", tr("书库"), tr("我的书库 ⌘B"), actions.library)
             item.visibilityPriority = .high
             return item
         case ID.outline:
             let item = flag ? outlineItem : NSToolbarItem(itemIdentifier: identifier)
-            configure(item, "sidebar.left", "目录", "显示或隐藏目录 ⌘T", actions.outline)
+            configure(item, "sidebar.left", tr("目录"), tr("显示或隐藏目录 ⌘T"), actions.outline)
             item.isEnabled = !flag || documentOpen
             return item
         case ID.recent:
             let item = flag ? recentItem : NSToolbarItem(itemIdentifier: identifier)
-            configure(item, "clock.arrow.circlepath", "最近", "最近阅读", actions.recent)
+            configure(item, "clock.arrow.circlepath", tr("最近"), tr("最近阅读"), actions.recent)
             item.visibilityPriority = .high
             return item
         case ID.open:
             let item = NSToolbarItem(itemIdentifier: identifier)
-            configure(item, "doc.badge.plus", "打开", "打开 PDF… ⌘O", actions.open)
-            item.paletteLabel = "打开 PDF"
+            configure(item, "doc.badge.plus", tr("打开"), tr("打开 PDF… ⌘O"), actions.open)
+            item.paletteLabel = tr("打开 PDF")
             item.visibilityPriority = .high
             return item
         case ID.find:
             let item = flag ? findItem : NSToolbarItem(itemIdentifier: identifier)
-            configure(item, "magnifyingglass", "查找", "文内查找 ⌘F", actions.find, target: actions.window)
+            configure(item, "magnifyingglass", tr("查找"), tr("文内查找 ⌘F"), actions.find, target: actions.window)
             item.isEnabled = !flag || documentOpen
             item.visibilityPriority = .high
             return item
         case ID.history:
             let group = NSToolbarItemGroup(
                 itemIdentifier: identifier,
-                images: [Self.symbol("chevron.left", "后退"), Self.symbol("chevron.right", "前进")],
-                selectionMode: .momentary, labels: ["后退", "前进"],
+                images: [Self.symbol("chevron.left", tr("后退")), Self.symbol("chevron.right", tr("前进"))],
+                selectionMode: .momentary, labels: [tr("后退"), tr("前进")],
                 target: actions.target, action: actions.history)
-            group.label = "后退/前进"
-            group.paletteLabel = "后退与前进"
-            group.toolTip = "后退 ⌘[ · 前进 ⌘]"
+            group.label = tr("后退/前进")
+            group.paletteLabel = tr("后退与前进")
+            group.toolTip = tr("后退 ⌘[ · 前进 ⌘]")
             group.controlRepresentation = .expanded
             group.autovalidates = false
-            for (item, tip) in zip(group.subitems, ["后退 ⌘[", "前进 ⌘]"]) {
+            for (item, tip) in zip(group.subitems, [tr("后退 ⌘["), tr("前进 ⌘]")]) {
                 item.toolTip = tip
                 item.autovalidates = false
             }
@@ -197,9 +203,9 @@ final class MainToolbar: NSObject, NSToolbarDelegate {
                 images: segments.map { Self.symbol($0.symbol, $0.label) },
                 selectionMode: .selectOne, labels: segments.map(\.label),
                 target: actions.target, action: actions.mode)
-            group.label = "选择模式"
-            group.paletteLabel = "选择模式"
-            group.toolTip = "选择模式"
+            group.label = tr("选择模式")
+            group.paletteLabel = tr("选择模式")
+            group.toolTip = tr("选择模式")
             group.controlRepresentation = .expanded
             group.autovalidates = false
             group.visibilityPriority = .high
@@ -218,42 +224,42 @@ final class MainToolbar: NSObject, NSToolbarDelegate {
             let item = NSToolbarItem(itemIdentifier: identifier)
             // No label under the title: the file name speaks for itself.
             item.label = ""
-            item.paletteLabel = "当前文档"
+            item.paletteLabel = tr("当前文档")
             if flag {
                 titleWidth.isActive = true
                 item.view = titleLabel
             } else {
-                item.view = NSTextField(labelWithString: "文档名")
+                item.view = NSTextField(labelWithString: tr("文档名"))
             }
             item.visibilityPriority = .low
             return item
         case ID.notes:
             let item = NSToolbarItem(itemIdentifier: identifier)
-            item.label = "笔记"
-            item.paletteLabel = "笔记侧栏"
-            item.toolTip = "笔记侧栏 ⇧⌘L"
+            item.label = tr("笔记")
+            item.paletteLabel = tr("笔记侧栏")
+            item.toolTip = tr("笔记侧栏 ⇧⌘L")
             if flag {
                 item.view = notesButton
             } else {
-                item.image = Self.symbol("note.text", "笔记")
+                item.image = Self.symbol("note.text", tr("笔记"))
             }
             item.visibilityPriority = .high
-            let menu = NSMenuItem(title: "笔记侧栏", action: actions.notes, keyEquivalent: "")
+            let menu = NSMenuItem(title: tr("笔记侧栏"), action: actions.notes, keyEquivalent: "")
             menu.target = actions.window
             item.menuFormRepresentation = menu
             return item
         case ID.assistant:
             let item = NSToolbarItem(itemIdentifier: identifier)
-            item.label = "DD助手"
-            item.paletteLabel = "DD助手"
-            item.toolTip = "DD助手 ⌘J"
+            item.label = tr("DD助手", "工具栏")
+            item.paletteLabel = tr("DD助手")
+            item.toolTip = tr("DD助手 ⌘J")
             if flag {
                 item.view = assistantButton
             } else {
-                item.image = Self.symbol("text.bubble", "DD助手")
+                item.image = Self.symbol("text.bubble", tr("DD助手"))
             }
             item.visibilityPriority = .high
-            let menu = NSMenuItem(title: "DD助手", action: actions.assistant, keyEquivalent: "")
+            let menu = NSMenuItem(title: tr("DD助手"), action: actions.assistant, keyEquivalent: "")
             menu.target = actions.target
             item.menuFormRepresentation = menu
             return item
@@ -301,13 +307,13 @@ final class MainToolbar: NSObject, NSToolbarDelegate {
         self.canGoForward = canGoForward
         outlineItem.isEnabled = documentOpen
         findItem.isEnabled = documentOpen || inLibrary
-        findItem.toolTip = inLibrary ? "搜索书库 ⌘F" : "文内查找 ⌘F"
+        findItem.toolTip = inLibrary ? tr("搜索书库 ⌘F") : tr("文内查找 ⌘F")
         notesButton.isEnabled = !inLibrary
         modeGroup?.isEnabled = documentOpen
         applyHistoryState()
         let name = documentName.map {
             $0.lowercased().hasSuffix(".pdf") ? String($0.dropLast(4)) : $0
-        } ?? (inLibrary ? "我的书库" : "DD Reader")
+        } ?? (inLibrary ? tr("我的书库") : "DD Reader")
         if titleLabel.stringValue != name {
             titleLabel.stringValue = name
             titleLabel.toolTip = documentName
@@ -326,7 +332,7 @@ final class MainToolbar: NSObject, NSToolbarDelegate {
         notesButton.imagePosition = count > 0 ? .imageLeading : .imageOnly
         notesButton.font = .monospacedDigitSystemFont(ofSize: 12, weight: .semibold)
         notesButton.state = showing ? .on : .off
-        notesButton.setAccessibilityLabel(count > 0 ? "笔记侧栏，\(count) 条笔记" : "笔记侧栏")
+        notesButton.setAccessibilityLabel(count > 0 ? tr("笔记侧栏，\(count) 条笔记") : tr("笔记侧栏"))
     }
 
     /// `waiting` counts the cards that need a yes or a no.
@@ -335,7 +341,7 @@ final class MainToolbar: NSObject, NSToolbarDelegate {
         assistantButton.imagePosition = waiting > 0 ? .imageLeading : .imageOnly
         assistantButton.font = .monospacedDigitSystemFont(ofSize: 12, weight: .semibold)
         assistantButton.state = showing ? .on : .off
-        assistantButton.setAccessibilityLabel(waiting > 0 ? "DD助手，\(waiting) 件事等你决定" : "DD助手")
+        assistantButton.setAccessibilityLabel(waiting > 0 ? tr("DD助手，\(waiting) 件事等你决定") : tr("DD助手"))
     }
 
     /// The title is the only elastic item: it truncates, then disappears, before

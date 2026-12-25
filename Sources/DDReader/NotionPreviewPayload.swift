@@ -28,7 +28,7 @@ struct NotionNoteSendPayload: Codable, Equatable, Sendable {
         let stripped = (safeBookTitle as NSString).deletingPathExtension
         if !stripped.isEmpty { return stripped }
         if !safeBookTitle.isEmpty { return safeBookTitle }
-        return "未命名文档"
+        return tr("未命名文档")
     }
 
     var recordTitle: String {
@@ -36,9 +36,9 @@ struct NotionNoteSendPayload: Codable, Equatable, Sendable {
     }
 
     var formattedTranslation: String? {
-        guard let tr = translation, !tr.isEmpty else { return nil }
-        let src = translationSource.map { "（\($0)）" } ?? ""
-        return "\(tr)\(src)"
+        guard let translation, !translation.isEmpty else { return nil }
+        let src = translationSource.map { tr("（\(tr(stored: $0))）") } ?? ""
+        return "\(translation)\(src)"
     }
 
     static func build(from note: ReadingNote, target: NotionTarget?, includeTranslation: Bool) -> NotionNoteSendPayload {
@@ -87,92 +87,92 @@ struct NotionNoteSendPayload: Codable, Equatable, Sendable {
         if let firstLabel, !firstLabel.isEmpty {
             if regions.count > 1 && endIdx != startIdx {
                 if let lastLabel, !lastLabel.isEmpty, lastLabel != firstLabel {
-                    return "印刷页 \(firstLabel)–\(lastLabel)"
+                    return tr("印刷页 \(firstLabel)–\(lastLabel)")
                 }
-                return "印刷页 \(firstLabel)（跨 PDF 第 \(startIdx + 1)–\(endIdx + 1) 页）"
+                return tr("印刷页 \(firstLabel)（跨 PDF 第 \(startIdx + 1)–\(endIdx + 1) 页）")
             }
-            return "印刷页 \(firstLabel)"
+            return tr("印刷页 \(firstLabel)")
         }
 
         if regions.count > 1 && endIdx != startIdx {
-            return "PDF 第 \(startIdx + 1)–\(endIdx + 1) 页"
+            return tr("PDF 第 \(startIdx + 1)–\(endIdx + 1) 页")
         }
-        return "PDF 第 \(startIdx + 1) 页"
+        return tr("PDF 第 \(startIdx + 1) 页")
     }
 }
 
 enum NotionPreviewFormatter {
     static func targetDisplayText(_ target: NotionSendTargetSnapshot?) -> String {
-        guard let target else { return "未选择" }
-        return "\(target.title)（\(target.kind.displayName)）"
+        guard let target else { return tr("未选择") }
+        return tr("\(target.title)（\(target.kind.displayName)）")
     }
 
     /// Form A: Per-book page (append blocks).
     static func renderPerBookPagePreview(_ payload: NotionNoteSendPayload) -> String {
         var lines: [String] = []
-        lines.append("【预览 · 每书一页（追加）】")
-        lines.append("目标：\(targetDisplayText(payload.target))")
-        lines.append("书名：\(payload.bookTitle)")
+        lines.append(tr("【预览 · 每书一页（追加）】"))
+        lines.append(tr("目标：\(targetDisplayText(payload.target))"))
+        lines.append(tr("书名：\(payload.bookTitle)"))
         if !payload.chapter.isEmpty {
-            lines.append("出处：\(payload.chapter) · \(payload.pageDisplay)")
+            lines.append(tr("出处：\(payload.chapter) · \(payload.pageDisplay)"))
         } else {
-            lines.append("出处：\(payload.pageDisplay)")
+            lines.append(tr("出处：\(payload.pageDisplay)"))
         }
         lines.append("")
         if payload.hasDistinctRawQuote {
-            lines.append("整理后引文：")
+            lines.append(tr("整理后引文："))
             lines.append("> \(payload.normalizedQuote)")
-            lines.append("原始引文：")
+            lines.append(tr("原始引文："))
             lines.append("> \(payload.rawQuote)")
         } else {
-            lines.append("原文：")
+            lines.append(tr("原文："))
             lines.append("> \(payload.normalizedQuote)")
         }
         if !payload.thought.isEmpty {
             lines.append("")
-            lines.append("想法：\(payload.thought)")
+            lines.append(tr("想法：\(payload.thought)"))
         }
-        if let tr = payload.translation {
-            let src = payload.translationSource.map { "（\($0)）" } ?? ""
+        if let translation = payload.translation {
+            let src = payload.translationSource.map { tr("（\(tr(stored: $0))）") } ?? ""
             lines.append("")
-            lines.append("译文\(src)：\(tr)")
+            lines.append(tr("译文\(src)：\(translation)"))
         }
         lines.append("")
-        lines.append("本地笔记 ID：\(payload.localNoteID.uuidString)")
+        lines.append(tr("本地笔记 ID：\(payload.localNoteID.uuidString)"))
         return lines.joined(separator: "\n")
     }
 
     /// Form B: One database item per note (derived from the exact same NotionNoteSendPayload source as F15).
     static func renderDatabaseItemPreview(_ payload: NotionNoteSendPayload) -> [(field: String, value: String)] {
         var rows: [(String, String)] = [
-            ("形态说明", "预览（使用默认字段名，不读取也不校验目标字段）"),
-            ("目标", targetDisplayText(payload.target)),
-            ("标题 (Name)", payload.recordTitle),
-            ("书名 (Book)", payload.bookTitle)
+            (tr("形态说明"), tr("预览（使用默认字段名，不读取也不校验目标字段）")),
+            (tr("目标"), targetDisplayText(payload.target)),
+            (tr("标题 (Name)"), payload.recordTitle),
+            (tr("书名 (Book)"), payload.bookTitle)
         ]
         if !payload.chapter.isEmpty {
-            rows.append(("章节 (Chapter)", payload.chapter))
+            rows.append((tr("章节 (Chapter)"), payload.chapter))
         }
-        rows.append(("页码 (Page)", payload.pageDisplay))
+        rows.append((tr("页码 (Page)"), payload.pageDisplay))
         if payload.hasDistinctRawQuote {
-            rows.append(("整理后引文 (Quote)", payload.normalizedQuote))
-            rows.append(("原始引文 (Raw Quote)", payload.rawQuote))
+            rows.append((tr("整理后引文 (Quote)"), payload.normalizedQuote))
+            rows.append((tr("原始引文 (Raw Quote)"), payload.rawQuote))
         } else {
-            rows.append(("原文 (Quote)", payload.normalizedQuote))
+            rows.append((tr("原文 (Quote)"), payload.normalizedQuote))
         }
         if !payload.thought.isEmpty {
-            rows.append(("想法 (Thought)", payload.thought))
+            rows.append((tr("想法 (Thought)"), payload.thought))
         }
         if let formattedTr = payload.formattedTranslation {
-            rows.append(("译文 (Translation)", formattedTr))
+            rows.append((tr("译文 (Translation)"), formattedTr))
         }
-        rows.append(("本地笔记 ID (Local ID)", payload.localNoteID.uuidString))
+        rows.append((tr("本地笔记 ID (Local ID)"), payload.localNoteID.uuidString))
         return rows
     }
 
     static func renderDatabaseItemText(_ payload: NotionNoteSendPayload) -> String {
         renderDatabaseItemPreview(payload)
-            .map { "\($0.field)：\($0.value)" }
+            .map { tr("\($0.field)：\($0.value)") }
             .joined(separator: "\n")
     }
 }

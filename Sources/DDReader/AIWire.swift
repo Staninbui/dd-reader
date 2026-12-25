@@ -198,7 +198,7 @@ enum AIWire: CaseIterable, Equatable, Sendable {
             }
         }
         // A talk has to begin with the reader; an old one may have been cut just after a question.
-        if messages.first?.role == "assistant" { messages.insert(("user", "（前面的对话）"), at: 0) }
+        if messages.first?.role == "assistant" { messages.insert(("user", "（前面的对话）" /* kept: for the model */), at: 0) }
         body["messages"] = messages.map { message -> [String: Any] in ["role": message.role, "content": message.content] }
         if !rules.isEmpty { body["system"] = rules.joined(separator: "\n\n") }
         if ask.brief, !ask.minimal { body["output_config"] = ["effort": "low"] }

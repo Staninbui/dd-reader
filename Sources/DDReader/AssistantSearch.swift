@@ -50,7 +50,10 @@ enum AssistantTerms {
     static let common: Set<String> = [
         "the", "and", "for", "that", "this", "with", "from", "are", "was", "were", "what", "why", "how", "does", "did",
         "of", "to", "in", "is", "it", "on", "as", "by", "an", "be", "or", "at", "we", "can", "which",
-        "什么", "怎么", "为什", "这个", "那个", "一下", "的是", "是什", "么意", "意思", "这一", "一页"
+        // kept: begin
+        "什么", "怎么", "为什", "这个", "那个", "一下", "的是", "是什", "么意", "意思", "这一", "一页",
+        "什麼", "怎麼", "為什", "這個", "那個", "麼意", "這一", "一頁"
+        // kept: end
     ]
 }
 

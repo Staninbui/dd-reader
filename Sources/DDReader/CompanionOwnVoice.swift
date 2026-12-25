@@ -29,6 +29,7 @@ struct OwnVoiceFolder: Equatable, Sendable {
             switch language {
             case .chinese: zh
             case .japanese: ja
+            case .english: nil
             }
         }
     }

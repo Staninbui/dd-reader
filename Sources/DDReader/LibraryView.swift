@@ -74,21 +74,21 @@ final class LibraryView: NSView, NSCollectionViewDataSource, NSCollectionViewDel
         self.welcome = welcome
         self.defaults = defaults
         covers = LibraryCovers(directory: store.coverDirectory)
-        addButton = PillButton(title: "添加", target: nil, action: nil)
+        addButton = PillButton(title: tr("添加"), target: nil, action: nil)
         emptyButton = PillButton(title: "", target: nil, action: nil)
         super.init(frame: .zero)
         registerForDraggedTypes([.fileURL])
         covers.onMissing = { [weak store] id in store?.needCover(id) }
         query.sort = defaults.string(forKey: "DDReader.librarySort").flatMap(LibrarySort.init(rawValue:)) ?? .recent
 
-        searchField.placeholderString = "搜书名、作者、关键词，也搜你的笔记"
+        searchField.placeholderString = Self.searchHints.first
         searchField.font = .systemFont(ofSize: 13)
         searchField.controlSize = .large
         searchField.sendsSearchStringImmediately = true
         searchField.target = self
         searchField.action = #selector(searchChanged)
         searchField.delegate = self
-        searchField.setAccessibilityLabel("搜索书库")
+        searchField.setAccessibilityLabel(tr("搜索书库"))
 
         for sort in LibrarySort.allCases {
             sortMenu.addItem(withTitle: sort.label)
@@ -96,27 +96,27 @@ final class LibraryView: NSView, NSCollectionViewDataSource, NSCollectionViewDel
         }
         sortMenu.target = self
         sortMenu.action = #selector(sortChanged)
-        sortMenu.setAccessibilityLabel("排序")
-        sortMenu.toolTip = "排序"
+        sortMenu.setAccessibilityLabel(tr("排序"))
+        sortMenu.toolTip = tr("排序")
 
         modeControl.segmentCount = 2
         modeControl.trackingMode = .selectOne
-        for (index, part) in [("square.grid.2x2", "封面"), ("list.bullet", "列表")].enumerated() {
+        for (index, part) in [("square.grid.2x2", tr("封面")), ("list.bullet", tr("列表"))].enumerated() {
             modeControl.setImage(Theme.symbol(part.0, part.1, size: 13), forSegment: index)
             modeControl.setToolTip(part.1, forSegment: index)
             modeControl.setWidth(34, forSegment: index)
         }
         modeControl.target = self
         modeControl.action = #selector(modeChanged)
-        modeControl.setAccessibilityLabel("封面或列表")
+        modeControl.setAccessibilityLabel(tr("封面或列表"))
 
         addButton.prominent = true
         addButton.controlSize = .large
         addButton.restyle(symbol: "plus")
-        addButton.toolTip = "添加 PDF，或者整个文件夹"
+        addButton.toolTip = tr("添加 PDF，或者整个文件夹")
         addButton.target = self
         addButton.action = #selector(chooseFiles)
-        filterMenu.setAccessibilityLabel("分类")
+        filterMenu.setAccessibilityLabel(tr("分类"))
 
         issueLabel.font = .systemFont(ofSize: 11.5)
         issueLabel.textColor = Theme.statusRed
@@ -222,10 +222,10 @@ final class LibraryView: NSView, NSCollectionViewDataSource, NSCollectionViewDel
     }
 
     private var statusText: String {
-        if store.remaining > 0 { return "正在整理 \(store.total - store.remaining + 1) / \(store.total)…" }
+        if store.remaining > 0 { return tr("正在整理 \(store.total - store.remaining + 1) / \(store.total)…") }
         guard !store.unreadable.isEmpty else { return "" }
-        return store.unreadable.count == 1 ? "「\(store.unreadable[0])」打不开，没有加入"
-            : "\(store.unreadable.count) 个文件打不开，没有加入"
+        return store.unreadable.count == 1 ? tr("「\(store.unreadable[0])」打不开，没有加入")
+            : tr("\(store.unreadable.count) 个文件打不开，没有加入")
     }
 
     /// Papers are read as titles, everything else as covers, until the reader chooses otherwise.
@@ -247,7 +247,7 @@ final class LibraryView: NSView, NSCollectionViewDataSource, NSCollectionViewDel
         modeControl.selectedSegment = mode == .grid ? 0 : 1
         modeControl.isEnabled = !query.isSearching
         sortMenu.isEnabled = !query.isSearching
-        sortMenu.toolTip = query.isSearching ? "搜索结果按相关程度排" : "排序"
+        sortMenu.toolTip = query.isSearching ? tr("搜索结果按相关程度排") : tr("排序")
         sortMenu.selectItem(at: LibrarySort.allCases.firstIndex(of: query.sort) ?? 0)
 
         let menu = NSMenu()
@@ -272,7 +272,7 @@ final class LibraryView: NSView, NSCollectionViewDataSource, NSCollectionViewDel
                 self?.choose(shelf: shelf)
             })
         }
-        menu.addItem(LibraryMenuItem("新建合集…") { [weak self] in self?.askForCollection(adding: []) })
+        menu.addItem(LibraryMenuItem(tr("新建合集…")) { [weak self] in self?.askForCollection(adding: []) })
         filterMenu.menu = menu
     }
 
@@ -282,24 +282,24 @@ final class LibraryView: NSView, NSCollectionViewDataSource, NSCollectionViewDel
         emptyButton.isHidden = true
         guard nothing else { return }
         if query.isSearching {
-            emptyTitle.stringValue = "没有找到「\(query.words.trimmingCharacters(in: .whitespaces))」"
+            emptyTitle.stringValue = tr("没有找到「\(query.words.trimmingCharacters(in: .whitespaces))」")
             if result.matchesEverywhere > 0 {
-                emptyDetail.stringValue = "现在只在「\(shelfTitle)」里找，整个书库里有 \(result.matchesEverywhere) 个。"
-                emptyButton.title = "在全部里看"
+                emptyDetail.stringValue = tr("现在只在「\(shelfTitle)」里找，整个书库里有 \(result.matchesEverywhere) 个。")
+                emptyButton.title = tr("在全部里看")
                 emptyButton.restyle()
                 emptyButton.isHidden = false
             } else {
-                emptyDetail.stringValue = "少打几个字，或者换成作者、文件名、笔记里写过的话。"
+                emptyDetail.stringValue = tr("少打几个字，或者换成作者、文件名、笔记里写过的话。")
             }
         } else if store.remaining > 0 {
-            emptyTitle.stringValue = "正在整理…"
-            emptyDetail.stringValue = "读出标题和作者之后就会出现在这里。"
+            emptyTitle.stringValue = tr("正在整理…")
+            emptyDetail.stringValue = tr("读出标题和作者之后就会出现在这里。")
         } else {
-            emptyTitle.stringValue = "这里还没有文件"
+            emptyTitle.stringValue = tr("这里还没有文件")
             if case .collection = query.shelf {
-                emptyDetail.stringValue = "在一本书上点右键，选「加入合集」。"
+                emptyDetail.stringValue = tr("在一本书上点右键，选「加入合集」。")
             } else {
-                emptyDetail.stringValue = "分错类的文件，可以点右键，在「类型」里改。"
+                emptyDetail.stringValue = tr("分错类的文件，可以点右键，在「类型」里改。")
             }
         }
     }
@@ -346,6 +346,9 @@ final class LibraryView: NSView, NSCollectionViewDataSource, NSCollectionViewDel
         } else {
             place(searchField, x: start, width: right - start)
         }
+        // 52 is the magnifier before the words and the clear button after them.
+        let hint = FittingText.pick(Self.searchHints, font: searchField.font ?? .systemFont(ofSize: 13), width: searchField.frame.width - 52)
+        if searchField.placeholderString != hint { searchField.placeholderString = hint }
         if !issueLabel.isHidden {
             let height = ceil(issueLabel.sizeThatFits(NSSize(width: row.width, height: 60)).height)
             issueLabel.frame = CGRect(x: row.minX, y: top, width: row.width, height: height)
@@ -361,6 +364,10 @@ final class LibraryView: NSView, NSCollectionViewDataSource, NSCollectionViewDel
         emptyDetail.frame = CGRect(x: area.minX + 20, y: middle + 28, width: max(0, area.width - 40), height: 36)
         let button = emptyButton.intrinsicContentSize
         emptyButton.frame = CGRect(x: area.midX - button.width / 2, y: middle + 58, width: button.width, height: button.height)
+    }
+
+    private static var searchHints: [String] {
+        [tr("搜书名、作者、关键词，也搜你的笔记"), tr("搜书名、作者、笔记"), tr("搜索书库")]
     }
 
     // MARK: Choosing
@@ -526,17 +533,17 @@ final class LibraryView: NSView, NSCollectionViewDataSource, NSCollectionViewDel
     private func configure(_ view: NSView, section: Int) {
         guard let header = view as? LibraryHeaderView else { return }
         if section == 0 {
-            header.show(title: "继续阅读", detail: "", columns: false)
+            header.show(title: tr("继续阅读"), detail: "", columns: false)
         } else {
             header.show(title: headerTitle, detail: headerDetail, columns: shownMode == .list)
         }
     }
 
-    var headerTitle: String { query.isSearching ? "找到 \(result.matches.count) 个" : shelfTitle }
+    var headerTitle: String { query.isSearching ? tr("找到 \(result.matches.count) 个") : shelfTitle }
 
     var headerDetail: String {
-        if !selected.isEmpty { return "已选 \(selected.count) 个，点右键一起处理" }
-        guard query.isSearching else { return "\(result.matches.count) 个" }
+        if !selected.isEmpty { return tr("已选 \(selected.count) 个，点右键一起处理") }
+        guard query.isSearching else { return tr("\(result.matches.count) 个") }
         let kinds = Dictionary(grouping: result.matches, by: { $0.entry.item.shownKind }).mapValues(\.count)
         return LibraryKind.allCases.compactMap { kind in kinds[kind].map { "\(kind.title) \($0)" } }.joined(separator: " · ")
     }
@@ -592,10 +599,10 @@ final class LibraryView: NSView, NSCollectionViewDataSource, NSCollectionViewDel
         let chosen = store.items.filter { ids.contains($0.id) }
         let menu = NSMenu()
         if ids.count == 1 {
-            menu.addItem(LibraryMenuItem("打开") { [weak self] in self?.onOpen?(item) })
-            menu.addItem(LibraryMenuItem("编辑标题和作者…") { [weak self] in self?.editDetails(of: item) })
+            menu.addItem(LibraryMenuItem(tr("打开")) { [weak self] in self?.onOpen?(item) })
+            menu.addItem(LibraryMenuItem(tr("编辑标题和作者…")) { [weak self] in self?.editDetails(of: item) })
         } else {
-            menu.addItem(withTitle: "已选 \(ids.count) 个", action: nil, keyEquivalent: "").isEnabled = false
+            menu.addItem(withTitle: tr("已选 \(ids.count) 个"), action: nil, keyEquivalent: "").isEnabled = false
         }
         menu.addItem(.separator())
 
@@ -605,7 +612,7 @@ final class LibraryView: NSView, NSCollectionViewDataSource, NSCollectionViewDel
                 self?.store.setKind(kind, for: ids)
             })
         }
-        menu.addItem(withTitle: "类型", action: nil, keyEquivalent: "").submenu = kinds
+        menu.addItem(withTitle: tr("类型"), action: nil, keyEquivalent: "").submenu = kinds
 
         let collections = NSMenu()
         for name in store.collections {
@@ -615,32 +622,32 @@ final class LibraryView: NSView, NSCollectionViewDataSource, NSCollectionViewDel
             })
         }
         if !store.collections.isEmpty { collections.addItem(.separator()) }
-        collections.addItem(LibraryMenuItem("新建合集…") { [weak self] in self?.askForCollection(adding: ids) })
-        menu.addItem(withTitle: "加入合集", action: nil, keyEquivalent: "").submenu = collections
+        collections.addItem(LibraryMenuItem(tr("新建合集…")) { [weak self] in self?.askForCollection(adding: ids) })
+        menu.addItem(withTitle: tr("加入合集"), action: nil, keyEquivalent: "").submenu = collections
 
         if !chosen.allSatisfy({ $0.progress == .finished }) {
-            menu.addItem(LibraryMenuItem("标为读完") { [weak self] in self?.store.setMark(.finished, for: ids) })
+            menu.addItem(LibraryMenuItem(tr("标为读完")) { [weak self] in self?.store.setMark(.finished, for: ids) })
         }
         if chosen.contains(where: { $0.mark == .finished }) {
-            menu.addItem(LibraryMenuItem("取消「读完」标记") { [weak self] in self?.store.setMark(nil, for: ids) })
+            menu.addItem(LibraryMenuItem(tr("取消「读完」标记")) { [weak self] in self?.store.setMark(nil, for: ids) })
         }
         if !chosen.allSatisfy({ $0.progress == .unread }) {
-            menu.addItem(LibraryMenuItem("标为未读") { [weak self] in self?.store.setMark(.unread, for: ids) })
+            menu.addItem(LibraryMenuItem(tr("标为未读")) { [weak self] in self?.store.setMark(.unread, for: ids) })
         }
         if ids.count == 1, !item.path.isEmpty, !store.missing.contains(id) {
-            menu.addItem(LibraryMenuItem("在访达中显示") {
+            menu.addItem(LibraryMenuItem(tr("在访达中显示")) {
                 NSWorkspace.shared.activateFileViewerSelecting([URL(fileURLWithPath: item.path)])
             })
         }
         menu.addItem(.separator())
-        menu.addItem(LibraryMenuItem("从书库移除…") { [weak self] in self?.confirmRemoval(of: chosen) })
+        menu.addItem(LibraryMenuItem(tr("从书库移除…")) { [weak self] in self?.confirmRemoval(of: chosen) })
         return menu
     }
 
     private func menu(forCollection name: String) -> NSMenu {
         let menu = NSMenu()
-        menu.addItem(LibraryMenuItem("改名…") { [weak self] in
-            self?.askForName("给「\(name)」改个名字", initial: name, button: "改名") { [weak self] in
+        menu.addItem(LibraryMenuItem(tr("改名…")) { [weak self] in
+            self?.askForName(tr("给「\(name)」改个名字"), initial: name, button: tr("改名")) { [weak self] in
                 guard let self else { return }
                 let isShown = self.query.shelf == .collection(name)
                 self.store.renameCollection(name, to: $0)
@@ -648,13 +655,13 @@ final class LibraryView: NSView, NSCollectionViewDataSource, NSCollectionViewDel
                 if isShown, self.store.collections.contains(new) { self.choose(shelf: .collection(new)) }
             }
         })
-        menu.addItem(LibraryMenuItem("删除合集") { [weak self] in
+        menu.addItem(LibraryMenuItem(tr("删除合集")) { [weak self] in
             guard let self, let window = self.window else { return }
             let alert = NSAlert()
-            alert.messageText = "删除合集「\(name)」？"
-            alert.informativeText = "里面的文件还在书库里，只是不再归在一起。"
-            alert.addButton(withTitle: "删除合集")
-            alert.addButton(withTitle: "取消")
+            alert.messageText = tr("删除合集「\(name)」？")
+            alert.informativeText = tr("里面的文件还在书库里，只是不再归在一起。")
+            alert.addButton(withTitle: tr("删除合集"))
+            alert.addButton(withTitle: tr("取消"))
             alert.beginSheetModal(for: window) { [weak self] response in
                 if response == .alertFirstButtonReturn { self?.store.removeCollection(name) }
             }
@@ -663,7 +670,7 @@ final class LibraryView: NSView, NSCollectionViewDataSource, NSCollectionViewDel
     }
 
     private func askForCollection(adding ids: Set<UUID>) {
-        askForName("新建合集", initial: "", button: "新建") { [weak self] in
+        askForName(tr("新建合集"), initial: "", button: tr("新建")) { [weak self] in
             guard let self, let name = self.store.addCollection($0) else { return }
             if ids.isEmpty {
                 self.choose(shelf: .collection(name))
@@ -677,12 +684,12 @@ final class LibraryView: NSView, NSCollectionViewDataSource, NSCollectionViewDel
         guard let window else { return }
         let field = NSTextField(string: initial)
         field.frame = CGRect(x: 0, y: 0, width: 260, height: 24)
-        field.setAccessibilityLabel("合集名称")
+        field.setAccessibilityLabel(tr("合集名称"))
         let alert = NSAlert()
         alert.messageText = message
         alert.accessoryView = field
         alert.addButton(withTitle: button)
-        alert.addButton(withTitle: "取消")
+        alert.addButton(withTitle: tr("取消"))
         alert.window.initialFirstResponder = field
         alert.beginSheetModal(for: window) { response in
             if response == .alertFirstButtonReturn { then(field.stringValue) }
@@ -695,7 +702,7 @@ final class LibraryView: NSView, NSCollectionViewDataSource, NSCollectionViewDel
         let authors = NSTextField(string: item.shownAuthors.joined(separator: ", "))
         let year = NSTextField(string: item.shownYear.map(String.init) ?? "")
         let form = NSGridView(numberOfColumns: 2, rows: 0)
-        for (name, field) in [("标题", title), ("作者", authors), ("年份", year)] {
+        for (name, field) in [(tr("标题"), title), (tr("作者"), authors), (tr("年份"), year)] {
             field.setAccessibilityLabel(name)
             form.addRow(with: [NSTextField(labelWithString: name), field])
         }
@@ -705,11 +712,11 @@ final class LibraryView: NSView, NSCollectionViewDataSource, NSCollectionViewDel
         title.widthAnchor.constraint(equalToConstant: 300).isActive = true
         form.setFrameSize(form.fittingSize)
         let alert = NSAlert()
-        alert.messageText = "编辑标题和作者"
-        alert.informativeText = "只改书库里的显示，不会改动文件。作者之间用逗号隔开；清空一栏就恢复自动识别的结果。"
+        alert.messageText = tr("编辑标题和作者")
+        alert.informativeText = tr("只改书库里的显示，不会改动文件。作者之间用逗号隔开；清空一栏就恢复自动识别的结果。")
         alert.accessoryView = form
-        alert.addButton(withTitle: "保存")
-        alert.addButton(withTitle: "取消")
+        alert.addButton(withTitle: tr("保存"))
+        alert.addButton(withTitle: tr("取消"))
         alert.window.initialFirstResponder = title
         alert.beginSheetModal(for: window) { [weak self] response in
             guard response == .alertFirstButtonReturn else { return }
@@ -720,10 +727,10 @@ final class LibraryView: NSView, NSCollectionViewDataSource, NSCollectionViewDel
     private func confirmRemoval(of items: [LibraryItem]) {
         guard let window, let first = items.first else { return }
         let alert = NSAlert()
-        alert.messageText = items.count == 1 ? "从书库移除「\(first.shownTitle)」？" : "从书库移除这 \(items.count) 个文件？"
-        alert.informativeText = "原 PDF 和你的笔记都会保留，阅读进度会清掉。重新打开它，就会再回到书库。"
-        alert.addButton(withTitle: "移除")
-        alert.addButton(withTitle: "取消")
+        alert.messageText = items.count == 1 ? tr("从书库移除「\(first.shownTitle)」？") : tr("从书库移除这 \(items.count) 个文件？")
+        alert.informativeText = tr("原 PDF 和你的笔记都会保留，阅读进度会清掉。重新打开它，就会再回到书库。")
+        alert.addButton(withTitle: tr("移除"))
+        alert.addButton(withTitle: tr("取消"))
         let ids = Set(items.map(\.id))
         alert.beginSheetModal(for: window) { [weak self] response in
             if response == .alertFirstButtonReturn { self?.onRemove?(ids) }

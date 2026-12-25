@@ -6,15 +6,15 @@ final class DictionaryBar: NSStackView {
     private let terms = NSPopUpButton()
     private let source = NSTextField(labelWithString: "")
     private let languages = NSPopUpButton()
-    private let play = IconButton(symbol: "speaker.wave.2.fill", label: "发音")
-    private let stop = IconButton(symbol: "stop.fill", label: "停止")
-    private let copyTerm = IconButton(symbol: "doc.on.doc", label: "复制查询词")
-    private let tabs = NSSegmentedControl(labels: ["释义", "词源"], trackingMode: .selectOne, target: nil, action: nil)
-    private let openEntry = IconButton(symbol: "safari", label: "在浏览器中打开词条")
+    private let play = IconButton(symbol: "speaker.wave.2.fill", label: tr("发音"))
+    private let stop = IconButton(symbol: "stop.fill", label: tr("停止"))
+    private let copyTerm = IconButton(symbol: "doc.on.doc", label: tr("复制查询词"))
+    private let tabs = NSSegmentedControl(labels: [tr("释义"), tr("词源")], trackingMode: .selectOne, target: nil, action: nil)
+    private let openEntry = IconButton(symbol: "safari", label: tr("在浏览器中打开词条"))
     private let scroll = NSTextView.scrollableTextView()
     /// 展开 shows the whole entry; folded, it keeps the first few lines so it never crowds out
     /// the note being written or the translation below it.
-    private let fold = NSButton(title: "展开", target: nil, action: nil)
+    private let fold = NSButton(title: tr("展开"), target: nil, action: nil)
     private(set) var expanded = false
     /// Set by the panel: true while it is pinned to the sidebar and no note is being written,
     /// so an expanded entry may take the sidebar's spare height.
@@ -52,13 +52,16 @@ final class DictionaryBar: NSStackView {
         alignment = .leading
         spacing = 3
         edgeInsets = NSEdgeInsets(top: 8, left: 8, bottom: 8, right: 8)
-        terms.setAccessibilityLabel("词组与单词")
-        terms.toolTip = "切换短语、单词或原形，不改变 PDF 选区"
+        terms.setAccessibilityLabel(tr("词组与单词"))
+        terms.toolTip = tr("切换短语、单词或原形，不改变 PDF 选区")
         terms.target = self
         terms.action = #selector(chooseTerm)
         terms.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
         terms.widthAnchor.constraint(greaterThanOrEqualToConstant: 80).isActive = true
         terms.widthAnchor.constraint(lessThanOrEqualToConstant: 260).isActive = true
+        // In a narrow sidebar the voice's name gives way, not the buttons after it.
+        languages.setContentCompressionResistancePriority(.init(600), for: .horizontal)
+        for button in [play, stop] { button.setContentCompressionResistancePriority(.required, for: .horizontal) }
         languages.target = self
         languages.action = #selector(stopSpeech)
         play.target = self
@@ -69,8 +72,8 @@ final class DictionaryBar: NSStackView {
         copyTerm.action = #selector(copyQuery)
         tabs.selectedSegment = 0
         tabs.segmentStyle = .rounded
-        tabs.setAccessibilityLabel("释义或词源")
-        tabs.toolTip = "在本地释义和词源之间切换"
+        tabs.setAccessibilityLabel(tr("释义或词源"))
+        tabs.toolTip = tr("在本地释义和词源之间切换")
         tabs.target = self
         tabs.action = #selector(switchTab)
         openEntry.target = self
@@ -107,7 +110,7 @@ final class DictionaryBar: NSStackView {
             text.drawsBackground = false
             text.textContainer?.lineFragmentPadding = 0
             text.font = .systemFont(ofSize: 13)
-            text.setAccessibilityLabel("本地释义")
+            text.setAccessibilityLabel(tr("本地释义"))
         }
         for item in [row, scroll, attribution] {
             addArrangedSubview(item)
@@ -165,10 +168,10 @@ final class DictionaryBar: NSStackView {
         let folded = min(max(contentHeight, 38), fold5)
         let long = contentHeight > fold5 + 1
         fold.isHidden = !long
-        fold.title = expanded ? "收起" : "展开"
+        fold.title = expanded ? tr("收起") : tr("展开")
         fold.image = Theme.symbol(expanded ? "chevron.up" : "chevron.down", fold.title, size: 10)
-        fold.toolTip = expanded ? "只显示前几行释义" : "显示完整释义"
-        fold.setAccessibilityLabel(expanded ? "收起释义" : "展开释义")
+        fold.toolTip = expanded ? tr("只显示前几行释义") : tr("显示完整释义")
+        fold.setAccessibilityLabel(expanded ? tr("收起释义") : tr("展开释义"))
         if expanded && long && fillsSpace {
             fixedHeight.isActive = false
             minimumHeight.constant = folded
@@ -210,16 +213,16 @@ final class DictionaryBar: NSStackView {
         listedLanguage = session.language
         languages.removeAllItems()
         let name = ReadingLanguage.named(session.language).name
-        languages.setAccessibilityLabel(name + "语音")
+        languages.setAccessibilityLabel(tr("\(name)语音"))
         for code in voices {
             languages.addItem(withTitle: ReadingLanguage.voiceTitle(code))
             languages.lastItem?.representedObject = code
         }
         if voices.isEmpty {
-            languages.addItem(withTitle: "无语音")
-            languages.toolTip = "这台 Mac 没有\(name)语音，可以在系统设置「辅助功能 › 朗读内容」里下载"
+            languages.addItem(withTitle: tr("无语音"))
+            languages.toolTip = tr("这台 Mac 没有\(name)语音，可以在系统设置「辅助功能 › 朗读内容」里下载")
         } else {
-            languages.toolTip = name + "发音"
+            languages.toolTip = tr("\(name)发音")
         }
         if let kept, let index = voices.firstIndex(of: kept) { languages.selectItem(at: index) }
     }
@@ -227,7 +230,7 @@ final class DictionaryBar: NSStackView {
     private func render() {
         let enabled = !session.term.isEmpty
         listVoices()
-        let titles = enabled ? session.choices : ["本地词典"]
+        let titles = enabled ? session.choices : [tr("本地词典")]
         if terms.itemTitles != titles {
             terms.removeAllItems()
             terms.addItems(withTitles: titles)
@@ -256,7 +259,7 @@ final class DictionaryBar: NSStackView {
                sentence.contains(" "), session.source.isEmpty,
                reader.needsConfirmation || session.term == sentence {
                 setPlain(text, sentence)
-                source.stringValue = reader.needsConfirmation ? "候选范围" : "范围预览"
+                source.stringValue = reader.needsConfirmation ? tr("候选范围") : tr("范围预览")
             } else if session.source.isEmpty {
                 setPlain(text, session.definition)
             } else {
@@ -268,13 +271,13 @@ final class DictionaryBar: NSStackView {
     }
 
     private func etymologyText() -> String {
-        if session.definition == "正在查词…" { return session.definition }
+        if session.definition == tr("正在查词…") { return session.definition }
         var parts: [String] = []
         let labelled = session.etymologyEntries.count > 1
         for entry in session.etymologyEntries {
-            parts.append(labelled ? "【\(entry.source)】\n\(entry.text)" : entry.text)
+            parts.append(labelled ? tr("【\(entry.source)】\n\(entry.text)") : entry.text)
         }
-        if session.etymologyLoading { parts.append("正在从维基词典查词源…") }
+        if session.etymologyLoading { parts.append(tr("正在从维基词典查词源…")) }
         if !session.etymologyNote.isEmpty { parts.append(session.etymologyNote) }
         return parts.joined(separator: "\n\n")
     }

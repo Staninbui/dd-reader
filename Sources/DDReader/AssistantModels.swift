@@ -233,7 +233,7 @@ final class AssistantModels {
     /// the service takes it. The reader has already agreed to use a cloud service.
     func connect(_ service: Service, key raw: String) async -> Connection {
         let key = raw.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !key.isEmpty else { return .failed("先把 key 粘贴进来。") }
+        guard !key.isEmpty else { return .failed(tr("先把 key 粘贴进来。")) }
         let endpoint: URL
         do {
             endpoint = try AIEndpoint.chatURL(from: service.baseURL)
@@ -246,9 +246,9 @@ final class AssistantModels {
             names = Self.chatOnly(try await catalog.models(base: service.baseURL, key: key))
         } catch AIError.unauthorized, AIError.badRequest {
             // Gemini answers 400 to a key it does not know.
-            return .failed("\(service.title) 不认这个 key，没有保存。看看是不是少复制了几位，或者已经停用。")
+            return .failed(tr("\(service.title) 不认这个 key，没有保存。看看是不是少复制了几位，或者已经停用。"))
         } catch AIError.offline {
-            return .failed("连不上 \(service.title)，没有保存。检查一下网络再试。")
+            return .failed(tr("连不上 \(service.title)，没有保存。检查一下网络再试。"))
         } catch {
             // The key may still be good: some services do not list their models.
             names = nil
@@ -258,13 +258,13 @@ final class AssistantModels {
         do {
             try keys.saveKey(key, account: AIEndpoint.keyAccount(for: endpoint))
         } catch {
-            return .failed("key 没能存进钥匙串，请再试一次。")
+            return .failed(tr("key 没能存进钥匙串，请再试一次。"))
         }
         keyKnown = [:]
         if let names { listings[service.baseURL] = .ready(names) }
         guard let model = Self.firstChoice(service, among: names ?? []) else {
             onChange?()
-            return names?.isEmpty == false ? .pickModel : .failed("key 存好了，但没拿到模型列表。在「AI 解释设置」里填上模型名称就能用。")
+            return names?.isEmpty == false ? .pickModel : .failed(tr("key 存好了，但没拿到模型列表。在「AI 解释设置」里填上模型名称就能用。"))
         }
         choose(service.baseURL, model)
         onChange?()

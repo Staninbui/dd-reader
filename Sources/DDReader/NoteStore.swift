@@ -126,11 +126,11 @@ enum MarkColor: String, CaseIterable, Sendable {
 
     var title: String {
         switch self {
-        case .yellow: "黄色"
-        case .green: "绿色"
-        case .blue: "蓝色"
-        case .pink: "粉色"
-        case .purple: "紫色"
+        case .yellow: tr("黄色")
+        case .green: tr("绿色")
+        case .blue: tr("蓝色")
+        case .pink: tr("粉色")
+        case .purple: tr("紫色")
         }
     }
 }
@@ -150,9 +150,9 @@ struct MarkKind: Equatable, Hashable, Sendable {
 
     var title: String {
         switch style {
-        case .highlight: "\(color.title)高亮"
-        case .underline: "下划线"
-        case .strikeout: "删除线"
+        case .highlight: tr("\(color.title)高亮")
+        case .underline: tr("下划线")
+        case .strikeout: tr("删除线")
         }
     }
 
@@ -245,13 +245,13 @@ enum NotionNoteSyncStatus: String, Codable, Equatable, Sendable {
 
     var displayText: String {
         switch self {
-        case .unsent: "未发送"
-        case .pending: "待发送"
-        case .sending: "发送中"
-        case .sent: "已发送"
-        case .needsAction: "需要处理"
-        case .unconfirmed: "待确认（结果未知）"
-        case .cancelled: "已取消"
+        case .unsent: tr("未发送")
+        case .pending: tr("待发送")
+        case .sending: tr("发送中")
+        case .sent: tr("已发送")
+        case .needsAction: tr("需要处理")
+        case .unconfirmed: tr("待确认（结果未知）")
+        case .cancelled: tr("已取消")
         }
     }
 }
@@ -286,6 +286,9 @@ struct NotionNoteRecord: Codable, Equatable, Sendable {
 }
 
 struct ReadingNote: Codable, Equatable, Identifiable, Sendable {
+    /// Stored as `translationSource`, the same in every language of the app.
+    static let appleTranslation = "Apple 设备端翻译" // kept: stored; shown through `tr(stored:)`
+
     let id: UUID
     let documentFingerprint: String
     let documentTitle: String
@@ -293,6 +296,7 @@ struct ReadingNote: Codable, Equatable, Identifiable, Sendable {
     let source: SelectionSnapshot
     var thought: String
     var translation: String?
+    /// Where the translation came from, in Chinese as every version has stored it; shown through `tr(stored:)`.
     var translationSource: String?
     let createdAt: Date
     var updatedAt: Date
@@ -331,6 +335,7 @@ struct NoteDraft: Codable, Equatable, Identifiable, Sendable {
     var thought: String
     var includeTranslation: Bool
     var translation: String?
+    /// Where the translation came from, in Chinese as every version has stored it; shown through `tr(stored:)`.
     var translationSource: String?
     let isDraft: Bool
     var updatedAt: Date
@@ -393,9 +398,9 @@ final class NoteStore {
         var message: String {
             switch self {
             case let .corruptData(url):
-                return "笔记库损坏，已备份至 \(url.lastPathComponent)（路径：\(url.path)），当前已以空库继续。"
+                return tr("笔记库损坏，已备份至 \(url.lastPathComponent)（路径：\(url.path)），当前已以空库继续。")
             case let .unsupportedVersion(version, url):
-                return "笔记库版本（v\(version)）不受支持，已备份至 \(url.lastPathComponent)（路径：\(url.path)），当前已以空库继续。"
+                return tr("笔记库版本（v\(version)）不受支持，已备份至 \(url.lastPathComponent)（路径：\(url.path)），当前已以空库继续。")
             }
         }
     }
@@ -496,7 +501,7 @@ final class NoteStore {
             for idx in loadedNotes.indices {
                 if loadedNotes[idx].notionRecord?.status == .sending {
                     loadedNotes[idx].notionRecord?.status = .unconfirmed
-                    loadedNotes[idx].notionRecord?.lastErrorMessage = "上次发送尚未确认结果即已退出，将由后续功能核对，已禁用重发。"
+                    loadedNotes[idx].notionRecord?.lastErrorMessage = tr("上次发送尚未确认结果即已退出，将由后续功能核对，已禁用重发。")
                     reconciledSending = true
                 }
             }
@@ -670,7 +675,7 @@ final class NoteStore {
         for (fp, docNotes) in grouped where !docNotes.isEmpty {
             // Skip fingerprints that have already been linked into a newer target document so users see the active one.
             let meta = documents[fp]
-            let displayName = meta?.displayName ?? docNotes.first?.documentTitle ?? "未命名文档"
+            let displayName = meta?.displayName ?? docNotes.first?.documentTitle ?? tr("未命名文档")
             let lastPath = meta?.lastPath ?? ""
             let pageCount = meta?.pageCount ?? docNotes.first?.pageCount ?? 1
             let available = !lastPath.isEmpty && FileManager.default.isReadableFile(atPath: lastPath)
@@ -924,7 +929,11 @@ final class NoteStore {
     // MARK: - Notion Sync Record Helpers (F15)
 
     nonisolated static func contentHash(for note: ReadingNote) -> String {
-        let payload = NotionNoteSendPayload.build(from: note, target: nil, includeTranslation: true)
+        // The page and an unnamed document are written in the app's language, and a note must not
+        // look changed because the menus speak another one.
+        let payload = AppLanguage.$forNow.withValue(.simplified) {
+            NotionNoteSendPayload.build(from: note, target: nil, includeTranslation: true)
+        }
         let canonical = [
             payload.localNoteID.uuidString,
             payload.bookTitle,

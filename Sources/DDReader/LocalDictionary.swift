@@ -41,7 +41,7 @@ actor LocalDictionary: DictionaryService {
             let text = (value as String).trimmingCharacters(in: .whitespacesAndNewlines)
             if !text.isEmpty {
                 let hasHan = text.unicodeScalars.contains { $0.properties.isIdeographic }
-                return .found(text: text, source: hasHan ? "macOS 词典" : "macOS 词典 · 未见中文释义")
+                return .found(text: text, source: hasHan ? tr("macOS 词典") : tr("macOS 词典 · 未见中文释义"))
             }
         }
         // The public API cannot enumerate installed dictionaries. Probe common

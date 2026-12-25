@@ -36,7 +36,7 @@ final class SearchBar: FloatingSurface, NSTextFieldDelegate {
         super.init(material: .hudWindow, radius: 14)
         isHidden = true
 
-        icon.image = NSImage(systemSymbolName: "magnifyingglass", accessibilityDescription: "查找")
+        icon.image = NSImage(systemSymbolName: "magnifyingglass", accessibilityDescription: tr("查找"))
         icon.contentTintColor = Theme.textSecondary
         icon.setContentHuggingPriority(.required, for: .horizontal)
 
@@ -46,8 +46,8 @@ final class SearchBar: FloatingSurface, NSTextFieldDelegate {
         field.drawsBackground = false
         field.focusRingType = .none
         field.font = .systemFont(ofSize: 13)
-        field.placeholderString = "查找文内内容"
-        field.setAccessibilityLabel("搜索关键词")
+        field.placeholderString = tr("查找文内内容")
+        field.setAccessibilityLabel(tr("搜索关键词"))
         field.delegate = self
         field.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
         searchField.onFocus = { [weak self] in self?.handleFocus() }
@@ -71,9 +71,9 @@ final class SearchBar: FloatingSurface, NSTextFieldDelegate {
             button.widthAnchor.constraint(equalToConstant: 22).isActive = true
             button.heightAnchor.constraint(equalToConstant: 22).isActive = true
         }
-        configure(previousButton, "chevron.up", "上一处", "上一处 (⇧↩ / ⇧⌥⌘G)", #selector(goPrevious))
-        configure(nextButton, "chevron.down", "下一处", "下一处 (↩ / ⌥⌘G)", #selector(goNext))
-        configure(closeButton, "xmark", "关闭搜索", "关闭搜索并恢复原位 (Esc)", #selector(dismiss))
+        configure(previousButton, "chevron.up", tr("上一处"), tr("上一处 (⇧↩ / ⇧⌥⌘G)"), #selector(goPrevious))
+        configure(nextButton, "chevron.down", tr("下一处"), tr("下一处 (↩ / ⌥⌘G)"), #selector(goNext))
+        configure(closeButton, "xmark", tr("关闭搜索"), tr("关闭搜索并恢复原位 (Esc)"), #selector(dismiss))
 
         statusPill.embed(status, insets: NSEdgeInsets(top: 2, left: 7, bottom: 2, right: 7))
         statusPill.setContentHuggingPriority(.required, for: .horizontal)
@@ -158,7 +158,7 @@ final class SearchBar: FloatingSurface, NSTextFieldDelegate {
         status.textColor = (search.state == .noMatches || search.state == .noTextLayer)
             ? Theme.statusOrange
             : Theme.textSecondary
-        status.toolTip = search.state == .noTextLayer ? "此文档无文字层，无法搜索" : nil
+        status.toolTip = search.state == .noTextLayer ? tr("此文档无文字层，无法搜索") : nil
         let hadMatches = nextButton.isEnabled
         let hasMatches = !search.matches.isEmpty
         previousButton.isEnabled = hasMatches

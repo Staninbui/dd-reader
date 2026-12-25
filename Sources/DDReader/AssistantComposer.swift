@@ -81,11 +81,11 @@ final class AssistantSendButton: NSButton {
     }
 
     func show(busy: Bool, enabled: Bool) {
-        let name = busy ? "停下" : "发送"
+        let name = busy ? tr("停下") : tr("发送")
         image = Theme.symbol(busy ? "stop.fill" : "arrow.up", name, size: busy ? 10 : 12, weight: .bold)
         // Set after the image, or the button would go back to showing its title beside it.
         imagePosition = .imageOnly
-        toolTip = busy ? "停下" : "发送 ↩"
+        toolTip = busy ? tr("停下") : tr("发送 ↩")
         setAccessibilityLabel(name)
         isEnabled = enabled
         needsDisplay = true
@@ -147,29 +147,29 @@ final class AssistantKeyCard: SurfaceView {
                 picker.selectItem(at: choices.count)
             }
         }
-        picker.addItem(withTitle: "其他服务…")
+        picker.addItem(withTitle: tr("其他服务…"))
         picker.controlSize = .small
         picker.font = .systemFont(ofSize: 11.5)
         picker.target = self
         picker.action = #selector(picked)
-        picker.setAccessibilityLabel("服务")
-        keyField.placeholderString = "粘贴 API key"
+        picker.setAccessibilityLabel(tr("服务"))
+        keyField.placeholderString = tr("粘贴 API key")
         keyField.setAccessibilityLabel("API key")
         keyField.font = .systemFont(ofSize: 12)
         keyField.target = self
         keyField.action = #selector(connect)
         keyField.cell?.sendsActionOnEndEditing = false
 
-        let go = AssistantPill.make("保存并连接", prominent: true) { [weak self] in self?.connect() }
+        let go = AssistantPill.make(tr("保存并连接"), prominent: true) { [weak self] in self?.connect() }
         connectButton = go
         let row = NSStackView(views: [
-            go, AssistantPill.make("取消", tint: Theme.textSecondary) { onClose() }, NSView(),
-            AssistantPill.make("去哪拿 key", tint: Theme.textSecondary) { [weak self] in self?.openKeyPage() }
+            go, AssistantPill.make(tr("取消"), tint: Theme.textSecondary) { onClose() }, NSView(),
+            AssistantPill.make(tr("去哪拿 key"), tint: Theme.textSecondary) { [weak self] in self?.openKeyPage() }
         ])
         row.orientation = .horizontal
         row.distribution = .fill
         row.spacing = 6
-        let title = AssistantStyle.label("填 API key", color: .labelColor, font: .systemFont(ofSize: 12.5, weight: .semibold))
+        let title = AssistantStyle.label(tr("填 API key"), color: .labelColor, font: .systemFont(ofSize: 12.5, weight: .semibold))
         embed(fullWidthStack([title, picker, keyField, note, problem, row], spacing: 7),
               insets: NSEdgeInsets(top: 10, left: 10, bottom: 10, right: 10))
         problem.isHidden = true
@@ -186,7 +186,7 @@ final class AssistantKeyCard: SurfaceView {
 
     private func describe() {
         guard let service else { return }
-        note.stringValue = "先向 \(service.host) 要一次模型列表来验证，不花钱。key 只存在这台 Mac 的钥匙串里，聊天的费用由你的账户承担。"
+        note.stringValue = tr("先向 \(service.host) 要一次模型列表来验证，不花钱。key 只存在这台 Mac 的钥匙串里，聊天的费用由你的账户承担。")
         window?.recalculateKeyViewLoop()
     }
 
@@ -209,7 +209,7 @@ final class AssistantKeyCard: SurfaceView {
 
     private func openKeyPage() {
         guard let page = service?.keyPage, let url = URL(string: page) else {
-            show(problem: "在这个服务自己的网站上创建。")
+            show(problem: tr("在这个服务自己的网站上创建。"))
             return
         }
         NSWorkspace.shared.open(url)
@@ -217,7 +217,7 @@ final class AssistantKeyCard: SurfaceView {
 
     func setBusy(_ busy: Bool) {
         connectButton?.isEnabled = !busy
-        connectButton?.title = busy ? "正在验证…" : "保存并连接"
+        connectButton?.title = busy ? tr("正在验证…") : tr("保存并连接")
         keyField.isEnabled = !busy
         picker.isEnabled = !busy
     }

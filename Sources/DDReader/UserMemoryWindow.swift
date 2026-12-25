@@ -8,8 +8,8 @@ final class UserMemoryWindowController: NSWindowController, NSSearchFieldDelegat
     private let progress: () -> [String]
     let searchField = NSSearchField()
     let newField = NSTextField()
-    let pauseBox = NSButton(checkboxWithTitle: "暂停：不再记新的，也不使用已经记下的", target: nil, action: nil)
-    let learnBox = NSButton(checkboxWithTitle: "精灵可以从聊天里记下你说的习惯和在学的东西，每次都告诉你，能马上撤销", target: nil, action: nil)
+    let pauseBox = NSButton(checkboxWithTitle: tr("暂停：不再记新的，也不使用已经记下的"), target: nil, action: nil)
+    let learnBox = NSButton(checkboxWithTitle: tr("精灵可以从聊天里记下你说的习惯和在学的东西，每次都告诉你，能马上撤销"), target: nil, action: nil)
     private let status = NSTextField(wrappingLabelWithString: "")
     private let list = NSStackView()
     private let scroll = NSScrollView()
@@ -21,7 +21,7 @@ final class UserMemoryWindowController: NSWindowController, NSSearchFieldDelegat
         self.progress = progress
         let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 520, height: 560),
                               styleMask: [.titled, .closable, .resizable], backing: .buffered, defer: false)
-        window.title = "关于你的记忆"
+        window.title = tr("关于你的记忆")
         window.backgroundColor = Theme.chrome
         window.isReleasedWhenClosed = false
         window.minSize = NSSize(width: 420, height: 400)
@@ -43,18 +43,18 @@ final class UserMemoryWindowController: NSWindowController, NSSearchFieldDelegat
     private func build() {
         guard let content = window?.contentView else { return }
         let caption = NSTextField(wrappingLabelWithString:
-            "DD助手和精灵共用这一份记忆，只存在这台 Mac 上。提问时，和问题有关的几条会一起交给你设置的模型。"
-            + "健康、财务、证件、密码和住址不记，书里的文字也不会被当成你说的话记下来。")
+            tr("DD助手和精灵共用这一份记忆，只存在这台 Mac 上。提问时，和问题有关的几条会一起交给你设置的模型。"
+            + "健康、财务、证件、密码和住址不记，书里的文字也不会被当成你说的话记下来。"))
         caption.font = .systemFont(ofSize: 11.5)
         caption.textColor = Theme.textSecondary
-        searchField.placeholderString = "搜索记忆"
+        searchField.placeholderString = tr("搜索记忆")
         searchField.delegate = self
-        searchField.setAccessibilityLabel("搜索记忆")
-        newField.placeholderString = "写一条想让它记住的，例如「例子用做饭来打比方」"
+        searchField.setAccessibilityLabel(tr("搜索记忆"))
+        newField.placeholderString = tr("写一条想让它记住的，例如「例子用做饭来打比方」")
         newField.target = self
         newField.action = #selector(addItem)
-        newField.setAccessibilityLabel("新的记忆")
-        let add = NSButton(title: "记住", target: self, action: #selector(addItem))
+        newField.setAccessibilityLabel(tr("新的记忆"))
+        let add = NSButton(title: tr("记住"), target: self, action: #selector(addItem))
         let addRow = NSStackView(views: [newField, add])
         addRow.orientation = .horizontal
         addRow.distribution = .fill
@@ -79,7 +79,7 @@ final class UserMemoryWindowController: NSWindowController, NSSearchFieldDelegat
         scroll.autohidesScrollers = true
         let well = scrollWell(scroll)
 
-        let clear = NSButton(title: "全部清空…", target: self, action: #selector(clearAll))
+        let clear = NSButton(title: tr("全部清空…"), target: self, action: #selector(clearAll))
         let bottom = NSStackView(views: [pauseBox, NSView(), clear])
         bottom.orientation = .horizontal
         bottom.distribution = .fill
@@ -107,7 +107,7 @@ final class UserMemoryWindowController: NSWindowController, NSSearchFieldDelegat
     var shownItems: [UserMemoryItem] {
         let query = searchField.stringValue.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !query.isEmpty else { return store.items }
-        return store.items.filter { $0.text.localizedCaseInsensitiveContains(query) }
+        return store.items.filter { CompanionLearning.shown($0).localizedCaseInsensitiveContains(query) }
     }
 
     func reload() {
@@ -119,11 +119,11 @@ final class UserMemoryWindowController: NSWindowController, NSSearchFieldDelegat
         let items = shownItems
         for item in items { add(row(item)) }
         if items.isEmpty {
-            add(AssistantStyle.label(store.items.isEmpty ? "还没有记下什么。对精灵或 DD助手说「记住…」，或者在上面写一条。" : "没有找到"))
+            add(AssistantStyle.label(store.items.isEmpty ? tr("还没有记下什么。对精灵或 DD助手说「记住…」，或者在上面写一条。") : tr("没有找到")))
         }
         let lines = searchField.stringValue.isEmpty ? progress() : []
         if !lines.isEmpty {
-            add(AssistantStyle.label("读书进度（来自阅读记录，不另外存）", font: .systemFont(ofSize: 11, weight: .semibold)))
+            add(AssistantStyle.label(tr("读书进度（来自阅读记录，不另外存）"), font: .systemFont(ofSize: 11, weight: .semibold)))
             for line in lines { add(AssistantStyle.label(line, font: .systemFont(ofSize: 12))) }
         }
     }
@@ -135,31 +135,31 @@ final class UserMemoryWindowController: NSWindowController, NSSearchFieldDelegat
 
     private func row(_ item: UserMemoryItem) -> NSView {
         let day = DateFormatter()
-        day.locale = Locale(identifier: "zh_CN")
+        day.locale = AppLanguage.current == .simplified ? Locale(identifier: "zh_CN") : AppLanguage.current.locale
         day.setLocalizedDateFormatFromTemplate("yMMMd")
         let about = AssistantStyle.label("\(item.kind.title) · \(item.author.title) · \(day.string(from: item.updatedAt))")
         let id = item.id
         let words: NSView
         let buttons: [NSView]
         if editingID == id {
-            let field = NSTextField(string: item.text)
-            field.setAccessibilityLabel("修改这条记忆")
+            let field = NSTextField(string: CompanionLearning.shown(item))
+            field.setAccessibilityLabel(tr("修改这条记忆"))
             field.target = self
             field.action = #selector(finishEditing)
             editingField = field
             words = field
-            buttons = [AssistantPill.make("存好", prominent: true) { [weak self] in self?.finishEditing() },
-                       AssistantPill.make("取消", tint: Theme.textSecondary) { [weak self] in
+            buttons = [AssistantPill.make(tr("存好"), prominent: true) { [weak self] in self?.finishEditing() },
+                       AssistantPill.make(tr("取消"), tint: Theme.textSecondary) { [weak self] in
                            self?.editingID = nil
                            self?.reload()
                        }]
         } else {
-            words = AssistantStyle.label(item.text, color: .labelColor, font: .systemFont(ofSize: 13))
-            buttons = [AssistantPill.make("修改", tint: Theme.textSecondary) { [weak self] in
+            words = AssistantStyle.label(CompanionLearning.shown(item), color: .labelColor, font: .systemFont(ofSize: 13))
+            buttons = [AssistantPill.make(tr("修改"), tint: Theme.textSecondary) { [weak self] in
                 self?.editingID = id
                 self?.reload()
                 self?.window?.makeFirstResponder(self?.editingField)
-            }, AssistantPill.make("删除", tint: Theme.statusRed) { [weak self] in self?.store.remove(id) }]
+            }, AssistantPill.make(tr("删除"), tint: Theme.statusRed) { [weak self] in self?.store.remove(id) }]
         }
         let bottom = NSStackView(views: [about] + buttons)
         bottom.orientation = .horizontal
@@ -184,8 +184,8 @@ final class UserMemoryWindowController: NSWindowController, NSSearchFieldDelegat
         switch store.add(text, author: .reader) {
         case .saved:
             newField.stringValue = ""
-            say(store.lastSaveFailed ? "没能写到硬盘上，重启后这一条会丢" : "")
-        case .known: say("这一条已经记着了")
+            say(store.lastSaveFailed ? tr("没能写到硬盘上，重启后这一条会丢") : "")
+        case .known: say(tr("这一条已经记着了"))
         case let .refused(reason): say(reason)
         }
     }
@@ -212,10 +212,10 @@ final class UserMemoryWindowController: NSWindowController, NSSearchFieldDelegat
     @objc private func clearAll() {
         guard !store.items.isEmpty else { return }
         let alert = NSAlert()
-        alert.messageText = "清空 \(store.items.count) 条记忆？"
-        alert.informativeText = "清空后不能恢复。笔记、对话和读书进度不受影响。"
-        alert.addButton(withTitle: "清空")
-        alert.addButton(withTitle: "取消")
+        alert.messageText = tr("清空 \(store.items.count) 条记忆？")
+        alert.informativeText = tr("清空后不能恢复。笔记、对话和读书进度不受影响。")
+        alert.addButton(withTitle: tr("清空"))
+        alert.addButton(withTitle: tr("取消"))
         guard alert.runModal() == .alertFirstButtonReturn else { return }
         store.removeAll()
     }

@@ -13,11 +13,11 @@ final class RecentListView: NSView {
     private let scroll = NSScrollView()
     private let list = NSStackView()
     private let header = NSStackView()
-    private let titleLabel = NSTextField(labelWithString: "最近阅读")
-    let clearButton = NSButton(title: "清空记录", target: nil, action: nil)
-    private let caption = NSTextField(labelWithString: "只清空这个列表，书库里的文件和进度都还在")
-    private let emptyLabel = NSTextField(labelWithString: "暂无最近阅读记录")
-    let notedSectionHeader = NSTextField(labelWithString: "有笔记的文档")
+    private let titleLabel = NSTextField(labelWithString: tr("最近阅读"))
+    let clearButton = NSButton(title: tr("清空记录"), target: nil, action: nil)
+    private let caption = NSTextField(labelWithString: tr("只清空这个列表，书库里的文件和进度都还在"))
+    private let emptyLabel = NSTextField(labelWithString: tr("暂无最近阅读记录"))
+    let notedSectionHeader = NSTextField(labelWithString: tr("有笔记的文档"))
     let notedList = NSStackView()
     private lazy var scrollHeightConstraint = scroll.heightAnchor.constraint(equalToConstant: 0)
     var currentRecordID: (() -> UUID?)?
@@ -30,7 +30,7 @@ final class RecentListView: NSView {
 
     private static let formatter: RelativeDateTimeFormatter = {
         let f = RelativeDateTimeFormatter()
-        f.locale = Locale(identifier: "zh_Hans")
+        f.locale = AppLanguage.current.locale
         f.unitsStyle = .short
         return f
     }()
@@ -47,8 +47,8 @@ final class RecentListView: NSView {
         clearButton.bezelStyle = .recessed
         clearButton.isBordered = false
         clearButton.contentTintColor = Theme.textSecondary
-        clearButton.toolTip = "仅清空最近阅读记录，不会删除本地 PDF 文件"
-        clearButton.setAccessibilityLabel("清空最近记录")
+        clearButton.toolTip = tr("仅清空最近阅读记录，不会删除本地 PDF 文件")
+        clearButton.setAccessibilityLabel(tr("清空最近记录"))
         clearButton.target = self
         clearButton.action = #selector(clearClicked)
 
@@ -185,17 +185,17 @@ final class RecentListView: NSView {
         let openButton = NSButton(title: "", target: self, action: #selector(openNotedRow(_:)))
         openButton.isBordered = false
         openButton.identifier = NSUserInterfaceItemIdentifier(summary.fingerprint)
-        openButton.setAccessibilityLabel("查看有笔记的文档 \(summary.displayName)")
+        openButton.setAccessibilityLabel(tr("查看有笔记的文档 \(summary.displayName)"))
         openButton.translatesAutoresizingMaskIntoConstraints = false
 
         let icon = rowIcon("note.text", tint: summary.fileAvailable ? Theme.accentAmber : Theme.statusOrange)
         let nameLabel = label(summary.displayName, font: .systemFont(ofSize: 12, weight: .medium),
                               breakMode: .byTruncatingMiddle)
-        let subLabel = label(summary.fileAvailable ? "文件可用" : "文件不可访问 · 可读笔记",
+        let subLabel = label(summary.fileAvailable ? tr("文件可用") : tr("文件不可访问 · 可读笔记"),
                              font: .systemFont(ofSize: 10.5),
                              color: summary.fileAvailable ? Theme.textSecondary : Theme.statusOrange)
 
-        let countLabel = NSTextField(labelWithString: "\(summary.noteCount) 条笔记")
+        let countLabel = NSTextField(labelWithString: tr("\(summary.noteCount) 条笔记"))
         countLabel.font = .monospacedDigitSystemFont(ofSize: 10.5, weight: .semibold)
         countLabel.textColor = .labelColor
         let pill = SurfaceView(fill: Theme.insetSurface, radius: 9)
@@ -228,7 +228,7 @@ final class RecentListView: NSView {
     }
 
     private func rowIcon(_ symbol: String, tint: NSColor) -> NSImageView {
-        let icon = NSImageView(image: Theme.symbol(symbol, "文档", size: 14))
+        let icon = NSImageView(image: Theme.symbol(symbol, tr("文档"), size: 14))
         icon.contentTintColor = tint
         icon.setAccessibilityElement(false)
         icon.translatesAutoresizingMaskIntoConstraints = false
@@ -257,15 +257,15 @@ final class RecentListView: NSView {
         let name = history.displayLabel(for: record)
         let zoomPct = Int((record.location.scale * 100).rounded())
         let rel = abs(now.timeIntervalSince(record.lastOpenedAt)) < 60
-            ? "刚刚"
+            ? tr("刚刚")
             : Self.formatter.localizedString(for: record.lastOpenedAt, relativeTo: now)
-        let currentTag = isCurrent ? "  ·  当前" : ""
-        let subtitleText = "第 \(record.location.pageIndex + 1) / \(record.pageCount) 页  ·  缩放 \(zoomPct)%  ·  \(rel)\(currentTag)"
+        let currentTag = isCurrent ? tr("  ·  当前") : ""
+        let subtitleText = tr("第 \(record.location.pageIndex + 1) / \(record.pageCount) 页  ·  缩放 \(zoomPct)%  ·  \(rel)\(currentTag)")
 
         let openButton = NSButton(title: "", target: self, action: #selector(openRow(_:)))
         openButton.isBordered = false
         openButton.identifier = NSUserInterfaceItemIdentifier(record.id.uuidString)
-        openButton.setAccessibilityLabel("打开 \(name)")
+        openButton.setAccessibilityLabel(tr("打开 \(name)"))
         openButton.translatesAutoresizingMaskIntoConstraints = false
 
         let icon = rowIcon("doc.richtext", tint: isCurrent ? .controlAccentColor : Theme.textSecondary)
@@ -283,11 +283,11 @@ final class RecentListView: NSView {
         progress.widthAnchor.constraint(equalTo: labels.widthAnchor).isActive = true
 
         let removeButton = NSButton()
-        removeButton.image = NSImage(systemSymbolName: "xmark", accessibilityDescription: "移除记录")
+        removeButton.image = NSImage(systemSymbolName: "xmark", accessibilityDescription: tr("移除记录"))
         removeButton.isBordered = false
         removeButton.contentTintColor = Theme.textSecondary
-        removeButton.toolTip = "仅移除记录，不删除原 PDF 文件"
-        removeButton.setAccessibilityLabel("移除记录 \(name)")
+        removeButton.toolTip = tr("仅移除记录，不删除原 PDF 文件")
+        removeButton.setAccessibilityLabel(tr("移除记录 \(name)"))
         removeButton.identifier = NSUserInterfaceItemIdentifier(record.id.uuidString)
         removeButton.target = self
         removeButton.action = #selector(removeRow(_:))
@@ -381,7 +381,7 @@ private final class ProgressLine: NSView {
         super.init(frame: .zero)
         setAccessibilityElement(true)
         setAccessibilityRole(.progressIndicator)
-        setAccessibilityLabel("阅读进度")
+        setAccessibilityLabel(tr("阅读进度"))
         setAccessibilityValue("\(Int((self.fraction * 100).rounded()))%")
     }
 

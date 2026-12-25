@@ -18,13 +18,13 @@ final class AssistantTalkList: NSView, NSSearchFieldDelegate {
     init(session: AssistantSession) {
         self.session = session
         super.init(frame: .zero)
-        search.placeholderString = "搜对话"
+        search.placeholderString = tr("搜对话")
         search.font = .systemFont(ofSize: 12)
         search.sendsSearchStringImmediately = true
         search.target = self
         search.action = #selector(searched)
         search.delegate = self
-        search.setAccessibilityLabel("搜对话")
+        search.setAccessibilityLabel(tr("搜对话"))
         stack.orientation = .vertical
         stack.alignment = .leading
         stack.spacing = 2
@@ -80,8 +80,8 @@ final class AssistantTalkList: NSView, NSSearchFieldDelegate {
         let rows = session.rows(archived: archived, matching: search.stringValue)
         for row in rows.prefix(Self.limit) { add(rowView(row)) }
         if rows.isEmpty {
-            let words = !search.stringValue.isEmpty ? "没有找到。换个词，或者用书名找。"
-                : archived ? "还没有归档的对话。" : "还没有对话。问过的都会留在这里，按书分开。"
+            let words = !search.stringValue.isEmpty ? tr("没有找到。换个词，或者用书名找。")
+                : archived ? tr("还没有归档的对话。") : tr("还没有对话。问过的都会留在这里，按书分开。")
             let label = AssistantStyle.label(words, font: .systemFont(ofSize: 12.5))
             label.alignment = .center
             add(label)
@@ -89,7 +89,7 @@ final class AssistantTalkList: NSView, NSSearchFieldDelegate {
         guard !archived, search.stringValue.isEmpty else { return }
         let count = session.rows(archived: true).count
         guard count > 0 else { return }
-        add(AssistantTalkRowView(symbol: "archivebox", title: "归档", detail: "", trailing: "\(count) ›", menu: nil) { [weak self] in
+        add(AssistantTalkRowView(symbol: "archivebox", title: tr("归档"), detail: "", trailing: "\(count) ›", menu: nil) { [weak self] in
             self?.onArchive?()
         })
     }
@@ -109,22 +109,22 @@ final class AssistantTalkList: NSView, NSSearchFieldDelegate {
 
     private func rowMenu(_ row: AssistantTalkRow) -> NSMenu {
         let menu = NSMenu()
-        menu.addItem(LibraryMenuItem("打开") { [weak self] in self?.onOpen?(row) })
-        menu.addItem(LibraryMenuItem(row.archived ? "取消归档" : "归档") { [weak self] in
+        menu.addItem(LibraryMenuItem(tr("打开")) { [weak self] in self?.onOpen?(row) })
+        menu.addItem(LibraryMenuItem(row.archived ? tr("取消归档") : tr("归档")) { [weak self] in
             self?.session.setArchived(row, !row.archived)
             self?.reload()
         })
         menu.addItem(.separator())
-        menu.addItem(LibraryMenuItem("删除…") { [weak self] in self?.delete(row) })
+        menu.addItem(LibraryMenuItem(tr("删除…")) { [weak self] in self?.delete(row) })
         return menu
     }
 
     private func delete(_ row: AssistantTalkRow) {
         let alert = NSAlert()
-        alert.messageText = "删除「\(row.title)」？"
-        alert.informativeText = "这段对话会从这台 Mac 上删掉，不能恢复。用它存下的笔记和导出的文件不受影响。只是不想看到它的话，可以归档。"
-        alert.addButton(withTitle: "删除")
-        alert.addButton(withTitle: "取消")
+        alert.messageText = tr("删除「\(row.title)」？")
+        alert.informativeText = tr("这段对话会从这台 Mac 上删掉，不能恢复。用它存下的笔记和导出的文件不受影响。只是不想看到它的话，可以归档。")
+        alert.addButton(withTitle: tr("删除"))
+        alert.addButton(withTitle: tr("取消"))
         guard alert.runModal() == .alertFirstButtonReturn else { return }
         session.delete(row)
         reload()
@@ -136,7 +136,7 @@ final class AssistantTalkList: NSView, NSSearchFieldDelegate {
 final class AssistantTalkRowView: NSView {
     private let run: () -> Void
     private let makeMenu: (() -> NSMenu?)?
-    private let more = IconButton(symbol: "ellipsis", label: "更多")
+    private let more = IconButton(symbol: "ellipsis", label: tr("更多"))
     private let time = NSTextField(labelWithString: "")
     private var hovering = false { didSet { showMore() } }
     let title: String
@@ -188,7 +188,7 @@ final class AssistantTalkRowView: NSView {
         ])
         setAccessibilityElement(true)
         setAccessibilityRole(.button)
-        setAccessibilityLabel([title, detail, trailing].filter { !$0.isEmpty }.joined(separator: "，"))
+        setAccessibilityLabel([title, detail, trailing].filter { !$0.isEmpty }.joined(separator: tr("，")))
     }
 
     required init?(coder: NSCoder) { fatalError("Programmatic view") }

@@ -5,7 +5,7 @@ import Testing
 struct CompanionPersonaTests {
     private let everyone = PixelLibrary.builtIn.map(\.id)
 
-    @Test func everyPetTalksItsOwnWayInBothLanguages() throws {
+    @Test func everyPetTalksItsOwnWayInEveryLanguage() throws {
         var samples: Set<String> = []
         for id in everyone {
             let persona = CompanionPersona.forModel(id)
@@ -22,7 +22,7 @@ struct CompanionPersonaTests {
             }
             #expect(CompanionLanguage.detect(persona.name(in: .japanese)) == .japanese)
         }
-        #expect(samples.count == everyone.count * 2)
+        #expect(samples.count == everyone.count * CompanionLanguage.allCases.count)
         // The others are told nothing of the kind.
         #expect(!CompanionPrompt.system(persona: .forModel("Hiyori")).contains("口癖"))
     }
@@ -36,8 +36,8 @@ struct CompanionPersonaTests {
                 for nudge in nudges {
                     let line = nudge.offlineLine(persona: persona, page: 12, language: language)
                     #expect(!line.contains("{") && !line.isEmpty, "\(id): \(line)")
-                    #expect(CompanionLanguage.detect(line) == language, "\(line)")
-                    #expect(line.count <= CompanionPrompt.replyLimit)
+                    #expect(CompanionLanguage.detect(line, latin: language == .english ? .english : .chinese) == language, "\(line)")
+                    #expect(line.count <= CompanionPrompt.replyLimit * (language == .english ? 2 : 1), "\(line)")
                 }
                 #expect(CompanionNudge.greeting.offlineLine(persona: persona, page: 1, language: language)
                     .contains(persona.name(in: language)))
@@ -62,7 +62,13 @@ struct CompanionPersonaTests {
         #expect(plain("yuanbao", "嗯～不急嘛，一节一节来。") == "不急嘛，一节一节来。")
         #expect(plain("doctor", "咳咳，依老夫看，要先弄清条件。") == "要先弄清条件。")
         #expect(plain("doctor", "おっほん。条件を確かめるのじゃ。") == "条件を確かめるのじゃ。")
+        #expect(plain("cat", "Look at the denominator first, meow.") == "Look at the denominator first.")
+        #expect(plain("dog", "Great job, woof!") == "Great job!")
+        #expect(plain("turing", "Beep. Analysis complete.") == "Analysis complete.")
+        #expect(plain("yuanbao", "Mmm… no rush.") == "no rush.")
+        #expect(plain("doctor", "Ahem. Check the conditions first.") == "Check the conditions first.")
         // Words that only look like a habit stay.
+        #expect(plain("cat", "The cat said meow twice.") == "The cat said meow twice.")
         #expect(plain("cat", "小猫喵喵叫的那段") == "小猫喵喵叫的那段")
         #expect(plain("dog", "それは構わん。") == "それは構わん。")
         #expect(plain("dog", "汪！") == "汪！")

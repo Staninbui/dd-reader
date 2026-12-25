@@ -85,7 +85,7 @@ final class DictionarySession {
         term = requested
         if !requested.isEmpty { language = languages.language(of: requested, hint: languageHint?()) }
         source = ""
-        definition = requested.isEmpty ? "" : "正在查词…"
+        definition = requested.isEmpty ? "" : tr("正在查词…")
         resetEtymology()
         onChange?()
         let task = Task { [weak self, service, language] in
@@ -122,7 +122,7 @@ final class DictionarySession {
                                             language: String) async
         -> (match: String, base: String?, source: String, text: String) {
         guard term.utf16.count <= 256 else {
-            return (term, nil, "", "选区较长，请从菜单选择单词或缩小选区。")
+            return (term, nil, "", tr("选区较长，请从菜单选择单词或缩小选区。"))
         }
         let cleaned = PhraseCandidates.cleaned(term)
         let base = PhraseCandidates.normalized(cleaned)
@@ -144,16 +144,16 @@ final class DictionarySession {
                 guard sawMismatchedEntry, candidate == base else { continue }
             case .unavailable:
                 let name = ReadingLanguage.named(language).name
-                let advice = language == "en" ? "英语或英汉词典" : name + "词典"
-                return (term, base, "", "未检测到可用\(name)词典。请在系统「词典」设置中启用\(advice)。")
+                let advice = language == "en" ? tr("英语或英汉词典") : tr("\(name)词典")
+                return (term, base, "", tr("未检测到可用\(name)词典。请在系统「词典」设置中启用\(advice)。"))
             }
             guard let head = candidate.split(separator: " ").first, !Task.isCancelled,
                   case let .found(parent, origin) = await service.lookup(String(head)),
                   let definition = await service.definition(for: candidate, in: parent, parent: true) else { continue }
             return (candidate, base, origin, definition)
         }
-        let message = term.contains(" ") ? "未找到可靠的短语释义。可从菜单切换到单词，或复制查询词。"
-            : "未找到释义。可复制查询词，或在系统「词典」设置中启用其他词典。"
+        let message = term.contains(" ") ? tr("未找到可靠的短语释义。可从菜单切换到单词，或复制查询词。")
+            : tr("未找到释义。可复制查询词，或在系统「词典」设置中启用其他词典。")
         return (term, base, "", message)
     }
 
@@ -188,13 +188,13 @@ final class DictionarySession {
         guard definitionReady, !term.isEmpty else { return }
         guard let etymologyService, online.isEnabled(.wiktionaryEtymology) else {
             if local.isEmpty {
-                etymologyNote = "本地词典没有这个词的词源。在菜单「DD Reader › 联网功能」中打开「从维基词典查词源」后，可以联网查询。"
+                etymologyNote = tr("本地词典没有这个词的词源。在菜单「DD Reader › 联网功能」中打开「从维基词典查词源」后，可以联网查询。")
             }
             return
         }
         guard etymologyVisible else { return }
         guard WiktionaryEtymology.isQueryable(term) else {
-            if local.isEmpty { etymologyNote = "这个查询词不适合查词源。" }
+            if local.isEmpty { etymologyNote = tr("这个查询词不适合查词源。") }
             return
         }
         etymologyLoading = true
@@ -218,9 +218,9 @@ final class DictionarySession {
                 // Only words already kept get it; a lookup without context stays unrecorded.
                 self.vocabulary?.attachEtymology(term: requested, entries: [entry])
             case .success(.missing):
-                if local.isEmpty { self.etymologyNote = "维基词典没有收录这个词的英语词源。" }
+                if local.isEmpty { self.etymologyNote = tr("维基词典没有收录这个词的英语词源。") }
             case .failure:
-                self.etymologyNote = "暂时连不上维基词典，稍后切回「词源」会再试一次。"
+                self.etymologyNote = tr("暂时连不上维基词典，稍后切回「词源」会再试一次。")
             }
             self.onChange?()
         }

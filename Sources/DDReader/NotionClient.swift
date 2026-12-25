@@ -20,66 +20,66 @@ struct NotionUserFeedback: Equatable, Sendable {
     static var disconnected: NotionUserFeedback {
         NotionUserFeedback(
             category: .disconnected,
-            title: "未连接",
-            message: "当前尚未连接 Notion。本地阅读、高亮与笔记保存均不受影响。",
-            nextStep: "如需预览目标或准备后续发送，请粘贴个人集成令牌后点击「连接并检查」。"
+            title: tr("未连接"),
+            message: tr("当前尚未连接 Notion。本地阅读、高亮与笔记保存均不受影响。"),
+            nextStep: tr("如需预览目标或准备后续发送，请粘贴个人集成令牌后点击「连接并检查」。")
         )
     }
 
     static var connecting: NotionUserFeedback {
         NotionUserFeedback(
             category: .connecting,
-            title: "正在检查连接…",
-            message: "正在向 Notion 发起只读连接检查，可继续阅读和记笔记。",
-            nextStep: "如需中断，可随时点击「断开连接」。"
+            title: tr("正在检查连接…"),
+            message: tr("正在向 Notion 发起只读连接检查，可继续阅读和记笔记。"),
+            nextStep: tr("如需中断，可随时点击「断开连接」。")
         )
     }
 
     static var readingKeychain: NotionUserFeedback {
         NotionUserFeedback(
             category: .connecting,
-            title: "正在读取钥匙串…",
-            message: "正在后台读取本机系统钥匙串中保存的 Notion 令牌，不影响本地阅读与记笔记。",
-            nextStep: "如系统弹出钥匙串授权提示，请点击允许；或随时点击「断开连接」中断。"
+            title: tr("正在读取钥匙串…"),
+            message: tr("正在后台读取本机系统钥匙串中保存的 Notion 令牌，不影响本地阅读与记笔记。"),
+            nextStep: tr("如系统弹出钥匙串授权提示，请点击允许；或随时点击「断开连接」中断。")
         )
     }
 
     static func keychainUnavailable(isTimeout: Bool) -> NotionUserFeedback {
         NotionUserFeedback(
             category: .invalidCredentials,
-            title: isTimeout ? "读取钥匙串超时" : "无法读取钥匙串令牌",
+            title: isTimeout ? tr("读取钥匙串超时") : tr("无法读取钥匙串令牌"),
             message: isTimeout
-                ? "等待本机系统钥匙串响应超时，已停止等待（未阻塞阅读）。"
-                : "未能从本机系统钥匙串读取令牌（可能取消了授权或缺少访问权限）。",
-            nextStep: "请在系统授权弹窗中允许访问，或重新粘贴个人集成令牌连接；本地阅读与笔记不受影响。"
+                ? tr("等待本机系统钥匙串响应超时，已停止等待（未阻塞阅读）。")
+                : tr("未能从本机系统钥匙串读取令牌（可能取消了授权或缺少访问权限）。"),
+            nextStep: tr("请在系统授权弹窗中允许访问，或重新粘贴个人集成令牌连接；本地阅读与笔记不受影响。")
         )
     }
 
     static var savedTokenMissing: NotionUserFeedback {
         NotionUserFeedback(
             category: .invalidCredentials,
-            title: "未找到已保存令牌（需重新连接）",
-            message: "本机系统钥匙串中未找到已保存的令牌，可能已被移除。",
-            nextStep: "请重新粘贴个人集成令牌并点击「连接并检查」，或点击「断开连接」清理旧配置。"
+            title: tr("未找到已保存令牌（需重新连接）"),
+            message: tr("本机系统钥匙串中未找到已保存的令牌，可能已被移除。"),
+            nextStep: tr("请重新粘贴个人集成令牌并点击「连接并检查」，或点击「断开连接」清理旧配置。")
         )
     }
 
     static var savedTokenRejected: NotionUserFeedback {
         NotionUserFeedback(
             category: .invalidCredentials,
-            title: "凭证已失效（需重新连接）",
-            message: "已保存的令牌已被 Notion 拒绝（401 unauthorized），可能已失效或被撤销；本机钥匙串中的原令牌暂未删除。",
-            nextStep: "请重新粘贴新令牌并点击「连接并检查」，或点击「断开连接」清除原令牌；若服务端已恢复，也可点击「重新检查」。"
+            title: tr("凭证已失效（需重新连接）"),
+            message: tr("已保存的令牌已被 Notion 拒绝（401 unauthorized），可能已失效或被撤销；本机钥匙串中的原令牌暂未删除。"),
+            nextStep: tr("请重新粘贴新令牌并点击「连接并检查」，或点击「断开连接」清除原令牌；若服务端已恢复，也可点击「重新检查」。")
         )
     }
 
     static func connected(workspaceName: String?) -> NotionUserFeedback {
-        let name = workspaceName.flatMap { $0.isEmpty ? nil : $0 } ?? "已授权工作区"
+        let name = workspaceName.flatMap { $0.isEmpty ? nil : $0 } ?? tr("已授权工作区")
         return NotionUserFeedback(
             category: .connected,
-            title: "已连接（\(name)）",
-            message: "凭证已安全保存至本机系统钥匙串，只有在你确认发送后才会向 Notion 写入。",
-            nextStep: "请在下方搜索并选择目标页面或数据源。"
+            title: tr("已连接（\(name)）"),
+            message: tr("凭证已安全保存至本机系统钥匙串，只有在你确认发送后才会向 Notion 写入。"),
+            nextStep: tr("请在下方搜索并选择目标页面或数据源。")
         )
     }
 }
@@ -105,55 +105,55 @@ enum NotionClientError: Error, Equatable, Sendable {
         case .invalidCredentials:
             return NotionUserFeedback(
                 category: .invalidCredentials,
-                title: "凭证无效",
-                message: "Notion 拒绝了该集成令牌（401 unauthorized），令牌未保存。",
-                nextStep: "请在 Notion「我的集成」中核对或重新生成令牌后再试。"
+                title: tr("凭证无效"),
+                message: tr("Notion 拒绝了该集成令牌（401 unauthorized），令牌未保存。"),
+                nextStep: tr("请在 Notion「我的集成」中核对或重新生成令牌后再试。")
             )
         case .insufficientPermissions:
             return NotionUserFeedback(
                 category: .insufficientPermissions,
-                title: "权限不足",
-                message: "当前集成缺少读取工作区或目标所需的权限（403 restricted_resource）。",
-                nextStep: "请在 Notion 集成能力设置中开启读取内容权限，并在目标页面授权连接。"
+                title: tr("权限不足"),
+                message: tr("当前集成缺少读取工作区或目标所需的权限（403 restricted_resource）。"),
+                nextStep: tr("请在 Notion 集成能力设置中开启读取内容权限，并在目标页面授权连接。")
             )
         case let .targetInaccessible(reason):
             let detail: String
             switch reason {
             case .notFoundOrUnshared:
-                detail = "找不到所选目标，或尚未将其分享给当前集成（404 object_not_found）。"
+                detail = tr("找不到所选目标，或尚未将其分享给当前集成（404 object_not_found）。")
             case .trashedOrArchived:
-                detail = "所选目标已被移至废纸篓或归档，当前无法访问。"
+                detail = tr("所选目标已被移至废纸篓或归档，当前无法访问。")
             }
             return NotionUserFeedback(
                 category: .targetInaccessible,
-                title: "目标不可访问",
+                title: tr("目标不可访问"),
                 message: detail,
-                nextStep: "请前往 Notion 目标页面右上角「…」→「添加连接」授权此集成，或重新选择其他目标。"
+                nextStep: tr("请前往 Notion 目标页面右上角「…」→「添加连接」授权此集成，或重新选择其他目标。")
             )
         case let .rateLimited(retryAfter):
-            let waitHint = retryAfter.map { "（建议等待约 \($0) 秒）" } ?? ""
+            let waitHint = retryAfter.map { tr("（建议等待约 \($0) 秒）") } ?? ""
             return NotionUserFeedback(
                 category: .rateLimited,
-                title: "请求过于频繁（限流）",
-                message: "Notion 已暂时限制请求频率（429 rate_limited）\(waitHint)，本功能不会自动重试。",
-                nextStep: "请稍后再手动重试，不影响本地阅读与保存笔记。"
+                title: tr("请求过于频繁（限流）"),
+                message: tr("Notion 已暂时限制请求频率（429 rate_limited）\(waitHint)，本功能不会自动重试。"),
+                nextStep: tr("请稍后再手动重试，不影响本地阅读与保存笔记。")
             )
         case let .networkUnavailableOrTimeout(isTimeout):
             let desc = isTimeout
-                ? "连接 Notion 超时，已停止等待。"
-                : "当前网络不可用或 Notion 服务暂时不可达。"
+                ? tr("连接 Notion 超时，已停止等待。")
+                : tr("当前网络不可用或 Notion 服务暂时不可达。")
             return NotionUserFeedback(
                 category: .networkUnavailableOrTimeout,
-                title: isTimeout ? "请求超时" : "网络不可用",
+                title: isTimeout ? tr("请求超时") : tr("网络不可用"),
                 message: desc,
-                nextStep: "请检查网络连接后稍后重试；本地阅读、高亮与笔记均正常可用。"
+                nextStep: tr("请检查网络连接后稍后重试；本地阅读、高亮与笔记均正常可用。")
             )
         case .badRequest, .decodingFailed, .endpointNotAllowed:
             return NotionUserFeedback(
                 category: .networkUnavailableOrTimeout,
-                title: "接口响应异常",
-                message: "未能完成本次只读请求，请确认接口版本与配置。",
-                nextStep: "请稍后重试或重新检查连接。"
+                title: tr("接口响应异常"),
+                message: tr("未能完成本次只读请求，请确认接口版本与配置。"),
+                nextStep: tr("请稍后重试或重新检查连接。")
             )
         case .cancelled:
             return .disconnected
@@ -394,7 +394,7 @@ final class NotionReadOnlyClient: NotionReadOnlyClientProtocol, Sendable {
 
         let title = extractTitle(from: json, kind: kind)
         let url = json["url"] as? String
-        return NotionTarget(id: id, title: title.isEmpty ? "无标题\(kind.displayName)" : title,
+        return NotionTarget(id: id, title: title.isEmpty ? tr("无标题\(kind.displayName)") : title,
                             kind: kind, parentTitle: nil, url: url)
     }
 

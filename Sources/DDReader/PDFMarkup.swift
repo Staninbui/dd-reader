@@ -67,11 +67,11 @@ enum AnnotatedPDFExportError: LocalizedError, Equatable {
 
     var errorDescription: String? {
         switch self {
-        case .nothingToExport: "这本书还没有标记、笔记、便签或文本框。"
-        case .wouldOverwriteOriginal: "不能存到原文件上，原 PDF 保持不变。请换一个文件名。"
-        case let .cannotOpen(name): "没能打开「\(name)」，文件可能已被移动或删除。"
-        case .locked: "这个 PDF 设了密码，没法写入批注。"
-        case let .writeFailed(name): "没能写入「\(name)」，请确认文件夹可写、磁盘有空间。"
+        case .nothingToExport: tr("这本书还没有标记、笔记、便签或文本框。")
+        case .wouldOverwriteOriginal: tr("不能存到原文件上，原 PDF 保持不变。请换一个文件名。")
+        case let .cannotOpen(name): tr("没能打开「\(name)」，文件可能已被移动或删除。")
+        case .locked: tr("这个 PDF 设了密码，没法写入批注。")
+        case let .writeFailed(name): tr("没能写入「\(name)」，请确认文件夹可写、磁盘有空间。")
         }
     }
 }
@@ -87,10 +87,10 @@ struct AnnotatedPDFExportSummary: Equatable, Sendable {
 
     /// "已导出 3 处标记、1 条笔记、2 个便签"; sticky notes and text boxes only when there are some.
     var title: String {
-        var parts = ["\(markCount) 处标记", "\(noteCount) 条笔记"]
-        if stickyCount > 0 { parts.append("\(stickyCount) 个便签") }
-        if textBoxCount > 0 { parts.append("\(textBoxCount) 个文本框") }
-        return "已导出 " + parts.joined(separator: "、")
+        var parts = [tr("\(markCount) 处标记"), tr("\(noteCount) 条笔记")]
+        if stickyCount > 0 { parts.append(tr("\(stickyCount) 个便签")) }
+        if textBoxCount > 0 { parts.append(tr("\(textBoxCount) 个文本框")) }
+        return tr("已导出 \(listed(parts))")
     }
 }
 
@@ -133,12 +133,12 @@ enum AnnotatedPDFExport {
         let thought = note.thought.trimmingCharacters(in: .whitespacesAndNewlines)
         if !thought.isEmpty { parts.append(thought) }
         if let translation = note.translation?.trimmingCharacters(in: .whitespacesAndNewlines), !translation.isEmpty {
-            parts.append("译文：\(translation)")
+            parts.append(tr("译文：\(translation)"))
         }
         let quote = note.source.normalizedQuote.trimmingCharacters(in: .whitespacesAndNewlines)
         if !quote.isEmpty {
             let short = quote.count > 160 ? String(quote.prefix(160)) + "…" : quote
-            parts.append("原文：「\(short)」")
+            parts.append(tr("原文：「\(short)」"))
         }
         return parts.joined(separator: "\n\n")
     }
@@ -155,7 +155,7 @@ enum AnnotatedPDFExport {
 
     /// "Book（批注）.pdf" next to the original.
     static func suggestedFileName(for url: URL) -> String {
-        "\(url.deletingPathExtension().lastPathComponent)（批注）.pdf"
+        tr("\(url.deletingPathExtension().lastPathComponent)（批注）.pdf")
     }
 
     /// Opens a fresh copy of `source`, adds the annotations and writes it to `destination`.
@@ -288,8 +288,8 @@ final class AnnotatedPDFExportController: NSObject {
         reader.finishPageItemEditing()
         guard !reader.annotatedExportPlan().marks.isEmpty else {
             let alert = NSAlert()
-            alert.messageText = "这本书还没有标记或笔记"
-            alert.informativeText = "先高亮、划线、记一笔或加个便签，再导出带批注的 PDF。"
+            alert.messageText = tr("这本书还没有标记或笔记")
+            alert.informativeText = tr("先高亮、划线、记一笔或加个便签，再导出带批注的 PDF。")
             alert.beginSheetModal(for: window)
             return
         }
@@ -298,8 +298,8 @@ final class AnnotatedPDFExportController: NSObject {
         panel.canCreateDirectories = true
         panel.directoryURL = url.deletingLastPathComponent()
         panel.nameFieldStringValue = AnnotatedPDFExport.suggestedFileName(for: url)
-        panel.prompt = "导出"
-        panel.message = "另存一份带高亮、划线、笔记、便签和文本框的 PDF，预览、Acrobat 等都能看到。原文件不会改动。"
+        panel.prompt = tr("导出")
+        panel.message = tr("另存一份带高亮、划线、笔记、便签和文本框的 PDF，预览、Acrobat 等都能看到。原文件不会改动。")
         panel.beginSheetModal(for: window) { [weak self] response in
             guard let self, response == .OK, let destination = panel.url else { return }
             // The save panel's sheet must be gone before the next sheet can show.
@@ -315,20 +315,20 @@ final class AnnotatedPDFExportController: NSObject {
             then?()
             let alert = NSAlert()
             alert.messageText = summary.title
-            var info = "存成了「\(summary.fileURL.lastPathComponent)」，原文件没有改动。"
+            var info = tr("存成了「\(summary.fileURL.lastPathComponent)」，原文件没有改动。")
             if summary.skippedNoteCount > 0 {
-                info += "\n\n另有 \(summary.skippedNoteCount) 条笔记来自这本书的旧版本，在新版里找不到准确位置，没有放进去。"
+                info += tr("\n\n另有 \(summary.skippedNoteCount) 条笔记来自这本书的旧版本，在新版里找不到准确位置，没有放进去。")
             }
             alert.informativeText = info
-            alert.addButton(withTitle: "好")
-            alert.addButton(withTitle: "在访达中显示")
+            alert.addButton(withTitle: tr("好"))
+            alert.addButton(withTitle: tr("在访达中显示"))
             alert.beginSheetModal(for: window) { response in
                 guard response == .alertSecondButtonReturn else { return }
                 NSWorkspace.shared.activateFileViewerSelecting([summary.fileURL])
             }
         } catch {
             let alert = NSAlert()
-            alert.messageText = "没能导出带批注的 PDF"
+            alert.messageText = tr("没能导出带批注的 PDF")
             alert.informativeText = error.localizedDescription
             alert.beginSheetModal(for: window)
         }

@@ -60,7 +60,8 @@ enum CompanionStreamText {
 
     /// True once the balloon is full, so the rest need not be fetched.
     static func isFull(_ raw: String, persona: CompanionPersona) -> Bool {
-        OpenAICompatibleExplainer.clean(dropPartialTag(raw)).count > CompanionPrompt.replyLimit * 2 + 10
+        let text = OpenAICompatibleExplainer.clean(dropPartialTag(raw))
+        return text.count > CompanionPrompt.shownLimit(text) + 10
     }
 
     /// `好呀<thi` → `好呀`: the start of a tag that has not finished arriving.
@@ -87,34 +88,35 @@ enum CompanionSendPreview {
         let earlier = history.suffix(CompanionPrompt.historyLimit * 2).reduce(0) { $0 + $1.text.count }
         var what: String
         if context.pageNumber > 0 {
-            what = "第 \(context.pageNumber) 页"
-            if page.isEmpty { what += "（这页没有文字）" }
+            what = page.isEmpty ? tr("第 \(context.pageNumber) 页（这页没有文字）") : tr("第 \(context.pageNumber) 页")
         } else {
-            what = "你的话"
+            what = tr("你的话")
         }
-        if !selection.isEmpty { what += "和选中的文字" }
-        if earlier > 0 { what += "、前面的对话" }
-        if !memories.isEmpty { what += "、\(memories.count) 条记忆" }
+        if !selection.isEmpty { what = tr("\(what)和选中的文字") }
+        var more = [what]
+        if earlier > 0 { more.append(tr("前面的对话")) }
+        if !memories.isEmpty { more.append(tr("\(memories.count) 条记忆")) }
+        what = listed(more)
         let remembered = memories.reduce(0) { $0 + $1.count }
-        return "将发送：\(what) · \(amount(page.count + selection.count + earlier + remembered)) · \(serviceName(for: endpoint))"
+        return tr("将发送：\(what) · \(amount(page.count + selection.count + earlier + remembered)) · \(serviceName(for: endpoint))")
     }
 
     /// Rounded to the hundred once it passes a hundred, since it is only a sense of size.
     static func amount(_ characters: Int) -> String {
-        guard characters >= 100 else { return "\(characters) 字" }
-        return "约 \(Int((Double(characters) / 100).rounded()) * 100) 字"
+        guard characters >= 100 else { return tr("\(characters) 字") }
+        return tr("约 \(Int((Double(characters) / 100).rounded()) * 100) 字")
     }
 
     /// `本机` for this Mac, a known service by its name, otherwise its host.
     static func serviceName(for endpoint: URL) -> String {
-        if AIEndpoint.isLocal(endpoint) { return "本机" }
+        if AIEndpoint.isLocal(endpoint) { return tr("本机") }
         let host = endpoint.host?.lowercased() ?? ""
         for preset in AIServiceSettings.cloudPresets + AIServiceSettings.earlierPresets {
             if let presetHost = URLComponents(string: preset.settings.baseURL)?.host?.lowercased(), presetHost == host {
                 return preset.title
             }
         }
-        return host.isEmpty ? "云端服务" : host
+        return host.isEmpty ? tr("云端服务") : host
     }
 }
 
@@ -140,8 +142,9 @@ struct CompanionExchange: Equatable, Sendable {
     /// The note's text: the question, then her answer under her name, in plain words.
     var noteThought: String {
         var lines: [String] = []
-        if let question, !question.isEmpty { lines.append("我问：\(question)") }
-        lines.append("\(speaker)：\(plainAnswer ?? answer)" + (stopped ? "（没说完）" : ""))
+        if let question, !question.isEmpty { lines.append(tr("我问：\(question)")) }
+        let said = plainAnswer ?? answer
+        lines.append(stopped ? tr("\(speaker)：\(said)（没说完）") : tr("\(speaker)：\(said)"))
         return lines.joined(separator: "\n")
     }
 

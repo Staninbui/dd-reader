@@ -4,7 +4,7 @@ final class NoteTextView: NSTextView {
     var onSubmit: (() -> Void)?
     var onCancel: (() -> Void)?
     var onFocusChange: ((Bool) -> Void)?
-    var placeholderText = "写下想法（可选，留空可仅摘录）… ⌘↩ 保存"
+    var placeholderText = tr("写下想法（可选，留空可仅摘录）… ⌘↩ 保存")
 
     override func becomeFirstResponder() -> Bool {
         let accepted = super.becomeFirstResponder()
@@ -70,13 +70,13 @@ final class NoteTextView: NSTextView {
 
 final class NoteComposerView: NSStackView, NSTextViewDelegate {
     let provenanceLabel = NSTextField(labelWithString: "")
-    let draftStatusLabel = NSTextField(labelWithString: "草稿 · 未保存为笔记")
+    let draftStatusLabel = NSTextField(labelWithString: tr("草稿 · 未保存为笔记"))
     let textView = NoteTextView()
     let scrollView = NSScrollView()
-    let attachTranslationCheckbox = NSButton(checkboxWithTitle: "附加译文（Apple 设备端翻译）", target: nil, action: nil)
-    let saveButton = PillButton(title: "保存笔记 (⌘↩)", target: nil, action: nil)
-    let collapseButton = NSButton(title: "收起", target: nil, action: nil)
-    let discardButton = NSButton(title: "清空草稿", target: nil, action: nil)
+    let attachTranslationCheckbox = NSButton(checkboxWithTitle: tr("附加译文（Apple 设备端翻译）"), target: nil, action: nil)
+    let saveButton = PillButton(title: tr("保存笔记 (⌘↩)"), target: nil, action: nil)
+    let collapseButton = NSButton(title: tr("收起"), target: nil, action: nil)
+    let discardButton = NSButton(title: tr("清空草稿"), target: nil, action: nil)
 
     private(set) var activeSnapshot: SelectionSnapshot?
     private(set) var availableTranslation: String?
@@ -111,7 +111,7 @@ final class NoteComposerView: NSStackView, NSTextViewDelegate {
 
         draftStatusLabel.font = .systemFont(ofSize: 11, weight: .medium)
         draftStatusLabel.textColor = Theme.statusOrange
-        draftStatusLabel.setAccessibilityLabel("草稿状态")
+        draftStatusLabel.setAccessibilityLabel(tr("草稿状态"))
 
         let draftPill = SurfaceView(fill: Theme.statusOrange.withAlphaComponent(0.13), radius: 9)
         draftPill.embed(draftStatusLabel, insets: NSEdgeInsets(top: 2, left: 7, bottom: 2, right: 7))
@@ -133,7 +133,7 @@ final class NoteComposerView: NSStackView, NSTextViewDelegate {
         textView.textContainer?.widthTracksTextView = true
         textView.textContainerInset = NSSize(width: 4, height: 4)
         textView.delegate = self
-        textView.setAccessibilityLabel("笔记想法")
+        textView.setAccessibilityLabel(tr("笔记想法"))
         textView.onSubmit = { [weak self] in self?.submit() }
         textView.onCancel = { [weak self] in self?.collapse() }
 
@@ -159,27 +159,27 @@ final class NoteComposerView: NSStackView, NSTextViewDelegate {
         attachTranslationCheckbox.target = self
         attachTranslationCheckbox.action = #selector(translationOptionToggled)
         attachTranslationCheckbox.isHidden = true
-        attachTranslationCheckbox.setAccessibilityLabel("附加译文")
+        attachTranslationCheckbox.setAccessibilityLabel(tr("附加译文"))
 
         saveButton.controlSize = .small
         saveButton.prominent = true
         saveButton.restyle()
         saveButton.target = self
         saveButton.action = #selector(saveClicked)
-        saveButton.setAccessibilityLabel("保存笔记")
+        saveButton.setAccessibilityLabel(tr("保存笔记"))
 
         collapseButton.controlSize = .small
         collapseButton.bezelStyle = .rounded
         collapseButton.target = self
         collapseButton.action = #selector(collapseClicked)
-        collapseButton.setAccessibilityLabel("收起笔记编辑")
+        collapseButton.setAccessibilityLabel(tr("收起笔记编辑"))
 
         discardButton.controlSize = .small
         discardButton.isBordered = false
         discardButton.contentTintColor = Theme.textSecondary
         discardButton.target = self
         discardButton.action = #selector(discardClicked)
-        discardButton.setAccessibilityLabel("清空草稿")
+        discardButton.setAccessibilityLabel(tr("清空草稿"))
 
         let buttons = NSStackView(views: [discardButton, NSView(), collapseButton, saveButton])
         buttons.orientation = .horizontal
@@ -218,17 +218,17 @@ final class NoteComposerView: NSStackView, NSTextViewDelegate {
         let regions = snapshot.allPageRegions
         var pagePart: String
         if regions.count > 1, let first = regions.first, let last = regions.last {
-            pagePart = "第 \(first.pageIndex + 1)–\(last.pageIndex + 1) 页"
+            pagePart = tr("第 \(first.pageIndex + 1)–\(last.pageIndex + 1) 页")
             if let fp = first.printedPageLabel, !fp.isEmpty,
                let lp = last.printedPageLabel, !lp.isEmpty {
-                pagePart += fp == lp ? " (印刷页 \(fp))" : " (印刷页 \(fp)–\(lp))"
+                pagePart += fp == lp ? tr(" (印刷页 \(fp))") : tr(" (印刷页 \(fp)–\(lp))")
             } else if let fp = first.printedPageLabel, !fp.isEmpty {
-                pagePart += " (印刷页 \(fp))"
+                pagePart += tr(" (印刷页 \(fp))")
             }
         } else {
-            pagePart = "第 \(snapshot.pageIndex + 1) 页"
+            pagePart = tr("第 \(snapshot.pageIndex + 1) 页")
             if let printed = snapshot.printedPageLabel, !printed.isEmpty {
-                pagePart += " (印刷页 \(printed))"
+                pagePart += tr(" (印刷页 \(printed))")
             }
         }
         parts.append(pagePart)
@@ -265,7 +265,7 @@ final class NoteComposerView: NSStackView, NSTextViewDelegate {
 
     private func updateDraftStatus() {
         let hasText = !textView.string.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-        draftStatusLabel.stringValue = hasText ? "草稿 · 未保存为笔记" : "草稿（可仅摘录）"
+        draftStatusLabel.stringValue = hasText ? tr("草稿 · 未保存为笔记") : tr("草稿（可仅摘录）")
         discardButton.isHidden = !hasText && attachTranslationCheckbox.state != .on
     }
 
@@ -287,7 +287,7 @@ final class NoteComposerView: NSStackView, NSTextViewDelegate {
         let thought = textView.string
         let attach = !attachTranslationCheckbox.isHidden && attachTranslationCheckbox.state == .on
         let translation = attach ? availableTranslation : nil
-        let source = attach && translation != nil ? "Apple 设备端翻译" : nil
+        let source = attach && translation != nil ? ReadingNote.appleTranslation : nil
         activeSnapshot = nil
         suppressChangeCallback = true
         textView.string = ""

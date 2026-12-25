@@ -11,10 +11,10 @@ final class SidebarResizer: NSView {
 
     override init(frame frameRect: NSRect) {
         super.init(frame: frameRect)
-        toolTip = "拖动改变宽度"
+        toolTip = tr("拖动改变宽度")
         setAccessibilityElement(true)
         setAccessibilityRole(.splitter)
-        setAccessibilityLabel("右侧栏宽度")
+        setAccessibilityLabel(tr("右侧栏宽度"))
     }
 
     required init?(coder: NSCoder) { fatalError("Programmatic view") }

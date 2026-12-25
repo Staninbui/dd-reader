@@ -15,19 +15,19 @@ final class AISettingsWindowController: NSWindowController, NSComboBoxDelegate {
     private var detected: [LocalServer] = []
     private var listing: Task<Void, Never>?
 
-    let modeSwitch = NSSegmentedControl(labels: ["本机模型", "云端服务"], trackingMode: .selectOne, target: nil, action: nil)
+    let modeSwitch = NSSegmentedControl(labels: [tr("本机模型"), tr("云端服务")], trackingMode: .selectOne, target: nil, action: nil)
     let localCaption = NSTextField(wrappingLabelWithString: "")
-    let findButton = NSButton(title: "查找本机服务", target: nil, action: nil)
+    let findButton = NSButton(title: tr("查找本机服务"), target: nil, action: nil)
     let localServers = NSPopUpButton()
-    let enableBox = NSButton(checkboxWithTitle: "允许 AI 解释联网（云端服务需要）", target: nil, action: nil)
+    let enableBox = NSButton(checkboxWithTitle: tr("允许 AI 解释联网（云端服务需要）"), target: nil, action: nil)
     let presets = NSPopUpButton()
     let baseField = NSTextField()
     let modelBox = NSComboBox()
-    let refreshButton = NSButton(title: "刷新模型列表", target: nil, action: nil)
+    let refreshButton = NSButton(title: tr("刷新模型列表"), target: nil, action: nil)
     let keyField = NSSecureTextField()
-    let saveButton = NSButton(title: "保存", target: nil, action: nil)
-    let deleteKeyButton = NSButton(title: "删除已保存的 key", target: nil, action: nil)
-    let clearButton = NSButton(title: "停用 AI 解释", target: nil, action: nil)
+    let saveButton = NSButton(title: tr("保存"), target: nil, action: nil)
+    let deleteKeyButton = NSButton(title: tr("删除已保存的 key"), target: nil, action: nil)
+    let clearButton = NSButton(title: tr("停用 AI 解释"), target: nil, action: nil)
     let keyStatus = NSTextField(wrappingLabelWithString: "")
     let statusLabel = NSTextField(wrappingLabelWithString: "")
     private var cloudViews: [NSView] = []
@@ -43,7 +43,7 @@ final class AISettingsWindowController: NSWindowController, NSComboBoxDelegate {
         self.probe = probe
         let win = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 520, height: 600),
                            styleMask: [.titled, .closable, .resizable], backing: .buffered, defer: false)
-        win.title = "AI 解释设置"
+        win.title = tr("AI 解释设置")
         win.backgroundColor = Theme.chrome
         win.isReleasedWhenClosed = false
         win.minSize = NSSize(width: 460, height: 480)
@@ -64,21 +64,21 @@ final class AISettingsWindowController: NSWindowController, NSComboBoxDelegate {
 
     private func buildUI() {
         guard let content = window?.contentView else { return }
-        let heading = NSTextField(labelWithString: "AI 解释")
+        let heading = NSTextField(labelWithString: tr("AI 解释"))
         heading.font = .systemFont(ofSize: 15, weight: .semibold)
         let caption = NSTextField(wrappingLabelWithString:
-            "选中文字后，在查询面板点「AI 解释」。只有点按钮时才会把选中的文字和同一页前后各约 \(ExplainRequest.contextLimit) 字原文交给模型。"
-            + "不发送文件名、路径、笔记或其他页面。读书精灵也用这里的模型；DD助手没有单独选过模型时也用它。")
+            tr("选中文字后，在查询面板点「AI 解释」。只有点按钮时才会把选中的文字和同一页前后各约 \(ExplainRequest.contextLimit) 字原文交给模型。"
+            + "不发送文件名、路径、笔记或其他页面。读书精灵也用这里的模型；DD助手没有单独选过模型时也用它。"))
         caption.font = .systemFont(ofSize: 11.5)
         caption.textColor = Theme.textSecondary
 
         modeSwitch.selectedSegment = Mode.local.rawValue
         modeSwitch.target = self
         modeSwitch.action = #selector(modeChanged)
-        modeSwitch.setAccessibilityLabel("模型来源")
+        modeSwitch.setAccessibilityLabel(tr("模型来源"))
 
-        localCaption.stringValue = "模型跑在这台 Mac 上：选中的文字不出本机，也没有查询费用，不需要联网开关。"
-            + "会自动找 Ollama；其他兼容 OpenAI 接口的本机服务，把地址填在下面也能用。"
+        localCaption.stringValue = tr("模型跑在这台 Mac 上：选中的文字不出本机，也没有查询费用，不需要联网开关。"
+            + "会自动找 Ollama；其他兼容 OpenAI 接口的本机服务，把地址填在下面也能用。")
         localCaption.font = .systemFont(ofSize: 11.5)
         localCaption.textColor = Theme.textSecondary
         findButton.bezelStyle = .rounded
@@ -87,23 +87,23 @@ final class AISettingsWindowController: NSWindowController, NSComboBoxDelegate {
         localServers.controlSize = .small
         localServers.target = self
         localServers.action = #selector(chooseLocalServer)
-        localServers.setAccessibilityLabel("找到的本机服务")
+        localServers.setAccessibilityLabel(tr("找到的本机服务"))
         localServers.isHidden = true
         let findRow = NSStackView(views: [findButton, localServers, NSView()])
         findRow.spacing = 8
 
         enableBox.target = self
         enableBox.action = #selector(toggleEnabled)
-        presets.addItem(withTitle: "选择常用服务…")
+        presets.addItem(withTitle: tr("选择常用服务…"))
         for preset in AIServiceSettings.cloudPresets { presets.addItem(withTitle: preset.title) }
         presets.target = self
         presets.action = #selector(choosePreset)
         presets.controlSize = .small
 
-        baseField.setAccessibilityLabel("服务地址")
+        baseField.setAccessibilityLabel(tr("服务地址"))
         baseField.delegate = self
-        modelBox.placeholderString = "点「刷新模型列表」后从下拉框选，或直接输入"
-        modelBox.setAccessibilityLabel("模型")
+        modelBox.placeholderString = tr("点「刷新模型列表」后从下拉框选，或直接输入")
+        modelBox.setAccessibilityLabel(tr("模型"))
         modelBox.completes = true
         modelBox.numberOfVisibleItems = 12
         modelBox.delegate = self
@@ -115,7 +115,7 @@ final class AISettingsWindowController: NSWindowController, NSComboBoxDelegate {
         let modelRow = NSStackView(views: [modelBox, refreshButton])
         modelRow.spacing = 6
 
-        keyField.placeholderString = "粘贴 API key（保存后清空输入框）"
+        keyField.placeholderString = tr("粘贴 API key（保存后清空输入框）")
         keyField.setAccessibilityLabel("API key")
         for (button, selector) in [(saveButton, #selector(save)), (deleteKeyButton, #selector(deleteKey)),
                                    (clearButton, #selector(clearSettings))] {
@@ -135,7 +135,7 @@ final class AISettingsWindowController: NSWindowController, NSComboBoxDelegate {
         }
         let keyLabel = fieldLabel("API key")
         let keyNote = NSTextField(wrappingLabelWithString:
-            "key 只存在本机钥匙串（不同步），按服务地址分开保存，所以不会被发到别的地址。费用由你的服务账户承担。")
+            tr("key 只存在本机钥匙串（不同步），按服务地址分开保存，所以不会被发到别的地址。费用由你的服务账户承担。"))
         keyNote.font = .systemFont(ofSize: 11.5)
         keyNote.textColor = Theme.textSecondary
         let buttons = NSStackView(views: [saveButton, deleteKeyButton, NSView(), clearButton])
@@ -143,8 +143,8 @@ final class AISettingsWindowController: NSWindowController, NSComboBoxDelegate {
         localViews = [localCaption, findRow]
         cloudViews = [enableBox, presets, keyLabel, keyField, keyStatus, keyNote, deleteKeyButton]
         let serviceCard = CardView(fullWidthStack([
-            localCaption, findRow, enableBox, presets, fieldLabel("服务地址"), baseField,
-            fieldLabel("模型"), modelRow, keyLabel, keyField, keyStatus, keyNote, buttons
+            localCaption, findRow, enableBox, presets, fieldLabel(tr("服务地址")), baseField,
+            fieldLabel(tr("模型")), modelRow, keyLabel, keyField, keyStatus, keyNote, buttons
         ], spacing: 6))
         let root = fullWidthStack([heading, caption, modeSwitch, serviceCard, statusLabel], spacing: 10)
         root.translatesAutoresizingMaskIntoConstraints = false
@@ -195,7 +195,7 @@ final class AISettingsWindowController: NSWindowController, NSComboBoxDelegate {
         }
         let account = AIEndpoint.keyAccount(for: endpoint)
         let saved = keys.hasKey(account: account)
-        keyStatus.stringValue = saved ? "已为 \(account) 保存 key。输入新的 key 会替换它。" : "还没有为 \(account) 保存 key。"
+        keyStatus.stringValue = saved ? tr("已为 \(account) 保存 key。输入新的 key 会替换它。") : tr("还没有为 \(account) 保存 key。")
         deleteKeyButton.isEnabled = saved
     }
 
@@ -226,7 +226,7 @@ final class AISettingsWindowController: NSWindowController, NSComboBoxDelegate {
     @objc private func findLocal() {
         listing?.cancel()
         findButton.isEnabled = false
-        show("正在查找这台 Mac 上的模型服务…", ok: true)
+        show(tr("正在查找这台 Mac 上的模型服务…"), ok: true)
         listing = Task { [weak self, probe] in
             let found = await probe.detectLocalServers()
             guard !Task.isCancelled, let self else { return }
@@ -234,7 +234,7 @@ final class AISettingsWindowController: NSWindowController, NSComboBoxDelegate {
             self.detected = found
             self.localServers.removeAllItems()
             for server in found {
-                self.localServers.addItem(withTitle: "\(server.name)（\(server.models.count) 个模型）")
+                self.localServers.addItem(withTitle: tr("\(server.name)（\(server.models.count) 个模型）"))
             }
             self.applyMode()
             guard let first = found.first else {
@@ -242,9 +242,9 @@ final class AISettingsWindowController: NSWindowController, NSComboBoxDelegate {
                     // Nothing on this Mac: start on the cloud side instead.
                     self.modeSwitch.selectedSegment = Mode.cloud.rawValue
                     self.applyMode()
-                    self.show("这台 Mac 上没有找到正在运行的 Ollama。启动后切回「本机模型」再找一次，或者先用云端服务。", ok: false)
+                    self.show(tr("这台 Mac 上没有找到正在运行的 Ollama。启动后切回「本机模型」再找一次，或者先用云端服务。"), ok: false)
                 } else {
-                    self.show("没有找到正在运行的 Ollama。请先打开它，或者在下面填别的本机服务的地址。", ok: false)
+                    self.show(tr("没有找到正在运行的 Ollama。请先打开它，或者在下面填别的本机服务的地址。"), ok: false)
                 }
                 return
             }
@@ -266,9 +266,9 @@ final class AISettingsWindowController: NSWindowController, NSComboBoxDelegate {
         let keep = server.models.contains(modelBox.stringValue) ? modelBox.stringValue : (server.models.first ?? "")
         setModels(server.models, selected: keep)
         if server.models.isEmpty {
-            show("找到 \(server.name)，但还没有下载模型。先在 \(server.name) 里下载一个，再点「刷新模型列表」。", ok: false)
+            show(tr("找到 \(server.name)，但还没有下载模型。先在 \(server.name) 里下载一个，再点「刷新模型列表」。"), ok: false)
         } else {
-            show("找到 \(server.name)，有 \(server.models.count) 个模型。选一个后点「保存」。", ok: true)
+            show(tr("找到 \(server.name)，有 \(server.models.count) 个模型。选一个后点「保存」。"), ok: true)
         }
     }
 
@@ -286,19 +286,19 @@ final class AISettingsWindowController: NSWindowController, NSComboBoxDelegate {
         var key: String?
         if !local {
             guard online.isEnabled(.aiExplanation) || online.isEnabled(.assistant) else {
-                show("列出云端模型要先勾选「允许 AI 解释联网」。也可以直接输入模型名称。", ok: false)
+                show(tr("列出云端模型要先勾选「允许 AI 解释联网」。也可以直接输入模型名称。"), ok: false)
                 return
             }
             let typed = keyField.stringValue.trimmingCharacters(in: .whitespacesAndNewlines)
             key = typed.isEmpty ? (try? keys.loadKey(account: AIEndpoint.keyAccount(for: endpoint))) : typed
             guard let key, !key.isEmpty else {
-                show("先填写 API key，才能列出这个服务的模型。", ok: false)
+                show(tr("先填写 API key，才能列出这个服务的模型。"), ok: false)
                 return
             }
         }
         listing?.cancel()
         refreshButton.isEnabled = false
-        show("正在读取模型列表…", ok: true)
+        show(tr("正在读取模型列表…"), ok: true)
         listing = Task { [weak self, catalog, key] in
             let outcome: Result<[String], any Error>
             do {
@@ -313,10 +313,10 @@ final class AISettingsWindowController: NSWindowController, NSComboBoxDelegate {
             case let .success(names):
                 let current = self.modelBox.stringValue
                 self.setModels(names, selected: current.isEmpty ? (names.first ?? "") : current)
-                self.show(names.isEmpty ? "这个服务没有列出可用的模型，可以直接输入模型名称。"
-                          : "共 \(names.count) 个模型，从下拉框里选一个。", ok: !names.isEmpty)
+                self.show(names.isEmpty ? tr("这个服务没有列出可用的模型，可以直接输入模型名称。")
+                          : tr("共 \(names.count) 个模型，从下拉框里选一个。"), ok: !names.isEmpty)
             case let .failure(error):
-                self.show(((error as? AIError) ?? .malformed).message + " 也可以直接输入模型名称。", ok: false)
+                self.show(tr("\(((error as? AIError) ?? .malformed).message) 也可以直接输入模型名称。"), ok: false)
             }
         }
     }
@@ -327,10 +327,10 @@ final class AISettingsWindowController: NSWindowController, NSComboBoxDelegate {
             return
         }
         let alert = NSAlert()
-        alert.messageText = "打开「\(OnlineFeature.aiExplanation.title)」？"
+        alert.messageText = tr("打开「\(OnlineFeature.aiExplanation.title)」？")
         alert.informativeText = OnlineFeature.aiExplanation.consent
-        alert.addButton(withTitle: "打开")
-        alert.addButton(withTitle: "取消")
+        alert.addButton(withTitle: tr("打开", "开关"))
+        alert.addButton(withTitle: tr("取消"))
         if alert.runModal() == .alertFirstButtonReturn {
             online.setEnabled(.aiExplanation, true)
         }
@@ -344,7 +344,7 @@ final class AISettingsWindowController: NSWindowController, NSComboBoxDelegate {
         baseField.stringValue = preset.baseURL
         setModels([], selected: preset.model)
         presets.selectItem(at: 0)
-        show("已填入服务地址。填好 API key 后可以点「刷新模型列表」选模型，然后点「保存」。", ok: true)
+        show(tr("已填入服务地址。填好 API key 后可以点「刷新模型列表」选模型，然后点「保存」。"), ok: true)
         refreshKeyStatus()
     }
 
@@ -359,7 +359,7 @@ final class AISettingsWindowController: NSWindowController, NSComboBoxDelegate {
         }
         let local = AIEndpoint.isLocal(endpoint)
         if mode == .local && !local {
-            show("本机模型的地址要是 127.0.0.1 或 localhost。云端服务请切到「云端服务」。", ok: false)
+            show(tr("本机模型的地址要是 127.0.0.1 或 localhost。云端服务请切到「云端服务」。"), ok: false)
             return
         }
         guard !value.model.isEmpty else {
@@ -372,20 +372,20 @@ final class AISettingsWindowController: NSWindowController, NSComboBoxDelegate {
             do {
                 try keys.saveKey(key, account: AIEndpoint.keyAccount(for: endpoint))
             } catch {
-                show("API key 没能存入钥匙串，请再试一次。", ok: false)
+                show(tr("API key 没能存入钥匙串，请再试一次。"), ok: false)
                 return
             }
         }
         settings.save(value)
         refreshKeyStatus()
         if settings.lastSaveFailed {
-            show("这次设置有效，但没能写入文件，重启后需要重新填写。", ok: false)
+            show(tr("这次设置有效，但没能写入文件，重启后需要重新填写。"), ok: false)
         } else if local {
-            show("已保存。选中文字后就能用本机模型解释，不出本机，也不收费。", ok: true)
+            show(tr("已保存。选中文字后就能用本机模型解释，不出本机，也不收费。"), ok: true)
         } else if !online.isEnabled(.aiExplanation) {
-            show("已保存。勾选上方「允许 AI 解释联网」后就能使用。", ok: true)
+            show(tr("已保存。勾选上方「允许 AI 解释联网」后就能使用。"), ok: true)
         } else {
-            show("已保存。", ok: true)
+            show(tr("已保存。"), ok: true)
         }
     }
 
@@ -393,9 +393,9 @@ final class AISettingsWindowController: NSWindowController, NSComboBoxDelegate {
         guard let endpoint = try? AIEndpoint.chatURL(from: baseField.stringValue) else { return }
         do {
             try keys.deleteKey(account: AIEndpoint.keyAccount(for: endpoint))
-            show("已从钥匙串删除这个服务的 key。", ok: true)
+            show(tr("已从钥匙串删除这个服务的 key。"), ok: true)
         } catch {
-            show("没能删除钥匙串里的 key，请再试一次。", ok: false)
+            show(tr("没能删除钥匙串里的 key，请再试一次。"), ok: false)
         }
         refreshKeyStatus()
     }
@@ -405,7 +405,7 @@ final class AISettingsWindowController: NSWindowController, NSComboBoxDelegate {
         settings.clear()
         baseField.stringValue = ""
         setModels([], selected: "")
-        show("已停用。查询面板不再显示「AI 解释」。钥匙串里的 key 保留，需要时可以删除。", ok: true)
+        show(tr("已停用。查询面板不再显示「AI 解释」。钥匙串里的 key 保留，需要时可以删除。"), ok: true)
         refreshKeyStatus()
     }
 

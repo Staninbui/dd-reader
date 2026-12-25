@@ -9,8 +9,8 @@ final class TranslationBar: NSStackView {
     private(set) var pair = TranslationPair.englishToChinese
     /// The open book's language, for selections too short to tell on their own.
     var languageHint: (@MainActor () -> String?)?
-    private let action = NSButton(title: "翻译选区", target: nil, action: nil)
-    private let label = NSTextField(labelWithString: "Apple 翻译 · 设备端")
+    private let action = NSButton(title: tr("翻译选区"), target: nil, action: nil)
+    private let label = NSTextField(labelWithString: tr("Apple 翻译 · 设备端"))
     private let scroll = NSTextView.scrollableTextView()
     var onLayout: (() -> Void)?
     var onTranslationChange: ((String?) -> Void)?
@@ -47,7 +47,7 @@ final class TranslationBar: NSStackView {
             text.isSelectable = false
             text.drawsBackground = false
             text.textContainer?.lineFragmentPadding = 0
-            text.setAccessibilityLabel("简体中文译文")
+            text.setAccessibilityLabel(tr("简体中文译文"))
         }
         for view in [heading, scroll] {
             addArrangedSubview(view)
@@ -72,13 +72,32 @@ final class TranslationBar: NSStackView {
         isHidden = source.isEmpty
         if !isHidden { pair = languages.pair(for: source, hint: languageHint?()) }
         // 简中→简中 reads oddly: name only the language when there is nothing to translate.
-        label.stringValue = "Apple 翻译 · 设备端 · " + (pair.isIdentity ? pair.sourceLanguage.name : pair.label)
+        let names = pair.isIdentity ? pair.sourceLanguage.name : pair.label
+        labels = [tr("Apple 翻译 · 设备端 · \(names)"), tr("Apple 翻译 · \(names)"), names]
+        label.toolTip = labels[0]
+        fitLabel()
         if let text = scroll.documentView as? NSTextView {
-            text.setAccessibilityLabel(pair.targetLanguage.name + "译文")
+            text.setAccessibilityLabel(tr("\(pair.targetLanguage.name)译文"))
         }
         // Text already in the reader's language needs no translation.
         if automatic && !isHidden && !pair.isIdentity { model.request(source, pair: pair) }
         else { model.clear() }
+    }
+
+    /// What the label says, shorter and shorter, for a narrow sidebar.
+    private var labels: [String] = []
+
+    override func layout() {
+        fitLabel()
+        super.layout()
+    }
+
+    private func fitLabel() {
+        guard !labels.isEmpty, bounds.width > 0 else { return }
+        // 16 is the inset of the row, and there is a gap on each side of the space between the two.
+        let taken = action.isHidden ? 8 : ceil(action.intrinsicContentSize.width) + 16
+        let words = FittingText.pick(labels, font: label.font ?? .systemFont(ofSize: 12), width: bounds.width - 16 - taken - 4)
+        if label.stringValue != words { label.stringValue = words }
     }
 
     @objc private func performAction() {
@@ -97,20 +116,21 @@ final class TranslationBar: NSStackView {
         let from = pair.sourceLanguage.name, to = pair.targetLanguage.name
         switch model.state {
         case .idle where pair.isIdentity:
-            (title, message) = ("", "原文是\(from)，不用翻译。要译成别的语言，可以在「查询 › 翻译成」里换。")
-        case .idle: (title, message) = ("翻译选区", "")
-        case .checking: (title, message) = ("取消", "正在检查\(pair.label)语言包…")
-        case .preparing: (title, message) = ("取消", "正在准备语言包，请按系统提示操作。")
-        case .translating: (title, message) = ("取消", "正在设备上翻译…")
+            (title, message) = ("", tr("原文是\(from)，不用翻译。要译成别的语言，可以在「查询 › 翻译成」里换。"))
+        case .idle: (title, message) = (tr("翻译选区"), "")
+        case .checking: (title, message) = (tr("取消"), tr("正在检查\(pair.label)语言包…"))
+        case .preparing: (title, message) = (tr("取消"), tr("正在准备语言包，请按系统提示操作。"))
+        case .translating: (title, message) = (tr("取消"), tr("正在设备上翻译…"))
         case .unsupported:
-            (title, message) = ("重新检查", "当前设备不支持\(from)到\(to)翻译。认错原文语言时，可以在「查询 › 原文语言」里固定。")
-        case .missing: (title, message) = ("下载语言包", "尚未安装\(from)到\(to)的语言包。下载后可离线翻译。")
-        case .declined: (title, message) = ("下载语言包", "语言包下载已取消或未完成，仍可继续查词。")
-        case .failed: (title, message) = ("重试", "设备端翻译未完成，请检查语言包或调整选区。")
-        case .result(let value): (title, message) = ("重新翻译", value)
+            (title, message) = (tr("重新检查"), tr("当前设备不支持\(from)到\(to)翻译。认错原文语言时，可以在「查询 › 原文语言」里固定。"))
+        case .missing: (title, message) = (tr("下载语言包"), tr("尚未安装\(from)到\(to)的语言包。下载后可离线翻译。"))
+        case .declined: (title, message) = (tr("下载语言包"), tr("语言包下载已取消或未完成，仍可继续查词。"))
+        case .failed: (title, message) = (tr("重试"), tr("设备端翻译未完成，请检查语言包或调整选区。"))
+        case .result(let value): (title, message) = (tr("重新翻译"), value)
         }
         action.title = title
         action.isHidden = title.isEmpty
+        needsLayout = true
         scroll.isHidden = message.isEmpty
         if let text = scroll.documentView as? NSTextView {
             text.string = message
