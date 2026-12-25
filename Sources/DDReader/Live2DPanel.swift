@@ -352,7 +352,7 @@ final class Live2DPanelController: NSWindowController, NSWindowDelegate {
     /// The screen the character and her balloon take, for the lookup card to keep out of.
     var occupied: [CGRect] {
         guard isShown, let window else { return [] }
-        return [window.frame] + (bubble.frame.map { [$0] } ?? [])
+        return [window.frame] + (bubble.shownFrame.map { [$0] } ?? [])
     }
 
     /// Shows the character on the reading window without taking focus from the page.
