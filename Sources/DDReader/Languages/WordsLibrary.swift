@@ -1,11 +1,6 @@
 // The library.
 extension LanguageTable {
     static let library = #"""
-        搜书名、作者、关键词，也搜你的笔记
-        繁 搜書名、作者、關鍵詞，也搜你的筆記
-        en Search titles, authors, keywords and your notes
-        ja タイトル、著者、キーワード、メモを検索
-
         搜索书库
         繁 搜尋書庫
         en Search Library
@@ -110,6 +105,16 @@ extension LanguageTable {
         繁 分錯類的檔案，可以點右鍵，在「類型」裡改。
         en If a file is in the wrong group, right-click it and change its Type.
         ja 分類が違うファイルは、右クリックして「種類」で変更できます。
+
+        搜书名、作者、关键词，也搜你的笔记
+        繁 搜書名、作者、關鍵詞，也搜你的筆記
+        en Search titles, authors, keywords and your notes
+        ja タイトル、著者、キーワード、メモを検索
+
+        搜书名、作者、笔记
+        繁 搜書名、作者、筆記
+        en Search titles, authors, notes
+        ja タイトル、著者、メモを検索
 
         继续阅读
         繁 繼續閱讀

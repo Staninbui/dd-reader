@@ -127,8 +127,7 @@ final class PreviewBar: NSStackView, NSTextFieldDelegate {
         for item in [highlightButton, noteButton, askButton, assistantButton, NSView()] { noteActionRow.addArrangedSubview(item) }
         noteActionRow.spacing = 6
         noteActionRow.isHidden = true
-        // In a very narrow sidebar the last button gives way instead of being cut in half.
-        noteActionRow.setVisibilityPriority(.detachOnlyIfNecessary, for: assistantButton)
+        // No button ever leaves the row: where words don't fit, shortenActions leaves the pictures.
         noteActionRow.setClippingResistancePriority(.defaultLow, for: .horizontal)
         for item in [edges, preview] { rangeRow.addArrangedSubview(item) }
         rangeRow.spacing = 4

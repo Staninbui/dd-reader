@@ -360,7 +360,8 @@ struct AppLanguageTests {
                     bar.trailingAnchor.constraint(equalTo: sidebar.trailingAnchor, constant: -12),
                     bar.topAnchor.constraint(equalTo: sidebar.topAnchor, constant: 10)
                 ])
-                for wide in [280, 360, 520] as [CGFloat] {
+                // Wide first and wide last: a button that gives way must come back by itself.
+                for wide in [520, 280, 340, 280, 520] as [CGFloat] {
                     width.constant = wide
                     // The second pass follows the buttons that changed in the first.
                     for _ in 0..<2 {
@@ -369,6 +370,7 @@ struct AppLanguageTests {
                     }
                     #expect(abs(bar.bounds.width - (wide - 24)) < 1, "\(language) \(wide): \(bar.bounds.width)")
                     #expect(bar.noteActionRow.detachedViews.isEmpty, "\(language) \(wide)")
+                    #expect(buttons.allSatisfy { !$0.isHidden }, "\(language) \(wide)")
                     for button in buttons {
                         #expect(button.frame.width >= button.intrinsicContentSize.width - 1, "\(language) \(wide) \(button.title)")
                         #expect(button.frame.maxX <= bar.noteActionRow.bounds.width + 1, "\(language) \(wide) \(button.title)")

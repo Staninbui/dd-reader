@@ -69,17 +69,17 @@ extension LanguageTable {
         问点什么 · @ 加内容 · / 用命令
         繁 問點什麼 · @ 加內容 · / 用命令
         en Ask anything · @ context · / commands
-        ja 何でも聞いてください · @で内容 · /でコマンド
+        ja 何でも質問 · @で内容を追加 · /でコマンド
 
         问点什么 · @ 加内容
         繁 問點什麼 · @ 加內容
         en Ask anything · @ to add context
-        ja 何でも聞いてください · @で内容
+        ja 何でも質問 · @で内容を追加
 
         问点什么
         繁 問點什麼
         en Ask anything
-        ja 何でも聞いてください
+        ja 何でも質問
 
         对DD助手说
         繁 對DD助手說

@@ -494,7 +494,7 @@ extension LanguageTable {
         想说点什么？回车发送，Esc 收起
         繁 想說點什麼？↩ 傳送，Esc 收起
         en Type here. ↩ sends, Esc closes
-        ja 何か話す？ ↩送信・Esc閉じる
+        ja 話しかける… ↩送信・Esc閉じる
 
         懂了
         繁 懂了

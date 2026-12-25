@@ -81,7 +81,7 @@ final class LibraryView: NSView, NSCollectionViewDataSource, NSCollectionViewDel
         covers.onMissing = { [weak store] id in store?.needCover(id) }
         query.sort = defaults.string(forKey: "DDReader.librarySort").flatMap(LibrarySort.init(rawValue:)) ?? .recent
 
-        searchField.placeholderString = tr("搜书名、作者、关键词，也搜你的笔记")
+        searchField.placeholderString = Self.searchHints.first
         searchField.font = .systemFont(ofSize: 13)
         searchField.controlSize = .large
         searchField.sendsSearchStringImmediately = true
@@ -346,6 +346,9 @@ final class LibraryView: NSView, NSCollectionViewDataSource, NSCollectionViewDel
         } else {
             place(searchField, x: start, width: right - start)
         }
+        // 52 is the magnifier before the words and the clear button after them.
+        let hint = FittingText.pick(Self.searchHints, font: searchField.font ?? .systemFont(ofSize: 13), width: searchField.frame.width - 52)
+        if searchField.placeholderString != hint { searchField.placeholderString = hint }
         if !issueLabel.isHidden {
             let height = ceil(issueLabel.sizeThatFits(NSSize(width: row.width, height: 60)).height)
             issueLabel.frame = CGRect(x: row.minX, y: top, width: row.width, height: height)
@@ -361,6 +364,10 @@ final class LibraryView: NSView, NSCollectionViewDataSource, NSCollectionViewDel
         emptyDetail.frame = CGRect(x: area.minX + 20, y: middle + 28, width: max(0, area.width - 40), height: 36)
         let button = emptyButton.intrinsicContentSize
         emptyButton.frame = CGRect(x: area.midX - button.width / 2, y: middle + 58, width: button.width, height: button.height)
+    }
+
+    private static var searchHints: [String] {
+        [tr("搜书名、作者、关键词，也搜你的笔记"), tr("搜书名、作者、笔记"), tr("搜索书库")]
     }
 
     // MARK: Choosing
