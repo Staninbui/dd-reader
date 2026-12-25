@@ -43,6 +43,9 @@ final class Application: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
     private var memoryWindow: UserMemoryWindowController?
     private lazy var welcome = WelcomeView(openTarget: self, openAction: #selector(choose), sampleAction: #selector(openSample))
     private lazy var libraryView = LibraryView(store: library, notes: notes, welcome: welcome)
+    /// Holds DD助手 while the library is on screen.
+    private let assistantDock = AssistantDock()
+    private var libraryTrailing: NSLayoutConstraint?
     private var notesCount = 0
     private var workspace: ReadingWorkspace?
 
@@ -270,10 +273,13 @@ final class Application: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         installAssistant(in: workspace)
 
         window.library = libraryView
-        for item in [workspace, libraryView] as [NSView] { item.translatesAutoresizingMaskIntoConstraints = false }
+        for item in [workspace, libraryView, assistantDock] as [NSView] { item.translatesAutoresizingMaskIntoConstraints = false }
         content.addSubview(workspace)
+        content.addSubview(assistantDock)
         content.addSubview(libraryView)
         workspace.isHidden = true
+        let libraryTrailing = libraryView.trailingAnchor.constraint(equalTo: content.trailingAnchor)
+        self.libraryTrailing = libraryTrailing
         NSLayoutConstraint.activate([
             workspace.topAnchor.constraint(equalTo: content.topAnchor),
             workspace.bottomAnchor.constraint(equalTo: content.bottomAnchor),
@@ -282,7 +288,11 @@ final class Application: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
             libraryView.topAnchor.constraint(equalTo: content.topAnchor),
             libraryView.bottomAnchor.constraint(equalTo: content.bottomAnchor),
             libraryView.leadingAnchor.constraint(equalTo: content.leadingAnchor),
-            libraryView.trailingAnchor.constraint(equalTo: content.trailingAnchor)
+            libraryTrailing,
+            assistantDock.topAnchor.constraint(equalTo: content.topAnchor),
+            assistantDock.bottomAnchor.constraint(equalTo: content.bottomAnchor),
+            assistantDock.leadingAnchor.constraint(equalTo: libraryView.trailingAnchor),
+            assistantDock.trailingAnchor.constraint(equalTo: content.trailingAnchor)
         ])
         refresh()
         for name in [Notification.Name.PDFViewPageChanged, .PDFViewScaleChanged] {
@@ -293,6 +303,9 @@ final class Application: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         rebuildRecentUI()
         window.center()
         toolbar.fit(windowWidth: window.frame.width)
+        content.layoutSubtreeIfNeeded()
+        placeAssistant()
+        assistantSession.bookChanged()
         window.makeKeyAndOrderFront(nil)
         NSApp.activate(ignoringOtherApps: true)
         if let path = ProcessInfo.processInfo.environment["DDREADER_OPEN_PATH"], !path.isEmpty {
@@ -353,9 +366,6 @@ final class Application: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         // These work on the page, which the library covers.
         let onPage = [#selector(previousLocation), #selector(nextLocation), #selector(toggleOutline), #selector(editPage)]
         if window.showsLibrary, let action = menuItem.action, onPage.contains(action) { return false }
-        if menuItem.action == #selector(toggleAssistant) || menuItem.action == #selector(newAssistantChat) {
-            return reader.view.document != nil
-        }
         return true
     }
 
@@ -460,6 +470,7 @@ final class Application: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
 
     func windowDidResize(_ notification: Notification) {
         toolbar.fit(windowWidth: window.frame.width)
+        fitAssistantDock()
     }
 
     @objc private func toggleOutline() {
@@ -483,21 +494,31 @@ final class Application: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
 
     private static let assistantOpenKey = "DDReader.assistantOpen"
     private static let sidebarWidthKey = "DDReader.sidebarWidth"
+    private static let assistantReadOnlyKey = "DDReader.assistantReadOnly"
 
     private func installAssistant(in workspace: ReadingWorkspace) {
         let defaults = UserDefaults.standard
         let wasOpen = defaults.bool(forKey: Self.assistantOpenKey)
         assistantSession.host = assistantBridge
+        assistantSession.readOnly = defaults.bool(forKey: Self.assistantReadOnlyKey)
+        assistantSession.onReadOnly = { UserDefaults.standard.set($0, forKey: Self.assistantReadOnlyKey) }
         assistantBridge.beforeNotes = { [weak workspace] in workspace?.notesSidebar.flushPendingEdits() }
         let panel = assistantPanel
-        panel.onAskConsent = { [weak self] in _ = self?.askToTurnOn(.assistant) }
+        assistantBridge.library = library
+        assistantBridge.libraryIsShown = { [weak self] in self?.window.showsLibrary ?? false }
+        assistantBridge.onOpenBook = { [weak self] item in
+            guard let self else { return false }
+            self.open(item)
+            return self.reader.currentFingerprint == item.fingerprint && !self.window.showsLibrary
+        }
+        assistantBridge.onShowLibrary = { [weak self] in self?.showLibrary() }
+        panel.onAskConsent = { [weak self] in self?.askToTurnOn(.assistant) ?? false }
         panel.onOpenMemory = { [weak self] in self?.openMemoryWindow() }
         panel.onReveal = { [weak self] action in self?.assistantBridge.reveal(action) }
         panel.onLeave = { [weak self] in
             guard let self else { return }
-            self.window.makeFirstResponder(self.reader.view)
+            self.window.makeFirstResponder(self.window.showsLibrary ? nil : self.reader.view)
         }
-        panel.onNotice = { [weak self] text in self?.reader.view.showNotice(text) }
         assistantSession.onDone = { [weak self] id, name in
             guard let self, let undoManager = self.window.undoManager else { return }
             // ⌘Z does what 撤销 on the card does, and nothing when that was already pressed.
@@ -529,7 +550,34 @@ final class Application: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
             self?.keepCompanionOffAssistant()
             UserDefaults.standard.set(workspace?.assistantOpen ?? false, forKey: Self.assistantOpenKey)
         }
+        var dragStart: CGFloat = 0
+        assistantDock.resizer.onStart = { [weak self] in dragStart = self?.assistantDock.frame.width ?? 0 }
+        assistantDock.resizer.onDrag = { [weak self, weak workspace] moved in
+            guard let self, let workspace else { return }
+            workspace.sidebarWidth = ReadingWorkspace.width(asked: dragStart + moved, in: workspace.bounds.width)
+            self.fitAssistantDock()
+        }
+        assistantDock.resizer.onEnd = { [weak workspace] in
+            if let width = workspace?.sidebarWidth { UserDefaults.standard.set(Double(width), forKey: Self.sidebarWidthKey) }
+        }
         updateNotesButton()
+    }
+
+    /// The panel stands beside the page or beside the library, whichever is on screen. It is the
+    /// same panel, so what is typed or being answered goes along.
+    private func placeAssistant() {
+        guard let workspace else { return }
+        let beside = window.showsLibrary && workspace.assistantOpen
+        if beside { assistantDock.hold(assistantPanel) } else { workspace.reclaimAssistant() }
+        assistantDock.isHidden = !beside
+        assistantPanel.onClose = beside ? { [weak self] in self?.closeAssistant() } : nil
+        fitAssistantDock()
+        updateNotesButton()
+    }
+
+    private func fitAssistantDock() {
+        guard let workspace else { return }
+        libraryTrailing?.constant = assistantDock.isHidden ? 0 : -workspace.dockedWidth
     }
 
     private func keepCompanionOffAssistant() {
@@ -541,17 +589,18 @@ final class Application: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
 
     /// DD助手 (⌘J): opens the panel ready for typing, or puts it away.
     @objc private func toggleAssistant() {
-        if workspace?.assistantOpen == true, !window.showsLibrary {
-            workspace?.closeAssistant()
-        } else {
-            showAssistant()
-        }
+        if workspace?.assistantOpen == true { closeAssistant() } else { showAssistant() }
+    }
+
+    private func closeAssistant() {
+        workspace?.closeAssistant()
+        placeAssistant()
+        if window.showsLibrary { window.makeFirstResponder(nil) }
     }
 
     private func showAssistant() {
-        guard reader.view.document != nil else { return }
-        if window.showsLibrary { hideLibrary() }
         workspace?.showAssistant()
+        placeAssistant()
         assistantPanel.render()
         assistantPanel.focus()
     }
@@ -563,6 +612,8 @@ final class Application: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
 
     /// 接着问 and 让DD助手细说: what was already said comes along as the start of a new chat.
     private func continueInAssistant(question: String, source: SelectionSnapshot?, quote: String?, answer: String) {
+        // It is about the open book, which the library may cover.
+        if window.showsLibrary, reader.view.document != nil { hideLibrary() }
         guard assistantSession.adopt(question: question, source: source, quote: quote, answer: answer) else { return }
         showAssistant()
     }
@@ -636,6 +687,8 @@ final class Application: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         workspace?.isHidden = true
         libraryView.reload()
         window.title = windowTitle
+        placeAssistant()
+        assistantSession.bookChanged()
         refresh()
         library.checkFiles()
     }
@@ -643,6 +696,8 @@ final class Application: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
     private func hideLibrary() {
         workspace?.isHidden = false
         libraryView.isHidden = true
+        placeAssistant()
+        assistantSession.bookChanged()
         window.title = windowTitle
         window.makeFirstResponder(reader.view)
         refresh()

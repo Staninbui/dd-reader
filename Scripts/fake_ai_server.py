@@ -4,7 +4,7 @@
     python3 Scripts/fake_ai_server.py            # http://127.0.0.1:11999/v1, model name: fake
 
 In 「AI 解释设置」 set the local address to http://127.0.0.1:11999/v1 and the model "fake".
-It answers by keywords in the question: 搜, 笔记, 高亮, 改, 删, 导出, 慢. `--no-tools` refuses
+It answers by keywords in the question: 搜, 笔记, 高亮, 改, 删, 导出, 慢, and in the library 读, 找. `--no-tools` refuses
 requests with tools, like a small model that has none.
 """
 import json
@@ -33,6 +33,19 @@ def plan(messages):
     words = (page.group(2) if page else "").split()
     quote = " ".join(words[:12])
     notes = re.findall(r'<note id="(\w+)"', "\n".join(results))
+    if "<library>" in asked["content"] and "<book>" not in asked["content"]:
+        items = re.findall(r'<item id="(\w+)">([^；<]+)', "\n".join(results))
+        if "笔记" in question:
+            if results:
+                return (f"最近记的一条在这里 [[n:{notes[0]}]]。" if notes else "还没有笔记。"), None
+            return "", ("search_notes", {"query": ""})
+        if len(results) == 1 and items:
+            return "", ("suggest_books", {"books": [identifier for identifier, _ in items[:2]]})
+        if results:
+            return ("**可以从下面挑一本**，按钮点了才会打开。" if len(results) > 1 else "书库里没有找到。"), None
+        if "读" in question or "找" in question:
+            return "", ("search_library", {"query": question.split("讲")[-1].strip() if "讲" in question else ""})
+        return "你在书库里，可以让我挑书、找书或翻笔记。", None
     if "导出" in question:
         target = "anki" if "anki" in question.lower() else "pdf" if "pdf" in question.lower() else "obsidian"
         return ("卡片放好了，点「导出」才会写文件。", None) if results else ("", ("export_notes", {"to": target}))

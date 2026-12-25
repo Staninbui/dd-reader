@@ -56,12 +56,26 @@ private func calls(_ name: String, _ arguments: [String: Any], id: String = "c1"
     return ScriptedLines.Answer(lines: ["data: " + json(["choices": [["index": 0, "delta": ["tool_calls": [call]]]]]), "data: [DONE]"])
 }
 
-private struct NoKeys: AIKeyStore {
+/// Keys in memory, by host.
+private final class HeldKeys: AIKeyStore, @unchecked Sendable {
+    private let lock = NSLock()
+    private var held: [String: String]
+    init(_ held: [String: String] = [:]) { self.held = held }
+    func loadKey(account: String) throws -> String? { lock.withLock { held[account] } }
+    func hasKey(account: String) -> Bool { lock.withLock { held[account] != nil } }
+    func saveKey(_ key: String, account: String) throws { lock.withLock { held[account] = key } }
+    func deleteKey(account: String) throws { lock.withLock { held[account] = nil } }
+}
+
+/// A service that lists its models to the right key, and nothing on this Mac.
+private struct ListedModels: AIHTTPTransport {
+    var names: [String]
     var key: String?
-    func loadKey(account: String) throws -> String? { key }
-    func hasKey(account: String) -> Bool { key != nil }
-    func saveKey(_ key: String, account: String) throws {}
-    func deleteKey(account: String) throws {}
+    func send(_ request: URLRequest) async throws -> (Data, Int) {
+        guard let key else { throw URLError(.cannotConnectToHost) }
+        guard request.value(forHTTPHeaderField: "Authorization") == "Bearer \(key)" else { return (Data("{}".utf8), 401) }
+        return (Data(json(["data": names.map { ["id": $0] }]).utf8), 200)
+    }
 }
 
 private func snapshot(_ quote: String, page: Int) -> SelectionSnapshot {
@@ -85,13 +99,31 @@ private final class FakeHost: AssistantHosting {
     var visitedQuotes: [String?] = []
     var exported: [AssistantExportTarget] = []
     var trash: [UUID: [UUID: String]] = [:]
+    var library: [AssistantLibraryBook] = []
+    var inLibrary = false
+    var opened: [String] = []
+    /// What the app does when a book or the library comes on screen.
+    var onPlace: (() -> Void)?
 
     var book: AssistantBook? {
-        AssistantBook(fingerprint: fingerprint, title: "River Notes", currentPage: current, pageCount: pages.count)
+        inLibrary ? nil : AssistantBook(fingerprint: fingerprint, title: "River Notes", currentPage: current, pageCount: pages.count)
     }
     var selection: SelectionSnapshot? { selected }
     func pageText(_ page: Int) -> String { page >= 1 && page <= pages.count ? pages[page - 1] : "" }
     func noteRefs() -> [AssistantNoteRef] { refs.filter { texts[$0.id] != nil } }
+    func libraryBooks() -> [AssistantLibraryBook] { library }
+    func openBook(_ fingerprint: String, page: Int?, quote: String?) -> Bool {
+        opened.append(fingerprint)
+        inLibrary = false
+        self.fingerprint = fingerprint
+        onPlace?()
+        if let page { visited.append(page) }
+        return true
+    }
+    func showLibrary() {
+        inLibrary = true
+        onPlace?()
+    }
     func progressLines() -> [String] { ["《River Notes》读到第 1 页，共 3 页"] }
     func visit(page: Int, quote: String?) -> Bool {
         visited.append(page)
@@ -156,8 +188,11 @@ private struct Bench {
     let memory: UserMemoryStore
     let online: OnlineAccess
     let store: AssistantChatStore
+    let shared: AISettingsStore
+    let keys: HeldKeys
 
-    init(_ answers: [ScriptedLines.Answer], base: String? = "http://127.0.0.1:11434/v1", key: String? = nil) {
+    init(_ answers: [ScriptedLines.Answer], base: String? = "http://127.0.0.1:11434/v1", key: String? = nil,
+         inLibrary: Bool = false, listed: ListedModels = ListedModels(names: [])) {
         let dir = FileManager.default.temporaryDirectory.appendingPathComponent("DD-assistant-\(UUID().uuidString)")
         lines = ScriptedLines(answers)
         memory = UserMemoryStore(storageURL: dir.appendingPathComponent("memory.json"))
@@ -165,8 +200,14 @@ private struct Bench {
         store = AssistantChatStore(directory: dir.appendingPathComponent("chats"))
         let settings = AISettingsStore(storageURL: dir.appendingPathComponent("ai.json"))
         if let base { settings.save(AIServiceSettings(baseURL: base, model: "test-model")) }
+        shared = settings
+        keys = HeldKeys(key.map { ["api.example.com": $0] } ?? [:])
         session = AssistantSession(client: AssistantClient(lines: lines), store: store, settings: settings,
-                                   keys: NoKeys(key: key), online: online, memory: memory)
+                                   ownModel: AISettingsStore(storageURL: dir.appendingPathComponent("own.json")),
+                                   keys: keys, online: online, memory: memory, catalog: AIModelCatalog(transport: listed),
+                                   probe: AIModelCatalog(transport: ListedModels(names: [])))
+        host.inLibrary = inLibrary
+        host.onPlace = { [session] in session.bookChanged() }
         session.host = host
         session.bookChanged()
     }
@@ -477,6 +518,191 @@ struct AssistantSessionTests {
         #expect(bench.store.load("book1").isEmpty)
     }
 
+    // MARK: The library
+
+    private func shelf() -> [AssistantLibraryBook] {
+        [AssistantLibraryBook(id: UUID(), fingerprint: "book1", title: "River Notes", authors: "A. Sample", kind: "书籍",
+                              page: 2, pageCount: 3, notes: 1, opening: "Water, stones and slow change."),
+         AssistantLibraryBook(id: UUID(), fingerprint: "book2", title: "Garden Machines", authors: "B. Sample", kind: "论文",
+                              pageCount: 9, opening: "We study how small gardens grow with learning machines.")]
+    }
+
+    @Test func aQuestionInTheLibraryNeedsNoBook() async throws {
+        let bench = Bench([calls("search_library", ["query": "garden machines"]), says("可以看《Garden Machines》")], inLibrary: true)
+        bench.host.library = shelf()
+        #expect(bench.session.inLibrary)
+        #expect(bench.session.availability == .ready)
+        try await bench.ask("有没有讲花园的？")
+        #expect(bench.reply?.text == "可以看《Garden Machines》")
+        #expect(bench.reply?.steps.first?.contains("翻了书库") == true)
+        let first = json(bench.lines.bodies[0])
+        #expect(first.contains("River Notes") && first.contains("读到第 2 页"))
+        #expect(!first.contains("river model"), "no page goes along")
+        for tool in ["search_book", "propose_notes", "export_notes", "go_to_page"] { #expect(!first.contains(tool)) }
+        #expect(json(bench.lines.bodies[1]).contains("small gardens grow"))
+        #expect(bench.store.load(AssistantPlace.library).count == 1)
+    }
+
+    @Test func aBookToolDoesNothingInTheLibrary() async throws {
+        let bench = Bench([calls("go_to_page", ["page": 2]), says("好")], inLibrary: true)
+        try await bench.ask("翻到第二页")
+        #expect(bench.host.visited.isEmpty)
+        try await bench.ask("记一笔：没有书也想记")
+        #expect(bench.host.texts.isEmpty)
+        #expect(bench.reply?.problem?.contains("先打开书") == true)
+    }
+
+    @Test func aSuggestedBookOpensOnlyByItsButton() async throws {
+        let books = shelf()
+        let bench = Bench([calls("suggest_books", ["books": [books[1].shortID, "nothing"]]), says("看这本")], inLibrary: true)
+        bench.host.library = books
+        try await bench.ask("接着读哪本？")
+        let action = try #require(bench.action)
+        #expect(action.content == .books([AssistantBookBrief(id: books[1].id, title: "Garden Machines", detail: "B. Sample · 还没开始读")]))
+        #expect(bench.session.waiting == 0, "a suggestion is not a question")
+        #expect(bench.host.opened.isEmpty)
+        #expect(bench.session.openBook(books[1].id) == nil)
+        #expect(bench.host.opened == ["book2"])
+        #expect(!bench.session.inLibrary)
+        #expect(bench.session.messages.isEmpty, "the book has its own talk")
+    }
+
+    @Test func theLibraryStaysOutWhenItIsSwitchedOff() async throws {
+        let bench = Bench([calls("search_library", ["query": "garden"]), says("好")], inLibrary: true)
+        bench.host.library = shelf()
+        bench.session.usesLibrary = false
+        try await bench.ask("有什么书？")
+        #expect(!bench.lines.bodies.map(json).joined().contains("River Notes"))
+        // In a book it is off until the reader adds it.
+        bench.host.inLibrary = false
+        bench.session.bookChanged()
+        #expect(!bench.session.usesLibrary)
+    }
+
+    @Test func readOnlyOffersNothingThatWrites() async throws {
+        let note: [String: Any] = ["page": 2, "quote": "Alpha controls", "text": "x"]
+        let bench = Bench([calls("propose_notes", ["notes": [note]]), says("现在是只读")])
+        bench.session.readOnly = true
+        try await bench.ask("帮我写条笔记")
+        #expect(bench.reply?.actions.isEmpty == true)
+        let sent = json(bench.lines.bodies[0]["tools"].map { ["tools": $0] } ?? [:])
+        #expect(sent.contains("search_book"))
+        for tool in AssistantTool.allCases where tool.writes { #expect(!sent.contains("\"\(tool.rawValue)\"")) }
+    }
+
+    // MARK: All talks
+
+    @Test func allTalksAreFoundAcrossBooks() async throws {
+        let bench = Bench([says("一"), says("二")])
+        bench.host.library = shelf()
+        try await bench.ask("河流的问题")
+        bench.host.showLibrary()
+        try await bench.ask("书库的问题")
+        let rows = bench.session.rows(archived: false)
+        #expect(Set(rows.map(\.book)) == ["River Notes", "书库"])
+        #expect(bench.session.rows(archived: false, matching: "河流").map(\.title) == ["河流的问题"])
+        #expect(bench.session.rows(archived: false, matching: "river").count == 1, "a book's title finds its talks")
+
+        // A talk brings its book back.
+        let river = try #require(rows.first { $0.book == "River Notes" })
+        #expect(bench.session.open(river) == nil)
+        #expect(bench.host.opened == ["book1"])
+        #expect(bench.session.messages.first?.text == "河流的问题")
+
+        bench.session.setArchived(river, true)
+        #expect(bench.session.messages.isEmpty)
+        #expect(bench.session.rows(archived: false).map(\.book) == ["书库"])
+        #expect(bench.session.rows(archived: true).map(\.id) == [river.id])
+        let library = try #require(bench.session.rows(archived: false).first)
+        bench.session.delete(library)
+        #expect(bench.store.load(AssistantPlace.library).isEmpty)
+        bench.host.library = []
+        bench.host.showLibrary()
+        #expect(bench.session.open(river)?.contains("不在书库") == true)
+    }
+
+    @Test func aTalkFromTheFirstVersionIsStillRead() throws {
+        let bench = Bench([])
+        let old = """
+        {"version":1,"conversations":[{"id":"\(UUID().uuidString)","createdAt":"2026-12-01T00:00:00Z","messages":[
+        {"id":"\(UUID().uuidString)","role":"user","text":"旧问题","createdAt":"2026-12-01T00:00:00Z","steps":[],"memories":[],
+        "actions":[],"unverified":[],"stopped":false}]}]}
+        """
+        try FileManager.default.createDirectory(at: bench.store.directory, withIntermediateDirectories: true)
+        try Data(old.utf8).write(to: bench.store.directory.appendingPathComponent("abc123.json"))
+        let row = try #require(bench.session.rows(archived: false).first)
+        #expect(row.title == "旧问题")
+        #expect(row.book == "一本不在书库里的书")
+    }
+
+    @Test func timesReadLikeAPersonWouldSayThem() throws {
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = try #require(TimeZone(identifier: "UTC"))
+        let now = Date(timeIntervalSince1970: 1_798_200_000) // 2026-12-25 12:00
+        func said(_ hours: Double) -> String { AssistantTalkRow.when(now.addingTimeInterval(-hours * 3600), now: now, calendar: calendar) }
+        #expect(said(0) == "刚刚")
+        #expect(said(0.5) == "30 分钟前")
+        #expect(said(3) == "3 小时前")
+        #expect(said(20) == "昨天")
+        #expect(said(72) == "3 天前")
+        #expect(said(24 * 40) == "11 月 15 日")
+    }
+
+    // MARK: Models and keys
+
+    @Test func aKeyIsCheckedBeforeItIsKept() async throws {
+        let bench = Bench([says("好")], base: nil, listed: ListedModels(names: ["deepseek-chat", "deepseek-other"], key: "good"))
+        let service = AssistantModels.cloud[0]
+        #expect(bench.session.availability == .needsSetup)
+        if case .failed = await bench.session.models.connect(service, key: "bad") {} else { Issue.record("a wrong key was taken") }
+        #expect(!bench.keys.hasKey(account: "api.deepseek.com"))
+        #expect(bench.session.availability == .needsSetup)
+
+        #expect(await bench.session.models.connect(service, key: " good\n") == .ready)
+        #expect(try bench.keys.loadKey(account: "api.deepseek.com") == "good")
+        #expect(bench.session.models.model == "deepseek-chat")
+        #expect(bench.session.availability == .needsConsent)
+        bench.online.setEnabled(.assistant, true)
+        #expect(bench.session.availability == .ready)
+        try await bench.ask("这一页讲什么？")
+        #expect(bench.reply?.text == "好")
+        #expect(bench.lines.bodies.first?["model"] as? String == "deepseek-chat")
+    }
+
+    @Test func aLongListLeavesTheChoiceToTheReader() async throws {
+        let names = (1...30).map { "vendor\($0 % 3)/model-\($0)" } + ["openai/whisper-1"]
+        let bench = Bench([], base: nil, listed: ListedModels(names: names, key: "k"))
+        #expect(await bench.session.models.connect(AssistantModels.cloud[2], key: "k") == .pickModel)
+        #expect(bench.session.models.model == nil)
+        guard case let .ready(listed) = bench.session.models.listing(AssistantModels.cloud[2]) else {
+            Issue.record("expected the models")
+            return
+        }
+        #expect(listed.count == 30, "speech models are left out")
+        #expect(AssistantModels.groups(listed).map(\.vendor).sorted() == ["vendor0", "vendor1", "vendor2"])
+    }
+
+    @Test func aChoiceHereLeavesTheOtherFeaturesAlone() throws {
+        let bench = Bench([])
+        let before = bench.shared.settings
+        bench.session.models.choose("https://api.deepseek.com", "deepseek-chat")
+        #expect(bench.shared.settings == before)
+        #expect(bench.session.serviceLabel == "deepseek-chat · DeepSeek")
+        #expect(bench.session.availability == .needsKey)
+        bench.session.models.follow()
+        #expect(bench.session.serviceLabel == "test-model · 本机")
+        #expect(bench.session.availability == .ready)
+    }
+
+    @Test func anEarlierYesDoesNotCoverTheLibrary() throws {
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent("DD-online-\(UUID().uuidString).json")
+        try Data(#"{"version":1,"enabled":["assistant","aiExplanation"]}"#.utf8).write(to: url)
+        let access = OnlineAccess(storageURL: url)
+        #expect(access.isEnabled(.aiExplanation))
+        #expect(!access.isEnabled(.assistant))
+        #expect(OnlineFeature.assistant.consent.contains("书库"))
+    }
+
     // MARK: Memory
 
     @Test func rememberedThingsGoAlongAndAreShown() async throws {
@@ -590,7 +816,7 @@ struct AssistantWorkspaceTests {
         let bench = Bench([])
         let panel = AssistantPanel(session: bench.session)
         func button(in view: NSView) -> NSButton? {
-            if let found = view as? NSButton, found.title == "发送" { return found }
+            if let found = view as? AssistantSendButton { return found }
             return view.subviews.lazy.compactMap { button(in: $0) }.first
         }
         let send = try #require(button(in: panel))
@@ -599,6 +825,8 @@ struct AssistantWorkspaceTests {
             panel.layoutSubtreeIfNeeded()
             #expect(abs(send.frame.width - send.intrinsicContentSize.width) < 4, "at \(width)")
         }
+        #expect(send.imagePosition == .imageOnly && send.title.isEmpty, "only the arrow is drawn")
+        #expect(send.accessibilityLabel() == "发送")
         #expect(!bench.session.busy)
     }
 
@@ -629,6 +857,89 @@ struct AssistantWorkspaceTests {
         try #require(button("撤销", in: panel)).performClick(nil)
         #expect(bench.host.texts.isEmpty)
         #expect(panel.fittingSize.width <= workspace.bounds.width)
+    }
+
+    @Test func theStartPageAndTheListTakeTurns() async throws {
+        _ = NSApplication.shared
+        let bench = Bench([says("好")], inLibrary: true)
+        let panel = AssistantPanel(session: bench.session)
+        panel.frame = CGRect(x: 0, y: 0, width: 320, height: 640)
+        panel.layoutSubtreeIfNeeded()
+        func views<T: NSView>(_ type: T.Type, in root: NSView) -> [T] {
+            (root as? T).map { [$0] } ?? [] + root.subviews.flatMap { views(type, in: $0) }
+        }
+        func shown(_ title: String) -> Bool {
+            views(NSButton.self, in: panel).contains { $0.title == title && !$0.isHiddenOrHasHiddenAncestor }
+        }
+        #expect(shown(AssistantPanel.quickNext) && !shown(AssistantPanel.quickPage))
+        #expect(shown("全部对话 ›"))
+        let box = try #require(views(AssistantComposerBox.self, in: panel).first)
+        let middle = box.convert(box.bounds, to: panel).midY
+        #expect(middle > 220 && middle < 420, "the box stands in the middle of an empty page, at \(middle)")
+
+        panel.ask("你好")
+        try await waitUntil { !bench.session.busy }
+        panel.layoutSubtreeIfNeeded()
+        #expect(!shown(AssistantPanel.quickNext))
+        #expect(!shown("存为笔记"), "a note needs a book")
+        #expect(box.convert(box.bounds, to: panel).minY < 60, "the box moves to the bottom")
+
+        panel.show(page: .list)
+        panel.layoutSubtreeIfNeeded()
+        #expect(box.isHiddenOrHasHiddenAncestor)
+        let row = try #require(views(AssistantTalkRowView.self, in: panel).first)
+        #expect(row.title == "你好")
+        let title = try #require(views(NSTextField.self, in: row).first { $0.stringValue == "你好" })
+        #expect(title.frame.width >= title.intrinsicContentSize.width - 1, "the title is shown whole")
+        for width in [280, 520] as [CGFloat] {
+            panel.frame.size.width = width
+            panel.layoutSubtreeIfNeeded()
+            #expect(panel.subviews.allSatisfy { $0.frame.maxX <= width })
+        }
+    }
+
+    @Test func aMissingKeyIsAskedForInThePanel() async throws {
+        let bench = Bench([], base: "https://api.deepseek.com", listed: ListedModels(names: ["deepseek-chat"], key: "good"))
+        let panel = AssistantPanel(session: bench.session)
+        panel.frame = CGRect(x: 0, y: 0, width: 300, height: 600)
+        #expect(bench.session.availability == .needsKey)
+        var asked = 0
+        panel.onAskConsent = {
+            asked += 1
+            bench.online.setEnabled(.assistant, true)
+            return true
+        }
+        panel.openKeyCard(bench.session.models.service)
+        let card = try #require(panel.keyCard)
+        card.keyField.stringValue = "good"
+        card.keyField.sendAction(card.keyField.action, to: card.keyField.target)
+        try await waitUntil { panel.keyCard == nil }
+        #expect(asked == 1)
+        #expect(bench.session.availability == .ready)
+        #expect(panel.modelButton.title == "deepseek-chat")
+        let titles = panel.makeModelMenu().items.map(\.title)
+        #expect(titles.contains("deepseek-chat"))
+        #expect(titles.contains("OpenAI · 填 key…"))
+        #expect(!titles.joined().contains("good"))
+    }
+
+    @Test func thePanelMovesBetweenThePageAndTheLibrary() throws {
+        let (workspace, reader, _) = try makeWorkspace()
+        let panel = NSView()
+        workspace.installAssistant(panel)
+        workspace.showAssistant()
+        let dock = AssistantDock(frame: CGRect(x: 0, y: 0, width: workspace.dockedWidth, height: 800))
+        dock.hold(panel)
+        dock.layoutSubtreeIfNeeded()
+        #expect(panel.superview === dock)
+        #expect(panel.frame.width == workspace.dockedWidth)
+        workspace.closeAssistant()
+        #expect(!panel.isHidden, "the workspace leaves a panel alone that stands elsewhere")
+        workspace.reclaimAssistant()
+        #expect(panel.superview === workspace)
+        #expect(panel.isHidden)
+        workspace.showAssistant()
+        #expect(panel.frame.minX == reader.view.frame.maxX)
     }
 
     @Test func theBridgeSavesMarksAndTakesBack() throws {

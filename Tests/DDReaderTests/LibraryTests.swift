@@ -531,6 +531,19 @@ struct LibraryStoreTests {
         view.layoutSubtreeIfNeeded()
         #expect(!view.sidebar.isHidden && view.sortMenu.isHidden == false)
         #expect(view.searchField.frame.minX > LibrarySidebar.width)
+
+        // What is left beside DD助手 in the smallest window: nothing lies over anything else.
+        for width in [240, 300, 360, 430] as [CGFloat] {
+            view.setFrameSize(CGSize(width: width, height: 320))
+            view.needsLayout = true
+            view.layoutSubtreeIfNeeded()
+            #expect(view.searchField.frame.width >= 100, "at \(width)")
+            let shown = view.subviews.filter { ($0 is NSControl) && !$0.isHidden && $0.frame.maxY < 100 && $0.frame.width > 0 }
+            for (index, one) in shown.enumerated() {
+                #expect(view.bounds.contains(one.frame), "at \(width)")
+                for other in shown.dropFirst(index + 1) { #expect(!one.frame.intersects(other.frame), "at \(width)") }
+            }
+        }
     }
 
     @Test func menuActsOnTheFileUnderThePointer() throws {

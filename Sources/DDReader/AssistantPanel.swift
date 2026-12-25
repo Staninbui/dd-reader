@@ -1,32 +1,55 @@
 import AppKit
 
-/// The DD助手 tab: the conversation about the open book, with a box at the bottom that stays put.
+/// The DD助手 panel, beside the open book or beside the library: a page to start from, the
+/// conversation, and the list of all talks, with one box to type in that serves both.
 @MainActor
 final class AssistantPanel: NSView {
     let session: AssistantSession
-    /// Asks the reader to allow a cloud service for the assistant.
-    var onAskConsent: (() -> Void)?
+    /// Asks the reader to allow a cloud service for the assistant. True when it is allowed now.
+    var onAskConsent: (() -> Bool)?
     var onOpenMemory: (() -> Void)?
     var onReveal: ((UUID) -> Void)?
     /// Gives the keyboard back to the page.
     var onLeave: (() -> Void)?
-    var onNotice: ((String) -> Void)?
+    /// Beside the library the panel has its own way to close; in the sidebar the tabs have it.
+    var onClose: (() -> Void)? { didSet { closeButton.isHidden = onClose == nil } }
     /// Something waits for the reader, or no longer does.
     var onWaiting: ((Int) -> Void)?
 
+    enum Page: Equatable { case talk, list, archive }
+    private(set) var page = Page.talk
+
+    private let backButton = IconButton(symbol: "chevron.left", label: "返回")
     private let heading = NSTextField(labelWithString: "")
-    private let historyButton = IconButton(symbol: "clock.arrow.circlepath", label: "以前的对话")
     private let newButton = IconButton(symbol: "square.and.pencil", label: "新对话")
+    private let listButton = IconButton(symbol: "magnifyingglass", label: "全部对话")
     private let memoryButton = IconButton(symbol: "person.text.rectangle", label: "关于你的记忆")
+    private let settingsButton = IconButton(symbol: "gearshape", label: "模型和 key")
+    private let closeButton = IconButton(symbol: "xmark", label: "收起")
+
     private let scroll = NSScrollView()
     private let list = AssistantFlippedView()
     private let stack = NSStackView()
+    private let talks: AssistantTalkList
+
+    private let spaceAbove = NSView()
+    private let spaceBelow = NSView()
+    private let greeting = NSTextField(labelWithString: "")
+    private let greetingDetail = AssistantStyle.label("", font: .systemFont(ofSize: 12))
+    private let quickRow = NSStackView()
+    private let quickHolder = NSView()
+
     private let notice = NSStackView()
+    private let composer = AssistantComposerBox()
     private let chips = NSStackView()
     let input = AssistantInputView()
     private let inputScroll = NSScrollView()
+    private lazy var plusButton = IconButton(symbol: "plus", label: "加内容", target: self, action: #selector(showContextMenu))
+    private(set) lazy var modelButton = AssistantMenuButton.make(label: "模型", target: self, action: #selector(showModelMenu))
+    private lazy var rightsButton = AssistantMenuButton.make(label: "DD助手可以做什么", target: self, action: #selector(showRightsMenu))
+    private(set) lazy var sendButton = AssistantSendButton.make(target: self, action: #selector(sendOrStop))
     private let sendLabel = NSTextField(labelWithString: "")
-    private let sendButton = PillButton(title: "发送", target: nil, action: nil)
+    private let allTalksHolder = NSView()
     private lazy var inputHeight = inputScroll.heightAnchor.constraint(equalToConstant: 34)
 
     /// What a message view was built from, to rebuild only what changed.
@@ -42,16 +65,30 @@ final class AssistantPanel: NSView {
     private var liveRow: AssistantLiveRow?
     private var chipsKey = ""
     private var noticeKey = ""
+    private var quickKey = ""
     private var refreshQueued = false
     private var renderQueued = false
     private var measuredWidth: CGFloat = 0
+    /// Too low for the greeting; the box and the list stay.
+    private var low = false
+
+    /// The card that asks for a key, while it is open.
+    private(set) var keyCard: AssistantKeyCard?
+    private var connecting: Task<Void, Never>?
+    private weak var modelMenu: NSMenu?
+    private var flashed: (text: String, until: Date)?
+    private var lastTyped = ""
 
     static let quickPage = "这一页讲什么"
     static let quickSimpler = "讲简单点"
     static let quickNote = "帮我记一笔"
+    static let quickNext = "接着读哪本"
+    static let quickFind = "找一本书"
+    static let quickNoted = "我记过什么"
 
     init(session: AssistantSession) {
         self.session = session
+        talks = AssistantTalkList(session: session)
         super.init(frame: NSRect(x: 0, y: 0, width: 320, height: 500))
         build()
         session.onChange = { [weak self] change in
@@ -68,20 +105,21 @@ final class AssistantPanel: NSView {
     // MARK: Layout
 
     private func build() {
-        heading.font = .systemFont(ofSize: 11.5, weight: .medium)
-        heading.textColor = Theme.textSecondary
+        heading.font = .systemFont(ofSize: 12, weight: .semibold)
         heading.lineBreakMode = .byTruncatingTail
-        heading.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
-        for (button, action) in [(historyButton, #selector(showHistory)), (newButton, #selector(startNew)),
-                                 (memoryButton, #selector(openMemory))] {
+        heading.setContentCompressionResistancePriority(.init(1), for: .horizontal)
+        heading.setContentHuggingPriority(.init(1), for: .horizontal)
+        for (button, action) in [(backButton, #selector(goBack)), (newButton, #selector(startNew)), (listButton, #selector(searchTalks)),
+                                 (memoryButton, #selector(openMemory)), (settingsButton, #selector(showSettingsMenu)),
+                                 (closeButton, #selector(closePanel))] {
             button.target = self
             button.action = action
         }
-        let top = NSStackView(views: [heading, memoryButton, historyButton, newButton])
+        closeButton.isHidden = true
+        let top = NSStackView(views: [backButton, heading, newButton, listButton, memoryButton, settingsButton, closeButton])
         top.orientation = .horizontal
         top.distribution = .fill
-        top.spacing = 6
-        heading.setContentHuggingPriority(.defaultLow, for: .horizontal)
+        top.spacing = 5
 
         stack.orientation = .vertical
         stack.alignment = .leading
@@ -95,63 +133,52 @@ final class AssistantPanel: NSView {
         scroll.hasVerticalScroller = true
         scroll.autohidesScrollers = true
         scroll.scrollerStyle = .overlay
-        scroll.setContentHuggingPriority(.defaultLow, for: .vertical)
-        scroll.setContentCompressionResistancePriority(.defaultLow, for: .vertical)
+        for view in [scroll, talks, spaceAbove, spaceBelow] as [NSView] {
+            view.setContentHuggingPriority(.init(1), for: .vertical)
+            view.setContentCompressionResistancePriority(.init(1), for: .vertical)
+        }
+
+        greeting.font = .systemFont(ofSize: 20, weight: .semibold)
+        greeting.alignment = .center
+        greeting.lineBreakMode = .byTruncatingTail
+        greeting.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+        greetingDetail.alignment = .center
+        quickRow.orientation = .horizontal
+        quickRow.spacing = 6
+        center(quickRow, in: quickHolder)
 
         notice.orientation = .vertical
         notice.alignment = .leading
         notice.spacing = 6
         notice.isHidden = true
-        chips.orientation = .horizontal
-        chips.spacing = 5
 
-        input.font = AssistantStyle.body
-        input.textColor = .labelColor
-        input.drawsBackground = false
-        input.isRichText = false
-        input.allowsUndo = true
-        input.isAutomaticQuoteSubstitutionEnabled = false
-        input.isAutomaticDashSubstitutionEnabled = false
-        input.textContainerInset = NSSize(width: 5, height: 7)
-        input.isVerticallyResizable = true
-        input.isHorizontallyResizable = false
-        input.autoresizingMask = [.width]
-        input.minSize = .zero
-        input.maxSize = NSSize(width: CGFloat.greatestFiniteMagnitude, height: CGFloat.greatestFiniteMagnitude)
-        input.textContainer?.widthTracksTextView = true
-        input.setAccessibilityLabel("对DD助手说")
-        input.onSubmit = { [weak self] in self?.submit() }
-        input.onCancel = { [weak self] in self?.onLeave?() }
-        input.onEdit = { [weak self] in self?.typed() }
-        inputScroll.documentView = input
-        inputScroll.hasVerticalScroller = true
-        inputScroll.autohidesScrollers = true
-        inputScroll.scrollerStyle = .overlay
-        let well = scrollWell(inputScroll)
-        inputHeight.isActive = true
+        buildInput()
+        buildComposer()
 
         sendLabel.font = .systemFont(ofSize: 10.5)
         sendLabel.textColor = Theme.textSecondary
         sendLabel.lineBreakMode = .byTruncatingTail
         sendLabel.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
-        // The words take the spare width; the button keeps its size however wide the sidebar is.
-        sendLabel.setContentHuggingPriority(.init(1), for: .horizontal)
-        sendButton.setContentHuggingPriority(.required, for: .horizontal)
-        sendButton.controlSize = .small
-        sendButton.prominent = true
-        sendButton.restyle()
-        sendButton.target = self
-        sendButton.action = #selector(sendOrStop)
-        let bottom = NSStackView(views: [sendLabel, sendButton])
-        bottom.orientation = .horizontal
-        bottom.distribution = .fill
-        bottom.spacing = 8
+        let all = AssistantPill.make("全部对话 ›", tint: Theme.textSecondary) { [weak self] in self?.show(page: .list) }
+        center(all, in: allTalksHolder)
 
-        let column = fullWidthStack([top, scroll, notice, chips, well, bottom], spacing: 7)
+        talks.onOpen = { [weak self] row in self?.open(row) }
+        talks.onArchive = { [weak self] in self?.show(page: .archive) }
+        talks.onCancel = { [weak self] in self?.goBack() }
+
+        let column = fullWidthStack([top, scroll, talks, spaceAbove, greeting, greetingDetail, quickHolder, notice, composer, sendLabel,
+                                     allTalksHolder, spaceBelow], spacing: 7)
+        column.setCustomSpacing(12, after: greetingDetail)
+        column.setCustomSpacing(12, after: quickHolder)
+        column.setCustomSpacing(5, after: composer)
         column.translatesAutoresizingMaskIntoConstraints = false
         column.distribution = .fill
         addSubview(column)
+        // The start page sits a little above the middle, like the screen of a phone.
+        let balance = spaceBelow.heightAnchor.constraint(equalTo: spaceAbove.heightAnchor, multiplier: 1.35)
+        balance.priority = .defaultHigh
         NSLayoutConstraint.activate([
+            balance,
             column.topAnchor.constraint(equalTo: topAnchor, constant: 4),
             column.bottomAnchor.constraint(equalTo: bottomAnchor, constant: -10),
             column.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 12),
@@ -166,14 +193,80 @@ final class AssistantPanel: NSView {
         ])
     }
 
+    /// Puts a view in the middle of a row of full width.
+    private func center(_ view: NSView, in holder: NSView) {
+        view.translatesAutoresizingMaskIntoConstraints = false
+        holder.addSubview(view)
+        NSLayoutConstraint.activate([
+            view.topAnchor.constraint(equalTo: holder.topAnchor),
+            view.bottomAnchor.constraint(equalTo: holder.bottomAnchor),
+            view.centerXAnchor.constraint(equalTo: holder.centerXAnchor),
+            view.widthAnchor.constraint(lessThanOrEqualTo: holder.widthAnchor)
+        ])
+    }
+
+    private func buildInput() {
+        input.font = AssistantStyle.body
+        input.textColor = .labelColor
+        input.drawsBackground = false
+        input.isRichText = false
+        input.allowsUndo = true
+        input.isAutomaticQuoteSubstitutionEnabled = false
+        input.isAutomaticDashSubstitutionEnabled = false
+        input.textContainerInset = NSSize(width: 1, height: 5)
+        input.isVerticallyResizable = true
+        input.isHorizontallyResizable = false
+        input.autoresizingMask = [.width]
+        input.minSize = .zero
+        input.maxSize = NSSize(width: CGFloat.greatestFiniteMagnitude, height: CGFloat.greatestFiniteMagnitude)
+        input.textContainer?.widthTracksTextView = true
+        input.placeholder = "问点什么 · @ 加内容 · / 用命令"
+        input.setAccessibilityLabel("对DD助手说")
+        input.onSubmit = { [weak self] in self?.submit() }
+        input.onCancel = { [weak self] in self?.onLeave?() }
+        input.onEdit = { [weak self] in self?.typed() }
+        input.onFocus = { [weak self] on in self?.composer.focused = on }
+        inputScroll.documentView = input
+        inputScroll.drawsBackground = false
+        inputScroll.borderType = .noBorder
+        inputScroll.hasVerticalScroller = true
+        inputScroll.autohidesScrollers = true
+        inputScroll.scrollerStyle = .overlay
+        inputHeight.isActive = true
+    }
+
+    private func buildComposer() {
+        chips.orientation = .horizontal
+        chips.spacing = 5
+        plusButton.setContentHuggingPriority(.required, for: .horizontal)
+        // The model's name may be long: it gives way before anything else in the row does.
+        modelButton.setContentCompressionResistancePriority(.init(200), for: .horizontal)
+        rightsButton.setContentCompressionResistancePriority(.init(700), for: .horizontal)
+        let filler = NSView()
+        filler.setContentHuggingPriority(.init(1), for: .horizontal)
+        filler.setContentCompressionResistancePriority(.init(1), for: .horizontal)
+        let row = NSStackView(views: [plusButton, modelButton, rightsButton, filler, sendButton])
+        row.orientation = .horizontal
+        row.distribution = .fill
+        row.spacing = 3
+        composer.embed(fullWidthStack([chips, inputScroll, row], spacing: 5), insets: NSEdgeInsets(top: 8, left: 8, bottom: 7, right: 7))
+        composer.onPress = { [weak self] in self?.focus() }
+    }
+
     /// Nothing is drawn while the panel is put away, so it catches up when it comes back.
     override func viewDidUnhide() {
         super.viewDidUnhide()
+        session.models.forgetWhatIsKnownAboutKeys()
         render()
     }
 
     override func layout() {
         super.layout()
+        if low != (bounds.height < 400) {
+            low.toggle()
+            // Hiding rows while they are being laid out would start the layout over.
+            DispatchQueue.main.async { [weak self] in MainActor.assumeIsolated { self?.renderPage() } }
+        }
         guard abs(bounds.width - measuredWidth) > 0.5 else { return }
         measuredWidth = bounds.width
         fitInput()
@@ -209,21 +302,53 @@ final class AssistantPanel: NSView {
     }
 
     func render() {
-        renderHeading()
+        renderPage()
         renderMessages()
         renderNotice()
         renderChips()
-        renderSendLine()
+        renderComposer()
         onWaiting?(session.waiting)
     }
 
-    private func renderHeading() {
-        let title = session.current?.title ?? "新对话"
-        let service = session.serviceLabel
-        heading.stringValue = service.isEmpty ? title : "\(title) · \(service)"
-        heading.toolTip = heading.stringValue
-        historyButton.isEnabled = !session.conversations.isEmpty
-        newButton.isEnabled = !session.messages.isEmpty
+    /// Nothing asked yet: the greeting stands in the middle, and the box under it.
+    private var isHome: Bool { page == .talk && session.messages.isEmpty && !session.busy }
+
+    /// Shows the parts that belong to the page: start, talk or list.
+    private func renderPage() {
+        let home = isHome
+        let listing = page != .talk
+        let place = session.host?.book?.title ?? AssistantPlace.libraryTitle
+        heading.stringValue = switch page {
+        case .list: "全部对话"
+        case .archive: "归档"
+        case .talk: home ? place : session.current?.title ?? "新对话"
+        }
+        heading.toolTip = home || listing ? heading.stringValue : "\(heading.stringValue)\n\(place)"
+        backButton.isHidden = home
+        backButton.toolTip = listing ? "返回" : "回到开始页"
+        newButton.isHidden = home || listing
+        listButton.isHidden = listing
+        memoryButton.isHidden = listing
+        settingsButton.isHidden = listing
+
+        talks.isHidden = !listing
+        scroll.isHidden = home || listing
+        for view in [spaceAbove, spaceBelow, allTalksHolder] { view.isHidden = !home }
+        for view in [greeting, greetingDetail, quickHolder] as [NSView] { view.isHidden = !home || low }
+        for view in [composer, sendLabel] as [NSView] { view.isHidden = listing }
+
+        let library = session.inLibrary
+        greeting.stringValue = library ? "今天想读点什么？" : "想弄懂哪一处？"
+        greetingDetail.stringValue = library ? "帮你挑书、找书，翻以前记过的笔记" : "回答会标出页码。写笔记和导出，动手前都先给你看"
+        let key = library ? "library" : "book"
+        guard key != quickKey else { return }
+        quickKey = key
+        quickRow.arrangedSubviews.forEach { $0.removeFromSuperview() }
+        for title in library ? [Self.quickNext, Self.quickFind, Self.quickNoted] : [Self.quickPage, Self.quickSimpler, Self.quickNote] {
+            let pill = AssistantPill.make(title) { [weak self] in self?.quick(title) }
+            pill.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+            quickRow.addArrangedSubview(pill)
+        }
     }
 
     private func renderMessages() {
@@ -235,7 +360,6 @@ final class AssistantPanel: NSView {
         for id in order where !ids.contains(id) { rows.removeValue(forKey: id)?.view.removeFromSuperview() }
         order = ids
         liveRow?.removeFromSuperview()
-        for view in stack.arrangedSubviews where view is AssistantEmptyView { view.removeFromSuperview() }
         for (index, message) in messages.enumerated() {
             let shown = Shown(message: message,
                               undoable: Set(message.actions.filter { session.canUndo($0) }.map(\.id)),
@@ -248,7 +372,6 @@ final class AssistantPanel: NSView {
             rows[message.id] = (shown, view)
             insert(view, at: min(index, stack.arrangedSubviews.count))
         }
-        if messages.isEmpty, !session.busy { insert(emptyView(), at: 0) }
         if session.busy {
             let row = liveRow ?? AssistantLiveRow()
             liveRow = row
@@ -289,32 +412,19 @@ final class AssistantPanel: NSView {
         }
     }
 
-    private func emptyView() -> NSView {
-        let view = AssistantEmptyView()
-        let words = AssistantStyle.label("问这本书里的任何一处，回答会标出页码。也可以让我替你记笔记、导出笔记，写之前都会先给你看。",
-                                         font: .systemFont(ofSize: 12.5))
-        let quick: [NSView] = [Self.quickPage, Self.quickSimpler, Self.quickNote].map { title in
-            AssistantPill.make(title) { [weak self] in self?.quick(title) }
-        }
-        let column = NSStackView(views: [words] + quick)
-        column.orientation = .vertical
-        column.alignment = .leading
-        column.spacing = 8
-        column.setCustomSpacing(14, after: words)
-        words.widthAnchor.constraint(equalTo: column.widthAnchor).isActive = true
-        view.embed(column, insets: NSEdgeInsets(top: 18, left: 2, bottom: 4, right: 2))
-        return view
-    }
-
     private func quick(_ title: String) {
         let hasSelection = session.activeSelection != nil
         switch title {
         case Self.quickNote:
-            input.string = "记一笔："
-            input.didChangeText()
-            focus()
+            fill("记一笔：")
         case Self.quickSimpler:
             ask(hasSelection ? "把选中的这段讲简单点，像讲给第一次接触的人听" : "把这一页讲简单点，像讲给第一次接触的人听")
+        case Self.quickNext:
+            ask("我最近在读的书里，接着读哪本好？")
+        case Self.quickFind:
+            fill("帮我找一本讲")
+        case Self.quickNoted:
+            ask("我最近的笔记都记了些什么？")
         default:
             ask("这一页讲什么？")
         }
@@ -375,7 +485,11 @@ final class AssistantPanel: NSView {
                     if on { self?.editing.insert(action.id) } else { self?.editing.remove(action.id) }
                 },
                 onPreview: { [weak self] target in self?.preview(target) },
-                onReveal: { [weak self] file in self?.onReveal?(file) }))
+                onReveal: { [weak self] file in self?.onReveal?(file) },
+                onOpenBook: { [weak self] book in
+                    guard let self, let words = self.session.openBook(book) else { return }
+                    self.flash(words)
+                }))
         }
         if !message.text.isEmpty { rows.append(replyButtons(message, last: last)) }
         if rows.isEmpty { rows.append(AssistantStyle.label("没有回答")) }
@@ -384,9 +498,11 @@ final class AssistantPanel: NSView {
 
     private func replyButtons(_ message: AssistantMessage, last: Bool) -> NSView {
         let id = message.id
-        var views: [NSView] = [
-            AssistantPill.make("存为笔记", tint: Theme.textSecondary) { [weak self] in self?.session.proposeNote(from: id) }
-        ]
+        var views: [NSView] = []
+        // A note hangs on a page, and the library has none.
+        if !session.inLibrary {
+            views.append(AssistantPill.make("存为笔记", tint: Theme.textSecondary) { [weak self] in self?.session.proposeNote(from: id) })
+        }
         if last {
             views.append(AssistantPill.make(Self.quickSimpler, tint: Theme.textSecondary) { [weak self] in
                 self?.ask("把刚才的回答讲简单点，举个例子")
@@ -407,7 +523,7 @@ final class AssistantPanel: NSView {
         switch mark {
         case let .page(page): session.open(page: page, from: message)
         case let .note(short):
-            if let words = session.openNote(short) { onNotice?(words) }
+            if let words = session.openNote(short) { flash(words) }
         }
     }
 
@@ -433,52 +549,77 @@ final class AssistantPanel: NSView {
 
     private func renderNotice() {
         let key: String
-        switch session.availability {
-        case .ready: key = session.toolsUnavailable ? "tools" : ""
-        case .noBook: key = "book"
-        case .needsSetup: key = "setup"
-        case .needsConsent: key = "consent" + session.serviceLabel
+        if keyCard != nil {
+            key = "card"
+        } else {
+            switch session.availability {
+            case .ready: key = session.toolsUnavailable && page == .talk ? "tools" : ""
+            case .needsSetup: key = "setup"
+            case .needsKey: key = "key" + session.serviceLabel
+            case .needsConsent: key = "consent" + session.serviceLabel
+            }
         }
-        guard key != noticeKey || notice.arrangedSubviews.isEmpty != key.isEmpty else { return }
+        notice.isHidden = key.isEmpty || page != .talk
+        guard key != noticeKey else { return }
         noticeKey = key
         notice.arrangedSubviews.forEach { $0.removeFromSuperview() }
-        notice.isHidden = key.isEmpty
         var rows: [NSView] = []
-        switch session.availability {
-        case .ready:
-            if session.toolsUnavailable {
-                rows = [AssistantStyle.label("这个模型不会自己动手，所以搜不了全书，也不会自己写卡片。回答下面的「存为笔记」和「记一笔：…」照样能用。")]
+        if let keyCard {
+            rows = [keyCard]
+        } else {
+            switch session.availability {
+            case .ready:
+                if session.toolsUnavailable {
+                    rows = [AssistantStyle.label("这个模型不会自己动手，所以搜不了全书，也不会自己写卡片。回答下面的「存为笔记」和「记一笔：…」照样能用。")]
+                }
+            case .needsSetup:
+                rows = [AssistantStyle.label("选好模型就能聊。填一个 API key 就行，key 只存在这台 Mac 的钥匙串里；用本机模型不收费，内容也不出这台 Mac。"),
+                        buttonRow([AssistantPill.make("填 API key…", prominent: true) { [weak self] in self?.openKeyCard(nil) },
+                                   AssistantPill.make("用本机模型") { [weak self] in self?.useLocalModel() }])]
+            case .needsKey:
+                rows = [AssistantStyle.label("\(session.models.service?.title ?? "这个服务")还没有 key，填好就能聊。"),
+                        buttonRow([AssistantPill.make("填 API key…", prominent: true) { [weak self] in
+                            self?.openKeyCard(self?.session.models.service)
+                        }])]
+            case .needsConsent:
+                rows = [AssistantStyle.label("你选的是云端服务（\(session.serviceLabel)）。DD助手要把书里的内容发过去才能回答，先看看会发什么，再决定开不开。"),
+                        buttonRow([AssistantPill.make("看看会发什么…") { [weak self] in _ = self?.onAskConsent?() }])]
             }
-        case .noBook:
-            rows = [AssistantStyle.label("打开一本书就能聊。")]
-        case .needsSetup:
-            rows = [AssistantStyle.label("还没有设置模型。选本机模型不收费，书也不出这台 Mac；也可以填云端服务。没有模型时，「记一笔：…」照样能用。"),
-                    AssistantPill.make("设置模型…") { NSApp.sendAction(Selector(("openAISettings:")), to: nil, from: nil) }]
-        case .needsConsent:
-            rows = [AssistantStyle.label("你设置的是云端服务（\(session.serviceLabel)）。DD助手要把书里的内容发过去才能回答，先看看会发什么，再决定开不开。"),
-                    AssistantPill.make("看看会发什么…") { [weak self] in self?.onAskConsent?() }]
         }
         for row in rows {
             notice.addArrangedSubview(row)
-            if row is NSTextField { row.widthAnchor.constraint(equalTo: notice.widthAnchor).isActive = true }
+            row.widthAnchor.constraint(equalTo: notice.widthAnchor).isActive = true
         }
+    }
+
+    private func buttonRow(_ views: [NSView]) -> NSView {
+        let row = NSStackView(views: views + [NSView()])
+        row.orientation = .horizontal
+        row.distribution = .fill
+        row.spacing = 6
+        return row
     }
 
     private func renderChips() {
         let book = session.host?.book
         let selected = session.host?.selection
-        let key = "\(book?.currentPage ?? 0)|\(selected?.rawQuote ?? "")|\(session.usesPage)\(session.usesBook)\(session.usesNotes)\(session.usesSelection)"
+        let key = "\(book?.currentPage ?? 0)|\(selected?.rawQuote ?? "")|\(session.usesPage)\(session.usesBook)\(session.usesNotes)"
+            + "\(session.usesSelection)\(session.usesLibrary)"
         guard key != chipsKey else { return }
         chipsKey = key
         chips.arrangedSubviews.forEach { $0.removeFromSuperview() }
-        chips.isHidden = book == nil
-        guard let book else { return }
         let session = self.session
-        var views: [NSView] = [
-            AssistantChip.make("第 \(book.currentPage) 页", on: session.usesPage, tip: "把眼前这一页的文字一起给模型") { session.usesPage = $0 },
-            AssistantChip.make("整篇", on: session.usesBook, tip: "让DD助手在这本书里搜和读别的页") { session.usesBook = $0 },
-            AssistantChip.make("我的笔记", on: session.usesNotes, tip: "让DD助手翻你的笔记") { session.usesNotes = $0 }
-        ]
+        var views: [NSView] = []
+        if let book {
+            views = [
+                AssistantChip.make("第 \(book.currentPage) 页", on: session.usesPage, tip: "把眼前这一页的文字一起给模型") { session.usesPage = $0 },
+                AssistantChip.make("整篇", on: session.usesBook, tip: "让DD助手在这本书里搜和读别的页") { session.usesBook = $0 }
+            ]
+        }
+        if book == nil || session.usesLibrary {
+            views.append(AssistantChip.make("书库", on: session.usesLibrary, tip: "让DD助手看书名、作者和进度，也能按这些找书") { session.usesLibrary = $0 })
+        }
+        views.append(AssistantChip.make("我的笔记", on: session.usesNotes, tip: "让DD助手翻你的笔记") { session.usesNotes = $0 })
         if let quote = selected?.rawQuote {
             let chip = AssistantChip.make("选中：\(AssistantCardView.short(quote, 8))", on: session.usesSelection,
                                           tip: "把选中的文字一起给模型") { session.usesSelection = $0 }
@@ -488,27 +629,331 @@ final class AssistantPanel: NSView {
         for view in views { chips.addArrangedSubview(view) }
     }
 
+    private func renderComposer() {
+        let model = session.models.model ?? ""
+        modelButton.title = model.isEmpty ? "选模型" : model
+        modelButton.toolTip = model.isEmpty ? "选一个模型" : "模型：\(session.serviceLabel)"
+        rightsButton.title = session.readOnly ? "只读" : "先问我"
+        rightsButton.toolTip = session.readOnly ? "只回答和查找，不写任何东西" : "写、改、删和导出之前，都先给你看"
+        if let modelMenu { refill(modelMenu) }
+        renderSendLine()
+    }
+
     private func renderSendLine() {
-        let line = session.busy ? "" : session.sendLine(for: input.string)
-        sendLabel.stringValue = line
+        let flash = flashed.flatMap { $0.until > Date() ? $0.text : nil }
+        let line = flash ?? (session.busy ? "" : session.sendLine(for: input.string))
+        // An empty line keeps its height, so the box does not move while an answer comes in.
+        sendLabel.stringValue = line.isEmpty ? " " : line
+        sendLabel.textColor = flash == nil ? Theme.textSecondary : .labelColor
         sendLabel.toolTip = line
-        sendButton.title = session.busy ? "停下" : "发送"
-        sendButton.isEnabled = session.busy || !input.string.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        sendButton.show(busy: session.busy,
+                        enabled: session.busy || !input.string.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+    }
+
+    /// A short word under the box, for a few seconds.
+    func flash(_ text: String) {
+        flashed = (text, Date().addingTimeInterval(5))
+        renderSendLine()
+        DispatchQueue.main.asyncAfter(deadline: .now() + 5.1) { [weak self] in
+            MainActor.assumeIsolated { self?.renderSendLine() }
+        }
     }
 
     private func typed() {
         fitInput()
         renderSendLine()
+        let text = input.string
+        let grew = text.count == lastTyped.count + 1 && !input.hasMarkedText() && window?.firstResponder === input
+        lastTyped = text
+        guard grew, input.selectedRange().location == (text as NSString).length else { return }
+        if text == "/" {
+            DispatchQueue.main.async { [weak self] in MainActor.assumeIsolated { self?.showCommandMenu() } }
+        } else if text.hasSuffix("@"), text.dropLast().last.map({ !$0.isLetter && !$0.isNumber || !$0.isASCII }) ?? true {
+            DispatchQueue.main.async { [weak self] in MainActor.assumeIsolated { self?.showContextMenu() } }
+        }
     }
 
     private func fitInput() {
         guard let height = inputScroll.wrappedTextHeight() else { return }
-        inputHeight.constant = min(max(34, height), 130)
+        inputHeight.constant = min(max(28, height), 130)
+    }
+
+    // MARK: Menus of the box
+
+    private func pop(_ menu: NSMenu, from view: NSView) {
+        menu.autoenablesItems = false
+        menu.popUp(positioning: nil, at: NSPoint(x: 0, y: view.isFlipped ? view.bounds.maxY + 4 : -4), in: view)
+    }
+
+    private func words(_ title: String) -> NSMenuItem {
+        let item = NSMenuItem(title: title, action: nil, keyEquivalent: "")
+        item.isEnabled = false
+        return item
+    }
+
+    /// The @ or / that opened a menu goes once something was picked from it.
+    private func dropTrigger(_ mark: Character) {
+        guard input.string.last == mark else { return }
+        input.string.removeLast()
+        input.didChangeText()
+    }
+
+    /// ＋ and @: what goes along with a question.
+    func contextMenu() -> NSMenu {
+        let session = self.session
+        let menu = NSMenu()
+        func add(_ title: String, _ on: Bool, enabled: Bool = true, _ set: @escaping (Bool) -> Void) {
+            let item = LibraryMenuItem(title, on: on) { [weak self] in
+                self?.dropTrigger("@")
+                set(!on)
+            }
+            item.isEnabled = enabled
+            menu.addItem(item)
+        }
+        menu.addItem(.sectionHeader(title: "一起给模型看的"))
+        if let book = session.host?.book {
+            add("眼前这一页（第 \(book.currentPage) 页）", session.usesPage) { session.usesPage = $0 }
+            add("整篇：需要时搜和读别的页", session.usesBook) { session.usesBook = $0 }
+            let selected = session.host?.selection != nil
+            add(selected ? "选中的文字" : "选中的文字（现在没有选）", session.usesSelection && selected, enabled: selected) { session.usesSelection = $0 }
+        }
+        add("书库：书名、作者和进度", session.usesLibrary) { session.usesLibrary = $0 }
+        add("我的笔记", session.usesNotes) { session.usesNotes = $0 }
+        return menu
+    }
+
+    @objc private func showContextMenu() { pop(contextMenu(), from: plusButton) }
+
+    /// `/`: things to ask for without typing them out.
+    func commandMenu() -> NSMenu {
+        let menu = NSMenu()
+        func add(_ title: String, _ run: @escaping (AssistantPanel) -> Void) {
+            menu.addItem(LibraryMenuItem(title) { [weak self] in
+                guard let self else { return }
+                self.dropTrigger("/")
+                run(self)
+            })
+        }
+        if session.inLibrary {
+            for title in [Self.quickNext, Self.quickFind, Self.quickNoted] { add(title) { $0.quick(title) } }
+        } else {
+            for title in [Self.quickPage, Self.quickSimpler] { add(title) { $0.quick(title) } }
+            menu.addItem(.separator())
+            add("记一笔：存下你的原话") { $0.fill("记一笔：") }
+            for target in AssistantExportTarget.allCases { add(target.title) { $0.session.proposeExport(target) } }
+        }
+        menu.addItem(.separator())
+        add("记住：关于你的一件事") { $0.fill("记住：") }
+        add("新对话") { $0.startNew() }
+        return menu
+    }
+
+    private func showCommandMenu() { pop(commandMenu(), from: plusButton) }
+
+    @objc private func showRightsMenu() {
+        let session = self.session
+        let menu = NSMenu()
+        menu.addItem(LibraryMenuItem("先问我：写、改、删和导出之前都给你看", on: !session.readOnly) { session.readOnly = false })
+        menu.addItem(LibraryMenuItem("只读：只回答和查找，什么都不写", on: session.readOnly) { session.readOnly = true })
+        pop(menu, from: rightsButton)
+    }
+
+    // MARK: The model
+
+    @objc private func showModelMenu() {
+        let menu = NSMenu()
+        menu.autoenablesItems = false
+        refill(menu)
+        modelMenu = menu
+        session.models.refresh()
+        pop(menu, from: modelButton)
+        modelMenu = nil
+    }
+
+    /// Lists arrive while the menu is open. It is changed only when it would say something else.
+    private func refill(_ menu: NSMenu) {
+        func titles(_ menu: NSMenu) -> [String] { menu.items.flatMap { [$0.title] + ($0.submenu.map(titles) ?? []) } }
+        let fresh = makeModelMenu()
+        guard titles(fresh) != titles(menu) else { return }
+        let items = fresh.items
+        fresh.removeAllItems()
+        menu.removeAllItems()
+        for item in items { menu.addItem(item) }
+    }
+
+    func makeModelMenu() -> NSMenu {
+        let models = session.models
+        let menu = NSMenu()
+        menu.autoenablesItems = false
+        let current = models.service
+        if let current, let model = models.model {
+            menu.addItem(.sectionHeader(title: current.title))
+            let listing = models.listing(current)
+            var names = [model]
+            if case let .ready(all) = listing { names = all.contains(model) ? all : [model] + all }
+            if names.count <= 12 {
+                add(names, of: current, to: menu)
+            } else {
+                add([model], of: current, to: menu)
+                let more = menu.addItem(withTitle: "全部 \(names.count) 个模型", action: nil, keyEquivalent: "")
+                let list = NSMenu()
+                add(names, of: current, to: list)
+                more.submenu = list
+            }
+            switch listing {
+            case .loading: menu.addItem(words("正在读取模型列表…"))
+            case let .failed(problem): menu.addItem(words(problem))
+            case nil where !current.isLocal && !session.cloudAllowed: menu.addItem(words("打开联网后能看到全部模型"))
+            default: break
+            }
+            menu.addItem(.separator())
+        }
+        menu.addItem(.sectionHeader(title: current == nil ? "选一个服务" : "换服务"))
+        for service in models.services where !(current.map { AssistantModels.same($0.baseURL, service.baseURL) } ?? false) {
+            if !models.hasKey(service.baseURL) {
+                menu.addItem(LibraryMenuItem("\(service.title) · 填 key…") { [weak self] in self?.openKeyCard(service) })
+            } else if case let .ready(names) = models.listing(service), !names.isEmpty {
+                let item = menu.addItem(withTitle: service.title, action: nil, keyEquivalent: "")
+                let list = NSMenu()
+                add(names, of: service, to: list)
+                item.submenu = list
+            } else {
+                menu.addItem(LibraryMenuItem(service.title) { [weak self] in self?.use(service) })
+            }
+        }
+        if models.localServers.isEmpty {
+            menu.addItem(words(models.searchedLocal ? "本机模型：没有找到正在运行的 Ollama 或 LM Studio" : "正在找本机模型…"))
+        }
+        menu.addItem(.separator())
+        if let current, !current.isLocal {
+            menu.addItem(LibraryMenuItem("换 \(current.title) 的 key…") { [weak self] in self?.openKeyCard(current) })
+        }
+        if models.hasOwnChoice {
+            menu.addItem(LibraryMenuItem("和「AI 解释」用同一个模型") { models.follow() })
+        }
+        menu.addItem(LibraryMenuItem("AI 解释设置…") { Self.openAISettings() })
+        return menu
+    }
+
+    private func add(_ names: [String], of service: AssistantModels.Service, to menu: NSMenu) {
+        let models = session.models
+        let here = models.baseURL.map { AssistantModels.same($0, service.baseURL) } ?? false
+        menu.autoenablesItems = false
+        for group in AssistantModels.groups(names) {
+            var into = menu
+            if !group.vendor.isEmpty {
+                let item = menu.addItem(withTitle: group.vendor, action: nil, keyEquivalent: "")
+                into = NSMenu()
+                into.autoenablesItems = false
+                item.submenu = into
+            }
+            for name in group.models {
+                into.addItem(LibraryMenuItem(name, on: here && name == models.model) { models.choose(service.baseURL, name) })
+            }
+        }
+    }
+
+    private static func openAISettings() {
+        NSApp.sendAction(Selector(("openAISettings:")), to: nil, from: nil)
+    }
+
+    /// A service whose models are not known yet: asks for them, then takes the sensible one or lets
+    /// the reader pick.
+    private func use(_ service: AssistantModels.Service) {
+        if !service.isLocal, !session.cloudAllowed, onAskConsent?() != true { return }
+        flash("正在读取 \(service.title) 的模型…")
+        Task { [weak self] in
+            guard let models = self?.session.models else { return }
+            await models.list(service)
+            guard let self else { return }
+            switch models.listing(service) {
+            case let .ready(names):
+                if let name = AssistantModels.firstChoice(service, among: names) {
+                    models.choose(service.baseURL, name)
+                    self.flash("换成了 \(name)")
+                } else {
+                    self.pickModel(of: service, names)
+                }
+            case let .failed(problem):
+                self.flash(problem)
+            default:
+                break
+            }
+        }
+    }
+
+    private func pickModel(of service: AssistantModels.Service, _ names: [String]) {
+        guard window != nil, !names.isEmpty else { return }
+        let menu = NSMenu()
+        menu.addItem(.sectionHeader(title: "\(service.title)：选一个模型"))
+        add(names, of: service, to: menu)
+        pop(menu, from: modelButton)
+    }
+
+    private func useLocalModel() {
+        flash("正在找这台 Mac 上的模型…")
+        Task { [weak self] in
+            guard let models = self?.session.models else { return }
+            await models.findLocal()
+            guard let self else { return }
+            guard let server = models.localServers.first(where: { !$0.models.isEmpty }) else {
+                self.flash("没有找到正在运行的 Ollama 或 LM Studio。先启动它，再点一次。")
+                return
+            }
+            models.choose(server.baseURL, server.models[0])
+            self.flash("用上了 \(server.name) 的 \(server.models[0])")
+        }
+    }
+
+    /// Opens the card for a key, at a service when one is given.
+    func openKeyCard(_ service: AssistantModels.Service?) {
+        show(page: .talk)
+        connecting?.cancel()
+        let card = AssistantKeyCard(service: service, onConnect: { [weak self] in self?.connect($0, key: $1) }, onOther: { [weak self] in
+            self?.closeKeyCard()
+            Self.openAISettings()
+        }, onClose: { [weak self] in self?.closeKeyCard() })
+        keyCard = card
+        noticeKey = ""
+        renderNotice()
+        window?.makeFirstResponder(card.keyField)
+    }
+
+    private func closeKeyCard() {
+        connecting?.cancel()
+        connecting = nil
+        keyCard = nil
+        renderNotice()
+        focus()
+    }
+
+    private func connect(_ service: AssistantModels.Service, key: String) {
+        guard let card = keyCard else { return }
+        if !session.cloudAllowed, onAskConsent?() != true {
+            card.show(problem: "没有打开联网，key 没有保存。")
+            return
+        }
+        connecting = Task { [weak self] in
+            guard let models = self?.session.models else { return }
+            let outcome = await models.connect(service, key: key)
+            guard let self, !Task.isCancelled, self.keyCard === card else { return }
+            switch outcome {
+            case .ready:
+                self.closeKeyCard()
+                self.flash("接好了，现在用的是 \(models.model ?? "")。问一句试试。")
+            case .pickModel:
+                self.closeKeyCard()
+                if case let .ready(names) = models.listing(service) { self.pickModel(of: service, names) }
+            case let .failed(problem):
+                card.show(problem: problem)
+            }
+        }
     }
 
     // MARK: Actions
 
     func focus() {
+        guard page == .talk else { return }
         window?.makeFirstResponder(input)
         input.setSelectedRange(NSRange(location: (input.string as NSString).length, length: 0))
     }
@@ -523,67 +968,82 @@ final class AssistantPanel: NSView {
         input.didChangeText()
     }
 
+    /// Puts the beginning of a sentence in the box for the reader to go on with.
+    private func fill(_ text: String) {
+        input.string = text
+        input.didChangeText()
+        focus()
+    }
+
     /// Sends a ready-made question without touching what is typed in the box. With no model
     /// ready the words go into the box instead, next to the notice that says what is missing.
     func ask(_ text: String) {
         guard !session.busy else { return }
-        if !session.send(text) {
-            input.string = text
-            input.didChangeText()
+        if !session.send(text) { fill(text) }
+    }
+
+    func show(page next: Page) {
+        guard page != next || next != .talk else { return }
+        page = next
+        if next != .talk { talks.show(archived: next == .archive) }
+        render()
+    }
+
+    @objc private func goBack() {
+        switch page {
+        case .archive:
+            show(page: .list)
+        case .list:
+            show(page: .talk)
             focus()
+        case .talk:
+            startNew()
         }
     }
 
     @objc private func startNew() {
         session.startNew()
+        show(page: .talk)
+        focus()
+    }
+
+    @objc private func searchTalks() {
+        show(page: .list)
+        window?.makeFirstResponder(talks.search)
+    }
+
+    private func open(_ row: AssistantTalkRow) {
+        if let problem = session.open(row) {
+            let alert = NSAlert()
+            alert.messageText = "打不开这段对话"
+            alert.informativeText = problem
+            if let window { alert.beginSheetModal(for: window) }
+            return
+        }
+        show(page: .talk)
+        scrollToBottom()
         focus()
     }
 
     @objc private func openMemory() { onOpenMemory?() }
 
-    @objc private func showHistory() {
-        let menu = NSMenu(title: "以前的对话")
-        let day = DateFormatter()
-        day.locale = Locale(identifier: "zh_CN")
-        day.setLocalizedDateFormatFromTemplate("MMMdHHmm")
-        for talk in session.conversations where !talk.messages.isEmpty {
-            let item = menu.addItem(withTitle: "\(talk.title)　\(day.string(from: talk.messages.last?.createdAt ?? talk.createdAt))",
-                                    action: #selector(pickConversation(_:)), keyEquivalent: "")
-            item.target = self
-            item.representedObject = talk.id
-            item.state = talk.id == session.current?.id ? .on : .off
-        }
-        if session.current != nil {
-            menu.addItem(.separator())
-            menu.addItem(withTitle: "删除当前这段对话…", action: #selector(deleteConversation), keyEquivalent: "").target = self
-        }
-        menu.popUp(positioning: nil, at: NSPoint(x: 0, y: -4), in: historyButton)
-    }
+    @objc private func closePanel() { onClose?() }
 
-    @objc private func pickConversation(_ sender: NSMenuItem) {
-        guard let id = sender.representedObject as? UUID else { return }
-        session.select(id)
-        scrollToBottom()
-    }
-
-    @objc private func deleteConversation() {
-        guard let talk = session.current else { return }
-        let alert = NSAlert()
-        alert.messageText = "删除「\(talk.title)」？"
-        alert.informativeText = "这段对话会从这台 Mac 上删掉，不能恢复。用它存下的笔记和导出的文件不受影响。"
-        alert.addButton(withTitle: "删除")
-        alert.addButton(withTitle: "取消")
-        guard alert.runModal() == .alertFirstButtonReturn else { return }
-        session.delete(talk.id)
+    @objc private func showSettingsMenu() {
+        let menu = NSMenu()
+        menu.addItem(LibraryMenuItem("填 API key…") { [weak self] in self?.openKeyCard(self?.session.models.service) })
+        menu.addItem(LibraryMenuItem("用本机模型") { [weak self] in self?.useLocalModel() })
+        menu.addItem(LibraryMenuItem("AI 解释设置…") { Self.openAISettings() })
+        menu.addItem(.separator())
+        menu.addItem(LibraryMenuItem("关于你的记忆…") { [weak self] in self?.onOpenMemory?() })
+        pop(menu, from: settingsButton)
     }
 }
 
 /// A document view that grows downwards.
-private final class AssistantFlippedView: NSView {
+final class AssistantFlippedView: NSView {
     override var isFlipped: Bool { true }
 }
-
-private final class AssistantEmptyView: SurfaceView {}
 
 /// The reply being written. Kept apart so that only its text is redrawn as words arrive.
 private final class AssistantLiveRow: NSStackView {

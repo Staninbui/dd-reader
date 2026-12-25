@@ -7,6 +7,8 @@ final class LibraryView: NSView, NSCollectionViewDataSource, NSCollectionViewDel
     static let contentInset: CGFloat = 18
     /// Below this width the left column folds into a menu.
     static let sidebarMinimum: CGFloat = 720
+    /// Room for the category menu, a search of a useful width, the switch and 添加 on one line.
+    private static let oneLineMinimum: CGFloat = 400
     private static let tileGap: CGFloat = 8
     private static let tileWidth: CGFloat = 144
     /// A small shelf ends with a place to drop more.
@@ -321,23 +323,29 @@ final class LibraryView: NSView, NSCollectionViewDataSource, NSCollectionViewDel
             let height = min(row.height, max(22, view.intrinsicContentSize.height))
             view.frame = CGRect(x: x, y: row.midY - height / 2, width: max(0, width), height: height)
         }
+        // Beside DD助手 in a small window the search gets a line of its own.
+        let folded = !wide && row.width < Self.oneLineMinimum
         var right = row.maxX
         for (view, width) in [(addButton, addButton.intrinsicContentSize.width), (modeControl, 78), (sortMenu, 132)] as [(NSView, CGFloat)] {
             // A very narrow window keeps the search and gives up the sorting first.
-            let fits = view !== sortMenu || row.width >= 520
-            if view === sortMenu { sortMenu.isHidden = !fits || !welcome.isHidden }
+            let fits = view === addButton || row.width >= (view === sortMenu ? 520 : 290)
+            if view !== addButton { view.isHidden = !fits || !welcome.isHidden }
             guard fits else { continue }
             place(view, x: right - width, width: width)
             right -= width + 10
         }
         var start = row.minX
         if !wide {
-            place(filterMenu, x: start, width: 116)
+            place(filterMenu, x: start, width: min(116, right - start))
             start += 126
         }
-        place(searchField, x: start, width: right - start)
-
         var top = row.maxY + 12
+        if folded {
+            searchField.frame = CGRect(x: row.minX, y: row.maxY + 8, width: row.width, height: row.height)
+            top += row.height + 8
+        } else {
+            place(searchField, x: start, width: right - start)
+        }
         if !issueLabel.isHidden {
             let height = ceil(issueLabel.sizeThatFits(NSSize(width: row.width, height: 60)).height)
             issueLabel.frame = CGRect(x: row.minX, y: top, width: row.width, height: height)

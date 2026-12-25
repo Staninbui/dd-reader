@@ -9,6 +9,7 @@ final class AssistantCardView: SurfaceView {
     /// Opens the text an export would write.
     private let onPreview: (AssistantExportTarget) -> Void
     private let onReveal: (UUID) -> Void
+    private let onOpenBook: (UUID) -> Void
     private var editing: Bool
     private let onEditing: (Bool) -> Void
     private var editors: [UUID: FlowTextView] = [:]
@@ -17,13 +18,14 @@ final class AssistantCardView: SurfaceView {
     init(action: AssistantAction, session: AssistantSession, editing: Bool,
          onEditing: @escaping (Bool) -> Void,
          onPreview: @escaping (AssistantExportTarget) -> Void,
-         onReveal: @escaping (UUID) -> Void) {
+         onReveal: @escaping (UUID) -> Void, onOpenBook: @escaping (UUID) -> Void = { _ in }) {
         self.action = action
         self.session = session
         self.editing = editing
         self.onEditing = onEditing
         self.onPreview = onPreview
         self.onReveal = onReveal
+        self.onOpenBook = onOpenBook
         super.init(fill: Theme.cardSurface, stroke: Theme.cardBorder, radius: 10)
         translatesAutoresizingMaskIntoConstraints = false
         build()
@@ -62,6 +64,7 @@ final class AssistantCardView: SurfaceView {
         case .highlight: "高亮"
         case .remember: "记住"
         case .visit: "翻页"
+        case let .books(list): list.count == 1 ? "打开这本" : "打开其中一本"
         }
     }
 
@@ -84,6 +87,7 @@ final class AssistantCardView: SurfaceView {
         case let .highlight(page, text): return "已高亮第 \(page) 页：\(Self.short(text))"
         case let .remember(text): return "已记住：\(text)"
         case let .visit(page): return "已翻到第 \(page) 页"
+        case .books: return title
         }
     }
 
@@ -93,7 +97,7 @@ final class AssistantCardView: SurfaceView {
         case .change: "没有改"
         case .delete: "没有删"
         case .export: "没有导出"
-        case .highlight, .remember, .visit: "没有做"
+        case .highlight, .remember, .visit, .books: "没有做"
         }
     }
 
@@ -207,9 +211,29 @@ final class AssistantCardView: SurfaceView {
             rows.append(buttons(actions + [decline("取消")]))
             return rows
 
+        case let .books(list):
+            return [heading(title, "books.vertical")] + list.map(bookRow)
+
         case .highlight, .remember, .visit:
             return []
         }
+    }
+
+    private func bookRow(_ book: AssistantBookBrief) -> NSView {
+        let name = AssistantStyle.label(book.title, color: .labelColor, font: .systemFont(ofSize: 12.5, weight: .medium))
+        name.maximumNumberOfLines = 2
+        let words = fullWidthStack(book.detail.isEmpty ? [name] : [name, AssistantStyle.label(book.detail)], spacing: 2)
+        let open = AssistantPill.make("打开") { [onOpenBook] in onOpenBook(book.id) }
+        open.setAccessibilityLabel("打开《\(book.title)》")
+        open.setContentHuggingPriority(.required, for: .horizontal)
+        open.setContentCompressionResistancePriority(.required, for: .horizontal)
+        words.setHuggingPriority(.init(1), for: .horizontal)
+        let row = NSStackView(views: [words, open])
+        row.orientation = .horizontal
+        row.distribution = .fill
+        row.alignment = .centerY
+        row.spacing = 8
+        return row
     }
 
     private func exportLines(_ plan: AssistantExportPlan) -> [String] {

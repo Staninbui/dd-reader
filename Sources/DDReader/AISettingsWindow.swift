@@ -68,7 +68,7 @@ final class AISettingsWindowController: NSWindowController, NSComboBoxDelegate {
         heading.font = .systemFont(ofSize: 15, weight: .semibold)
         let caption = NSTextField(wrappingLabelWithString:
             "选中文字后，在查询面板点「AI 解释」。只有点按钮时才会把选中的文字和同一页前后各约 \(ExplainRequest.contextLimit) 字原文交给模型。"
-            + "不发送文件名、路径、笔记或其他页面。")
+            + "不发送文件名、路径、笔记或其他页面。读书精灵也用这里的模型；DD助手没有单独选过模型时也用它。")
         caption.font = .systemFont(ofSize: 11.5)
         caption.textColor = Theme.textSecondary
 
@@ -170,7 +170,7 @@ final class AISettingsWindowController: NSWindowController, NSComboBoxDelegate {
         if current == nil {
             // First visit: look for a model server on this Mac and offer it.
             findLocal()
-        } else if current?.isLocal == true || online.isEnabled(.aiExplanation) {
+        } else if current?.isLocal == true || online.isEnabled(.aiExplanation) || online.isEnabled(.assistant) {
             refreshModels()
         }
     }
@@ -285,7 +285,7 @@ final class AISettingsWindowController: NSWindowController, NSComboBoxDelegate {
         let local = AIEndpoint.isLocal(endpoint)
         var key: String?
         if !local {
-            guard online.isEnabled(.aiExplanation) else {
+            guard online.isEnabled(.aiExplanation) || online.isEnabled(.assistant) else {
                 show("列出云端模型要先勾选「允许 AI 解释联网」。也可以直接输入模型名称。", ok: false)
                 return
             }

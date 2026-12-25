@@ -15,6 +15,12 @@ final class AssistantBridge: AssistantHosting {
     private let ankiSettings: AnkiExportSettingsStore
     /// Lets the notes sidebar store what is being typed before notes are read or written.
     var beforeNotes: (() -> Void)?
+    var library: LibraryStore?
+    /// The library covers the page, so what is said now is not about the book under it.
+    var libraryIsShown: () -> Bool = { false }
+    /// Opens a file of the library. False when it is not open afterwards.
+    var onOpenBook: ((LibraryItem) -> Bool)?
+    var onShowLibrary: (() -> Void)?
 
     private struct WrittenFile {
         let url: URL
@@ -42,14 +48,14 @@ final class AssistantBridge: AssistantHosting {
     // MARK: Reading
 
     var book: AssistantBook? {
-        guard let document = reader.view.document, let fingerprint = reader.currentFingerprint else { return nil }
+        guard !libraryIsShown(), let document = reader.view.document, let fingerprint = reader.currentFingerprint else { return nil }
         return AssistantBook(fingerprint: fingerprint,
                              title: NotionNoteSendPayload.strippedBookName(from: reader.currentDisplayName),
                              currentPage: max(1, reader.pageNumber), pageCount: document.pageCount)
     }
 
     var selection: SelectionSnapshot? {
-        guard let text = reader.view.currentSelection?.string,
+        guard !libraryIsShown(), let text = reader.view.currentSelection?.string,
               !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return nil }
         return reader.currentSelectionSnapshot()
     }
@@ -62,13 +68,14 @@ final class AssistantBridge: AssistantHosting {
 
     func noteRefs() -> [AssistantNoteRef] {
         beforeNotes?()
-        let here = reader.currentFingerprint.map { notes.notes(for: $0) } ?? []
+        let here = libraryIsShown() ? [] : reader.currentFingerprint.map { notes.notes(for: $0) } ?? []
         let known = Set(here.map(\.id))
         func refs(_ list: [ReadingNote], sameBook: Bool) -> [AssistantNoteRef] {
             list.sorted { $0.updatedAt > $1.updatedAt }.map { note in
                 AssistantNoteRef(id: note.id, book: NotionNoteSendPayload.strippedBookName(from: note.documentTitle),
                                  sameBook: sameBook, page: note.source.pageIndex + 1,
-                                 quote: note.source.normalizedQuote, thought: note.thought)
+                                 quote: note.source.normalizedQuote, thought: note.thought,
+                                 fingerprint: note.documentFingerprint)
             }
         }
         return refs(here, sameBook: true) + refs(notes.notes.filter { !known.contains($0.id) }, sameBook: false)
@@ -76,7 +83,30 @@ final class AssistantBridge: AssistantHosting {
 
     func progressLines() -> [String] { ReadingProgressMemory.lines(history.records, limit: 6) }
 
+    func libraryBooks() -> [AssistantLibraryBook] {
+        guard let library else { return [] }
+        var counts: [String: Int] = [:]
+        for note in notes.notes { counts[note.documentFingerprint, default: 0] += 1 }
+        return library.items.sorted { $0.lastTouched > $1.lastTouched }.map { item in
+            AssistantLibraryBook(
+                id: item.id, fingerprint: item.fingerprint, title: item.shownTitle, authors: item.authorLine,
+                year: item.shownYear, kind: item.shownKind.title,
+                page: item.progress == .unread ? nil : item.page.map { $0 + 1 }, pageCount: item.pageCount,
+                finished: item.progress == .finished, notes: counts[item.fingerprint] ?? 0,
+                collections: item.collections, opening: item.text ?? "")
+        }
+    }
+
     // MARK: Moving through the book
+
+    @discardableResult
+    func openBook(_ fingerprint: String, page: Int?, quote: String?) -> Bool {
+        guard let item = library?.item(fingerprint: fingerprint), onOpenBook?(item) == true else { return false }
+        if let page { visit(page: page, quote: quote) }
+        return true
+    }
+
+    func showLibrary() { onShowLibrary?() }
 
     /// Moving takes the keyboard to the page; the reader is still typing here, so it comes back.
     private func keepingFocus(_ body: () -> Void) {
