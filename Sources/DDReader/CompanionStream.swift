@@ -50,51 +50,6 @@ struct URLSessionLineTransport: AILineTransport {
     }
 }
 
-/// One line of an OpenAI-style server-sent event stream.
-enum CompanionSSE {
-    enum Piece: Equatable {
-        /// More of the answer. Thinking that a model sends in its own field is left out,
-        /// because she only shows what she says.
-        case text(String)
-        /// Why the model stopped, such as `stop` or `length`.
-        case finish(String)
-        case done
-        case ignore
-    }
-
-    private struct Chunk: Decodable {
-        struct Choice: Decodable {
-            struct Delta: Decodable { let content: String? }
-            let delta: Delta?
-            let finishReason: String?
-
-            enum CodingKeys: String, CodingKey {
-                case delta
-                case finishReason = "finish_reason"
-            }
-        }
-        struct Failure: Decodable { let message: String? }
-        let choices: [Choice]?
-        let error: Failure?
-    }
-
-    static func parse(_ line: String) throws -> Piece {
-        let trimmed = line.trimmingCharacters(in: .whitespaces)
-        guard trimmed.hasPrefix("data:") else { return .ignore }
-        let payload = trimmed.dropFirst(5).trimmingCharacters(in: .whitespaces)
-        if payload == "[DONE]" { return .done }
-        guard !payload.isEmpty else { return .ignore }
-        guard let chunk = try? JSONDecoder().decode(Chunk.self, from: Data(payload.utf8)) else {
-            throw AIError.malformed
-        }
-        if chunk.error != nil { throw AIError.malformed }
-        guard let choice = chunk.choices?.first else { return .ignore }
-        if let content = choice.delta?.content, !content.isEmpty { return .text(content) }
-        if let reason = choice.finishReason, !reason.isEmpty { return .finish(reason) }
-        return .ignore
-    }
-}
-
 /// What she shows of a reply that is still being written.
 enum CompanionStreamText {
     /// The part to put in the balloon now: no thinking, no half-written `<think>` tag,
@@ -123,7 +78,7 @@ enum CompanionStreamText {
 
 /// The line under the box she listens in, so the reader sees what goes out and where.
 enum CompanionSendPreview {
-    /// `将发送：第 12 页 · 约 3100 字 · 本机`, or `… · DeepSeek` for a cloud service.
+    /// `将发送：第 12 页 · 约 3100 字 · 本机`, or `… · Claude` for a cloud service.
     /// `memories` is how many things she remembers go along.
     static func line(context: CompanionContext, history: [ChatTurn], endpoint: URL, memories: [String] = []) -> String {
         let local = AIEndpoint.isLocal(endpoint)
@@ -154,7 +109,7 @@ enum CompanionSendPreview {
     static func serviceName(for endpoint: URL) -> String {
         if AIEndpoint.isLocal(endpoint) { return "本机" }
         let host = endpoint.host?.lowercased() ?? ""
-        for preset in AIServiceSettings.cloudPresets {
+        for preset in AIServiceSettings.cloudPresets + AIServiceSettings.earlierPresets {
             if let presetHost = URLComponents(string: preset.settings.baseURL)?.host?.lowercased(), presetHost == host {
                 return preset.title
             }

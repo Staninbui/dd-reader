@@ -2,7 +2,18 @@ import AppKit
 
 /// A quiet button that opens a menu: the model in use, or what DD助手 may do.
 final class AssistantMenuButton: NSButton {
+    enum Look { case quiet, framed, calling }
     private var hovering = false { didSet { needsDisplay = true } }
+    /// `calling` is for a choice that has to be made before anything works.
+    var look = Look.quiet {
+        didSet {
+            guard look != oldValue else { return }
+            contentTintColor = look == .calling ? Theme.statusBlue : look == .framed ? .labelColor : Theme.textSecondary
+            font = .systemFont(ofSize: 11.5, weight: look == .calling ? .semibold : .regular)
+            invalidateIntrinsicContentSize()
+            needsDisplay = true
+        }
+    }
 
     static func make(label: String, target: AnyObject, action: Selector) -> AssistantMenuButton {
         let button = AssistantMenuButton(title: "", target: target, action: action)
@@ -35,9 +46,18 @@ final class AssistantMenuButton: NSButton {
     override func mouseExited(with event: NSEvent) { hovering = false }
 
     override func draw(_ dirtyRect: NSRect) {
+        let frame = NSBezierPath(roundedRect: bounds.insetBy(dx: 0.5, dy: 0.5), xRadius: 6, yRadius: 6)
+        if look == .calling {
+            Theme.statusBlue.withAlphaComponent(0.12).setFill()
+            frame.fill()
+        }
         if hovering {
             Theme.hoverSurface.setFill()
-            NSBezierPath(roundedRect: bounds, xRadius: 6, yRadius: 6).fill()
+            frame.fill()
+        }
+        if look != .quiet {
+            (look == .calling ? Theme.statusBlue.withAlphaComponent(0.35) : Theme.cardBorder).setStroke()
+            frame.stroke()
         }
         super.draw(dirtyRect)
     }

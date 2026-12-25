@@ -220,57 +220,15 @@ struct CompanionChatClient: Sendable {
         self.lines = lines
     }
 
-    private struct Message: Encodable { let role: String; let content: String }
-
-    private struct Body: Encodable {
-        let model: String
-        let messages: [Message]
-        let stream: Bool
-        let temperature: Double?
-        let maxTokens: Int?
-
-        enum CodingKeys: String, CodingKey {
-            case model, messages, stream, temperature
-            case maxTokens = "max_tokens"
-        }
-
-        func encode(to encoder: any Encoder) throws {
-            var container = encoder.container(keyedBy: CodingKeys.self)
-            try container.encode(model, forKey: .model)
-            try container.encode(messages, forKey: .messages)
-            try container.encode(stream, forKey: .stream)
-            try container.encodeIfPresent(temperature, forKey: .temperature)
-            try container.encodeIfPresent(maxTokens, forKey: .maxTokens)
-        }
-    }
-
-    private struct Reply: Decodable {
-        struct Choice: Decodable {
-            struct Content: Decodable { let content: String? }
-            let message: Content?
-        }
-        let choices: [Choice]?
-    }
-
-    /// Thinking models spend tokens before they speak, so a model on this Mac gets room.
-    static func tokenLimit(local: Bool) -> Int { local ? 4096 : 400 }
+    /// Thinking models spend tokens before they speak, so there is more room than her line needs.
+    static func tokenLimit(local: Bool) -> Int { local ? 4096 : 2048 }
 
     func makeRequest(_ messages: [(role: String, content: String)], endpoint: URL, model: String, key: String?,
                      minimal: Bool = false, stream: Bool = false) throws -> URLRequest {
-        let body = Body(model: model, messages: messages.map { Message(role: $0.role, content: $0.content) },
-                        stream: stream,
-                        temperature: minimal ? nil : 0.8,
-                        maxTokens: minimal ? nil : Self.tokenLimit(local: AIEndpoint.isLocal(endpoint)))
-        var request = URLRequest(url: endpoint)
-        request.httpMethod = "POST"
-        request.setValue("application/json", forHTTPHeaderField: "Content-Type")
-        request.setValue(stream ? "text/event-stream" : "application/json", forHTTPHeaderField: "Accept")
-        request.setValue("DDReader", forHTTPHeaderField: "User-Agent")
-        if let key, !key.isEmpty {
-            request.setValue("Bearer \(key)", forHTTPHeaderField: "Authorization")
-        }
-        request.httpBody = try JSONEncoder().encode(body)
-        return request
+        let turns = messages.map { AssistantTurn(role: AssistantTurn.Role(rawValue: $0.role) ?? .user, content: $0.content) }
+        return try AIWire.request(.init(turns: turns, model: model, stream: stream, temperature: 0.8,
+                                        limit: Self.tokenLimit(local: AIEndpoint.isLocal(endpoint)), brief: true, minimal: minimal),
+                                  endpoint: endpoint, key: key)
     }
 
     func reply(_ messages: [(role: String, content: String)], endpoint: URL, model: String, key: String?) async throws -> String {
@@ -292,12 +250,9 @@ struct CompanionChatClient: Sendable {
             throw AIError.from(error, local: AIEndpoint.isLocal(endpoint))
         }
         try AIError.check(status: response.status)
-        guard let reply = try? JSONDecoder().decode(Reply.self, from: response.data), let choices = reply.choices else {
-            throw AIError.malformed
-        }
-        let text = OpenAICompatibleExplainer.clean(choices.first?.message?.content ?? "")
-        guard !text.isEmpty else { throw AIError.emptyReply }
-        return text
+        var reader = AIReplyReader(AIWire(endpoint))
+        try reader.take(whole: String(decoding: response.data, as: UTF8.self))
+        return OpenAICompatibleExplainer.clean(try reader.reply().text)
     }
 }
 
@@ -338,8 +293,7 @@ extension CompanionChatClient {
                                       minimal: minimal, stream: true)
         var status = 0
         var eventStream = false
-        var raw = ""
-        var finish: String?
+        var reader = AIReplyReader(AIWire(endpoint))
         var plain: [String] = []
         for try await event in lines.stream(request) {
             try Task.checkCancellation()
@@ -353,32 +307,15 @@ extension CompanionChatClient {
                     plain.append(line)
                     continue
                 }
-                switch try CompanionSSE.parse(line) {
-                case let .text(piece):
-                    guard !piece.isEmpty else { continue }
-                    raw += piece
-                    continuation.yield(raw)
-                case let .finish(reason):
-                    finish = reason
-                case .done:
-                    break
-                case .ignore:
-                    continue
-                }
+                if try reader.take(line) { continuation.yield(reader.text) }
             }
         }
         try AIError.check(status: status)
         if !eventStream {
-            let data = Data(plain.joined(separator: "\n").utf8)
-            guard let reply = try? JSONDecoder().decode(Reply.self, from: data), let choices = reply.choices else {
-                throw AIError.malformed
-            }
-            raw = choices.first?.message?.content ?? ""
-            if !raw.isEmpty { continuation.yield(raw) }
+            try reader.take(whole: plain.joined(separator: "\n"))
+            if !reader.text.isEmpty { continuation.yield(reader.text) }
         }
-        if OpenAICompatibleExplainer.clean(raw).isEmpty {
-            throw finish == "length" ? AIError.outOfTokens : AIError.emptyReply
-        }
+        _ = try reader.reply()
     }
 }
 
