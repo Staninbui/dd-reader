@@ -185,9 +185,10 @@ final class CompanionBubble: NSObject, NSTextFieldDelegate {
         // The balloon is white in light and dark mode, so the gray is fixed too: 6.9:1 on it.
         preview.font = .systemFont(ofSize: 10.5)
         preview.textColor = NSColor(white: 0.38, alpha: 1)
-        // Everything that goes out is named, so a long line takes a second row instead of dots.
-        preview.lineBreakMode = .byCharWrapping
-        preview.maximumNumberOfLines = 2
+        // Everything that goes out is named, so a long line takes more rows instead of dots,
+        // and a number or an address is not cut in two.
+        preview.lineBreakMode = .byWordWrapping
+        preview.maximumNumberOfLines = 3
         preview.isSelectable = false
         preview.isHidden = true
         balloon.addSubview(preview)
@@ -270,7 +271,7 @@ final class CompanionBubble: NSObject, NSTextFieldDelegate {
         panel.makeFirstResponder(field)
     }
 
-    /// One row or two of the send preview.
+    /// One to three rows of the send preview.
     static func previewHeight(_ line: String) -> CGFloat {
         let width = maxWidth - 3 - ComicBubbleView.padding.left - ComicBubbleView.padding.right
         // A label keeps two points free on each side.
@@ -338,8 +339,9 @@ final class CompanionBubble: NSObject, NSTextFieldDelegate {
     func show(_ extras: Extras) {
         guard mode == .line, let parent = panel.parent else { return }
         layOut(extras, parent: parent)
-        // Time to read the new row, too.
-        if hideAt != nil { hideAt = Date().addingTimeInterval(4) }
+        // Time to read the new row, and to press what is still there.
+        let left = extras.verdict || extras.notes.contains(where: \.canUndo)
+        if hideAt != nil { hideAt = Date().addingTimeInterval(left ? Self.extrasTime : 4) }
     }
 
     static let extraRow: CGFloat = 20
