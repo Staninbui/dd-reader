@@ -338,20 +338,33 @@ struct AppLanguageTests {
 
     // MARK: Layout
 
-    /// The windows a reader sees first can be built in every language, and nothing in them is wider than its room.
+    /// In the narrowest sidebar the two 问 buttons go down to their pictures; with room they show their words.
     @Test func theSelectionButtonsFitANarrowSidebar() {
         _ = NSApplication.shared
         for language in AppLanguage.allCases {
             inLanguage(language) {
                 let bar = PreviewBar(reader: Reader())
-                bar.frame = CGRect(x: 0, y: 0, width: 256, height: 400)
-                bar.layoutSubtreeIfNeeded()
-                bar.setFrameSize(CGSize(width: 256, height: 401))
-                bar.layoutSubtreeIfNeeded()
+                // Held by its two sides, the way the sidebar holds it.
+                let sidebar = NSView(frame: CGRect(x: 0, y: 0, width: 280, height: 600))
+                bar.translatesAutoresizingMaskIntoConstraints = false
+                sidebar.addSubview(bar)
+                NSLayoutConstraint.activate([
+                    bar.leadingAnchor.constraint(equalTo: sidebar.leadingAnchor, constant: 12),
+                    bar.trailingAnchor.constraint(equalTo: sidebar.trailingAnchor, constant: -12),
+                    bar.topAnchor.constraint(equalTo: sidebar.topAnchor, constant: 10)
+                ])
+                func lay(width: CGFloat) {
+                    sidebar.setFrameSize(CGSize(width: width, height: 600))
+                    bar.needsLayout = true
+                    sidebar.layoutSubtreeIfNeeded()
+                }
+                lay(width: 280)
+                #expect(abs(bar.bounds.width - 256) < 1, "\(language): \(bar.bounds.width)")
                 #expect(bar.askButton.imagePosition == .imageOnly, "\(language)")
-                bar.setFrameSize(CGSize(width: 520, height: 400))
-                bar.layoutSubtreeIfNeeded()
+                #expect(bar.assistantButton.imagePosition == .imageOnly, "\(language)")
+                lay(width: 520)
                 #expect(bar.askButton.imagePosition == .imageLeading, "\(language)")
+                #expect(bar.assistantButton.imagePosition == .noImage, "\(language)")
             }
         }
     }
