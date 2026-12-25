@@ -62,23 +62,33 @@ struct AIServiceSettings: Codable, Equatable, Sendable {
     struct Preset: Sendable {
         let title: String
         let settings: AIServiceSettings
+        /// Where the reader makes a key, on the service's own site.
+        let keyPage: String
     }
 
-    /// Cloud starting points. The model is only a suggestion: the settings window
-    /// lists the models the service actually offers.
+    /// The cloud services on offer, for DD助手 and for AI 解释 alike. The model is only a
+    /// suggestion: the service lists the ones it actually has.
     static let cloudPresets: [Preset] = [
-        Preset(title: "DeepSeek", settings: .init(baseURL: "https://api.deepseek.com", model: "deepseek-chat")),
-        Preset(title: "OpenAI", settings: .init(baseURL: "https://api.openai.com/v1", model: "gpt-4o-mini")),
-        Preset(title: "OpenRouter", settings: .init(baseURL: "https://openrouter.ai/api/v1", model: ""))
+        Preset(title: "ChatGPT", settings: .init(baseURL: "https://api.openai.com/v1", model: "gpt-6.2-sol"),
+               keyPage: "https://platform.openai.com/api-keys"),
+        Preset(title: "Gemini", settings: .init(baseURL: "https://generativelanguage.googleapis.com/v1beta/openai",
+                                                model: "gemini-3.8-flash"),
+               keyPage: "https://aistudio.google.com/apikey"),
+        Preset(title: "Claude", settings: .init(baseURL: "https://api.anthropic.com/v1", model: "claude-sonnet-5-6"),
+               keyPage: "https://platform.claude.com/settings/keys"),
+        Preset(title: "OpenRouter", settings: .init(baseURL: "https://openrouter.ai/api/v1", model: ""),
+               keyPage: "https://openrouter.ai/settings/keys")
+    ]
+
+    /// No longer on offer. It keeps its name and keeps working for a reader who has a key for it.
+    static let earlierPresets: [Preset] = [
+        Preset(title: "DeepSeek", settings: .init(baseURL: "https://api.deepseek.com", model: "deepseek-chat"),
+               keyPage: "https://platform.deepseek.com/api_keys")
     ]
 
     /// Servers that run models on this Mac, at their default ports. 127.0.0.1 rather than
     /// localhost, because some of them listen on IPv4 only.
-    static let localServers: [(name: String, baseURL: String)] = [
-        ("Ollama", "http://127.0.0.1:11434/v1"),
-        ("LM Studio", "http://127.0.0.1:1234/v1"),
-        ("llama.cpp", "http://127.0.0.1:8080/v1")
-    ]
+    static let localServers: [(name: String, baseURL: String)] = [("Ollama", "http://127.0.0.1:11434/v1")]
 
     /// A service on this Mac: requests never leave it and cost nothing per query.
     var isLocal: Bool { (try? AIEndpoint.chatURL(from: baseURL)).map(AIEndpoint.isLocal) ?? false }
@@ -91,7 +101,7 @@ struct AIServiceSettings: Codable, Equatable, Sendable {
 
 enum AIEndpoint {
     /// Accepts a base such as `https://api.deepseek.com` or `https://api.openai.com/v1`,
-    /// or the full `/chat/completions` address. Plain http is allowed only for this Mac,
+    /// or the full address, whose end says how the service speaks. Plain http is allowed only for this Mac,
     /// so a key never travels unencrypted.
     static func chatURL(from base: String) throws -> URL {
         var text = base.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -106,17 +116,24 @@ enum AIEndpoint {
         guard scheme == "https" || (scheme == "http" && isLocal(host: host)) else {
             throw scheme == "http" ? AIError.insecureBaseURL : AIError.invalidBaseURL
         }
-        if !text.hasSuffix("/chat/completions") { text += "/chat/completions" }
+        if let home = AIWire.homes[host.lowercased()] {
+            if let known = AIWire.allCases.first(where: { text.hasSuffix($0.path) }) { text.removeLast(known.path.count) }
+            if URLComponents(string: text)?.path.isEmpty ?? true { text += home.root }
+            text += home.wire.path
+        } else if !AIWire.allCases.contains(where: { text.hasSuffix($0.path) }) {
+            text += AIWire.chat.path
+        }
         guard let url = URL(string: text) else { throw AIError.invalidBaseURL }
         return url
     }
 
-    /// `GET {base}/models`, the OpenAI-compatible model list.
+    /// `GET {base}/models`, the model list. Claude's has the same shape as OpenAI's.
     static func modelsURL(from base: String) throws -> URL {
-        let chat = try chatURL(from: base).absoluteString
-        guard let url = URL(string: String(chat.dropLast("/chat/completions".count)) + "/models") else {
-            throw AIError.invalidBaseURL
-        }
+        let chat = try chatURL(from: base)
+        let wire = AIWire(chat)
+        // Claude's list comes in pages of twenty unless it is asked for more.
+        let list = String(chat.absoluteString.dropLast(wire.path.count)) + "/models" + (wire == .messages ? "?limit=1000" : "")
+        guard let url = URL(string: list) else { throw AIError.invalidBaseURL }
         return url
     }
 
@@ -300,6 +317,10 @@ enum AIError: Error, Equatable, Sendable {
     case malformed
     case emptyReply
     case outOfTokens
+    /// The model or the service declined to answer.
+    case refused
+    /// The service broke off with an error of its own.
+    case interrupted
 
     static func check(status: Int) throws {
         switch status {
@@ -325,7 +346,7 @@ enum AIError: Error, Equatable, Sendable {
     /// Fixed wording only. Server error bodies are never shown, because some echo part of the key.
     var message: String {
         switch self {
-        case .invalidBaseURL: "服务地址不对。示例：https://api.deepseek.com 或 http://localhost:11434/v1。"
+        case .invalidBaseURL: "服务地址不对。示例：https://api.openai.com/v1 或 http://localhost:11434/v1。"
         case .insecureBaseURL: "只有本机服务（localhost）可以用 http，其他地址请用 https，以免 key 明文传输。"
         case .missingModel: "还没有填写模型名称。"
         case .missingKey: "还没有为这个云端服务保存 API key。请在「AI 解释设置」里填写。"
@@ -333,14 +354,16 @@ enum AIError: Error, Equatable, Sendable {
         case .unauthorized: "服务拒绝了这个 API key（401/403）。请检查 key 是否正确或已过期。"
         case .paymentRequired: "服务提示余额不足（402）。请到服务商后台查看。"
         case .notFound: "服务地址或模型名称不对（404）。"
-        case .badRequest: "服务拒绝了请求（400）。常见原因是模型名称不对。"
+        case .badRequest: "服务拒绝了请求（400）。常见原因是模型名称不对，或者 key 已经失效。"
         case .rateLimited: "请求太频繁或额度用完（429），稍后再试。"
         case let .server(code): "服务暂时出错（\(code)），稍后再试。"
         case let .http(code): "服务返回了意外的状态（\(code)）。"
         case .timeout: "等待太久没有回复，可以再试一次。"
-        case let .offline(local): local ? "连不上本机服务。Ollama 或 LM Studio 是否已经在运行？" : "连不上服务，请检查网络或服务地址。"
+        case let .offline(local): local ? "连不上本机服务。Ollama 是否已经打开？" : "连不上服务，请检查网络或服务地址。"
         case .malformed: "服务的回复格式不对。这个地址是否兼容 OpenAI 的 chat/completions 接口？"
         case .emptyReply: "服务没有返回内容，可以再试一次。"
+        case .refused: "模型按它自己的规则没有回答。可以换个问法，或者换一个模型。"
+        case .interrupted: "服务中途出错了，可以再问一次。"
         case .outOfTokens: "模型还在思考时就用完了长度上限，没给出回答。可以少选一些文字再试，或换一个不带思考过程的模型。"
         }
     }
@@ -378,7 +401,7 @@ protocol AIExplaining: Sendable {
     func explain(_ request: ExplainRequest, endpoint: URL, model: String, key: String?) async throws -> String
 }
 
-/// Any service that speaks OpenAI's chat/completions: DeepSeek, OpenAI, Ollama and others.
+/// Asks any service of the reader's for an explanation, in one piece.
 struct OpenAICompatibleExplainer: AIExplaining {
     private let transport: any AIHTTPTransport
 
@@ -411,44 +434,6 @@ struct OpenAICompatibleExplainer: AIExplaining {
                                   options: [.regularExpression, .caseInsensitive])
     }
 
-    private struct Message: Codable { let role: String; let content: String }
-
-    private struct Body: Encodable {
-        let model: String
-        let messages: [Message]
-        let stream = false
-        let temperature: Double?
-        let maxTokens: Int?
-
-        enum CodingKeys: String, CodingKey {
-            case model, messages, stream, temperature
-            case maxTokens = "max_tokens"
-        }
-
-        func encode(to encoder: any Encoder) throws {
-            var container = encoder.container(keyedBy: CodingKeys.self)
-            try container.encode(model, forKey: .model)
-            try container.encode(messages, forKey: .messages)
-            try container.encode(stream, forKey: .stream)
-            try container.encodeIfPresent(temperature, forKey: .temperature)
-            try container.encodeIfPresent(maxTokens, forKey: .maxTokens)
-        }
-    }
-
-    private struct Reply: Decodable {
-        struct Choice: Decodable {
-            struct Content: Decodable { let content: String? }
-            let message: Content?
-            let finishReason: String?
-
-            enum CodingKeys: String, CodingKey {
-                case message
-                case finishReason = "finish_reason"
-            }
-        }
-        let choices: [Choice]?
-    }
-
     /// Room for the answer. Reasoning models (Qwen3, DeepSeek-R1 and others) count their
     /// thinking against this limit too, so a small limit cuts the answer off mid-sentence.
     /// A model on this Mac costs nothing per token, so it gets far more room.
@@ -458,21 +443,11 @@ struct OpenAICompatibleExplainer: AIExplaining {
 
     func makeRequest(_ request: ExplainRequest, endpoint: URL, model: String, key: String?,
                      minimal: Bool = false) throws -> URLRequest {
-        let body = Body(model: model,
-                        messages: [Message(role: "system", content: Self.systemPrompt),
-                                   Message(role: "user", content: Self.userMessage(for: request))],
-                        temperature: minimal ? nil : 0.3,
-                        maxTokens: minimal ? nil : Self.tokenLimit(local: AIEndpoint.isLocal(endpoint)))
-        var urlRequest = URLRequest(url: endpoint)
-        urlRequest.httpMethod = "POST"
-        urlRequest.setValue("application/json", forHTTPHeaderField: "Content-Type")
-        urlRequest.setValue("application/json", forHTTPHeaderField: "Accept")
-        urlRequest.setValue("DDReader", forHTTPHeaderField: "User-Agent")
-        if let key, !key.isEmpty {
-            urlRequest.setValue("Bearer \(key)", forHTTPHeaderField: "Authorization")
-        }
-        urlRequest.httpBody = try JSONEncoder().encode(body)
-        return urlRequest
+        let turns = [AssistantTurn(role: .system, content: Self.systemPrompt),
+                     AssistantTurn(role: .user, content: Self.userMessage(for: request))]
+        return try AIWire.request(.init(turns: turns, model: model, stream: false, temperature: 0.3,
+                                        limit: Self.tokenLimit(local: AIEndpoint.isLocal(endpoint)), minimal: minimal),
+                                  endpoint: endpoint, key: key)
     }
 
     func explain(_ request: ExplainRequest, endpoint: URL, model: String, key: String?) async throws -> String {
@@ -496,13 +471,10 @@ struct OpenAICompatibleExplainer: AIExplaining {
         }
         let (data, status) = response
         try AIError.check(status: status)
-        guard let reply = try? JSONDecoder().decode(Reply.self, from: data), let choices = reply.choices else {
-            throw AIError.malformed
-        }
-        let truncated = choices.first?.finishReason == "length"
-        let text = Self.clean(choices.first?.message?.content ?? "")
-        guard !text.isEmpty else { throw truncated ? AIError.outOfTokens : AIError.emptyReply }
-        return truncated ? text + Self.truncationNote : text
+        var reader = AIReplyReader(AIWire(endpoint))
+        try reader.take(whole: String(decoding: data, as: UTF8.self))
+        let reply = try reader.reply()
+        return Self.clean(reply.text) + (reply.cut ? Self.truncationNote : "")
     }
 
     /// Reasoning models served through Ollama and others put their notes in <think> blocks.
@@ -557,9 +529,12 @@ struct AIModelCatalog: Sendable {
         let url = try AIEndpoint.modelsURL(from: base)
         let local = AIEndpoint.isLocal(url)
         do {
-            let data = try await get(url, key: key, local: local)
+            let data = try await get(url, key: key, local: local, wire: AIWire(AIEndpoint.chatURL(from: base)))
             if let list = try? JSONDecoder().decode(OpenAIList.self, from: data) {
-                return Self.chatModels(list.data.map(\.id))
+                var names = list.data.map(\.id)
+                // Gemini writes `models/` in front of every name.
+                if AIWire.isGemini(url) { names = names.map { $0.hasPrefix("models/") ? String($0.dropFirst(7)) : $0 } }
+                return Self.chatModels(local ? names.filter(Self.runsHere) : names)
             }
             if !local { throw AIError.malformed }
         } catch AIError.notFound where local {
@@ -568,7 +543,23 @@ struct AIModelCatalog: Sendable {
         guard let tags = AIEndpoint.ollamaTagsURL(for: url) else { throw AIError.malformed }
         let data = try await get(tags, key: nil, local: true)
         guard let reply = try? JSONDecoder().decode(OllamaTags.self, from: data) else { throw AIError.malformed }
-        return Self.chatModels(reply.models.map(\.name))
+        return Self.chatModels(reply.models.map(\.name).filter(Self.runsHere))
+    }
+
+    /// Ollama can pass some models on to its own servers. Those are not models of this Mac, and
+    /// what is read here must not leave it under that name.
+    static func runsHere(_ name: String) -> Bool {
+        let name = name.lowercased()
+        return !name.hasSuffix("-cloud") && !name.hasSuffix(":cloud")
+    }
+
+    /// Whether the service takes the key. Most say so when asked for their models, but OpenRouter
+    /// shows its list to anyone.
+    func check(base: String, key: String) async throws {
+        let chat = try AIEndpoint.chatURL(from: base)
+        guard AIWire.isOpenRouter(chat),
+              let url = URL(string: String(chat.absoluteString.dropLast(AIWire(chat).path.count)) + "/key") else { return }
+        _ = try await get(url, key: key, local: false)
     }
 
     /// Asks each default local port at once. Only this Mac is contacted.
@@ -589,13 +580,11 @@ struct AIModelCatalog: Sendable {
         }
     }
 
-    private func get(_ url: URL, key: String?, local: Bool) async throws -> Data {
+    private func get(_ url: URL, key: String?, local: Bool, wire: AIWire = .chat) async throws -> Data {
         var request = URLRequest(url: url)
         request.setValue("application/json", forHTTPHeaderField: "Accept")
         request.setValue("DDReader", forHTTPHeaderField: "User-Agent")
-        if let key, !key.isEmpty {
-            request.setValue("Bearer \(key)", forHTTPHeaderField: "Authorization")
-        }
+        wire.sign(&request, key: key)
         let response: (data: Data, status: Int)
         do {
             response = try await transport.send(request)

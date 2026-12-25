@@ -112,6 +112,8 @@ struct AssistantToolCall: Equatable, Sendable {
     let name: String
     /// The arguments exactly as the model wrote them, as JSON text.
     let arguments: String
+    /// What the service attached to the call and wants back with it, as JSON text.
+    var extra: String?
 
     /// The arguments as an object; a model that writes broken JSON gets an empty one.
     var values: [String: Any] {
@@ -133,6 +135,9 @@ struct AssistantTurn: Equatable, Sendable {
     var calls: [AssistantToolCall] = []
     /// Which call a tool's answer belongs to.
     var callID: String?
+    /// What the service wrote, in its own form, as JSON text. Some services want their sealed
+    /// thinking back with a tool's answer.
+    var native: String?
 }
 
 // MARK: - Client
@@ -150,6 +155,10 @@ struct AssistantClient: Sendable {
     struct Reply: Equatable, Sendable {
         var text: String
         var calls: [AssistantToolCall]
+        /// See `AssistantTurn.native`.
+        var native: String?
+        /// The length limit ended it.
+        var cut = false
     }
 
     private let lines: any AILineTransport
@@ -162,49 +171,9 @@ struct AssistantClient: Sendable {
 
     func makeRequest(_ turns: [AssistantTurn], tools: [AssistantTool], endpoint: URL, model: String, key: String?,
                      minimal: Bool = false) throws -> URLRequest {
-        var body: [String: Any] = [
-            "model": model,
-            "stream": true,
-            "messages": turns.map(Self.encode)
-        ]
-        if !minimal {
-            body["temperature"] = 0.3
-            body["max_tokens"] = Self.tokenLimit(local: AIEndpoint.isLocal(endpoint))
-        }
-        if !tools.isEmpty {
-            body["tools"] = tools.map { tool -> [String: Any] in
-                let parameters = (try? JSONSerialization.jsonObject(with: Data(tool.parameters.utf8))) ?? [String: Any]()
-                return ["type": "function",
-                        "function": ["name": tool.rawValue, "description": tool.purpose, "parameters": parameters] as [String: Any]]
-            }
-        }
-        // DeepSeek thinks by default and then refuses a request with tools unless all earlier
-        // thinking is sent back. Answers about a page do not need it.
-        if endpoint.host?.lowercased() == "api.deepseek.com" {
-            body["thinking"] = ["type": "disabled"]
-        }
-        var request = URLRequest(url: endpoint)
-        request.httpMethod = "POST"
-        request.setValue("application/json", forHTTPHeaderField: "Content-Type")
-        request.setValue("text/event-stream", forHTTPHeaderField: "Accept")
-        request.setValue("DDReader", forHTTPHeaderField: "User-Agent")
-        if let key, !key.isEmpty {
-            request.setValue("Bearer \(key)", forHTTPHeaderField: "Authorization")
-        }
-        request.httpBody = try JSONSerialization.data(withJSONObject: body, options: [.sortedKeys])
-        return request
-    }
-
-    private static func encode(_ turn: AssistantTurn) -> [String: Any] {
-        var message: [String: Any] = ["role": turn.role.rawValue, "content": turn.content]
-        if !turn.calls.isEmpty {
-            message["tool_calls"] = turn.calls.map { call -> [String: Any] in
-                ["id": call.id, "type": "function",
-                 "function": ["name": call.name, "arguments": call.arguments] as [String: Any]]
-            }
-        }
-        if let callID = turn.callID { message["tool_call_id"] = callID }
-        return message
+        try AIWire.request(.init(turns: turns, tools: tools, model: model, temperature: 0.3,
+                                 limit: Self.tokenLimit(local: AIEndpoint.isLocal(endpoint)), minimal: minimal),
+                           endpoint: endpoint, key: key)
     }
 
     /// Cancelling the task that reads the stream closes the connection.
@@ -231,24 +200,24 @@ struct AssistantClient: Sendable {
 
     private func answer(_ turns: [AssistantTurn], tools: [AssistantTool], endpoint: URL, model: String, key: String?,
                         onText: @Sendable (String) -> Void) async throws -> Reply {
+        let wire = AIWire(endpoint)
+        let request = try makeRequest(turns, tools: tools, endpoint: endpoint, model: model, key: key)
         do {
-            let request = try makeRequest(turns, tools: tools, endpoint: endpoint, model: model, key: key)
-            return try await read(request, onText: onText)
+            return try await read(request, wire: wire, onText: onText)
         } catch AIError.badRequest {
             try Task.checkCancellation()
             // Some models refuse a temperature or a length limit.
-            let request = try makeRequest(turns, tools: tools, endpoint: endpoint, model: model, key: key, minimal: true)
-            return try await read(request, onText: onText)
+            let bare = try makeRequest(turns, tools: tools, endpoint: endpoint, model: model, key: key, minimal: true)
+            guard bare.httpBody != request.httpBody else { throw AIError.badRequest }
+            return try await read(bare, wire: wire, onText: onText)
         }
     }
 
-    private func read(_ request: URLRequest, onText: @Sendable (String) -> Void) async throws -> Reply {
+    private func read(_ request: URLRequest, wire: AIWire, onText: @Sendable (String) -> Void) async throws -> Reply {
         var status = 0
         var eventStream = false
         var plain: [String] = []
-        var raw = ""
-        var finish: String?
-        var parts = AssistantCallParts()
+        var reader = AIReplyReader(wire)
         for try await event in lines.stream(request) {
             try Task.checkCancellation()
             switch event {
@@ -260,29 +229,16 @@ struct AssistantClient: Sendable {
                     plain.append(line)
                     continue
                 }
-                guard let chunk = try AssistantChunk.parse(line) else { continue }
-                if !chunk.text.isEmpty {
-                    raw += chunk.text
-                    onText(raw)
-                }
-                parts.add(chunk.calls)
-                if let reason = chunk.finish { finish = reason }
+                if try reader.take(line) { onText(reader.text) }
             }
         }
         try AIError.check(status: status)
         if !eventStream {
             // A service that ignored `stream` answers in one piece.
-            guard let chunk = try AssistantChunk.whole(plain.joined(separator: "\n")) else { throw AIError.malformed }
-            raw = chunk.text
-            if !raw.isEmpty { onText(raw) }
-            parts.add(chunk.calls)
-            finish = chunk.finish
+            try reader.take(whole: plain.joined(separator: "\n"))
+            if !reader.text.isEmpty { onText(reader.text) }
         }
-        let calls = parts.finished
-        if calls.isEmpty, OpenAICompatibleExplainer.clean(raw).isEmpty {
-            throw finish == "length" ? AIError.outOfTokens : AIError.emptyReply
-        }
-        return Reply(text: raw, calls: calls)
+        return try reader.reply()
     }
 }
 
@@ -293,6 +249,7 @@ struct AssistantChunk: Equatable, Sendable {
         var id: String?
         var name: String?
         var arguments: String
+        var extra: String?
     }
 
     var text = ""
@@ -329,7 +286,8 @@ struct AssistantChunk: Equatable, Sendable {
                 arguments = String(decoding: data, as: UTF8.self)
             }
             chunk.calls.append(Call(index: (item["index"] as? NSNumber)?.intValue ?? position,
-                                    id: item["id"] as? String, name: function["name"] as? String, arguments: arguments))
+                                    id: item["id"] as? String, name: function["name"] as? String, arguments: arguments,
+                                    extra: (item["extra_content"] as? [String: Any]).map(AIWire.text)))
         }
         return chunk
     }
@@ -351,6 +309,7 @@ struct AssistantCallParts {
                     parts[index]?.arguments += call.arguments
                     if known.id == nil { parts[index]?.id = call.id }
                     if known.name == nil { parts[index]?.name = call.name }
+                    if known.extra == nil { parts[index]?.extra = call.extra }
                 }
             } else {
                 parts[index] = call
@@ -362,7 +321,8 @@ struct AssistantCallParts {
         parts.keys.sorted().compactMap { index in
             guard let part = parts[index], let name = part.name, !name.isEmpty else { return nil }
             let id = part.id.flatMap { $0.isEmpty ? nil : $0 } ?? "call_\(index)"
-            return AssistantToolCall(id: id, name: name, arguments: part.arguments.isEmpty ? "{}" : part.arguments)
+            return AssistantToolCall(id: id, name: name, arguments: part.arguments.isEmpty ? "{}" : part.arguments,
+                                     extra: part.extra)
         }
     }
 }

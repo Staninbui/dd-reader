@@ -73,7 +73,17 @@ private struct ListedModels: AIHTTPTransport {
     var key: String?
     func send(_ request: URLRequest) async throws -> (Data, Int) {
         guard let key else { throw URLError(.cannotConnectToHost) }
-        guard request.value(forHTTPHeaderField: "Authorization") == "Bearer \(key)" else { return (Data("{}".utf8), 401) }
+        let sent = request.value(forHTTPHeaderField: "x-api-key") ?? request.value(forHTTPHeaderField: "Authorization")
+        guard sent == key || sent == "Bearer \(key)" else { return (Data("{}".utf8), 401) }
+        return (Data(json(["data": names.map { ["id": $0] }]).utf8), 200)
+    }
+}
+
+/// Ollama on this Mac: nil when it is not running.
+private struct LocalModels: AIHTTPTransport {
+    var names: [String]?
+    func send(_ request: URLRequest) async throws -> (Data, Int) {
+        guard let names, request.url?.port == 11434 else { throw URLError(.cannotConnectToHost) }
         return (Data(json(["data": names.map { ["id": $0] }]).utf8), 200)
     }
 }
@@ -192,7 +202,7 @@ private struct Bench {
     let keys: HeldKeys
 
     init(_ answers: [ScriptedLines.Answer], base: String? = "http://127.0.0.1:11434/v1", key: String? = nil,
-         inLibrary: Bool = false, listed: ListedModels = ListedModels(names: [])) {
+         inLibrary: Bool = false, listed: ListedModels = ListedModels(names: []), onThisMac: [String]? = nil) {
         let dir = FileManager.default.temporaryDirectory.appendingPathComponent("DD-assistant-\(UUID().uuidString)")
         lines = ScriptedLines(answers)
         memory = UserMemoryStore(storageURL: dir.appendingPathComponent("memory.json"))
@@ -205,7 +215,9 @@ private struct Bench {
         session = AssistantSession(client: AssistantClient(lines: lines), store: store, settings: settings,
                                    ownModel: AISettingsStore(storageURL: dir.appendingPathComponent("own.json")),
                                    keys: keys, online: online, memory: memory, catalog: AIModelCatalog(transport: listed),
-                                   probe: AIModelCatalog(transport: ListedModels(names: [])))
+                                   probe: AIModelCatalog(transport: LocalModels(names: onThisMac)))
+        // What is installed on the Mac that runs the tests must not matter.
+        session.models.findOllamaApp = { nil }
         host.inLibrary = inLibrary
         host.onPlace = { [session] in session.bookChanged() }
         session.host = host
@@ -651,35 +663,94 @@ struct AssistantSessionTests {
     // MARK: Models and keys
 
     @Test func aKeyIsCheckedBeforeItIsKept() async throws {
-        let bench = Bench([says("好")], base: nil, listed: ListedModels(names: ["deepseek-chat", "deepseek-other"], key: "good"))
-        let service = AssistantModels.cloud[0]
+        let service = AssistantModels.cloud[1]
+        let bench = Bench([says("好")], base: nil, listed: ListedModels(names: [service.suggested, "other"], key: "good"))
+        let account = "generativelanguage.googleapis.com"
         #expect(bench.session.availability == .needsSetup)
         if case .failed = await bench.session.models.connect(service, key: "bad") {} else { Issue.record("a wrong key was taken") }
-        #expect(!bench.keys.hasKey(account: "api.deepseek.com"))
+        #expect(!bench.keys.hasKey(account: account))
         #expect(bench.session.availability == .needsSetup)
 
         #expect(await bench.session.models.connect(service, key: " good\n") == .ready)
-        #expect(try bench.keys.loadKey(account: "api.deepseek.com") == "good")
-        #expect(bench.session.models.model == "deepseek-chat")
+        #expect(try bench.keys.loadKey(account: account) == "good")
+        #expect(bench.session.models.model == service.suggested)
         #expect(bench.session.availability == .needsConsent)
         bench.online.setEnabled(.assistant, true)
         #expect(bench.session.availability == .ready)
         try await bench.ask("这一页讲什么？")
         #expect(bench.reply?.text == "好")
-        #expect(bench.lines.bodies.first?["model"] as? String == "deepseek-chat")
+        #expect(bench.lines.bodies.first?["model"] as? String == service.suggested)
     }
 
     @Test func aLongListLeavesTheChoiceToTheReader() async throws {
         let names = (1...30).map { "vendor\($0 % 3)/model-\($0)" } + ["openai/whisper-1"]
         let bench = Bench([], base: nil, listed: ListedModels(names: names, key: "k"))
-        #expect(await bench.session.models.connect(AssistantModels.cloud[2], key: "k") == .pickModel)
+        let router = AssistantModels.cloud[3]
+        #expect(await bench.session.models.connect(router, key: "k") == .pickModel)
         #expect(bench.session.models.model == nil)
-        guard case let .ready(listed) = bench.session.models.listing(AssistantModels.cloud[2]) else {
+        guard case let .ready(listed) = bench.session.models.listing(router) else {
             Issue.record("expected the models")
             return
         }
         #expect(listed.count == 30, "speech models are left out")
         #expect(AssistantModels.groups(listed).map(\.vendor).sorted() == ["vendor0", "vendor1", "vendor2"])
+    }
+
+    @Test func theFiveServicesAreAlwaysThere() async throws {
+        let bench = Bench([], base: nil)
+        let models = bench.session.models
+        let five = ["ChatGPT", "Gemini", "Claude", "OpenRouter", "Ollama"]
+        #expect(models.services.map(\.title) == five)
+        await models.findLocal()
+        #expect(models.services.map(\.title) == five, "also when nothing runs on this Mac")
+        #expect(models.local == .missing)
+        models.findOllamaApp = { URL(fileURLWithPath: "/Applications/Ollama.app") }
+        #expect(models.local == .closed)
+    }
+
+    @Test func ollamaIsReadyOnceItHasAModel() async throws {
+        let empty = Bench([], base: nil, onThisMac: [])
+        await empty.session.models.findLocal()
+        #expect(empty.session.models.local == .noModels)
+        let bench = Bench([], base: nil, onThisMac: ["qwen3:8b", "far:cloud"])
+        #expect(bench.session.models.local == .searching)
+        await bench.session.models.findLocal()
+        #expect(bench.session.models.local == .ready)
+        #expect(bench.session.models.listing(AssistantModels.ollama) == .ready(["qwen3:8b"]))
+    }
+
+    @Test func whatWasSetUpBeforeKeepsWorking() throws {
+        // A saved key for a service that is no longer on offer.
+        let withKey = Bench([], base: nil)
+        try withKey.keys.saveKey("k", account: "api.deepseek.com")
+        withKey.session.models.forgetWhatIsKnownAboutKeys()
+        #expect(withKey.session.models.services.map(\.title).last == "DeepSeek")
+        // The one in use, by its name, and one typed by hand.
+        #expect(Bench([], base: "https://api.deepseek.com").session.models.service?.title == "DeepSeek")
+        #expect(Bench([], base: "https://llm.example.org/v1").session.models.services.map(\.title).last == "llm.example.org")
+        #expect(Bench([], base: "http://127.0.0.1:1234/v1").session.models.service?.title == "本机 1234")
+        #expect(Bench([], base: "http://localhost:11434/v1").session.models.services.count == 5, "the same Ollama")
+    }
+
+    @Test func aToolRunsWithEachWayOfSpeaking() async throws {
+        let call = #"{"type":"tool_use","id":"t1","name":"search_book","input":{"query":"garden"}}"#
+        let bench = Bench([
+            ScriptedLines.Answer(lines: [
+                #"data: {"type":"content_block_start","index":0,"content_block":{"type":"thinking","thinking":"","signature":"seal"}}"#,
+                #"data: {"type":"content_block_start","index":1,"content_block":\#(call)}"#,
+                #"data: {"type":"message_delta","delta":{"stop_reason":"tool_use"}}"#
+            ]),
+            ScriptedLines.Answer(lines: [
+                #"data: {"type":"content_block_start","index":0,"content_block":{"type":"text","text":""}}"#,
+                #"data: {"type":"content_block_delta","index":0,"delta":{"type":"text_delta","text":"快了一倍 [[p3]]"}}"#,
+                #"data: {"type":"message_delta","delta":{"stop_reason":"end_turn"}}"#
+            ])
+        ], base: "http://127.0.0.1:11999/v1/messages")
+        try await bench.ask("结果怎么样？")
+        #expect(bench.reply?.text == "快了一倍 [[p3]]")
+        #expect(bench.reply?.steps.first?.contains("搜了全书") == true)
+        let second = json(bench.lines.bodies[1])
+        #expect(second.contains("seal") && second.contains("twice as fast"))
     }
 
     @Test func aChoiceHereLeavesTheOtherFeaturesAlone() throws {
@@ -898,6 +969,36 @@ struct AssistantWorkspaceTests {
         }
     }
 
+    @Test func theServicesStandAboveTheBoxUntilOneIsChosen() async throws {
+        _ = NSApplication.shared
+        let bench = Bench([], base: nil, inLibrary: true)
+        let panel = AssistantPanel(session: bench.session)
+        panel.frame = CGRect(x: 0, y: 0, width: 300, height: 640)
+        panel.layoutSubtreeIfNeeded()
+        func views<T: NSView>(_ type: T.Type, in root: NSView) -> [T] {
+            (root as? T).map { [$0] } ?? [] + root.subviews.flatMap { views(type, in: $0) }
+        }
+        for title in ["ChatGPT", "Gemini", "Claude", "OpenRouter", "Ollama"] {
+            let pill = try #require(views(AssistantPill.self, in: panel).first { $0.title == title }, "\(title)")
+            #expect(!pill.isHiddenOrHasHiddenAncestor)
+            #expect(pill.convert(pill.bounds, to: panel).maxX <= 300)
+        }
+        #expect(panel.modelButton.title == "选模型")
+        #expect(panel.modelButton.look == .calling)
+        let titles = panel.makeModelMenu().items.map(\.title)
+        #expect(titles.contains("Claude · 填 key…"))
+        #expect(titles.contains { $0.hasPrefix("Ollama · ") })
+        #expect(!titles.joined().contains("DeepSeek"))
+
+        // Pressing one asks for its key at once.
+        try #require(views(AssistantPill.self, in: panel).first { $0.title == "Claude" }).performClick(nil)
+        #expect(panel.keyCard != nil)
+
+        bench.session.models.choose("http://127.0.0.1:11434/v1", "qwen3:8b")
+        #expect(panel.modelButton.title == "qwen3:8b")
+        #expect(panel.modelButton.look == .framed)
+    }
+
     @Test func aMissingKeyIsAskedForInThePanel() async throws {
         let bench = Bench([], base: "https://api.deepseek.com", listed: ListedModels(names: ["deepseek-chat"], key: "good"))
         let panel = AssistantPanel(session: bench.session)
@@ -919,7 +1020,7 @@ struct AssistantWorkspaceTests {
         #expect(panel.modelButton.title == "deepseek-chat")
         let titles = panel.makeModelMenu().items.map(\.title)
         #expect(titles.contains("deepseek-chat"))
-        #expect(titles.contains("OpenAI · 填 key…"))
+        #expect(titles.contains("ChatGPT · 填 key…"))
         #expect(!titles.joined().contains("good"))
     }
 

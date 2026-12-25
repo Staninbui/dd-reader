@@ -586,7 +586,7 @@ final class AssistantSession {
             let said = OpenAICompatibleExplainer.clean(reply.text)
             if !said.isEmpty { last = said }
             guard !reply.calls.isEmpty else { return last }
-            turns.append(AssistantTurn(role: .assistant, content: said, calls: reply.calls))
+            turns.append(AssistantTurn(role: .assistant, content: said, calls: reply.calls, native: reply.native))
             for call in reply.calls {
                 var result = await carryOut(call, for: ask)
                 try Task.checkCancellation()

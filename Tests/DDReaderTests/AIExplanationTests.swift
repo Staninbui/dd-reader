@@ -174,8 +174,8 @@ struct AIExplanationTests {
     @Test func endpointAcceptsCommonBaseAddresses() throws {
         #expect(try AIEndpoint.chatURL(from: "https://api.deepseek.com").absoluteString
                 == "https://api.deepseek.com/chat/completions")
-        #expect(try AIEndpoint.chatURL(from: " https://api.openai.com/v1/ ").absoluteString
-                == "https://api.openai.com/v1/chat/completions")
+        #expect(try AIEndpoint.chatURL(from: " https://openrouter.ai/api/v1/ ").absoluteString
+                == "https://openrouter.ai/api/v1/chat/completions")
         #expect(try AIEndpoint.chatURL(from: "https://example.com/v1/chat/completions").absoluteString
                 == "https://example.com/v1/chat/completions")
         #expect(try AIEndpoint.chatURL(from: "http://localhost:11434/v1").absoluteString
@@ -510,6 +510,27 @@ struct AIExplanationTests {
         #expect(names == ["llama3.2:3b", "qwen2.5:7b"])
     }
 
+    @Test func modelsThatRunElsewhereAreNotCalledLocal() async throws {
+        let body = #"{"data":[{"id":"qwen3:8b"},{"id":"big-model:120b-cloud"},{"id":"other:cloud"}]}"#
+        let transport = RoutedTransport(["http://127.0.0.1:11434/v1/models": (200, body)])
+        let names = try await AIModelCatalog(transport: transport).models(base: "http://127.0.0.1:11434/v1", key: nil)
+        #expect(names == ["qwen3:8b"])
+    }
+
+    @Test func geminisNamesLoseTheirPrefix() async throws {
+        let base = "https://generativelanguage.googleapis.com/v1beta/openai"
+        let transport = RoutedTransport([base + "/models": (200, #"{"data":[{"id":"models/gemini-x"}]}"#)])
+        #expect(try await AIModelCatalog(transport: transport).models(base: base, key: secret) == ["gemini-x"])
+    }
+
+    @Test func aPublicModelListDoesNotVouchForAKey() async throws {
+        let transport = RoutedTransport(["https://openrouter.ai/api/v1/models": (200, #"{"data":[]}"#),
+                                         "https://openrouter.ai/api/v1/key": (401, "{}")])
+        await #expect(throws: AIError.unauthorized) {
+            try await AIModelCatalog(transport: transport).check(base: "https://openrouter.ai/api/v1", key: secret)
+        }
+    }
+
     @Test func cloudModelListSendsTheKeyOnlyThereAndReportsRefusals() async throws {
         let transport = RoutedTransport([
             "https://openrouter.ai/api/v1/models": (200, #"{"data":[{"id":"deepseek/deepseek-chat"}]}"#),
@@ -535,7 +556,9 @@ struct AIExplanationTests {
             "http://127.0.0.1:1234/v1/models": (200, #"{"data":[{"id":"qwen3-8b"}]}"#),
             "http://127.0.0.1:11434/v1/models": (200, #"{"data":[{"id":"gemma3:4b"}]}"#)
         ])
-        let found = await AIModelCatalog(transport: transport).detectLocalServers()
+        let found = await AIModelCatalog(transport: transport).detectLocalServers([
+            ("Ollama", "http://127.0.0.1:11434/v1"), ("LM Studio", "http://127.0.0.1:1234/v1"), ("off", "http://127.0.0.1:8080/v1")
+        ])
         #expect(found == [
             LocalServer(name: "Ollama", baseURL: "http://127.0.0.1:11434/v1", models: ["gemma3:4b"]),
             LocalServer(name: "LM Studio", baseURL: "http://127.0.0.1:1234/v1", models: ["qwen3-8b"])

@@ -42,9 +42,17 @@ final class AssistantModels {
             .appendingPathComponent("assistant-model.json")
     }
 
-    static let cloud: [Service] = zip(AIServiceSettings.cloudPresets, [
-        "https://platform.deepseek.com/api_keys", "https://platform.openai.com/api-keys", "https://openrouter.ai/settings/keys"
-    ]).map { Service(title: $0.title, baseURL: $0.settings.baseURL, suggested: $0.settings.model, keyPage: $1) }
+    private static func services(_ presets: [AIServiceSettings.Preset]) -> [Service] {
+        presets.map { Service(title: $0.title, baseURL: $0.settings.baseURL, suggested: $0.settings.model, keyPage: $0.keyPage) }
+    }
+
+    /// The services on offer: four that take the reader's own key, then the models of this Mac.
+    static let cloud = services(AIServiceSettings.cloudPresets)
+    static let ollama = Service(title: AIServiceSettings.localServers[0].name, baseURL: AIServiceSettings.localServers[0].baseURL)
+    private static let earlier = services(AIServiceSettings.earlierPresets)
+
+    /// Whether the models of this Mac can be used, and if not, what is missing.
+    enum LocalState: Equatable, Sendable { case searching, ready, noModels, closed, missing }
 
     private let shared: AISettingsStore
     private let own: AISettingsStore
@@ -58,6 +66,8 @@ final class AssistantModels {
     /// Whether a host has a key, remembered so that drawing the panel does not ask the Keychain.
     private var keyKnown: [String: Bool] = [:]
     private var refreshing: Task<Void, Never>?
+    /// Looks for Ollama on this Mac. Tests say what it finds.
+    var findOllamaApp: @MainActor () -> URL? = { AssistantModels.ollamaApp() }
     var onChange: (() -> Void)?
 
     init(shared: AISettingsStore, own: AISettingsStore, keys: any AIKeyStore, online: OnlineAccess,
@@ -108,20 +118,48 @@ final class AssistantModels {
         guard let first = try? AIEndpoint.chatURL(from: one), let second = try? AIEndpoint.chatURL(from: other) else {
             return one == other
         }
-        return first == second
+        func plain(_ url: URL) -> String { url.absoluteString.replacingOccurrences(of: "//localhost:", with: "//127.0.0.1:") }
+        return plain(first) == plain(second)
     }
 
-    /// Every service worth showing: this Mac's first, then the well-known ones, then one typed by hand.
+    /// The five on offer, then whatever else the reader set up before: a service with a saved key,
+    /// or one whose address was typed by hand. Nothing that works is taken away.
     var services: [Service] {
-        var out = localServers.map { Service(title: "\($0.name) · 本机", baseURL: $0.baseURL, suggested: $0.models.first ?? "") }
-        out += Self.cloud
+        var out = Self.cloud + [Self.ollama] + Self.earlier.filter { hasKey($0.baseURL) }
         for settings in [own.settings, shared.settings].compactMap({ $0 })
         where !settings.baseURL.isEmpty && !out.contains(where: { Self.same($0.baseURL, settings.baseURL) }) {
+            if let known = Self.earlier.first(where: { Self.same($0.baseURL, settings.baseURL) }) {
+                out.append(known)
+                continue
+            }
             let endpoint = try? AIEndpoint.chatURL(from: settings.baseURL)
-            let title = endpoint.map(CompanionSendPreview.serviceName(for:)) ?? settings.baseURL
-            out.append(Service(title: title, baseURL: settings.baseURL, suggested: settings.model))
+            out.append(Service(title: endpoint.map(Self.name(of:)) ?? settings.baseURL, baseURL: settings.baseURL,
+                               suggested: settings.model))
         }
         return out
+    }
+
+    /// `llm.example.org`, or `本机 1234` for another server on this Mac.
+    private nonisolated static func name(of endpoint: URL) -> String {
+        let name = CompanionSendPreview.serviceName(for: endpoint)
+        guard AIEndpoint.isLocal(endpoint), let port = endpoint.port else { return name }
+        return "\(name) \(port)"
+    }
+
+    var local: LocalState {
+        if let server = localServers.first(where: { Self.same($0.baseURL, Self.ollama.baseURL) }) {
+            return Self.chatOnly(server.models).isEmpty ? .noModels : .ready
+        }
+        guard searchedLocal else { return .searching }
+        return findOllamaApp() == nil ? .missing : .closed
+    }
+
+    /// The app, or the command where someone installed only that.
+    static func ollamaApp() -> URL? {
+        let home = FileManager.default.homeDirectoryForCurrentUser
+        return [URL(fileURLWithPath: "/Applications/Ollama.app"), home.appendingPathComponent("Applications/Ollama.app"),
+                URL(fileURLWithPath: "/opt/homebrew/bin/ollama"), URL(fileURLWithPath: "/usr/local/bin/ollama")]
+            .first { FileManager.default.fileExists(atPath: $0.path) }
     }
 
     func listing(_ service: Service) -> Listing? {
@@ -150,15 +188,18 @@ final class AssistantModels {
 
     // MARK: Looking
 
-    /// Finds the model servers of this Mac and the models of the service in use. A cloud service is
-    /// asked only when the reader has allowed DD助手 to use it and gave a key.
+    /// Finds the models of this Mac and of every service that is set up. A cloud service is asked
+    /// only when the reader has allowed DD助手 to use one and gave a key for it.
     func refresh() {
         guard refreshing == nil else { return }
-        let base = baseURL
         refreshing = Task { [weak self] in
             await self?.findLocal()
             guard let self else { return }
-            if let base, let service = self.services.first(where: { Self.same($0.baseURL, base) }) { await self.list(service) }
+            // The one in use first; the others are there when the reader wants to change.
+            let inUse = self.service.map { [$0] } ?? []
+            for service in inUse + self.services.filter({ !inUse.contains($0) }) where !Self.same(service.baseURL, Self.ollama.baseURL) {
+                await self.list(service)
+            }
             self.refreshing = nil
         }
     }
@@ -201,8 +242,10 @@ final class AssistantModels {
         }
         var names: [String]?
         do {
+            try await catalog.check(base: service.baseURL, key: key)
             names = Self.chatOnly(try await catalog.models(base: service.baseURL, key: key))
-        } catch AIError.unauthorized {
+        } catch AIError.unauthorized, AIError.badRequest {
+            // Gemini answers 400 to a key it does not know.
             return .failed("\(service.title) 不认这个 key，没有保存。看看是不是少复制了几位，或者已经停用。")
         } catch AIError.offline {
             return .failed("连不上 \(service.title)，没有保存。检查一下网络再试。")
@@ -237,7 +280,8 @@ final class AssistantModels {
     /// Services list everything they run; a panel for talking needs only what can talk.
     static func chatOnly(_ names: [String]) -> [String] {
         let others = ["whisper", "tts", "dall-e", "image", "audio", "realtime", "transcribe", "moderation", "sora",
-                      "babbage", "davinci", "embed", "rerank", "instruct-0914"]
+                      "babbage", "davinci", "embed", "rerank", "instruct-0914", "gpt-live", "-live-", "imagen", "veo-", "lyria", "aqa",
+                      "robotics", "computer-use", "deep-research"]
         return names.filter { name in !others.contains { name.lowercased().contains($0) } }
     }
 

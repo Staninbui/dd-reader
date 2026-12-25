@@ -75,6 +75,8 @@ final class AssistantPanel: NSView {
     /// The card that asks for a key, while it is open.
     private(set) var keyCard: AssistantKeyCard?
     private var connecting: Task<Void, Never>?
+    /// What is missing before the models of this Mac can be used is shown above the box.
+    private var showsOllamaHelp = false
     private weak var modelMenu: NSMenu?
     private var flashed: (text: String, until: Date)?
     private var lastTyped = ""
@@ -548,9 +550,13 @@ final class AssistantPanel: NSView {
     // MARK: Bottom
 
     private func renderNotice() {
+        // Found by now, so there is nothing left to help with, also when it is closed again later.
+        if showsOllamaHelp, session.models.local == .ready { showsOllamaHelp = false }
         let key: String
         if keyCard != nil {
             key = "card"
+        } else if showsOllamaHelp {
+            key = "ollama\(session.models.local)"
         } else {
             switch session.availability {
             case .ready: key = session.toolsUnavailable && page == .talk ? "tools" : ""
@@ -566,6 +572,8 @@ final class AssistantPanel: NSView {
         var rows: [NSView] = []
         if let keyCard {
             rows = [keyCard]
+        } else if showsOllamaHelp {
+            rows = ollamaHelp()
         } else {
             switch session.availability {
             case .ready:
@@ -573,9 +581,13 @@ final class AssistantPanel: NSView {
                     rows = [AssistantStyle.label("这个模型不会自己动手，所以搜不了全书，也不会自己写卡片。回答下面的「存为笔记」和「记一笔：…」照样能用。")]
                 }
             case .needsSetup:
-                rows = [AssistantStyle.label("选好模型就能聊。填一个 API key 就行，key 只存在这台 Mac 的钥匙串里；用本机模型不收费，内容也不出这台 Mac。"),
-                        buttonRow([AssistantPill.make("填 API key…", prominent: true) { [weak self] in self?.openKeyCard(nil) },
-                                   AssistantPill.make("用本机模型") { [weak self] in self?.useLocalModel() }])]
+                // The same five as in the menu of the model button, where they cannot be missed.
+                let pills = (AssistantModels.cloud + [AssistantModels.ollama]).map { service in
+                    AssistantPill.make(service.title) { [weak self] in self?.pick(service) }
+                }
+                rows = [AssistantStyle.label("选一个模型服务就能聊：", color: .labelColor, font: .systemFont(ofSize: 12, weight: .semibold)),
+                        buttonRow(Array(pills.prefix(3))), buttonRow(Array(pills.dropFirst(3))),
+                        AssistantStyle.label("前四个要你自己的 API key（不是会员账号），key 只存在这台 Mac 的钥匙串里。Ollama 在这台 Mac 上跑，不用 key，不收费，内容也不出去。")]
             case .needsKey:
                 rows = [AssistantStyle.label("\(session.models.service?.title ?? "这个服务")还没有 key，填好就能聊。"),
                         buttonRow([AssistantPill.make("填 API key…", prominent: true) { [weak self] in
@@ -632,6 +644,7 @@ final class AssistantPanel: NSView {
     private func renderComposer() {
         let model = session.models.model ?? ""
         modelButton.title = model.isEmpty ? "选模型" : model
+        modelButton.look = model.isEmpty ? .calling : .framed
         modelButton.toolTip = model.isEmpty ? "选一个模型" : "模型：\(session.serviceLabel)"
         rightsButton.title = session.readOnly ? "只读" : "先问我"
         rightsButton.toolTip = session.readOnly ? "只回答和查找，不写任何东西" : "写、改、删和导出之前，都先给你看"
@@ -806,11 +819,17 @@ final class AssistantPanel: NSView {
             case nil where !current.isLocal && !session.cloudAllowed: menu.addItem(words("打开联网后能看到全部模型"))
             default: break
             }
+            if AssistantModels.same(current.baseURL, AssistantModels.ollama.baseURL), let missing = Self.ollamaNote(models.local) {
+                menu.addItem(LibraryMenuItem("\(current.title) · \(missing)") { [weak self] in self?.pick(current) })
+            }
             menu.addItem(.separator())
         }
         menu.addItem(.sectionHeader(title: current == nil ? "选一个服务" : "换服务"))
         for service in models.services where !(current.map { AssistantModels.same($0.baseURL, service.baseURL) } ?? false) {
-            if !models.hasKey(service.baseURL) {
+            let isOllama = AssistantModels.same(service.baseURL, AssistantModels.ollama.baseURL)
+            if isOllama, let missing = Self.ollamaNote(models.local) {
+                menu.addItem(LibraryMenuItem("\(service.title) · \(missing)") { [weak self] in self?.pick(service) })
+            } else if !models.hasKey(service.baseURL) {
                 menu.addItem(LibraryMenuItem("\(service.title) · 填 key…") { [weak self] in self?.openKeyCard(service) })
             } else if case let .ready(names) = models.listing(service), !names.isEmpty {
                 let item = menu.addItem(withTitle: service.title, action: nil, keyEquivalent: "")
@@ -820,9 +839,6 @@ final class AssistantPanel: NSView {
             } else {
                 menu.addItem(LibraryMenuItem(service.title) { [weak self] in self?.use(service) })
             }
-        }
-        if models.localServers.isEmpty {
-            menu.addItem(words(models.searchedLocal ? "本机模型：没有找到正在运行的 Ollama 或 LM Studio" : "正在找本机模型…"))
         }
         menu.addItem(.separator())
         if let current, !current.isLocal {
@@ -850,6 +866,28 @@ final class AssistantPanel: NSView {
             for name in group.models {
                 into.addItem(LibraryMenuItem(name, on: here && name == models.model) { models.choose(service.baseURL, name) })
             }
+        }
+    }
+
+    /// What stands behind Ollama's name while it cannot be used.
+    private static func ollamaNote(_ state: AssistantModels.LocalState) -> String? {
+        switch state {
+        case .ready: nil
+        case .searching: "正在找…"
+        case .noModels: "还没有模型…"
+        case .closed: "没有打开…"
+        case .missing: "还没装…"
+        }
+    }
+
+    /// Takes a service: its models when it is set up, otherwise the way to set it up.
+    private func pick(_ service: AssistantModels.Service) {
+        if AssistantModels.same(service.baseURL, AssistantModels.ollama.baseURL) {
+            useOllama()
+        } else if session.models.hasKey(service.baseURL) {
+            use(service)
+        } else {
+            openKeyCard(service)
         }
     }
 
@@ -890,18 +928,75 @@ final class AssistantPanel: NSView {
         pop(menu, from: modelButton)
     }
 
-    private func useLocalModel() {
-        flash("正在找这台 Mac 上的模型…")
+    /// Looks for Ollama and takes a model from it, or shows what is missing.
+    private func useOllama(quietly: Bool = false) {
+        if keyCard != nil { closeKeyCard() }
+        show(page: .talk)
+        if !quietly { flash("正在找这台 Mac 上的 Ollama…") }
         Task { [weak self] in
             guard let models = self?.session.models else { return }
             await models.findLocal()
             guard let self else { return }
-            guard let server = models.localServers.first(where: { !$0.models.isEmpty }) else {
-                self.flash("没有找到正在运行的 Ollama 或 LM Studio。先启动它，再点一次。")
-                return
+            if models.local == .ready {
+                self.showsOllamaHelp = false
+                self.renderNotice()
+                self.use(AssistantModels.ollama)
+            } else {
+                self.showsOllamaHelp = true
+                self.flashed = nil
+                self.renderSendLine()
+                self.renderNotice()
             }
-            models.choose(server.baseURL, server.models[0])
-            self.flash("用上了 \(server.name) 的 \(server.models[0])")
+        }
+    }
+
+    private func ollamaHelp() -> [NSView] {
+        let words: String
+        var buttons: [NSView] = []
+        let app = session.models.findOllamaApp()
+        switch session.models.local {
+        case .ready, .searching:
+            words = "正在找这台 Mac 上的 Ollama…"
+        case .missing:
+            words = "这台 Mac 上还没装 Ollama。它是免费的，模型在你自己的 Mac 上跑，内容不出去。装好、打开、下载一个模型，再回来点「再找一次」。"
+            buttons.append(AssistantPill.make("去 ollama.com 下载", prominent: true) { Self.visit("https://ollama.com/download") })
+        case .closed:
+            if let app, app.pathExtension == "app" {
+                words = "Ollama 装好了，但没有打开。"
+                buttons.append(AssistantPill.make("打开 Ollama", prominent: true) { [weak self] in self?.launchOllama(app) })
+            } else {
+                words = "Ollama 装好了，但没有运行。在「终端」里运行 ollama serve，再点「再找一次」。"
+            }
+        case .noModels:
+            words = "Ollama 开着，但还没有模型。在 Ollama 里下载一个，标着「tools」的才会自己查书、写笔记卡片。下载好再点「再找一次」。"
+            buttons.append(AssistantPill.make("看看有哪些模型", prominent: true) { Self.visit("https://ollama.com/search?c=tools") })
+        }
+        buttons.append(AssistantPill.make("再找一次") { [weak self] in self?.useOllama() })
+        buttons.append(AssistantPill.make("取消", tint: Theme.textSecondary) { [weak self] in
+            self?.showsOllamaHelp = false
+            self?.renderNotice()
+        })
+        return [AssistantStyle.label(words), buttonRow(buttons)]
+    }
+
+    private static func visit(_ address: String) {
+        if let url = URL(string: address) { NSWorkspace.shared.open(url) }
+    }
+
+    /// Opens the app the reader installed and waits a little for it to answer.
+    private func launchOllama(_ app: URL) {
+        flash("正在打开 Ollama…")
+        let settings = NSWorkspace.OpenConfiguration()
+        settings.activates = false
+        NSWorkspace.shared.openApplication(at: app, configuration: settings)
+        Task { [weak self] in
+            for _ in 0..<10 {
+                try? await Task.sleep(for: .seconds(1))
+                guard let self, self.showsOllamaHelp else { return }
+                await self.session.models.findLocal()
+                if self.session.models.local != .closed { break }
+            }
+            self?.useOllama(quietly: true)
         }
     }
 
@@ -909,6 +1004,7 @@ final class AssistantPanel: NSView {
     func openKeyCard(_ service: AssistantModels.Service?) {
         show(page: .talk)
         connecting?.cancel()
+        showsOllamaHelp = false
         let card = AssistantKeyCard(service: service, onConnect: { [weak self] in self?.connect($0, key: $1) }, onOther: { [weak self] in
             self?.closeKeyCard()
             Self.openAISettings()
@@ -940,7 +1036,7 @@ final class AssistantPanel: NSView {
             switch outcome {
             case .ready:
                 self.closeKeyCard()
-                self.flash("接好了，现在用的是 \(models.model ?? "")。问一句试试。")
+                self.flash("接好了，现在用的是 \(models.model ?? "")，点它可以换。")
             case .pickModel:
                 self.closeKeyCard()
                 if case let .ready(names) = models.listing(service) { self.pickModel(of: service, names) }
@@ -1032,7 +1128,7 @@ final class AssistantPanel: NSView {
     @objc private func showSettingsMenu() {
         let menu = NSMenu()
         menu.addItem(LibraryMenuItem("填 API key…") { [weak self] in self?.openKeyCard(self?.session.models.service) })
-        menu.addItem(LibraryMenuItem("用本机模型") { [weak self] in self?.useLocalModel() })
+        menu.addItem(LibraryMenuItem("用本机的 Ollama") { [weak self] in self?.useOllama() })
         menu.addItem(LibraryMenuItem("AI 解释设置…") { Self.openAISettings() })
         menu.addItem(.separator())
         menu.addItem(LibraryMenuItem("关于你的记忆…") { [weak self] in self?.onOpenMemory?() })

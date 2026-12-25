@@ -65,23 +65,28 @@ struct CompanionStreamTests {
 
     // MARK: Reading the event stream
 
-    @Test func eventLinesBecomeTextFinishAndDone() throws {
-        #expect(try CompanionSSE.parse(delta("你好")) == .text("你好"))
-        #expect(try CompanionSSE.parse(finished("length")) == .finish("length"))
-        #expect(try CompanionSSE.parse("data: [DONE]") == .done)
-        #expect(try CompanionSSE.parse(": keep-alive") == .ignore)
-        #expect(try CompanionSSE.parse("") == .ignore)
-        #expect(try CompanionSSE.parse("event: message") == .ignore)
+    @Test func onlyLinesWithWordsAddToTheReply() throws {
+        var reader = AIReplyReader(.chat)
+        #expect(try reader.take(delta("你好")))
+        for line in [finished("stop"), "data: [DONE]", ": keep-alive", "", "event: message"] {
+            #expect(try !reader.take(line))
+        }
+        #expect(reader.text == "你好")
     }
 
     @Test func thinkingInItsOwnFieldIsNotShown() throws {
         let line = "data: {\"choices\":[{\"delta\":{\"reasoning_content\":\"先想想\"}}]}"
-        #expect(try CompanionSSE.parse(line) == .ignore)
+        var reader = AIReplyReader(.chat)
+        #expect(try !reader.take(line))
     }
 
     @Test func anErrorInTheStreamOrBrokenJSONIsAnError() {
-        #expect(throws: AIError.malformed) { try CompanionSSE.parse("data: {\"error\":{\"message\":\"no\"}}") }
-        #expect(throws: AIError.malformed) { try CompanionSSE.parse("data: {not json") }
+        for line in ["data: {\"error\":{\"message\":\"no\"}}", "data: {not json"] {
+            #expect(throws: AIError.malformed) {
+                var reader = AIReplyReader(.chat)
+                _ = try reader.take(line)
+            }
+        }
     }
 
     // MARK: What the balloon shows while she writes
@@ -185,7 +190,8 @@ struct CompanionStreamTests {
     }
 
     @Test func servicesGoByTheirOwnName() {
-        #expect(CompanionSendPreview.serviceName(for: URL(string: "https://api.openai.com/v1/chat/completions")!) == "OpenAI")
+        #expect(CompanionSendPreview.serviceName(for: URL(string: "https://api.openai.com/v1/responses")!) == "ChatGPT")
+        #expect(CompanionSendPreview.serviceName(for: URL(string: "https://api.anthropic.com/v1/messages")!) == "Claude")
         #expect(CompanionSendPreview.serviceName(for: URL(string: "https://llm.example.org/v1/chat/completions")!) == "llm.example.org")
         #expect(CompanionSendPreview.amount(86) == "86 字")
         #expect(CompanionSendPreview.amount(3149) == "约 3100 字")

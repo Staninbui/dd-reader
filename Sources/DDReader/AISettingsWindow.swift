@@ -78,7 +78,7 @@ final class AISettingsWindowController: NSWindowController, NSComboBoxDelegate {
         modeSwitch.setAccessibilityLabel("模型来源")
 
         localCaption.stringValue = "模型跑在这台 Mac 上：选中的文字不出本机，也没有查询费用，不需要联网开关。"
-            + "支持 Ollama、LM Studio、llama.cpp 等兼容 OpenAI 接口的本机服务。"
+            + "会自动找 Ollama；其他兼容 OpenAI 接口的本机服务，把地址填在下面也能用。"
         localCaption.font = .systemFont(ofSize: 11.5)
         localCaption.textColor = Theme.textSecondary
         findButton.bezelStyle = .rounded
@@ -179,7 +179,7 @@ final class AISettingsWindowController: NSWindowController, NSComboBoxDelegate {
         for view in localViews { view.isHidden = mode != .local }
         for view in cloudViews { view.isHidden = mode != .cloud }
         localServers.isHidden = mode != .local || detected.isEmpty
-        baseField.placeholderString = mode == .local ? "http://127.0.0.1:11434/v1" : "https://api.deepseek.com"
+        baseField.placeholderString = mode == .local ? "http://127.0.0.1:11434/v1" : "https://api.openai.com/v1"
         refreshKeyStatus()
     }
 
@@ -242,9 +242,9 @@ final class AISettingsWindowController: NSWindowController, NSComboBoxDelegate {
                     // Nothing on this Mac: start on the cloud side instead.
                     self.modeSwitch.selectedSegment = Mode.cloud.rawValue
                     self.applyMode()
-                    self.show("这台 Mac 上没有找到正在运行的 Ollama、LM Studio 或 llama.cpp。启动后切回「本机模型」再找一次，或者先用云端服务。", ok: false)
+                    self.show("这台 Mac 上没有找到正在运行的 Ollama。启动后切回「本机模型」再找一次，或者先用云端服务。", ok: false)
                 } else {
-                    self.show("没有找到正在运行的本机模型服务。请先启动 Ollama 或 LM Studio。", ok: false)
+                    self.show("没有找到正在运行的 Ollama。请先打开它，或者在下面填别的本机服务的地址。", ok: false)
                 }
                 return
             }
