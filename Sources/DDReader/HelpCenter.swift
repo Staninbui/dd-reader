@@ -4,7 +4,7 @@ import AppKit
 /// list, the sample document and the project page.
 @MainActor
 enum HelpCenter {
-    static let seenQuickStartKey = "DDReader.seenQuickStart"
+    nonisolated static let seenQuickStartKey = "DDReader.seenQuickStart"
     static let homepage = URL(string: "https://github.com/Staninbui/dd-reader")!
 
     static var quickStartSteps: [(title: String, text: String)] { [

@@ -240,11 +240,12 @@ final class AssistantCardView: SurfaceView {
         var lines: [String] = []
         switch plan.target {
         case .obsidian:
-            lines.append(switch plan.newCount {
+            let notes: String = switch plan.newCount {
             case nil: tr("共 \(plan.count) 条笔记")
             case 0: tr("共 \(plan.count) 条笔记，都已经在文件里")
             case let new?: tr("共 \(plan.count) 条笔记，其中 \(new) 条是新的")
-            })
+            }
+            lines.append(notes)
         case .anki:
             lines.append(tr("这本书查过的 \(plan.count) 个词"))
         case .pdf:
