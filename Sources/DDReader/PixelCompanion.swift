@@ -490,6 +490,12 @@ final class PixelStageView: NSView {
         return CGRect(x: (bounds.midX - width / 2).rounded(), y: bounds.minY + 6, width: width, height: CGFloat(sheet.cellHeight) * scale)
     }
 
+    /// The part of the view she is drawn in; the rest of it is empty.
+    var drawnRect: CGRect {
+        guard let sheet = sheets[.idle] else { return bounds }
+        return spriteRect(for: sheet)
+    }
+
     /// Just above her head on the left, where the balloon's tail points, in view coordinates.
     var headPoint: CGPoint {
         guard let sheet = sheets[.idle] else { return CGPoint(x: bounds.midX, y: bounds.midY) }

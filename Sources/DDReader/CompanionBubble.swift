@@ -139,6 +139,10 @@ final class CompanionBubble: NSObject, NSTextFieldDelegate {
     private var dots = 0
     /// Where the tail points, in screen coordinates (her head).
     var anchor: () -> CGPoint? = { nil }
+    /// What the balloon should not cover, on the screen.
+    var avoiding: () -> [CGRect] = { [] }
+    /// The balloon came up, changed or went away.
+    var onPlaced: (() -> Void)?
     var onSubmit: ((String) -> Void)?
     var onMouth: ((Double) -> Void)?
     var onDismiss: (() -> Void)?
@@ -231,6 +235,8 @@ final class CompanionBubble: NSObject, NSTextFieldDelegate {
     }
 
     var isBusy: Bool { mode != .hidden }
+    /// Where the balloon is on the screen, while it is up.
+    var shownFrame: CGRect? { mode != .hidden && panel.isVisible ? panel.frame : nil }
 
     /// The line up in the balloon now, once she has started saying it.
     var currentLine: String { mode == .line ? full : "" }
@@ -441,7 +447,10 @@ final class CompanionBubble: NSObject, NSTextFieldDelegate {
         stopButton.isHidden = true
         panel.parent?.removeChildWindow(panel)
         panel.orderOut(nil)
-        if was != .hidden { onDismiss?() }
+        if was != .hidden {
+            onDismiss?()
+            onPlaced?()
+        }
     }
 
     static let ticksPerSecond = 30.0
@@ -483,16 +492,30 @@ final class CompanionBubble: NSObject, NSTextFieldDelegate {
     private func place(size: CGSize, parent: NSWindow) {
         let screen = (parent.screen ?? NSScreen.main)?.visibleFrame ?? .infinite
         let tip = anchor() ?? CGPoint(x: parent.frame.minX, y: parent.frame.maxY)
-        var frame = CGRect(x: tip.x - size.width + 4, y: tip.y - 2, width: size.width, height: size.height)
-        balloon.tail = .right
-        if frame.minX < screen.minX + 4 {
-            frame.origin.x = tip.x - 4
-            balloon.tail = .left
-        }
-        frame.origin.y = min(frame.origin.y, screen.maxY - size.height - 4)
+        let place = Self.placed(size, tip: tip, screen: screen, avoiding: avoiding(),
+                                keeping: panel.parent == nil ? nil : balloon.tail)
+        balloon.tail = place.tail
         if panel.parent == nil { parent.addChildWindow(panel, ordered: .above) }
-        panel.setFrame(frame, display: true)
+        panel.setFrame(place.frame, display: true)
         panel.orderFront(nil)
+        onPlaced?()
+    }
+
+    /// The balloon stands to the left of her head, or to the right when only that side is free.
+    /// `keeping` is the side it is on now: it does not swap sides without need.
+    nonisolated static func placed(_ size: CGSize, tip: CGPoint, screen: CGRect, avoiding: [CGRect],
+                                   keeping: ComicBubbleView.Tail?) -> (frame: CGRect, tail: ComicBubbleView.Tail) {
+        func frame(_ tail: ComicBubbleView.Tail) -> CGRect {
+            CGRect(x: tail == .right ? tip.x - size.width + 4 : tip.x - 4, y: min(tip.y - 2, screen.maxY - size.height - 4),
+                   width: size.width, height: size.height)
+        }
+        var sides: [ComicBubbleView.Tail] = []
+        if frame(.right).minX >= screen.minX + 4 { sides.append(.right) }
+        if frame(.left).maxX <= screen.maxX - 4 { sides.append(.left) }
+        if let keeping, sides.contains(keeping) { sides = [keeping] + sides.filter { $0 != keeping } }
+        let free = sides.first { side in !avoiding.contains { $0.intersects(frame(side)) } }
+        let tail = free ?? sides.first ?? .left
+        return (frame(tail), tail)
     }
 
     // MARK: Typing and timing

@@ -270,6 +270,7 @@ final class Application: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
             button.action = action
         }
         workspace.installHUD(hud)
+        workspace.onFloating = { [weak self] in self?.live2DPanel?.clearSoon() }
         workspace.onNotesCount = { [weak self] count in
             self?.notesCount = count
             self?.updateNotesButton()
@@ -868,6 +869,7 @@ final class Application: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
             alert.informativeText = tr("请重新选择该 PDF 文件以恢复访问授权与上次阅读进度；取消将保留此记录。")
         }
         let hasNotes = !notes.notes(for: record.fingerprint).isEmpty
+            || notes.pageItems(for: record.fingerprint).contains(where: \.isWritten)
         alert.addButton(withTitle: tr("重新选择文件…"))
         alert.addButton(withTitle: tr("取消"))
         if hasNotes {
@@ -1003,6 +1005,10 @@ final class Application: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
             }
             self.continueInAssistant(question: exchange.question ?? tr("说说这一页"), source: exchange.source, quote: nil,
                                      answer: exchange.answer)
+        }
+        panel.obstacles = { [weak self] in
+            guard let self, let workspace = self.workspace else { return [] }
+            return workspace.floating.map { self.window.convertToScreen($0) }
         }
         panel.progressLines = { [weak self] in self?.assistantBridge.progressLines() ?? [] }
         panel.earlierVisit = { [weak self] in self?.history.earlierVisit }
