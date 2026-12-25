@@ -576,10 +576,13 @@ final class Application: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
 
     /// `swift run` has no bundle, so load the checked-in icon from the source tree.
     private func applyFallbackIcon() {
+        // Only in debug builds: #filePath would write this folder's path into a released app.
+        #if DEBUG
         guard Bundle.main.url(forResource: "AppIcon", withExtension: "icns") == nil else { return }
         let url = URL(fileURLWithPath: #filePath).deletingLastPathComponent()
             .appendingPathComponent("../../Resources/AppIcon.icns").standardizedFileURL
         if let image = NSImage(contentsOf: url) { NSApp.applicationIconImage = image }
+        #endif
     }
 
     @objc private func previousLocation() { reader.view.goBack(nil) }
@@ -932,6 +935,9 @@ final class Application: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
             self.continueInAssistant(question: exchange.question ?? "说说这一页", source: exchange.source, quote: nil,
                                      answer: exchange.answer)
         }
+        panel.progressLines = { [weak self] in self?.assistantBridge.progressLines() ?? [] }
+        panel.earlierVisit = { [weak self] in self?.history.earlierVisit }
+        panel.onOpenMemory = { [weak self] in self?.openMemoryWindow() }
         live2DPanel = panel
         keepCompanionOffAssistant()
         return panel

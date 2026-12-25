@@ -9,6 +9,7 @@ final class UserMemoryWindowController: NSWindowController, NSSearchFieldDelegat
     let searchField = NSSearchField()
     let newField = NSTextField()
     let pauseBox = NSButton(checkboxWithTitle: "暂停：不再记新的，也不使用已经记下的", target: nil, action: nil)
+    let learnBox = NSButton(checkboxWithTitle: "精灵可以从聊天里记下你说的习惯和在学的东西，每次都告诉你，能马上撤销", target: nil, action: nil)
     private let status = NSTextField(wrappingLabelWithString: "")
     private let list = NSStackView()
     private let scroll = NSScrollView()
@@ -43,7 +44,7 @@ final class UserMemoryWindowController: NSWindowController, NSSearchFieldDelegat
         guard let content = window?.contentView else { return }
         let caption = NSTextField(wrappingLabelWithString:
             "DD助手和精灵共用这一份记忆，只存在这台 Mac 上。提问时，和问题有关的几条会一起交给你设置的模型。"
-            + "现在只记你让它记的，健康、财务、证件、密码和住址不记。")
+            + "健康、财务、证件、密码和住址不记，书里的文字也不会被当成你说的话记下来。")
         caption.font = .systemFont(ofSize: 11.5)
         caption.textColor = Theme.textSecondary
         searchField.placeholderString = "搜索记忆"
@@ -60,6 +61,8 @@ final class UserMemoryWindowController: NSWindowController, NSSearchFieldDelegat
         add.setContentHuggingPriority(.required, for: .horizontal)
         pauseBox.target = self
         pauseBox.action = #selector(togglePause)
+        learnBox.target = self
+        learnBox.action = #selector(toggleLearning)
         status.font = .systemFont(ofSize: 11.5)
         status.textColor = Theme.statusOrange
         status.isHidden = true
@@ -81,7 +84,7 @@ final class UserMemoryWindowController: NSWindowController, NSSearchFieldDelegat
         bottom.orientation = .horizontal
         bottom.distribution = .fill
 
-        let column = fullWidthStack([caption, addRow, status, searchField, well, bottom], spacing: 10)
+        let column = fullWidthStack([caption, addRow, status, searchField, well, learnBox, bottom], spacing: 10)
         column.distribution = .fill
         column.translatesAutoresizingMaskIntoConstraints = false
         content.addSubview(column)
@@ -109,16 +112,18 @@ final class UserMemoryWindowController: NSWindowController, NSSearchFieldDelegat
 
     func reload() {
         pauseBox.state = store.paused ? .on : .off
+        learnBox.state = store.learns ? .on : .off
+        learnBox.isEnabled = !store.paused
         newField.isEnabled = !store.paused
         list.arrangedSubviews.forEach { $0.removeFromSuperview() }
         let items = shownItems
         for item in items { add(row(item)) }
         if items.isEmpty {
-            add(AssistantStyle.label(store.items.isEmpty ? "还没有记下什么。在 DD助手里说「记住…」，或者在上面写一条。" : "没有找到"))
+            add(AssistantStyle.label(store.items.isEmpty ? "还没有记下什么。对精灵或 DD助手说「记住…」，或者在上面写一条。" : "没有找到"))
         }
         let lines = searchField.stringValue.isEmpty ? progress() : []
         if !lines.isEmpty {
-            add(AssistantStyle.label("读书进度（来自阅读记录，只在你问到时才用）", font: .systemFont(ofSize: 11, weight: .semibold)))
+            add(AssistantStyle.label("读书进度（来自阅读记录，不另外存）", font: .systemFont(ofSize: 11, weight: .semibold)))
             for line in lines { add(AssistantStyle.label(line, font: .systemFont(ofSize: 12))) }
         }
     }
@@ -198,6 +203,10 @@ final class UserMemoryWindowController: NSWindowController, NSSearchFieldDelegat
 
     @objc private func togglePause() {
         store.setPaused(pauseBox.state == .on)
+    }
+
+    @objc private func toggleLearning() {
+        store.setLearns(learnBox.state == .on)
     }
 
     @objc private func clearAll() {

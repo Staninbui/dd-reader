@@ -208,6 +208,21 @@ final class Live2DPanelController: NSWindowController, NSWindowDelegate {
     weak var reader: Reader? {
         didSet { reader?.noteSaved = { [weak self] in self?.noteSaved() } }
     }
+    /// Recent books and how far the reader is in them. Set by the app.
+    var progressLines: () -> [String] = { [] }
+    /// Where the reader was in the open book before this time. Set by the app.
+    var earlierVisit: () -> EarlierVisit? = { nil }
+    /// Opens 关于你的记忆. Set by the app.
+    var onOpenMemory: (() -> Void)?
+    private let memory: UserMemoryStore
+    /// Written down since her last line, to be shown under the next one.
+    private var noted: [UserMemoryStore.Learned] = []
+    /// What the row under the line on screen can take back.
+    private var shownNotes: [UserMemoryStore.Learned] = []
+    private var extras = CompanionBubble.Extras.none
+    /// What 懂了 and 没懂 under her answer are about, and whether she has explained it again.
+    private var topic: String?
+    private var explainedAgain = false
     private var initiative = CompanionInitiative()
     private var initiativeTimer: Timer?
     private let voice = CompanionVoice()
@@ -264,7 +279,8 @@ final class Live2DPanelController: NSWindowController, NSWindowDelegate {
 
     init(library: Live2DLibrary = Live2DLibrary(), pixels: PixelLibrary = PixelLibrary(), host: NSWindow? = nil, pdfView: PDFView? = nil,
          defaults: UserDefaults = .standard, aiSettings: AISettingsStore = .shared,
-         keys: any AIKeyStore = KeychainAIKeyStore(), online: OnlineAccess = .shared) {
+         keys: any AIKeyStore = KeychainAIKeyStore(), online: OnlineAccess = .shared, memory: UserMemoryStore = .shared) {
+        self.memory = memory
         self.library = library
         self.pixels = pixels
         self.host = host
@@ -296,6 +312,8 @@ final class Live2DPanelController: NSWindowController, NSWindowDelegate {
         bubble.anchor = { [weak self] in self?.headTip() }
         bubble.onSubmit = { [weak self] text in self?.send(text) }
         bubble.onStop = { [weak self] in self?.stopReply() }
+        bubble.onUndoNote = { [weak self] row in self?.undoNote(row) }
+        bubble.onVerdict = { [weak self] understood in self?.verdict(understood) }
         bubble.contextMenu = { [weak self] in self?.lineMenu() }
         bubble.onDismiss = { [weak self] in
             if NSApp.keyWindow is CompanionPanel { self?.host?.makeKey() }
@@ -629,6 +647,7 @@ final class Live2DPanelController: NSWindowController, NSWindowDelegate {
             if onAskAssistant != nil { add("让DD助手细说", #selector(askAssistantAboutLastLine)) }
         }
         if !history.isEmpty { add("忘掉刚才的对话", #selector(forgetChat)) }
+        if onOpenMemory != nil { add("关于你的记忆…", #selector(openMemory)) }
         menu.addItem(.separator())
         add(controls.isHidden ? "显示控制栏" : "收起控制栏", #selector(toggleControls))
         add("视线跟随鼠标", #selector(toggleFollowFromMenu), on: followBox.state == .on)
@@ -1030,7 +1049,8 @@ final class Live2DPanelController: NSWindowController, NSWindowDelegate {
         var sending: String?
         if case let .ready(endpoint, _, _) = brain() {
             voice.warm(mode: voiceMode, language: language, model: selectedCharacter?.personaKey ?? "")
-            sending = CompanionSendPreview.line(context: context, history: history, endpoint: endpoint)
+            sending = CompanionSendPreview.line(context: context, history: history, endpoint: endpoint,
+                                                memories: memories(for: nil, context: context))
         }
         let hasSelection = !context.selection.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
         bubble.ask(parent: panel, sending: sending,
@@ -1197,6 +1217,81 @@ final class Live2DPanelController: NSWindowController, NSWindowDelegate {
         history = []
     }
 
+    // MARK: Memory
+
+    @objc private func openMemory() { onOpenMemory?() }
+
+    /// The few things she remembers that go along: what touches the question, the selection
+    /// or the page first.
+    private func memories(for question: String?, context: CompanionContext) -> [String] {
+        let about = [question ?? "", context.selection, String(context.pageText.prefix(400))].joined(separator: "\n")
+        return memory.pick(for: about, budget: .companion).map(\.text)
+    }
+
+    /// 记住…: the reader's own words, kept as they are.
+    private func remember(_ words: String) {
+        let japanese = language == .japanese
+        switch memory.add(words, author: .reader) {
+        case let .saved(item):
+            noted = [UserMemoryStore.Learned(item: item)]
+            say(memory.lastSaveFailed ? (japanese ? "ディスクに書けなかったから、終了すると忘れちゃう。" : "没能写到硬盘上，退出后这条会丢。")
+                : (japanese ? "うん、覚えておくね。" : "好，我记住了。"))
+        case .known:
+            say(japanese ? "それはもう覚えているよ。" : "这个我已经记着啦。")
+        case let .refused(reason):
+            say("\(reason)，所以我没有记。")
+        }
+    }
+
+    private func recall(_ what: CompanionRecall) {
+        switch what {
+        case .progress:
+            say(CompanionRecall.progressLine(Array(progressLines().prefix(3)), language: language))
+        case .memory:
+            say(CompanionRecall.memoryLine(count: memory.items.count, paused: memory.paused, language: language))
+            onOpenMemory?()
+        }
+    }
+
+    /// What goes under the next line. What she wrote down is shown once, with a way back.
+    private func takeExtras(verdict: Bool) {
+        shownNotes = noted
+        noted = []
+        extras = CompanionBubble.Extras(notes: Self.rows(shownNotes), verdict: verdict)
+    }
+
+    private static func rows(_ notes: [UserMemoryStore.Learned]) -> [CompanionBubble.Extras.Note] {
+        notes.prefix(CompanionBubble.noteRows).map { .init(text: "记下了：" + $0.item.text) }
+    }
+
+    private func undoNote(_ row: Int) {
+        guard shownNotes.indices.contains(row), extras.notes.indices.contains(row), extras.notes[row].canUndo else { return }
+        memory.undo(shownNotes[row])
+        extras.notes[row] = .init(text: "已撤销，没有记", canUndo: false)
+        bubble.show(extras)
+    }
+
+    /// 懂了 or 没懂 under her answer.
+    private func verdict(_ understood: Bool) {
+        extras.verdict = false
+        guard understood else {
+            noted = topic.flatMap { memory.markUnclear($0) }.map { [$0] } ?? []
+            explainedAgain = true
+            respond(userLine: CompanionLearning.again(language), nudge: nil)
+            return
+        }
+        var new = topic.flatMap { memory.markClear($0) }.map { [$0] } ?? []
+        if explainedAgain, let habit = memory.learn(.init(text: CompanionLearning.simplerHelps, kind: .habit)) { new.append(habit) }
+        topic = nil
+        explainedAgain = false
+        if !new.isEmpty {
+            shownNotes = new
+            extras.notes = Self.rows(new)
+        }
+        bubble.show(extras)
+        if petActive { pixelStage.play(.jump) }
+    }
+
     /// Right-click on her balloon, once she has finished a line.
     private func lineMenu() -> NSMenu? {
         // Only on her reply itself, not on an error or a line she said without the model.
@@ -1242,6 +1337,7 @@ final class Live2DPanelController: NSWindowController, NSWindowDelegate {
     @objc private func documentChanged() {
         history = []
         lastExchange = nil
+        topic = nil
         openedAt = Date()
         cheered = false
         initiative.greeted = false
@@ -1251,7 +1347,25 @@ final class Live2DPanelController: NSWindowController, NSWindowDelegate {
     private func send(_ text: String) {
         host?.makeKey()
         initiative.spoke(at: Date())
+        explainedAgain = false
+        topic = nil
+        // These need no model, and nothing is sent.
+        if case let .remember(words)? = AssistantCommand.parse(text) {
+            quietDown()
+            return remember(words)
+        }
+        if let question = CompanionRecall.parse(text) {
+            quietDown()
+            return recall(question)
+        }
+        noted = CompanionLearning.fact(in: text).flatMap { memory.learn($0) }.map { [$0] } ?? []
+        if CompanionLearning.isQuestion(text) { topic = CompanionLearning.topic(of: text) }
         respond(userLine: text, nudge: nil)
+    }
+
+    private func quietDown() {
+        pending?.cancel()
+        pending = nil
     }
 
     private enum Brain {
@@ -1301,7 +1415,7 @@ final class Live2DPanelController: NSWindowController, NSWindowDelegate {
         case let .ready(endpoint, model, key):
             let messages = CompanionPrompt.messages(persona: persona, context: context, history: history,
                                                     userLine: userLine, nudge: nudge, local: AIEndpoint.isLocal(endpoint),
-                                                    language: language)
+                                                    language: language, memories: memories(for: userLine, context: context))
             voice.warm(mode: voiceMode, language: language, model: selectedCharacter?.personaKey ?? "")
             // She only shows she is thinking when the reader asked her something.
             if userLine != nil { bubble.think(parent: panel) }
@@ -1375,12 +1489,13 @@ final class Live2DPanelController: NSWindowController, NSWindowDelegate {
             lastExchange = CompanionExchange(question: userLine, answer: line, speaker: asked.persona.name,
                                              documentFingerprint: asked.fingerprint, pageIndex: asked.pageIndex,
                                              source: asked.source, stopped: stopped, plainAnswer: asked.persona.plain(line))
-            if asked.nudge == .greeting { playTapMotion(petCycle: .wave) }
+            if asked.nudge?.isGreeting == true { playTapMotion(petCycle: .wave) }
             if stopped {
                 // Stopped means quiet: no voice for the half line.
-                if let panel = window { bubble.say(line, parent: panel, typing: false) }
+                takeExtras(verdict: false)
+                if let panel = window { bubble.say(line, parent: panel, typing: false, extras: extras) }
             } else {
-                say(line, typed: !streamed)
+                say(line, typed: !streamed, verdict: userLine.map { explainedAgain || CompanionLearning.isQuestion($0) } ?? false)
             }
         case let .failure(error):
             if error is CancellationError { return }
@@ -1398,21 +1513,23 @@ final class Live2DPanelController: NSWindowController, NSWindowDelegate {
     /// best voice that is running. The balloon waits for the voice so the two stay together.
     /// With `typed` false the line is already on screen (it streamed in), so it is not
     /// typed out again and the balloon does not go back to thinking while the voice renders.
-    private func say(_ line: String, typed: Bool = true) {
+    /// `verdict` puts 懂了 and 没懂 under it.
+    private func say(_ line: String, typed: Bool = true, verdict: Bool = false) {
         guard let panel = window else { return }
+        takeExtras(verdict: verdict)
         voiceTask?.cancel()
         voiceTask = nil
         speaker.stop()
         let mode = voiceMode
         guard mode != .off else {
-            bubble.say(line, parent: panel, typing: typed)
+            bubble.say(line, parent: panel, typing: typed, extras: extras)
             return
         }
         let model = selectedCharacter?.personaKey ?? ""
         if typed, self.voice.waits(mode: mode, line: line, model: model), bubble.mode != .thinking {
             bubble.think(parent: panel)
         } else if !typed {
-            bubble.say(line, parent: panel, typing: false)
+            bubble.say(line, parent: panel, typing: false, extras: extras)
         }
         let voice = self.voice
         voiceTask = Task { [weak self] in
@@ -1424,7 +1541,7 @@ final class Live2DPanelController: NSWindowController, NSWindowDelegate {
             if case let .parts(parts, _) = rendition {
                 // The rest is still being made: play each piece as it comes.
                 let started = self.speaker.begin(parts.first)
-                self.bubble.say(line, parent: panel, typing: typed, duration: parts.expected)
+                self.bubble.say(line, parent: panel, typing: typed, duration: parts.expected, extras: self.extras)
                 do {
                     for try await part in parts.rest {
                         guard self.speaker.append(part, to: started) else { break }
@@ -1442,20 +1559,20 @@ final class Live2DPanelController: NSWindowController, NSWindowDelegate {
             switch rendition {
             case let .audio(audio, _):
                 self.speaker.play(audio)
-                self.bubble.say(line, parent: panel, typing: typed, duration: audio.duration)
+                self.bubble.say(line, parent: panel, typing: typed, duration: audio.duration, extras: self.extras)
             case let .system(language, pitch, rate):
                 if self.speaker.speak(line, language: language, pitch: pitch, rate: rate) {
                     self.bubble.say(line, parent: panel, typing: typed,
-                                    duration: CompanionSpeaker.estimatedDuration(of: line, rate: rate))
+                                    duration: CompanionSpeaker.estimatedDuration(of: line, rate: rate), extras: self.extras)
                 } else if self.missingVoiceNoted.insert(language).inserted {
                     // No macOS voice for this language: say why once, then stay quiet.
                     self.bubble.say(line + "\n\n" + CompanionSpeaker.missingVoiceMessage(language: language), parent: panel,
-                                    typing: typed)
+                                    typing: typed, extras: self.extras)
                 } else {
-                    self.bubble.say(line, parent: panel, typing: typed)
+                    self.bubble.say(line, parent: panel, typing: typed, extras: self.extras)
                 }
             case .silent, .parts:
-                self.bubble.say(line, parent: panel, typing: typed)
+                self.bubble.say(line, parent: panel, typing: typed, extras: self.extras)
             }
         }
     }
@@ -1468,7 +1585,8 @@ final class Live2DPanelController: NSWindowController, NSWindowDelegate {
             let idle = CGEventSource.secondsSinceLastEventType(.combinedSessionState, eventType: anyInput)
             initiative.lastActivity = max(initiative.lastActivity, now.addingTimeInterval(-idle))
         }
-        guard let nudge = initiative.nudge(at: now, busy: bubble.isBusy || speaker.isSpeaking) else { return }
+        guard var nudge = initiative.nudge(at: now, busy: bubble.isBusy || speaker.isSpeaking) else { return }
+        if nudge.isGreeting, !memory.paused, let back = earlierVisit()?.nudge(for: reader?.currentFingerprint, now: now) { nudge = back }
         initiative.said(nudge, at: now)
         respond(userLine: nil, nudge: nudge)
     }

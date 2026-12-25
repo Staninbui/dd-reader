@@ -143,6 +143,8 @@ final class ReadingHistory: NSObject {
     var debounceInterval: TimeInterval
     private(set) var records: [ReadingRecord] = []
     private(set) var writeCount = 0
+    /// Where the reader was in the open book before opening it this time. Nil for a new book.
+    private(set) var earlierVisit: EarlierVisit?
     var onChange: (() -> Void)?
 
     private weak var reader: Reader?
@@ -329,6 +331,9 @@ final class ReadingHistory: NSObject {
         defer { suppressTracking = false }
 
         let matched = matchRecord(for: url, fingerprint: fingerprint, relinking: recordID)
+        earlierVisit = matched.map {
+            EarlierVisit(fingerprint: fingerprint, page: $0.record.location.pageIndex + 1, at: $0.record.lastOpenedAt)
+        }
         let bookmark = bookmarkResolver.createBookmark(for: url)
         let outcome: ResumeOutcome
         let activeID: UUID
