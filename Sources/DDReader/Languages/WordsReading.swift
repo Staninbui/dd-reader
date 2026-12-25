@@ -21,11 +21,6 @@ extension LanguageTable {
         en Notion Send Queue…
         ja Notion送信キュー…
 
-        AI 解释设置…
-        繁 AI 解釋設定…
-        en AI Explanation Settings…
-        ja AI解説の設定…
-
         Obsidian 导出设置…
         繁 Obsidian 匯出設定…
         en Obsidian Export Settings…
@@ -1171,40 +1166,10 @@ extension LanguageTable {
         en Etymology from Wiktionary
         ja Wiktionaryで語源を調べる
 
-        AI 解释（云端服务）
-        繁 AI 解釋（雲端服務）
-        en AI Explanation (Cloud)
-        ja AI解説（クラウド）
-
-        读书精灵聊天（云端服务）
-        繁 讀書精靈聊天（雲端服務）
-        en Companion Chat (Cloud)
-        ja マスコットとの会話（クラウド）
-
-        DD助手（云端服务）
-        繁 DD助手（雲端服務）
-        en DD Assistant (Cloud)
-        ja DDアシスタント（クラウド）
-
         打开后，在查词面板切到「词源」时，会把当前查询的单词或短语发送到 en.wiktionary.org。不会发送整句、笔记、PDF 或文件路径。维基词典的内容采用 CC BY-SA 4.0 许可。
         繁 開啟後，在查詞面板切到「詞源」時，會把目前查詢的單字或片語傳送到 en.wiktionary.org。不會傳送整句、筆記、PDF 或檔案路徑。維基詞典的內容採用 CC BY-SA 4.0 授權。
         en When this is on, opening the Etymology tab in the lookup panel sends the word or phrase you are looking up to en.wiktionary.org. Whole sentences, notes, PDFs and file paths are never sent. Wiktionary content is available under CC BY-SA 4.0.
         ja オンにすると、検索パネルで「語源」に切り替えたとき、調べている単語やフレーズをen.wiktionary.orgに送信します。文全体、メモ、PDF、ファイルのパスは送信しません。Wiktionaryの内容はCC BY-SA 4.0で提供されています。
-
-        打开后，可以用云端服务做 AI 解释。只有你点「AI 解释」时，才会把选中的文字和同一页前后各约 {0} 字原文发送到你在「AI 解释设置」里填写的服务。不会发送文件名、路径、笔记或其他页面。费用由你的服务账户承担，AI 的解释可能出错。本机模型不需要打开这个开关。
-        繁 開啟後，可以用雲端服務做 AI 解釋。只有你點「AI 解釋」時，才會把選取的文字和同一頁前後各約 {0} 字原文傳送到你在「AI 解釋設定」裡填寫的服務。不會傳送檔案名、路徑、筆記或其他頁面。費用由你的服務帳號承擔，AI 的解釋可能出錯。這部 Mac 的模型不需要開啟這個開關。
-        en When this is on, AI Explanation can use a cloud service. Only when you click AI Explanation are the selected text and about {0} characters before and after it on the same page sent to the service you entered in AI Explanation Settings. File names, paths, notes and other pages are never sent. The service charges your own account, and AI explanations can be wrong. Models on this Mac don't need this switch.
-        ja オンにすると、AI解説にクラウドサービスを使えます。「AI解説」をクリックしたときだけ、選択したテキストと同じページの前後それぞれ約{0}文字を、「AI解説の設定」で入力したサービスに送信します。ファイル名、パス、メモ、ほかのページは送信しません。料金はご自身のアカウントに請求され、AIの解説は間違うことがあります。このMacのモデルを使う場合、オンにする必要はありません。
-
-        打开后，读书精灵可以用你在「AI 解释设置」里填写的云端服务聊天。你和精灵说话时，以及精灵主动搭话时，会发送当前这一页的文字（约 {0} 字以内）、选中的文字、页码、最近几轮对话，以及「关于你的记忆」里和你们聊的事有关的几条。不会发送文件名、路径或笔记。主动搭话可以在精灵的右键菜单里关掉。费用由你的服务账户承担，精灵说的话可能出错。本机模型不需要打开这个开关。
-        繁 開啟後，讀書精靈可以用你在「AI 解釋設定」裡填寫的雲端服務聊天。你和精靈說話時，以及精靈主動搭話時，會傳送目前這一頁的文字（約 {0} 字以內）、選取的文字、頁碼、最近幾輪對話，以及「關於你的記憶」裡和你們聊的事有關的幾條。不會傳送檔案名、路徑或筆記。主動搭話可以在精靈的右鍵選單裡關掉。費用由你的服務帳號承擔，精靈說的話可能出錯。這部 Mac 的模型不需要開啟這個開關。
-        en When this is on, the companion can chat through the cloud service you entered in AI Explanation Settings. When you talk to it, and when it speaks up on its own, the text of the current page (up to about {0} characters), the selected text, the page number, the last few turns of the chat and the related items from What I Remember About You are sent. File names, paths and notes are never sent. You can stop it from speaking up on its own in its right-click menu. The service charges your own account, and what the companion says can be wrong. Models on this Mac don't need this switch.
-        ja オンにすると、マスコットが「AI解説の設定」で入力したクラウドサービスを使って会話できます。話しかけたときと、マスコットが自分から話しかけるときに、表示中のページのテキスト（約{0}文字まで）、選択したテキスト、ページ番号、直近の会話、「あなたについての記憶」のうち関係のあるものを送信します。ファイル名、パス、メモは送信しません。自分から話しかける機能は、マスコットの右クリックメニューでオフにできます。料金はご自身のアカウントに請求され、マスコットの発言は間違うことがあります。このMacのモデルを使う場合、オンにする必要はありません。
-
-        打开后，DD助手可以用你选的云端服务回答。只有你提问时才会发送：你的问题和前面的对话、书名、当前这一页的文字、选中的文字，以及和问题有关的几条记忆。为了回答，它可能再读这本书的别的页，或者翻你的笔记，读到的内容也会发过去。在书库里提问时，会发送书库里有多少份文件、最近读的几本的书名和进度；它找书时，还会看到找到的那几本的作者、合集和开头约 240 字。输入框里的「第几页」「整篇」「我的笔记」「书库」可以分别关掉。填 key 和选模型时，会向填过 key 的服务要一次模型列表。不会发送 PDF 文件、文件路径，也不会发送密码和 key。费用由你的服务账户承担，长对话和搜全书会多花一些，回答可能出错。本机模型不需要打开这个开关。
-        繁 開啟後，DD助手可以用你選的雲端服務回答。只有你提問時才會傳送：你的問題和前面的對話、書名、目前這一頁的文字、選取的文字，以及和問題有關的幾則記憶。為了回答，它可能再讀這本書的別的頁，或者翻你的筆記，讀到的內容也會傳過去。在書庫裡提問時，會傳送書庫裡有多少份檔案、最近讀的幾本的書名和進度；它找書時，還會看到找到的那幾本的作者、收藏集和開頭約 240 字。輸入框裡的「第幾頁」「整篇」「我的筆記」「書庫」可以分別關掉。填 key 和選模型時，會向填過 key 的服務要一次模型列表。不會傳送 PDF 檔案、檔案路徑，也不會傳送密碼和 key。費用由你的服務帳號承擔，長對話和搜全書會多花一些，回答可能出錯。這部 Mac 的模型不需要開啟這個開關。
-        en When this is on, DD Assistant can answer through the cloud service you pick. Only when you ask something does it send: your question and the chat so far, the book's title, the text of the current page, the selected text and any memories related to the question. To answer, it may read other pages of this book or look through your notes, and what it reads is sent too. Asked in the library, it sends how many files you have and the titles and progress of the ones you read last; when it looks for books, it also sees the authors, collections and roughly the first 240 characters of those it finds. Page, Whole Book, My Notes and Library can each be turned off in the input box. When you enter a key or pick a model, services that have a key are asked for their list of models. PDF files, file paths, passwords and keys are never sent. The service charges your own account; long chats and whole-book searches cost a little more, and answers can be wrong. Models on this Mac don't need this switch.
-        ja オンにすると、DDアシスタントが選んだクラウドサービスを使って回答できます。送信するのは質問したときだけで、内容は、質問とこれまでの会話、本のタイトル、表示中のページのテキスト、選択したテキスト、質問に関係のある記憶です。回答のために、この本のほかのページやメモを読むことがあり、読んだ内容も送信されます。ライブラリで質問すると、ファイルの数と、最近読んだ本のタイトルと進み具合を送信します。本を探すときは、見つかった本の著者、コレクション、冒頭の約240文字も参照します。入力欄の「ページ」「全体」「メモ」「ライブラリ」は個別にオフにできます。キーの入力時とモデルの選択時には、キーを入力済みのサービスからモデルの一覧を取得します。PDFファイル、ファイルのパス、パスワード、キーは送信しません。料金はご自身のアカウントに請求されます。長い会話や全体の検索は少し多くかかり、回答は間違うことがあります。このMacのモデルを使う場合、オンにする必要はありません。
 
         文档内容已变动，已按原文定位到第 {0} 页
         繁 文件內容已變動，已按原文定位到第 {0} 頁

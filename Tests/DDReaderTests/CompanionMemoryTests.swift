@@ -178,6 +178,6 @@ struct CompanionMemoryTests {
         let line = CompanionSendPreview.line(context: context, history: [], endpoint: try #require(URL(string: "http://127.0.0.1:11434/v1/chat/completions")),
                                              memories: ["我喜欢先看例子", "我在学统计"])
         #expect(line == "将发送：第 3 页、2 条记忆 · 16 字 · 本机")
-        #expect(OnlineFeature.readingCompanion.consent.contains("关于你的记忆"))
+        #expect(OnlineFeature.ai.consent.contains("关于你的记忆"))
     }
 }

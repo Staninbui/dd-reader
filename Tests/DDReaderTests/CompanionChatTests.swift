@@ -177,13 +177,13 @@ struct CompanionChatTests {
     }
 
     @MainActor
-    @Test func companionChatIsItsOwnSwitchAndSaysWhatItSends() {
+    @Test func theCompanionWaitsForAYesThatSaysWhatItSends() {
         let file = FileManager.default.temporaryDirectory.appendingPathComponent("companion-online-\(UUID().uuidString).json")
         let access = OnlineAccess(storageURL: file)
-        #expect(!access.isEnabled(.readingCompanion))
-        let consent = OnlineFeature.readingCompanion.consent
+        #expect(!access.allows(.companion))
+        let consent = OnlineFeature.ai.consent
         #expect(consent.contains("主动搭话"))
-        #expect(consent.contains("不会发送文件名、路径或笔记"))
+        #expect(consent.contains("不会发送 PDF 文件、文件路径"))
         #expect(consent.contains("本机模型不需要"))
     }
 

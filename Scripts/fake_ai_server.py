@@ -4,7 +4,7 @@
     python3 Scripts/fake_ai_server.py            # http://127.0.0.1:11999/v1, model name: fake
     python3 Scripts/fake_ai_server.py --port 11434            # stands in for Ollama; add --empty for one without models
 
-In 「AI 解释设置」 set the local address to http://127.0.0.1:11999/v1 and the model "fake". With
+In 「AI 设置」 set the local address to http://127.0.0.1:11999/v1 and the model "fake". With
 http://127.0.0.1:11999/v1/responses it speaks like OpenAI's Responses, with …/v1/messages like Claude; both send a
 sealed thought along with a tool call and refuse the next request unless it comes back unchanged.
 It answers by keywords in the question: 搜, 笔记, 高亮, 改, 删, 导出, 慢, and in the library 读, 找. `--no-tools` refuses

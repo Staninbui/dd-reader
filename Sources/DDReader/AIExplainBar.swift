@@ -1,25 +1,32 @@
 import AppKit
 
-/// The AI explanation row in the lookup panel. Hidden while the feature is off.
-/// It shows what would be sent before anything is sent, and labels the answer
-/// with the model and host so it is never confused with the dictionary.
+/// The answer of 问 AI in the lookup card. It comes up when the reader presses that button, says
+/// what is missing when nothing can be asked yet, and labels the answer with the model and host
+/// so it is never confused with the dictionary.
 @MainActor
 final class AIExplainBar: NSStackView {
     let model: AIExplainModel
-    private let action = NSButton(title: tr("AI 解释"), target: nil, action: nil)
+    private let action = NSButton(title: tr("问 AI", "按钮"), target: nil, action: nil)
     private let more = NSButton(title: tr("接着问"), target: nil, action: nil)
     private let label = NSTextField(labelWithString: tr("AI 解释"))
     private let scroll = NSTextView.scrollableTextView()
     private lazy var scrollHeight = scroll.heightAnchor.constraint(equalToConstant: Self.noteHeight)
     var onLayout: (() -> Void)?
-    /// Put away with the rest of the details.
-    var folded = false { didSet { if folded != oldValue { render() } } }
+    /// 问 AI was pressed for this selection.
+    private(set) var asked = false
+    /// Asks the reader to allow a cloud service. True when it is allowed now. Set by the app.
+    var onAskConsent: (() -> Bool)?
+    /// Opens the place where a model is picked or a key is entered. Set by the app.
+    var onSetUp: (() -> Void)?
+    /// What the button would send, or what it needs first, may have changed.
+    var onTip: ((String) -> Void)?
     /// Takes the selection and its explanation to DD助手. Set by the app; without it there is no button.
     var onContinue: ((ExplainRequest, String) -> Void)? { didSet { render() } }
     var extraHeight: CGFloat { isHidden ? 0 : (scroll.isHidden ? 44 : scrollHeight.constant + 50) }
 
     /// Notes and errors are short; an answer gets room to read without scrolling at once.
     static let noteHeight: CGFloat = 64
+    /// A longer answer scrolls.
     static let answerHeight: CGFloat = 240
 
     init(model: AIExplainModel?) {
@@ -71,16 +78,41 @@ final class AIExplainBar: NSStackView {
     override func draw(_ dirtyRect: NSRect) { Theme.drawInsetCard(in: bounds) }
 
     func show(_ request: ExplainRequest?) {
+        if request != model.request { asked = false }
         model.prepare(request)
+        render()
+    }
+
+    /// 问 AI: explains the selection at once. An answer that is already there stays, so pressing
+    /// the button twice does not pay twice.
+    func ask() {
+        guard model.request != nil else { return }
+        asked = true
+        switch model.state {
+        case .explaining, .result: render()
+        case .needsSetup, .needsConsent, .ready, .failed: explain()
+        }
+    }
+
+    private func explain() {
+        let request = model.request
+        model.explain()
+        if model.state == .needsConsent {
+            if onAskConsent?() == true, model.request == request {
+                model.explain()
+            } else {
+                asked = false
+            }
+        }
         render()
     }
 
     @objc private func performAction() {
         switch model.state {
-        case .off: break
-        case .needsSetup: NSApp.sendAction(Selector(("openAISettings:")), to: nil, from: self)
+        case .needsSetup:
+            if let onSetUp { onSetUp() } else { NSApp.sendAction(Selector(("openAISettings:")), to: nil, from: self) }
         case .explaining: model.cancel()
-        case .ready, .result, .failed: model.explain()
+        case .needsConsent, .ready, .result, .failed: explain()
         }
     }
 
@@ -92,22 +124,15 @@ final class AIExplainBar: NSStackView {
     private func render() {
         let oldHeight = extraHeight
         let service = model.serviceLabel
-        var title = tr("AI 解释")
+        var title = tr("问 AI", "按钮")
         var message = ""
         var heading = service.isEmpty ? tr("AI 解释") : tr("AI 解释 · \(service)")
         switch model.state {
-        case .off:
-            break
         case let .needsSetup(reason):
-            title = tr("设置…")
+            title = tr("去设置…")
             message = reason
-        case .ready:
-            if let request = model.request {
-                message = model.isLocal
-                    ? tr("会把选中文字和前后少量原文（约 \(request.characterCount) 字）交给本机模型，不出本机，不收费。")
-                    : tr("点「AI 解释」后，会把选中文字和同页前后少量原文（共约 \(request.characterCount) 字）发送到 \(model.host)，按服务商价格计费。"
-                        + "不会发送文件名、路径、笔记或其他页面。")
-            }
+        case .needsConsent, .ready:
+            message = whatIsSent
         case .explaining:
             title = tr("取消")
             message = model.isLocal ? tr("本机模型正在生成…第一次使用时要先把模型载入内存，可能要等几十秒。")
@@ -120,7 +145,8 @@ final class AIExplainBar: NSStackView {
             title = tr("重试")
             message = reason
         }
-        isHidden = folded || model.state == .off || model.request == nil
+        // Withdrawing the yes puts the row away; the button stays and asks again.
+        isHidden = !asked || model.state == .needsConsent || model.request == nil
         label.stringValue = heading
         label.toolTip = heading
         action.title = title
@@ -132,19 +158,31 @@ final class AIExplainBar: NSStackView {
             text.scrollToBeginningOfDocument(nil)
         }
         fitNote()
+        onTip?(tip)
         if oldHeight != extraHeight { onLayout?() }
     }
 
-    /// Answers get room to read; notes and errors take only the lines they need.
+    /// How much goes where, for the note and for the tooltip of 问 AI.
+    private var whatIsSent: String {
+        guard let request = model.request else { return "" }
+        return model.isLocal
+            ? tr("会把选中文字和前后少量原文（约 \(request.characterCount) 字）交给本机模型，不出本机，不收费。")
+            : tr("会把选中文字和同页前后少量原文（共约 \(request.characterCount) 字）发送到 \(model.host)，按服务商价格计费。不会发送文件名、路径、笔记或其他页面。")
+    }
+
+    /// Everything that would be sent can be read here before the button is pressed.
+    private var tip: String {
+        let lead = tr("让 AI 结合上下文解释选中的文字。右键可以带去问DD助手或读书精灵。")
+        guard let request = model.request else { return lead }
+        if case let .needsSetup(reason) = model.state { return lead + "\n\n" + reason }
+        return [lead, whatIsSent, Self.preview(request)].joined(separator: "\n\n")
+    }
+
+    /// An answer gets room to read, notes and errors a few lines, and neither more than it needs.
     private func fitNote() {
         measuredWidth = scroll.contentSize.width
-        if case .result = model.state {
-            scrollHeight.constant = Self.answerHeight
-        } else if let height = scroll.wrappedTextHeight() {
-            scrollHeight.constant = min(max(height, 18), Self.noteHeight)
-        } else {
-            scrollHeight.constant = Self.noteHeight
-        }
+        let most: CGFloat = if case .result = model.state { Self.answerHeight } else { Self.noteHeight }
+        scrollHeight.constant = min(max(scroll.wrappedTextHeight() ?? most, 18), most)
     }
 
     private var measuredWidth: CGFloat = 0

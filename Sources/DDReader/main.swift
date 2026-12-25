@@ -79,7 +79,7 @@ final class Application: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         appMenu.addItem(.separator())
         appMenu.addItem(withTitle: tr("设置…"), action: #selector(openSettings), keyEquivalent: ",").target = self
         appMenu.addItem(withTitle: tr("Notion 发送队列…"), action: #selector(openNotionSendQueueMenu), keyEquivalent: "").target = self
-        appMenu.addItem(withTitle: tr("AI 解释设置…"), action: #selector(openAISettings(_:)), keyEquivalent: "").target = self
+        appMenu.addItem(withTitle: tr("AI 设置…"), action: #selector(openAISettings(_:)), keyEquivalent: "").target = self
         appMenu.addItem(withTitle: tr("Obsidian 导出设置…"), action: #selector(chooseObsidianVault), keyEquivalent: "").target = self
         appMenu.addItem(withTitle: tr("Anki 生词卡设置…"), action: #selector(chooseAnkiFolder), keyEquivalent: "").target = self
         let onlineItem = appMenu.addItem(withTitle: tr("联网功能"), action: nil, keyEquivalent: "")
@@ -89,10 +89,8 @@ final class Application: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
             let item = onlineMenu.addItem(withTitle: feature.title, action: #selector(toggleOnlineFeature(_:)), keyEquivalent: "")
             item.target = self
             item.representedObject = feature.rawValue
-            item.state = OnlineAccess.shared.isEnabled(feature) ? .on : .off
-            OnlineAccess.shared.addObserver { [weak item] in
-                item?.state = OnlineAccess.shared.isEnabled(feature) ? .on : .off
-            }
+            item.state = OnlineConsent.mark(feature)
+            OnlineAccess.shared.addObserver { [weak item] in item?.state = OnlineConsent.mark(feature) }
         }
         languageMenu.install(in: appMenu)
         languageMenu.onReopen = { [weak self] in
@@ -530,7 +528,7 @@ final class Application: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
             return self.reader.currentFingerprint == item.fingerprint && !self.window.showsLibrary
         }
         assistantBridge.onShowLibrary = { [weak self] in self?.showLibrary() }
-        panel.onAskConsent = { [weak self] in self?.askToTurnOn(.assistant) ?? false }
+        panel.onAskConsent = { OnlineConsent.ask(.ai) }
         panel.onOpenMemory = { [weak self] in self?.openMemoryWindow() }
         panel.onReveal = { [weak self] action in self?.assistantBridge.reveal(action) }
         panel.onLeave = { [weak self] in
@@ -557,6 +555,8 @@ final class Application: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
             NotificationCenter.default.addObserver(self, selector: #selector(assistantViewChanged), name: name, object: reader.view)
         }
         workspace.panel.onAskAssistant = { [weak self] in self?.showAssistant() }
+        workspace.panel.onAskConsent = { OnlineConsent.ask(.ai) }
+        workspace.panel.onSetUpAI = { [weak self] in self?.setUpAI() }
         workspace.panel.onContinueInAssistant = { [weak self] request, answer in
             self?.continueInAssistant(question: tr("这段是什么意思？"), source: self?.reader.currentSelectionSnapshot(),
                                       quote: request.selection, answer: answer)
@@ -621,6 +621,21 @@ final class Application: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         placeAssistant()
         assistantPanel.render()
         assistantPanel.focus()
+    }
+
+    /// 去设置… under 问 AI: the panel of DD助手 has the services to pick from and the card for a key.
+    /// When nothing is missing there, it is the settings that need a look.
+    private func setUpAI() {
+        switch assistantSession.availability {
+        case .needsSetup:
+            showAssistant()
+            assistantPanel.show(page: .talk)
+        case .needsKey:
+            showAssistant()
+            assistantPanel.openKeyCard(assistantSession.models.service)
+        case .ready, .needsConsent:
+            openAISettings(nil)
+        }
     }
 
     @objc private func newAssistantChat() {
@@ -990,7 +1005,7 @@ final class Application: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         companionPanel().talk()
     }
 
-    /// 问精灵 in the lookup bar: her box opens, and an empty Enter asks about the selection.
+    /// 带去问读书精灵 in the menu of 问 AI: her box opens, and an empty Enter asks about the selection.
     private func askCompanionAboutSelection() {
         companionPanel().askAboutSelection()
         workspace?.keepCardClear()
@@ -1009,6 +1024,7 @@ final class Application: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
             self.continueInAssistant(question: exchange.question ?? tr("说说这一页"), source: exchange.source, quote: nil,
                                      answer: exchange.answer)
         }
+        panel.onAskConsent = { OnlineConsent.ask(.ai) }
         panel.progressLines = { [weak self] in self?.assistantBridge.progressLines() ?? [] }
         panel.earlierVisit = { [weak self] in self?.history.earlierVisit }
         panel.onOpenMemory = { [weak self] in self?.openMemoryWindow() }
@@ -1024,26 +1040,7 @@ final class Application: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
             access.setEnabled(feature, false)
             return
         }
-        _ = askToTurnOn(feature)
-    }
-
-    /// Shows what a feature sends and turns it on when the reader agrees.
-    private func askToTurnOn(_ feature: OnlineFeature) -> Bool {
-        let access = OnlineAccess.shared
-        let alert = NSAlert()
-        alert.messageText = tr("打开「\(feature.title)」？")
-        alert.informativeText = feature.consent + tr("\n\n可以随时在「DD Reader › 联网功能」里关掉。")
-        alert.addButton(withTitle: tr("打开", "开关"))
-        alert.addButton(withTitle: tr("取消"))
-        guard alert.runModal() == .alertFirstButtonReturn else { return false }
-        access.setEnabled(feature, true)
-        if access.lastSaveFailed {
-            let warning = NSAlert()
-            warning.messageText = tr("设置没能保存")
-            warning.informativeText = tr("这次打开仍然有效，但重启后会恢复为关闭。")
-            warning.runModal()
-        }
-        return true
+        _ = OnlineConsent.ask(feature, offersOff: true)
     }
 
     @objc private func openNotionSendQueueMenu() {

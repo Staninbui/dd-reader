@@ -5,10 +5,10 @@ import Foundation
 @MainActor
 final class AIExplainModel {
     enum State: Equatable {
-        /// The feature is off: the panel row stays hidden.
-        case off
-        /// The feature is on but the service is not set up yet.
+        /// No model has been picked, or its key is missing.
         case needsSetup(String)
+        /// A cloud service is set up, but the reader has not allowed it.
+        case needsConsent
         /// Ready to send the current selection.
         case ready
         case explaining
@@ -22,7 +22,7 @@ final class AIExplainModel {
     private let online: OnlineAccess
     private(set) var request: ExplainRequest?
     private(set) var pending: Task<Void, Never>?
-    private(set) var state = State.off { didSet { if state != oldValue { onChange?() } } }
+    private(set) var state = State.needsConsent { didSet { if state != oldValue { onChange?() } } }
     var onChange: (() -> Void)?
 
     init(explainer: any AIExplaining = OpenAICompatibleExplainer(),
@@ -69,7 +69,7 @@ final class AIExplainModel {
         pending?.cancel()
         pending = nil
         guard let request else { return nil }
-        let available = availability()
+        let available = availability(withKey: true)
         guard available == .ready, let endpoint = settings.endpoint,
               let model = settings.settings?.model else {
             state = available
@@ -88,7 +88,7 @@ final class AIExplainModel {
                 return nil
             }
             guard let saved, !saved.isEmpty else {
-                state = .failed(AIError.missingKey.message)
+                state = .needsSetup(AIError.missingKey.message)
                 return nil
             }
             key = saved
@@ -130,22 +130,27 @@ final class AIExplainModel {
         }
     }
 
-    /// A local service needs no internet switch, since nothing leaves the Mac.
-    /// A cloud service, or none yet, needs the reader to have allowed it.
-    private func availability() -> State {
-        let local = settings.settings?.isLocal ?? false
-        guard local || online.isEnabled(.aiExplanation) else { return .off }
+    /// A local service needs no internet switch, since nothing leaves the Mac. A cloud service
+    /// needs the reader's yes. The key is looked for only when the reader asks, so that selecting
+    /// text never touches the Keychain.
+    private func availability(withKey: Bool = false) -> State {
         guard let current = settings.settings else {
-            return .needsSetup(tr("还没有设置 AI 服务。打开「AI 解释设置」选本机模型，或填写云端服务和 API key。"))
+            return .needsSetup(tr("还没有选 AI 模型。选一次，「问 AI」、DD助手和读书精灵就都能用。"))
         }
         if current.model.isEmpty { return .needsSetup(AIError.missingModel.message) }
+        let endpoint: URL
         do {
-            _ = try AIEndpoint.chatURL(from: current.baseURL)
+            endpoint = try AIEndpoint.chatURL(from: current.baseURL)
         } catch let error as AIError {
             return .needsSetup(error.message)
         } catch {
             return .needsSetup(AIError.invalidBaseURL.message)
         }
-        return .ready
+        if AIEndpoint.isLocal(endpoint) || online.allows(.explanation) { return .ready }
+        // Without a key a yes would be of no use yet, so that comes first.
+        if withKey, !keys.hasKey(account: AIEndpoint.keyAccount(for: endpoint)) {
+            return .needsSetup(AIError.missingKey.message)
+        }
+        return .needsConsent
     }
 }

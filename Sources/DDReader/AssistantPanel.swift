@@ -794,6 +794,7 @@ final class AssistantPanel: NSView {
         let current = models.service
         if let current, let model = models.model {
             menu.addItem(.sectionHeader(title: current.title))
+            if models.servesAll { menu.addItem(words(tr("问 AI、DD助手和精灵都用它"))) }
             let listing = models.listing(current)
             var names = [model]
             if case let .ready(all) = listing { names = all.contains(model) ? all : [model] + all }
@@ -837,10 +838,10 @@ final class AssistantPanel: NSView {
         if let current, !current.isLocal {
             menu.addItem(LibraryMenuItem(tr("换 \(current.title) 的 key…")) { [weak self] in self?.openKeyCard(current) })
         }
-        if models.hasOwnChoice {
-            menu.addItem(LibraryMenuItem(tr("和「AI 解释」用同一个模型")) { models.follow() })
+        if let base = models.baseURL, let model = models.model, !models.servesAll {
+            menu.addItem(LibraryMenuItem(tr("问 AI 和精灵也用 \(model)")) { models.choose(base, model) })
         }
-        menu.addItem(LibraryMenuItem(tr("AI 解释设置…")) { Self.openAISettings() })
+        menu.addItem(LibraryMenuItem(tr("AI 设置…")) { Self.openAISettings() })
         return menu
     }
 
@@ -1122,7 +1123,7 @@ final class AssistantPanel: NSView {
         let menu = NSMenu()
         menu.addItem(LibraryMenuItem(tr("填 API key…")) { [weak self] in self?.openKeyCard(self?.session.models.service) })
         menu.addItem(LibraryMenuItem(tr("用本机的 Ollama")) { [weak self] in self?.useOllama() })
-        menu.addItem(LibraryMenuItem(tr("AI 解释设置…")) { Self.openAISettings() })
+        menu.addItem(LibraryMenuItem(tr("AI 设置…")) { Self.openAISettings() })
         menu.addItem(.separator())
         menu.addItem(LibraryMenuItem(tr("关于你的记忆…")) { [weak self] in self?.onOpenMemory?() })
         pop(menu, from: settingsButton)
