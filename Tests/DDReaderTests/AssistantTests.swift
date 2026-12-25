@@ -825,6 +825,8 @@ struct AssistantWorkspaceTests {
             panel.layoutSubtreeIfNeeded()
             #expect(abs(send.frame.width - send.intrinsicContentSize.width) < 4, "at \(width)")
         }
+        #expect(send.imagePosition == .imageOnly && send.title.isEmpty, "only the arrow is drawn")
+        #expect(send.accessibilityLabel() == "发送")
         #expect(!bench.session.busy)
     }
 
@@ -885,7 +887,10 @@ struct AssistantWorkspaceTests {
         panel.show(page: .list)
         panel.layoutSubtreeIfNeeded()
         #expect(box.isHiddenOrHasHiddenAncestor)
-        #expect(views(AssistantTalkRowView.self, in: panel).map(\.title) == ["你好"])
+        let row = try #require(views(AssistantTalkRowView.self, in: panel).first)
+        #expect(row.title == "你好")
+        let title = try #require(views(NSTextField.self, in: row).first { $0.stringValue == "你好" })
+        #expect(title.frame.width >= title.intrinsicContentSize.width - 1, "the title is shown whole")
         for width in [280, 520] as [CGFloat] {
             panel.frame.size.width = width
             panel.layoutSubtreeIfNeeded()

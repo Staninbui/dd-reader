@@ -494,11 +494,14 @@ final class Application: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
 
     private static let assistantOpenKey = "DDReader.assistantOpen"
     private static let sidebarWidthKey = "DDReader.sidebarWidth"
+    private static let assistantReadOnlyKey = "DDReader.assistantReadOnly"
 
     private func installAssistant(in workspace: ReadingWorkspace) {
         let defaults = UserDefaults.standard
         let wasOpen = defaults.bool(forKey: Self.assistantOpenKey)
         assistantSession.host = assistantBridge
+        assistantSession.readOnly = defaults.bool(forKey: Self.assistantReadOnlyKey)
+        assistantSession.onReadOnly = { UserDefaults.standard.set($0, forKey: Self.assistantReadOnlyKey) }
         assistantBridge.beforeNotes = { [weak workspace] in workspace?.notesSidebar.flushPendingEdits() }
         let panel = assistantPanel
         assistantBridge.library = library

@@ -48,10 +48,9 @@ final class AssistantSendButton: NSButton {
     static let side: CGFloat = 26
 
     static func make(target: AnyObject, action: Selector) -> AssistantSendButton {
-        let button = AssistantSendButton(title: "发送", target: target, action: action)
+        let button = AssistantSendButton(title: "", target: target, action: action)
         button.isBordered = false
         button.bezelStyle = .regularSquare
-        button.imagePosition = .imageOnly
         button.contentTintColor = .white
         for axis in [NSLayoutConstraint.Orientation.horizontal, .vertical] {
             button.setContentHuggingPriority(.required, for: axis)
@@ -62,10 +61,12 @@ final class AssistantSendButton: NSButton {
     }
 
     func show(busy: Bool, enabled: Bool) {
-        title = busy ? "停下" : "发送"
-        image = Theme.symbol(busy ? "stop.fill" : "arrow.up", title, size: busy ? 10 : 12, weight: .bold)
+        let name = busy ? "停下" : "发送"
+        image = Theme.symbol(busy ? "stop.fill" : "arrow.up", name, size: busy ? 10 : 12, weight: .bold)
+        // Set after the image, or the button would go back to showing its title beside it.
+        imagePosition = .imageOnly
         toolTip = busy ? "停下" : "发送 ↩"
-        setAccessibilityLabel(title)
+        setAccessibilityLabel(name)
         isEnabled = enabled
         needsDisplay = true
     }

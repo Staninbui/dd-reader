@@ -129,7 +129,15 @@ final class AssistantSession {
         }
     }
     /// 只读: it answers and looks things up, and has no way to write, change or export anything.
-    var readOnly = false { didSet { changed() } }
+    var readOnly = false {
+        didSet {
+            guard readOnly != oldValue else { return }
+            onReadOnly?(readOnly)
+            changed()
+        }
+    }
+    /// The app keeps the choice for the next start.
+    var onReadOnly: ((Bool) -> Void)?
 
     init(client: AssistantClient = AssistantClient(),
          store: AssistantChatStore = AssistantChatStore(directory: AssistantChatStore.defaultDirectory()),

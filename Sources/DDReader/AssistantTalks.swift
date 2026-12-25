@@ -161,6 +161,8 @@ final class AssistantTalkRowView: NSView {
         time.font = .systemFont(ofSize: 11)
         time.textColor = Theme.textSecondary
         time.setContentCompressionResistancePriority(.required, for: .horizontal)
+        // The title takes all the room that is left.
+        time.setContentHuggingPriority(.required, for: .horizontal)
         more.target = self
         more.action = #selector(showMenu)
         more.isHidden = true
@@ -168,6 +170,7 @@ final class AssistantTalkRowView: NSView {
         words.orientation = .vertical
         words.alignment = .leading
         words.spacing = 1
+        words.setHuggingPriority(.init(1), for: .horizontal)
         for label in [name, place] { label.setContentCompressionResistancePriority(.init(1), for: .horizontal) }
         for view in [icon, words, time, more] as [NSView] {
             view.translatesAutoresizingMaskIntoConstraints = false
@@ -179,7 +182,7 @@ final class AssistantTalkRowView: NSView {
             icon.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 6),
             icon.widthAnchor.constraint(equalToConstant: 20),
             words.leadingAnchor.constraint(equalTo: icon.trailingAnchor, constant: 6),
-            words.trailingAnchor.constraint(lessThanOrEqualTo: time.leadingAnchor, constant: -8),
+            words.trailingAnchor.constraint(equalTo: time.leadingAnchor, constant: -8),
             time.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -8),
             more.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -4)
         ])
