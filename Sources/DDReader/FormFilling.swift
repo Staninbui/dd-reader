@@ -353,11 +353,11 @@ enum FormFilling {
     /// Writes a copy of `source` with `values` filled in. The original is never written, and the
     /// copy only takes its place once it was read back and holds every value.
     @MainActor
-    static func write(source: URL, values: FormValues, to destination: URL) throws {
+    static func write(source: URL, values: FormValues, to destination: URL, protection: PDFProtection? = nil) throws {
         let src = source.standardizedFileURL.resolvingSymlinksInPath()
         let dst = destination.standardizedFileURL.resolvingSymlinksInPath()
         guard src.path != dst.path else { throw FormSaveError.wouldOverwriteOriginal }
-        guard let document = PDFDocument(url: source), !document.isLocked else {
+        guard let document = PDFProtection.document(at: source, protection) else {
             throw FormSaveError.cannotOpen(source.lastPathComponent)
         }
         let delegate = FormDocumentDelegate.attach(to: document)
@@ -366,14 +366,17 @@ enum FormFilling {
             keepValues(in: document)
             let pageButtons = buttons(of: document)
             do {
-                try PDFFileWriter.write(document, to: dst, finish: { try FormButtonRepair.repair($0, buttons: pageButtons) }) { written in
-                    guard let copy = PDFDocument(url: written) else { return false }
+                try PDFFileWriter.write(document, to: dst, protection: protection,
+                                        finish: { try FormButtonRepair.repair($0, buttons: pageButtons) }) { written in
+                    guard let copy = PDFProtection.document(at: written, protection) else { return false }
                     restoreValues(in: copy)
                     let saved = Self.values(of: copy)
                     return values.allSatisfy { same(saved[$0.key], $0.value) }
                 }
             } catch PDFFileWriter.Failure.checkFailed {
                 throw FormSaveError.valuesLost
+            } catch PDFFileWriter.Failure.passwordLost {
+                throw FormSaveError.passwordLost
             } catch {
                 throw FormSaveError.writeFailed(dst.lastPathComponent)
             }
@@ -386,6 +389,7 @@ enum FormSaveError: LocalizedError, Equatable {
     case wouldOverwriteOriginal
     case cannotOpen(String)
     case valuesLost
+    case passwordLost
     case writeFailed(String)
 
     var errorDescription: String? {
@@ -394,6 +398,7 @@ enum FormSaveError: LocalizedError, Equatable {
         case .wouldOverwriteOriginal: tr("不能存到打开的这个文件上，它会保持不变。请换一个文件名。")
         case let .cannotOpen(name): tr("没能重新打开「\(name)」，文件可能已被移动或删除。填写的内容还在窗口里。")
         case .valuesLost: tr("存下来的文件里有内容和你填的不一样，所以没有保留那个文件。填写的内容还在窗口里。")
+        case .passwordLost: tr("没能给这份副本加上原来的密码，所以没有留下它。填写的内容还在窗口里。")
         case let .writeFailed(name): tr("没能写入「\(name)」，请确认文件夹可写、磁盘有空间。填写的内容还在窗口里。")
         }
     }
@@ -438,7 +443,7 @@ extension Reader {
         }
         finishFormEditing()
         let current = FormFilling.values(of: document)
-        try FormFilling.write(source: url, values: filledFormValues, to: destination)
+        try FormFilling.write(source: url, values: filledFormValues, to: destination, protection: protection)
         formSession?.saved = current
         formSession?.copyURL = destination
     }
@@ -492,7 +497,9 @@ final class FormSaveController: NSObject {
     private func write(to destination: URL, then: (@MainActor () -> Void)?) {
         do {
             try reader.saveForm(to: destination)
-            reader.view.showNotice(tr("已存到「\(destination.lastPathComponent)」"), success: true)
+            let name = destination.lastPathComponent
+            reader.view.showNotice(reader.protection == nil ? tr("已存到「\(name)」") : tr("已存到「\(name)」，密码和原文件一样"),
+                                   success: true)
             then?()
         } catch {
             let alert = NSAlert()

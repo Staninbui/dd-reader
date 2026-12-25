@@ -27,12 +27,13 @@ struct VersionAssociationSummary: Equatable, Sendable {
 @MainActor
 final class Reader: NSObject {
     enum OpenError: LocalizedError {
-        case unreadable, locked
+        case unreadable, locked, wrongPassword
 
         var errorDescription: String? {
             switch self {
             case .unreadable: tr("无法读取 PDF，请选择有效的本地 PDF 文件。")
-            case .locked: tr("文档已锁定，请先解锁后再打开。")
+            case .locked: tr("这个 PDF 有密码，要输入密码才能打开。")
+            case .wrongPassword: tr("密码不对。")
             }
         }
     }
@@ -40,6 +41,8 @@ final class Reader: NSObject {
     let view = ReadingView(frame: NSRect(x: 0, y: 0, width: 900, height: 650))
     // PDFView may add recognized text to a scan. Keep the file's text layer unrendered.
     private var sourceDocument: PDFDocument?
+    /// Set while the open file is one that asked for a password.
+    private(set) var protection: PDFProtection?
     var fitsWidth = false
     let history: ReadingHistory?
     let notes: NoteStore?
@@ -103,13 +106,19 @@ final class Reader: NSObject {
     }
 
     @discardableResult
-    func open(_ url: URL, relinking recordID: UUID? = nil) throws -> ResumeOutcome {
-        try openInternal(url, relinking: recordID, adoptSecurityScope: false)
+    func open(_ url: URL, relinking recordID: UUID? = nil, password: String? = nil) throws -> ResumeOutcome {
+        try openInternal(url, relinking: recordID, adoptSecurityScope: false, password: password)
     }
 
-    private func openInternal(_ url: URL, relinking recordID: UUID?, adoptSecurityScope: Bool) throws -> ResumeOutcome {
+    private func openInternal(_ url: URL, relinking recordID: UUID?, adoptSecurityScope: Bool,
+                              password: String?) throws -> ResumeOutcome {
         guard url.isFileURL, let pdf = PDFDocument(url: url) else { throw OpenError.unreadable }
-        guard !pdf.isLocked else { throw OpenError.locked }
+        var protection: PDFProtection?
+        if pdf.isLocked {
+            guard let password else { throw OpenError.locked }
+            guard pdf.unlock(withPassword: password), !pdf.isLocked else { throw OpenError.wrongPassword }
+            protection = PDFProtection(pdf, password: password)
+        }
         // Before the first page is handed out: PDFKit asks it which class each field gets.
         let formDelegate = FormDocumentDelegate.attach(to: pdf)
         guard pdf.pageCount > 0, let first = pdf.page(at: 0) else { throw OpenError.unreadable }
@@ -128,7 +137,8 @@ final class Reader: NSObject {
         }
 
         (view.window as? ReadingWindow)?.cancelLookup()
-        sourceDocument = PDFDocument(url: url)
+        self.protection = protection
+        sourceDocument = PDFProtection.document(at: url, protection)
         formSession = formDelegate.map {
             let values = FormFilling.values(of: pdf)
             return FormSession(delegate: $0, original: values, saved: values)
@@ -136,6 +146,7 @@ final class Reader: NSObject {
         dismissPreview()
         view.clearSelection()
         view.document = pdf
+        view.updatePageLight()
         currentURL = url
         currentFingerprint = fingerprint
         currentRecordID = nil
@@ -209,7 +220,7 @@ final class Reader: NSObject {
         return out
     }
 
-    func openRecent(_ record: ReadingRecord) throws -> OpenRecordOutcome {
+    func openRecent(_ record: ReadingRecord, password: String? = nil) throws -> OpenRecordOutcome {
         guard let history else { return .needsRelink(record: record, reason: .missingFile) }
         switch history.resolve(record) {
         case let .missing(rec):
@@ -218,7 +229,8 @@ final class Reader: NSObject {
             return .needsRelink(record: rec, reason: .authorizationFailed)
         case let .resolved(url, refreshedBookmark, securityScoped):
             do {
-                let outcome = try openInternal(url, relinking: record.id, adoptSecurityScope: securityScoped)
+                let outcome = try openInternal(url, relinking: record.id, adoptSecurityScope: securityScoped,
+                                               password: password)
                 if let refreshedBookmark {
                     history.updateBookmark(for: record.id, url: url, bookmark: refreshedBookmark)
                 }
@@ -1179,6 +1191,11 @@ final class ReadingView: PDFView {
     weak var undoNotice: NSView?
     /// Keeps transient notices above the floating reader HUD when it is showing.
     var noticeBottom: CGFloat = 18
+    /// Which look has its pages dimmed, and whether they are now. See `updatePageLight`.
+    var nightPages = NightPages.shared
+    var isDimmed = false
+    var undimmedAppearance: NSAppearance?
+    var onPageLight: (() -> Void)?
 
     override init(frame frameRect: NSRect) {
         super.init(frame: frameRect)
@@ -1189,12 +1206,7 @@ final class ReadingView: PDFView {
 
     override func viewDidChangeEffectiveAppearance() {
         super.viewDidChangeEffectiveAppearance()
-        effectiveAppearance.performAsCurrentDrawingAppearance {
-            self.backgroundColor = Theme.canvas
-        }
-        guard let document else { return }
-        HighlightRenderer.retint(document, for: effectiveAppearance)
-        visiblePages.forEach { annotationsChanged(on: $0) }
+        repaintPages()
     }
     override var canGoBack: Bool { reader?.navigation.canGoBack ?? false }
     override var canGoForward: Bool { reader?.navigation.canGoForward ?? false }

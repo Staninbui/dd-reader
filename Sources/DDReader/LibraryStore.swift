@@ -455,7 +455,8 @@ final class LibraryStore {
         items[index].year = identity.year
         items[index].kind = identity.kind
         items[index].text = identity.text
-        items[index].pageCount = facts.pageCount
+        // Unknown for a file with a password until the reader opens it.
+        if facts.pageCount > 0 { items[index].pageCount = facts.pageCount }
         items[index].indexVersion = Self.indexVersion
     }
 

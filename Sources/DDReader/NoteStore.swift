@@ -1195,7 +1195,7 @@ enum HighlightRenderer {
         for pageIndex in 0..<document.pageCount {
             guard let page = document.page(at: pageIndex) else { continue }
             for annot in page.annotations where annot.userName == annotationTag {
-                annot.color = Theme.markColor(markKind(for: annot), for: appearance)
+                annot.color = Theme.markColor(markKind(for: annot), for: appearance, dimmed: PageLight.marksAreDimmed)
             }
         }
     }
@@ -1203,7 +1203,7 @@ enum HighlightRenderer {
     @MainActor
     static func apply(_ highlight: Highlight, regions: [PageRegion]? = nil, to document: PDFDocument) {
         let kind = highlight.kind
-        let color = Theme.markColor(kind, for: NSApplication.shared.effectiveAppearance)
+        let color = Theme.markColor(kind, for: NSApplication.shared.effectiveAppearance, dimmed: PageLight.marksAreDimmed)
         for region in (regions ?? highlight.allPageRegions) {
             guard let page = document.page(at: region.pageIndex) else { continue }
             for rect in region.lineRects {

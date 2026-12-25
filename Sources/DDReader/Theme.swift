@@ -61,7 +61,12 @@ enum Theme {
     }
 
     /// On-screen color of a mark. Yellow highlights keep the tuned amber of `highlightFill`.
-    static func markColor(_ kind: MarkKind, for appearance: NSAppearance) -> NSColor {
+    /// `dimmed` pages (`PageLight`) turn these over: a fill needs more color to show there, a line
+    /// a darker one to come out bright.
+    static func markColor(_ kind: MarkKind, for appearance: NSAppearance, dimmed: Bool = false) -> NSColor {
+        if dimmed {
+            return kind.style == .highlight ? hex(markHue(kind.color), 0.45) : darkened(kind.color, 0.55).withAlphaComponent(0.9)
+        }
         let dark = isDark(appearance)
         switch kind.style {
         case .highlight:
@@ -86,7 +91,15 @@ enum Theme {
     }
 
     /// Sticky note icon color: the full marker hue, so the icon reads on a white page.
-    static func stickyInk(_ color: MarkColor) -> NSColor { hex(markHue(color)) }
+    static func stickyInk(_ color: MarkColor, dimmed: Bool = false) -> NSColor {
+        dimmed ? darkened(color, 0.55) : hex(markHue(color))
+    }
+
+    private static func darkened(_ color: MarkColor, _ share: CGFloat) -> NSColor {
+        let hue = markHue(color)
+        func part(_ shift: UInt32) -> CGFloat { CGFloat((hue >> shift) & 0xFF) / 255 * share }
+        return NSColor(srgbRed: part(16), green: part(8), blue: part(0), alpha: 1)
+    }
 
     /// Text box paper: the same opaque pastels exported highlights use.
     static func stickyPaper(_ color: MarkColor) -> NSColor {

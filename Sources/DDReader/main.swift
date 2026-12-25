@@ -149,6 +149,10 @@ final class Application: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
             let item = navigation.addItem(withTitle: title, action: command, keyEquivalent: key)
             item.target = self
         }
+        navigation.addItem(.separator())
+        let night = navigation.addItem(withTitle: tr("页面变暗"), action: #selector(toggleNightPages), keyEquivalent: "m")
+        night.keyEquivalentModifierMask = [.command, .shift]
+        night.target = self
         let lookup = submenu(tr("查询"))
         func action(_ title: String, _ selector: Selector, _ key: String, shift: Bool = false) {
             let item = lookup.addItem(withTitle: title, action: selector, keyEquivalent: key)
@@ -265,11 +269,13 @@ final class Application: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         hud.pageField.target = self
         hud.pageField.action = #selector(jump)
         for (button, action) in [(hud.smallerButton as NSButton, #selector(smaller)),
-                                 (hud.largerButton, #selector(larger)), (hud.fitButton, #selector(fit))] {
+                                 (hud.largerButton, #selector(larger)), (hud.fitButton, #selector(fit)),
+                                 (hud.nightButton, #selector(toggleNightPages))] {
             button.target = self
             button.action = action
         }
         workspace.installHUD(hud)
+        view.onPageLight = { [weak self] in self?.refresh() }
         workspace.onNotesCount = { [weak self] count in
             self?.notesCount = count
             self?.updateNotesButton()
@@ -377,7 +383,9 @@ final class Application: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
     func validateMenuItem(_ menuItem: NSMenuItem) -> Bool {
         if menuItem.action == #selector(saveForm) { return formSave.canSave }
         // These work on the page, which the library covers.
-        let onPage = [#selector(previousLocation), #selector(nextLocation), #selector(toggleOutline), #selector(editPage)]
+        let onPage = [#selector(previousLocation), #selector(nextLocation), #selector(toggleOutline), #selector(editPage),
+                      #selector(toggleNightPages)]
+        if menuItem.action == #selector(toggleNightPages) { menuItem.state = reader.view.isDimmed ? .on : .off }
         if window.showsLibrary, let action = menuItem.action, onPage.contains(action) { return false }
         return true
     }
@@ -652,6 +660,10 @@ final class Application: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
 
     @objc private func previousLocation() { reader.view.goBack(nil) }
     @objc private func nextLocation() { reader.view.goForward(nil) }
+    @objc private func toggleNightPages() {
+        guard reader.view.document != nil, !window.showsLibrary else { return }
+        reader.view.toggleNightPages()
+    }
     @objc private func editPage() {
         guard reader.view.document != nil else { return }
         window.makeFirstResponder(hud.pageField)
@@ -795,12 +807,13 @@ final class Application: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         panel.beginSheetModal(for: window) { [weak self] response in
             guard let self, response == .OK, let url = panel.url else { return }
             self.formSave.beforeLosingForm { [weak self] in
-                guard let self else { return }
-                self.openNow(url)
-                self.workspace?.notesSidebar.exitOfflineMode()
-                if self.reader.currentFingerprint != expectedFingerprint {
-                    self.reader.setPendingOldVersionHint(expectedFingerprint)
-                    self.workspace?.showNotesSidebar()
+                self?.openNow(url) { [weak self] in
+                    guard let self else { return }
+                    self.workspace?.notesSidebar.exitOfflineMode()
+                    if self.reader.currentFingerprint != expectedFingerprint {
+                        self.reader.setPendingOldVersionHint(expectedFingerprint)
+                        self.workspace?.showNotesSidebar()
+                    }
                 }
             }
         }
@@ -810,19 +823,35 @@ final class Application: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         formSave.beforeLosingForm { [weak self] in self?.openNow(url, relinking: recordID) }
     }
 
-    private func openNow(_ url: URL, relinking recordID: UUID? = nil) {
+    /// A file with a password is no error: ask for it and try again. False for every other error.
+    private func askForPassword(after error: Error, fileName: String, _ retry: @escaping @MainActor (String) -> Void) -> Bool {
+        switch error as? Reader.OpenError {
+        case .locked: PasswordPrompt.ask(in: window, fileName: fileName, again: false, then: retry)
+        case .wrongPassword: PasswordPrompt.ask(in: window, fileName: fileName, again: true, then: retry)
+        default: return false
+        }
+        return true
+    }
+
+    /// `then` runs once the file is open, which can be after its password was typed.
+    private func openNow(_ url: URL, relinking recordID: UUID? = nil, password: String? = nil,
+                         then: (@MainActor () -> Void)? = nil) {
         workspace?.notesSidebar.flushPendingEdits()
         let relinked = recordID.flatMap { libraryItem(forRecord: $0)?.id }
         do {
             try whileShowingPage {
-                try reader.open(url, relinking: recordID)
+                try reader.open(url, relinking: recordID, password: password)
                 hideLibrary()
             }
             if let relinked, let fingerprint = reader.currentFingerprint {
                 library.relink(relinked, to: url, fingerprint: fingerprint)
             }
             rebuildRecentUI()
+            then?()
         } catch {
+            if askForPassword(after: error, fileName: url.lastPathComponent, { [weak self] typed in
+                self?.openNow(url, relinking: recordID, password: typed, then: then)
+            }) { return }
             let alert = NSAlert()
             alert.messageText = tr("无法打开「\(url.lastPathComponent)」")
             alert.informativeText = error.localizedDescription
@@ -834,11 +863,11 @@ final class Application: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         formSave.beforeLosingForm { [weak self] in self?.openRecentNow(record) }
     }
 
-    private func openRecentNow(_ record: ReadingRecord) {
+    private func openRecentNow(_ record: ReadingRecord, password: String? = nil) {
         let known = history.records.contains { $0.id == record.id }
         do {
             try whileShowingPage {
-                switch try reader.openRecent(record) {
+                switch try reader.openRecent(record, password: password) {
                 case let .opened(outcome):
                     hideLibrary()
                     if !known, outcome == .fresh, record.location.pageIndex > 0 {
@@ -850,6 +879,9 @@ final class Application: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
                 }
             }
         } catch {
+            if askForPassword(after: error, fileName: record.displayName, { [weak self] typed in
+                self?.openRecentNow(record, password: typed)
+            }) { return }
             let alert = NSAlert()
             alert.messageText = tr("无法打开「\(record.displayName)」")
             alert.informativeText = error.localizedDescription
@@ -912,6 +944,7 @@ final class Application: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         if hud.pageField.currentEditor() == nil { hud.pageField.integerValue = reader.pageNumber }
         hud.totalLabel.stringValue = "/ \(reader.view.document?.pageCount ?? 0)"
         hud.scaleLabel.stringValue = "\(Int((reader.view.scaleFactor * 100).rounded()))%"
+        hud.showDimmed(reader.view.isDimmed)
         workspace?.layoutHUD()
     }
 

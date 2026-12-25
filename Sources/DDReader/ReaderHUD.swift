@@ -14,6 +14,7 @@ final class ReaderHUD: FloatingSurface {
     let smallerButton = IconButton(symbol: "minus", label: tr("缩小"))
     let largerButton = IconButton(symbol: "plus", label: tr("放大"))
     let fitButton = PillButton(title: tr("适合宽度"), target: nil, action: nil)
+    let nightButton = IconButton(symbol: "moon", label: tr("把页面变暗"))
 
     private let fileLabel = NSTextField(labelWithString: tr("文件页"))
     private let divider = SurfaceView(fill: Theme.divider)
@@ -50,7 +51,7 @@ final class ReaderHUD: FloatingSurface {
         fitButton.setAccessibilityLabel(tr("适合宽度"))
 
         stack.setViews([fileLabel, pageWell, totalLabel, printedLabel, divider,
-                        smallerButton, scaleLabel, largerButton, fitButton], in: .leading)
+                        smallerButton, scaleLabel, largerButton, fitButton, nightButton], in: .leading)
         stack.orientation = .horizontal
         stack.alignment = .centerY
         stack.spacing = 5
@@ -65,7 +66,16 @@ final class ReaderHUD: FloatingSurface {
             divider.widthAnchor.constraint(equalToConstant: 1),
             divider.heightAnchor.constraint(equalToConstant: 14)
         ])
+        showDimmed(false)
         isHidden = true
+    }
+
+    /// The button shows and says what a press will do.
+    func showDimmed(_ dimmed: Bool) {
+        let label = dimmed ? tr("换回白纸") : tr("把页面变暗")
+        nightButton.image = Theme.symbol(dimmed ? "sun.max" : "moon", label)
+        nightButton.toolTip = label + " ⇧⌘M"
+        nightButton.setAccessibilityLabel(label)
     }
 
     required init?(coder: NSCoder) { fatalError("Programmatic view") }
@@ -73,9 +83,10 @@ final class ReaderHUD: FloatingSurface {
     /// Drops secondary text until the capsule fits, and returns its width.
     func width(fitting available: CGFloat) -> CGFloat {
         var width: CGFloat = 0
-        for level in 0...2 {
+        for level in 0...3 {
             fileLabel.isHidden = level >= 1
             printedLabel.isHidden = level >= 1 || printedLabel.stringValue.isEmpty
+            scaleLabel.isHidden = level >= 3
             fitButton.imagePosition = level >= 2 ? .imageOnly : .noImage
             if level >= 2 { fitButton.image = Theme.symbol("arrow.left.and.right", tr("适合宽度"), size: 11) }
             stack.layoutSubtreeIfNeeded()

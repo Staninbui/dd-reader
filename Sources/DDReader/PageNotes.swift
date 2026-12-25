@@ -189,7 +189,7 @@ enum PageItemRenderer {
         case .sticky:
             annotation = PDFAnnotation(bounds: bounds, forType: .text, withProperties: nil)
             annotation.iconType = .note
-            annotation.color = Theme.stickyInk(item.color)
+            annotation.color = Theme.stickyInk(item.color, dimmed: date == nil && PageLight.marksAreDimmed)
         case .textBox:
             annotation = TextBoxAnnotation(bounds: bounds, forType: .freeText, withProperties: nil)
             // Viewers that rebuild the box from its font setting get a standard font; the drawn
