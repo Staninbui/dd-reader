@@ -338,34 +338,81 @@ struct AppLanguageTests {
 
     // MARK: Layout
 
-    /// In the narrowest sidebar the two 问 buttons go down to their pictures; with room they show their words.
+    /// Every button under a selection stays in the row, however narrow the sidebar; with room each shows its words.
     @Test func theSelectionButtonsFitANarrowSidebar() {
         _ = NSApplication.shared
         for language in AppLanguage.allCases {
             inLanguage(language) {
                 let bar = PreviewBar(reader: Reader())
-                // Held by its two sides, the way the sidebar holds it.
-                let sidebar = NSView(frame: CGRect(x: 0, y: 0, width: 280, height: 600))
+                let buttons = [bar.highlightButton, bar.noteButton, bar.askButton, bar.assistantButton]
+                // What a selection in an open book shows.
+                bar.noteActionRow.isHidden = false
+                for button in buttons { button.isHidden = false }
+                let sidebar = NSView()
+                sidebar.translatesAutoresizingMaskIntoConstraints = false
                 bar.translatesAutoresizingMaskIntoConstraints = false
                 sidebar.addSubview(bar)
+                let width = sidebar.widthAnchor.constraint(equalToConstant: 280)
                 NSLayoutConstraint.activate([
+                    width,
+                    sidebar.heightAnchor.constraint(equalToConstant: 600),
                     bar.leadingAnchor.constraint(equalTo: sidebar.leadingAnchor, constant: 12),
                     bar.trailingAnchor.constraint(equalTo: sidebar.trailingAnchor, constant: -12),
                     bar.topAnchor.constraint(equalTo: sidebar.topAnchor, constant: 10)
                 ])
-                func lay(width: CGFloat) {
-                    sidebar.setFrameSize(CGSize(width: width, height: 600))
-                    bar.needsLayout = true
-                    sidebar.layoutSubtreeIfNeeded()
+                for wide in [280, 360, 520] as [CGFloat] {
+                    width.constant = wide
+                    // The second pass follows the buttons that changed in the first.
+                    for _ in 0..<2 {
+                        bar.needsLayout = true
+                        sidebar.layoutSubtreeIfNeeded()
+                    }
+                    #expect(abs(bar.bounds.width - (wide - 24)) < 1, "\(language) \(wide): \(bar.bounds.width)")
+                    #expect(bar.noteActionRow.detachedViews.isEmpty, "\(language) \(wide)")
+                    for button in buttons {
+                        #expect(button.frame.width >= button.intrinsicContentSize.width - 1, "\(language) \(wide) \(button.title)")
+                        #expect(button.frame.maxX <= bar.noteActionRow.bounds.width + 1, "\(language) \(wide) \(button.title)")
+                    }
                 }
-                lay(width: 280)
-                #expect(abs(bar.bounds.width - 256) < 1, "\(language): \(bar.bounds.width)")
-                #expect(bar.askButton.imagePosition == .imageOnly, "\(language)")
-                #expect(bar.assistantButton.imagePosition == .imageOnly, "\(language)")
-                lay(width: 520)
                 #expect(bar.askButton.imagePosition == .imageLeading, "\(language)")
                 #expect(bar.assistantButton.imagePosition == .noImage, "\(language)")
             }
+        }
+    }
+
+    @Test func theFirstWordingThatFitsIsTaken() {
+        let font = NSFont.systemFont(ofSize: 13)
+        let words = ["a rather long hint", "a hint", "hint"]
+        #expect(FittingText.pick(words, font: font, width: 400) == words[0])
+        #expect(FittingText.pick(words, font: font, width: 50) == words[1])
+        #expect(FittingText.pick(words, font: font, width: 1) == words[2])
+        #expect(FittingText.pick([], font: font, width: 1).isEmpty)
+    }
+
+    /// The quick questions go on in a second row instead of being cut at the sides.
+    @Test func smallButtonsGoOnInTheNextRow() {
+        _ = NSApplication.shared
+        inLanguage(.english) {
+            let flow = CenteredFlow()
+            flow.items = [AssistantPanel.quickPage, AssistantPanel.quickSimpler, AssistantPanel.quickNote].map { AssistantPill.make($0) {} }
+            for width in [256, 336, 480] as [CGFloat] {
+                flow.frame = CGRect(x: 0, y: 0, width: width, height: 100)
+                flow.needsLayout = true
+                flow.layoutSubtreeIfNeeded()
+                for item in flow.items {
+                    #expect(item.frame.minX >= 0 && item.frame.maxX <= width, "\(width)")
+                    #expect(item.frame.width >= item.intrinsicContentSize.width - 1, "\(width)")
+                    #expect(item.frame.maxY <= flow.intrinsicContentSize.height, "\(width)")
+                }
+            }
+        }
+    }
+
+    /// These stand in a file that is otherwise written for the model.
+    @Test func howOftenTheCompanionSpeaksUpIsTranslated() {
+        for choice in CompanionInitiative.Frequency.allCases {
+            let titles = AppLanguage.allCases.map { language in inLanguage(language) { choice.title } }
+            #expect(Set(titles).count == AppLanguage.allCases.count, "\(titles)")
         }
     }
 }

@@ -410,3 +410,59 @@ func scrollWell(_ scroll: NSScrollView) -> SurfaceView {
     well.setContentHuggingPriority(.defaultLow, for: .vertical)
     return well.embed(scroll, insets: NSEdgeInsets(top: 3, left: 3, bottom: 3, right: 3))
 }
+
+/// Picks the longest wording that still fits on one line.
+enum FittingText {
+    static func pick(_ choices: [String], font: NSFont, width: CGFloat) -> String {
+        choices.first { ceil(($0 as NSString).size(withAttributes: [.font: font]).width) <= width } ?? choices.last ?? ""
+    }
+}
+
+/// Small buttons in the middle of a row, going on in the next row when one is full.
+final class CenteredFlow: NSView {
+    private let spacing: CGFloat = 6
+    private var height: CGFloat = 0
+    var items: [NSView] = [] {
+        didSet {
+            oldValue.forEach { $0.removeFromSuperview() }
+            items.forEach { addSubview($0) }
+            needsLayout = true
+        }
+    }
+
+    override var isFlipped: Bool { true }
+    override var intrinsicContentSize: NSSize { NSSize(width: NSView.noIntrinsicMetric, height: height) }
+
+    override func layout() {
+        super.layout()
+        guard bounds.width > 0 else { return }
+        var rows: [[(NSView, CGSize)]] = [[]]
+        var used: CGFloat = 0
+        for item in items {
+            let own = item.intrinsicContentSize
+            let size = CGSize(width: min(ceil(own.width), bounds.width), height: own.height)
+            if used > 0, used + spacing + size.width > bounds.width {
+                rows.append([])
+                used = 0
+            }
+            used += (used > 0 ? spacing : 0) + size.width
+            rows[rows.count - 1].append((item, size))
+        }
+        var y: CGFloat = 0
+        for row in rows where !row.isEmpty {
+            let width: CGFloat = row.reduce(0) { $0 + $1.1.width } + spacing * CGFloat(row.count - 1)
+            var x = floor((bounds.width - width) / 2)
+            let tall = row.map { $0.1.height }.max() ?? 0
+            for (item, size) in row {
+                item.frame = CGRect(x: x, y: y, width: size.width, height: size.height)
+                x += size.width + spacing
+            }
+            y += tall + spacing
+        }
+        let wanted = max(0, y - spacing)
+        if wanted != height {
+            height = wanted
+            invalidateIntrinsicContentSize()
+        }
+    }
+}

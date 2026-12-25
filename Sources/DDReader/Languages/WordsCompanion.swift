@@ -8,12 +8,12 @@ extension LanguageTable {
 
         视线跟随鼠标
         繁 視線跟隨滑鼠
-        en Look at the pointer
+        en Look at the Pointer
         ja ポインタを目で追う
 
         跟着阅读反应
         繁 跟著閱讀反應
-        en React to reading
+        en React to Reading
         ja 読書に反応する
 
         读书精灵
@@ -183,8 +183,8 @@ extension LanguageTable {
 
         选中的这段在讲什么？
         繁 選取的這段在講什麼？
-        en What is the selected part about?
-        ja 選択したところは何について書いてあるの？
+        en What is this part about?
+        ja 選択した部分の内容は？
 
         精灵的声音
         繁 精靈的聲音
@@ -492,9 +492,9 @@ extension LanguageTable {
         ja キャラクター自身の声（このMacで生成）
 
         想说点什么？回车发送，Esc 收起
-        繁 想說點什麼？Return 傳送，Esc 收起
-        en Say something. Return sends, Esc closes
-        ja 話しかけてみて。Returnで送信、Escで閉じる
+        繁 想說點什麼？↩ 傳送，Esc 收起
+        en Type here. ↩ sends, Esc closes
+        ja 何か話す？ ↩送信・Esc閉じる
 
         懂了
         繁 懂了
@@ -520,11 +520,6 @@ extension LanguageTable {
         繁 換個更簡單的說法再講一次
         en Explain it again more simply
         ja もっとやさしい言い方でもう一度説明
-
-        直接回车就问「{0}」，Esc 收起
-        繁 直接按 Return 就問「{0}」，Esc 收起
-        en Press Return to ask “{0}”, Esc closes
-        ja Returnで「{0}」と聞く、Escで閉じる
 
         在听…松开就发送
         繁 在聽…鬆開就傳送
@@ -635,5 +630,20 @@ extension LanguageTable {
         繁 、
         en ,␣
         ja 、
+
+        不主动说话
+        繁 不主動說話
+        en Never
+        ja 話しかけない
+
+        偶尔搭话
+        繁 偶爾搭話
+        en Now and Then
+        ja ときどき
+
+        经常搭话
+        繁 經常搭話
+        en Often
+        ja よく話しかける
         """#
 }

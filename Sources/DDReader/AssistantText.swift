@@ -272,7 +272,8 @@ final class AssistantInputView: NSTextView {
     var onCancel: (() -> Void)?
     var onEdit: (() -> Void)?
     var onFocus: ((Bool) -> Void)?
-    var placeholder = "" { didSet { needsDisplay = true } }
+    /// The same hint in shorter and shorter words; the first that fits the box is drawn.
+    var placeholders: [String] = [] { didSet { needsDisplay = true } }
 
     override func keyDown(with event: NSEvent) {
         // Enter and Esc belong to the input method while it is composing.
@@ -322,6 +323,7 @@ final class AssistantInputView: NSTextView {
         let padding = textContainer?.lineFragmentPadding ?? 0
         let area = NSRect(x: origin.x + padding, y: origin.y, width: max(0, bounds.width - 2 * (origin.x + padding)),
                           height: bounds.height)
-        (placeholder as NSString).draw(with: area, options: [.usesLineFragmentOrigin], attributes: attributes)
+        let hint = FittingText.pick(placeholders, font: font ?? AssistantStyle.body, width: area.width)
+        (hint as NSString).draw(with: area, options: [.usesLineFragmentOrigin], attributes: attributes)
     }
 }

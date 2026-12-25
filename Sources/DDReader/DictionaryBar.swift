@@ -59,6 +59,9 @@ final class DictionaryBar: NSStackView {
         terms.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
         terms.widthAnchor.constraint(greaterThanOrEqualToConstant: 80).isActive = true
         terms.widthAnchor.constraint(lessThanOrEqualToConstant: 260).isActive = true
+        // In a narrow sidebar the voice's name gives way, not the buttons after it.
+        languages.setContentCompressionResistancePriority(.init(600), for: .horizontal)
+        for button in [play, stop] { button.setContentCompressionResistancePriority(.required, for: .horizontal) }
         languages.target = self
         languages.action = #selector(stopSpeech)
         play.target = self

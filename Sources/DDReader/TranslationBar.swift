@@ -72,13 +72,32 @@ final class TranslationBar: NSStackView {
         isHidden = source.isEmpty
         if !isHidden { pair = languages.pair(for: source, hint: languageHint?()) }
         // 简中→简中 reads oddly: name only the language when there is nothing to translate.
-        label.stringValue = tr("Apple 翻译 · 设备端 · \(pair.isIdentity ? pair.sourceLanguage.name : pair.label)")
+        let names = pair.isIdentity ? pair.sourceLanguage.name : pair.label
+        labels = [tr("Apple 翻译 · 设备端 · \(names)"), tr("Apple 翻译 · \(names)"), names]
+        label.toolTip = labels[0]
+        fitLabel()
         if let text = scroll.documentView as? NSTextView {
             text.setAccessibilityLabel(tr("\(pair.targetLanguage.name)译文"))
         }
         // Text already in the reader's language needs no translation.
         if automatic && !isHidden && !pair.isIdentity { model.request(source, pair: pair) }
         else { model.clear() }
+    }
+
+    /// What the label says, shorter and shorter, for a narrow sidebar.
+    private var labels: [String] = []
+
+    override func layout() {
+        fitLabel()
+        super.layout()
+    }
+
+    private func fitLabel() {
+        guard !labels.isEmpty, bounds.width > 0 else { return }
+        // 16 is the inset of the row, and there is a gap on each side of the space between the two.
+        let taken = action.isHidden ? 8 : ceil(action.intrinsicContentSize.width) + 16
+        let words = FittingText.pick(labels, font: label.font ?? .systemFont(ofSize: 12), width: bounds.width - 16 - taken - 4)
+        if label.stringValue != words { label.stringValue = words }
     }
 
     @objc private func performAction() {
@@ -111,6 +130,7 @@ final class TranslationBar: NSStackView {
         }
         action.title = title
         action.isHidden = title.isEmpty
+        needsLayout = true
         scroll.isHidden = message.isEmpty
         if let text = scroll.documentView as? NSTextView {
             text.string = message

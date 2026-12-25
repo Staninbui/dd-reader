@@ -72,8 +72,9 @@ final class NotionSettingsWindowController: NSWindowController, NSTableViewDataS
         // Token row (masked NSSecureTextField; cleared on success)
         let tokenCaption = NSTextField(labelWithString: tr("个人集成令牌："))
         tokenCaption.font = .systemFont(ofSize: 12, weight: .medium)
-        tokenField.placeholderString = tr("粘贴 Notion 内部集成令牌（验证通过后自动清空输入框）")
+        tokenField.placeholderString = tr("粘贴 Notion 内部集成令牌")
         tokenField.setAccessibilityLabel(tr("Notion 个人集成令牌"))
+        tokenField.toolTip = tr("令牌存进本机钥匙串，验证通过后输入框自动清空")
         tokenField.delegate = self
 
         connectButton.bezelStyle = .rounded
@@ -194,9 +195,9 @@ final class NotionSettingsWindowController: NSWindowController, NSTableViewDataS
         if needsReconnect {
             tokenField.placeholderString = tr("已保存令牌已失效，请粘贴新令牌重新连接")
         } else if isConnected {
-            tokenField.placeholderString = tr("已连接（令牌已存入本机钥匙串，输入新令牌可替换）")
+            tokenField.placeholderString = tr("已连接，输入新令牌可替换")
         } else {
-            tokenField.placeholderString = tr("粘贴 Notion 内部集成令牌（验证通过后自动清空输入框）")
+            tokenField.placeholderString = tr("粘贴 Notion 内部集成令牌")
         }
 
         connectButton.isEnabled = !isConnecting

@@ -12,6 +12,7 @@ final class ReadingWorkspace: NSView {
     let searchBar: SearchBar
     let notesSidebar: NotesSidebarView
     private let sidebarHeader = NSView()
+    private var tabPictures: [Int: NSImage] = [:]
     let sidebarTabs = NSSegmentedControl(labels: [tr("查询"), tr("笔记")], trackingMode: .selectOne, target: nil, action: nil)
     private let sidebarClose = NSButton()
     private(set) var sidebarTab: SidebarTab = .query
@@ -73,7 +74,9 @@ final class ReadingWorkspace: NSView {
             (.query, "character.book.closed", tr("查询")), (.notes, "note.text", tr("笔记"))
         ]
         for icon in tabIcons {
-            sidebarTabs.setImage(Theme.symbol(icon.symbol, icon.label, size: 13), forSegment: icon.tab.rawValue)
+            let picture = Theme.symbol(icon.symbol, icon.label, size: 13)
+            tabPictures[icon.tab.rawValue] = picture
+            sidebarTabs.setImage(picture, forSegment: icon.tab.rawValue)
             sidebarTabs.setToolTip(icon.label, forSegment: icon.tab.rawValue)
         }
         sidebarTabs.selectedSegment = 0
@@ -123,6 +126,7 @@ final class ReadingWorkspace: NSView {
 
         notesSidebar.onNotesCountChange = { [weak self] count in
             self?.sidebarTabs.setLabel(count > 0 ? tr("笔记 (\(count))") : tr("笔记"), forSegment: 1)
+            self?.fitTabs()
             self?.onNotesCount?(count)
         }
         reader.notes?.onChange = { [weak self] in
@@ -302,7 +306,7 @@ final class ReadingWorkspace: NSView {
         view.isHidden = true
         addSubview(view, positioned: .below, relativeTo: resizer)
         sidebarTabs.segmentCount = 3
-        sidebarTabs.setLabel(tr("DD助手"), forSegment: SidebarTab.assistant.rawValue)
+        sidebarTabs.setLabel(tr("DD助手", "标签"), forSegment: SidebarTab.assistant.rawValue)
         sidebarTabs.setToolTip(tr("DD助手 ⌘J"), forSegment: SidebarTab.assistant.rawValue)
         arrange()
     }
@@ -451,6 +455,15 @@ final class ReadingWorkspace: NSView {
         repositionCard()
     }
 
+    /// The tabs keep their words in the narrowest sidebar; their pictures give way.
+    private func fitTabs() {
+        for (index, picture) in tabPictures { sidebarTabs.setImage(picture, forSegment: index) }
+        // 18 is the header's inset, 12 the gaps around the space before the close button.
+        let room = sidebarHeader.frame.width - 18 - 12 - ceil(sidebarClose.intrinsicContentSize.width)
+        guard room > 0, sidebarTabs.intrinsicContentSize.width > room else { return }
+        for index in tabPictures.keys { sidebarTabs.setImage(nil, forSegment: index) }
+    }
+
     private func syncCardBackdrop() {
         cardBackdrop.isHidden = card.isHidden || panel.pinned
         cardBackdrop.frame = card.frame
@@ -473,6 +486,7 @@ final class ReadingWorkspace: NSView {
         if showPinnedTabs {
             sidebarHeader.frame = CGRect(x: reader.view.frame.maxX, y: max(0, rightHeight - headerHeight),
                                          width: rightWidth, height: headerHeight)
+            fitTabs()
             notesSidebar.frame = CGRect(x: reader.view.frame.maxX, y: 0,
                                         width: rightWidth, height: max(0, rightHeight - headerHeight))
             notesSidebar.layoutSubtreeIfNeeded()

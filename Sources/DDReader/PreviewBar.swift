@@ -16,7 +16,7 @@ final class PreviewBar: NSStackView, NSTextFieldDelegate {
     /// Opens the companion's box about the selected text. Set by the app.
     var onAskCompanion: (() -> Void)?
     private let queryRow = NSStackView()
-    private let noteActionRow = NSStackView()
+    let noteActionRow = NSStackView()
     private let rangeRow = NSStackView()
     private let pin = IconButton(symbol: "sidebar.right", label: tr("固定到右侧栏"))
     private let close = IconButton(symbol: "xmark", label: tr("关闭查询"))
@@ -189,32 +189,43 @@ final class PreviewBar: NSStackView, NSTextFieldDelegate {
         super.layout()
     }
 
-    /// Where the row is too narrow for its words, the two 问 buttons go down to their pictures.
-    /// English and Japanese need that sooner than Chinese.
+    /// Where the row is too narrow for its words, buttons go down to their pictures one after another,
+    /// the two 问 buttons first. The real widths are measured, so a longer word in any language counts.
     private func shortenActions() {
         let buttons = [highlightButton, noteButton, askButton, assistantButton].filter { !$0.isHidden }
-        let titles = buttons.reduce(0) { width, button in
-            width + ceil((button.title as NSString).size(withAttributes: [.font: button.font ?? .systemFont(ofSize: 11)]).width)
+        guard bounds.width > 0, !buttons.isEmpty else { return }
+        let state = ActionRowState(width: bounds.width, titles: buttons.map(\.title))
+        guard state != fittedActions else { return }
+        fittedActions = state
+        let order = [askButton, assistantButton, highlightButton, noteButton].filter { !$0.isHidden }
+        for count in 0...order.count {
+            for (index, button) in order.enumerated() {
+                button.imagePosition = index < count ? .imageOnly : button === assistantButton ? .noImage : .imageLeading
+                button.invalidateIntrinsicContentSize()
+            }
+            // The row ends with an empty view, so there is a gap after every button.
+            let wanted: CGFloat = buttons.reduce(0) { $0 + ceil($1.intrinsicContentSize.width) + noteActionRow.spacing }
+            if wanted <= bounds.width { break }
         }
-        // 18 is the padding of a pill, 17 its picture; the last button has no picture beside its words.
-        let wanted = titles + CGFloat(buttons.count) * 35 - (assistantButton.isHidden ? 0 : 17)
-            + noteActionRow.spacing * CGFloat(buttons.count)
-        let short = bounds.width > 0 && wanted > bounds.width
-        guard short != (askButton.imagePosition == .imageOnly) else { return }
-        askButton.imagePosition = short ? .imageOnly : .imageLeading
-        assistantButton.imagePosition = short ? .imageOnly : .noImage
-        for button in [askButton, assistantButton] { button.invalidateIntrinsicContentSize() }
     }
+
+    private struct ActionRowState: Equatable {
+        var width: CGFloat
+        var titles: [String]
+    }
+
+    private var fittedActions: ActionRowState?
 
     /// The dictionary may fill the sidebar only while no note is being written.
     private func relayout() {
+        needsLayout = true
         dictionaryRow.fillsSpace = pinned && noteComposer.isHidden
         onLayout?()
     }
 
     private func updatePin() {
         let label = pinned ? tr("切换为浮窗") : tr("固定到右侧栏")
-        pin.title = label
+        // No title: giving a button one puts its words over the picture.
         pin.toolTip = label
         pin.setAccessibilityLabel(label)
         pin.image = Theme.symbol(pinned ? "rectangle.on.rectangle" : "sidebar.right", label)
@@ -277,10 +288,17 @@ final class PreviewBar: NSStackView, NSTextFieldDelegate {
 
     private func refreshNoteButtonTitle(for snapshot: SelectionSnapshot?) {
         guard let snapshot, let reader, reader.draft(for: snapshot) != nil else {
-            noteButton.title = tr("记一笔", "按钮")
+            nameNoteButton(tr("记一笔", "按钮"))
             return
         }
-        noteButton.title = tr("继续草稿", "按钮")
+        nameNoteButton(tr("继续草稿", "按钮"))
+    }
+
+    /// Only a new name is set: setting one again would put the words back over a lone picture.
+    private func nameNoteButton(_ title: String) {
+        guard noteButton.title != title else { return }
+        noteButton.title = title
+        needsLayout = true
     }
 
     @objc func togglePin() {

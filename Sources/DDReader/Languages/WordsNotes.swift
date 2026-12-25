@@ -451,10 +451,10 @@ extension LanguageTable {
         en Resume Notion Send Queue
         ja Notion送信キューを再開
 
-        查找笔记（想法、原文、译文、章节、页码）
-        繁 尋找筆記（想法、原文、譯文、章節、頁碼）
-        en Find notes (thoughts, text, translation, section, page)
-        ja メモを検索（考え、原文、訳文、章、ページ）
+        查找笔记、原文、译文、页码
+        繁 尋找筆記、原文、譯文、頁碼
+        en Search notes, text, pages…
+        ja メモ・原文・訳文・ページを検索
 
         查找笔记
         繁 尋找筆記

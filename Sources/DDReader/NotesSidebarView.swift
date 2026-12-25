@@ -208,7 +208,7 @@ final class NotesSidebarView: NSView, NSTableViewDataSource, NSTableViewDelegate
         notionTargetBanner.isHidden = true
 
         // 4. Search row (Constraint #7)
-        searchField.placeholderString = tr("查找笔记（想法、原文、译文、章节、页码）")
+        searchField.placeholderString = tr("查找笔记、原文、译文、页码")
         searchField.delegate = self
         searchField.setAccessibilityLabel(tr("查找笔记"))
         searchField.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)

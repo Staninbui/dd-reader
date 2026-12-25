@@ -56,15 +56,20 @@ extension LanguageTable {
         en Integration token:
         ja インテグレーショントークン：
 
-        粘贴 Notion 内部集成令牌（验证通过后自动清空输入框）
-        繁 貼上 Notion 內部整合權杖（驗證通過後自動清空輸入框）
-        en Paste a Notion internal integration token (the field is cleared once it has been verified)
-        ja Notionの内部インテグレーショントークンをペースト（確認できると入力欄は自動で空になります）
+        粘贴 Notion 内部集成令牌
+        繁 貼上 Notion 內部整合權杖
+        en Paste a Notion internal integration token
+        ja Notionの内部インテグレーショントークンをペースト
 
         Notion 个人集成令牌
         繁 Notion 個人整合權杖
         en Notion integration token
         ja Notionのインテグレーショントークン
+
+        令牌存进本机钥匙串，验证通过后输入框自动清空
+        繁 權杖存進這部 Mac 的鑰匙圈，驗證通過後輸入框自動清空
+        en The token goes into this Mac's keychain, and the field is cleared once it has been verified
+        ja トークンはこのMacのキーチェーンに保存され、確認できると入力欄は自動で空になります
 
         重新检查连接
         繁 重新檢查連線
@@ -106,10 +111,10 @@ extension LanguageTable {
         en The saved token no longer works. Paste a new one to reconnect.
         ja 保存済みのトークンは無効です。新しいトークンをペーストして接続し直してください
 
-        已连接（令牌已存入本机钥匙串，输入新令牌可替换）
-        繁 已連線（權杖已存入這部 Mac 的鑰匙圈，輸入新權杖可取代）
-        en Connected (the token is in this Mac's keychain; enter a new one to replace it)
-        ja 接続済み（トークンはこのMacのキーチェーンにあります。新しいトークンを入力すると置き換わります）
+        已连接，输入新令牌可替换
+        繁 已連線，輸入新權杖可取代
+        en Connected. Enter a new token to replace it
+        ja 接続済み。新しいトークンを入力すると置き換わります
 
         当前目标：{0}（{1}）
         繁 目前目標：{0}（{1}）

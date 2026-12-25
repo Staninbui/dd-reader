@@ -766,6 +766,11 @@ extension LanguageTable {
         en Notes ({0})
         ja メモ ({0})
 
+        DD助手⟦标签⟧
+        繁 DD助手
+        en Assistant
+        ja アシスタント
+
         已限制在起始栏正文
         繁 已限制在起始欄內文
         en Kept to the text of the first column
@@ -824,7 +829,7 @@ extension LanguageTable {
         把一个 PDF 拖进来直接读，把整个文件夹拖进来建书库
         繁 把一個 PDF 拖進來直接讀，把整個檔案夾拖進來建書庫
         en Drop a PDF to read it, or a folder to build your library
-        ja PDFをドロップするとすぐ読めます。フォルダをドロップするとライブラリになります
+        ja PDFをドロップしてすぐ読む。フォルダならライブラリに追加
 
         松开鼠标就好
         繁 鬆開滑鼠就好

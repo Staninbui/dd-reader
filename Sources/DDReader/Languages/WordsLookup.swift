@@ -391,6 +391,11 @@ extension LanguageTable {
         en Apple Translation · On device · {0}
         ja Apple翻訳 · デバイス上 · {0}
 
+        Apple 翻译 · {0}
+        繁 Apple 翻譯 · {0}
+        en Apple Translation · {0}
+        ja Apple翻訳 · {0}
+
         {0}译文
         繁 {0}譯文
         en {0} translation
@@ -459,32 +464,32 @@ extension LanguageTable {
         美式
         繁 美式
         en American
-        ja アメリカ英語
+        ja 米国
 
         英式
         繁 英式
         en British
-        ja イギリス英語
+        ja 英国
 
         澳式
         繁 澳式
         en Australian
-        ja オーストラリア英語
+        ja オーストラリア
 
         爱尔兰
         繁 愛爾蘭
         en Irish
-        ja アイルランド英語
+        ja アイルランド
 
         印度
         繁 印度
         en Indian
-        ja インド英語
+        ja インド
 
         南非
         繁 南非
         en South African
-        ja 南アフリカ英語
+        ja 南アフリカ
 
         日语
         繁 日文

@@ -1,6 +1,6 @@
 import Foundation
 
-// kept: file. The words here are for the model; what she says without one is in CompanionLine and CompanionPersona.
+// kept: begin. The words here are for the model; what she says without one is in CompanionLine and CompanionPersona.
 
 /// What the companion can see when she speaks: the page on screen and the selection.
 /// The file name, its path and the reader's notes are never part of it.
@@ -329,6 +329,8 @@ extension CompanionChatClient {
     }
 }
 
+// kept: end
+
 /// When she may start talking on her own. Pure, so it can be tested with made-up times.
 struct CompanionInitiative: Equatable, Sendable {
     enum Frequency: String, CaseIterable, Sendable {
@@ -336,9 +338,9 @@ struct CompanionInitiative: Equatable, Sendable {
 
         var title: String {
             switch self {
-            case .off: "不主动说话"
-            case .sometimes: "偶尔搭话"
-            case .often: "经常搭话"
+            case .off: tr("不主动说话")
+            case .sometimes: tr("偶尔搭话")
+            case .often: tr("经常搭话")
             }
         }
 

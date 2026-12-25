@@ -34,10 +34,9 @@ final class AssistantPanel: NSView {
 
     private let spaceAbove = NSView()
     private let spaceBelow = NSView()
-    private let greeting = NSTextField(labelWithString: "")
+    private let greeting = NSTextField(wrappingLabelWithString: "")
     private let greetingDetail = AssistantStyle.label("", font: .systemFont(ofSize: 12))
-    private let quickRow = NSStackView()
-    private let quickHolder = NSView()
+    private let quickRow = CenteredFlow()
 
     private let notice = NSStackView()
     private let composer = AssistantComposerBox()
@@ -142,12 +141,10 @@ final class AssistantPanel: NSView {
 
         greeting.font = .systemFont(ofSize: 20, weight: .semibold)
         greeting.alignment = .center
-        greeting.lineBreakMode = .byTruncatingTail
+        greeting.isSelectable = false
+        greeting.maximumNumberOfLines = 2
         greeting.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
         greetingDetail.alignment = .center
-        quickRow.orientation = .horizontal
-        quickRow.spacing = 6
-        center(quickRow, in: quickHolder)
 
         notice.orientation = .vertical
         notice.alignment = .leading
@@ -168,10 +165,10 @@ final class AssistantPanel: NSView {
         talks.onArchive = { [weak self] in self?.show(page: .archive) }
         talks.onCancel = { [weak self] in self?.goBack() }
 
-        let column = fullWidthStack([top, scroll, talks, spaceAbove, greeting, greetingDetail, quickHolder, notice, composer, sendLabel,
+        let column = fullWidthStack([top, scroll, talks, spaceAbove, greeting, greetingDetail, quickRow, notice, composer, sendLabel,
                                      allTalksHolder, spaceBelow], spacing: 7)
         column.setCustomSpacing(12, after: greetingDetail)
-        column.setCustomSpacing(12, after: quickHolder)
+        column.setCustomSpacing(12, after: quickRow)
         column.setCustomSpacing(5, after: composer)
         column.translatesAutoresizingMaskIntoConstraints = false
         column.distribution = .fill
@@ -222,7 +219,7 @@ final class AssistantPanel: NSView {
         input.minSize = .zero
         input.maxSize = NSSize(width: CGFloat.greatestFiniteMagnitude, height: CGFloat.greatestFiniteMagnitude)
         input.textContainer?.widthTracksTextView = true
-        input.placeholder = tr("问点什么 · @ 加内容 · / 用命令")
+        input.placeholders = [tr("问点什么 · @ 加内容 · / 用命令"), tr("问点什么 · @ 加内容"), tr("问点什么")]
         input.setAccessibilityLabel(tr("对DD助手说"))
         input.onSubmit = { [weak self] in self?.submit() }
         input.onCancel = { [weak self] in self?.onLeave?() }
@@ -336,7 +333,7 @@ final class AssistantPanel: NSView {
         talks.isHidden = !listing
         scroll.isHidden = home || listing
         for view in [spaceAbove, spaceBelow, allTalksHolder] { view.isHidden = !home }
-        for view in [greeting, greetingDetail, quickHolder] as [NSView] { view.isHidden = !home || low }
+        for view in [greeting, greetingDetail, quickRow] as [NSView] { view.isHidden = !home || low }
         for view in [composer, sendLabel] as [NSView] { view.isHidden = listing }
 
         let library = session.inLibrary
@@ -345,12 +342,8 @@ final class AssistantPanel: NSView {
         let key = library ? "library" : "book"
         guard key != quickKey else { return }
         quickKey = key
-        quickRow.arrangedSubviews.forEach { $0.removeFromSuperview() }
-        for title in library ? [Self.quickNext, Self.quickFind, Self.quickNoted] : [Self.quickPage, Self.quickSimpler, Self.quickNote] {
-            let pill = AssistantPill.make(title) { [weak self] in self?.quick(title) }
-            pill.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
-            quickRow.addArrangedSubview(pill)
-        }
+        let quick = library ? [Self.quickNext, Self.quickFind, Self.quickNoted] : [Self.quickPage, Self.quickSimpler, Self.quickNote]
+        quickRow.items = quick.map { title in AssistantPill.make(title) { [weak self] in self?.quick(title) } }
     }
 
     private func renderMessages() {

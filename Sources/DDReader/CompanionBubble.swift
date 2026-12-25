@@ -250,7 +250,8 @@ final class CompanionBubble: NSObject, NSTextFieldDelegate {
         field.stringValue = ""
         field.isHidden = false
         self.emptyQuestion = emptyQuestion
-        let hint = emptyQuestion.map { tr("直接回车就问「\($0)」，Esc 收起") } ?? tr("想说点什么？回车发送，Esc 收起")
+        // The return sign stands before what Enter would ask, so the whole question fits the box.
+        let hint = emptyQuestion.map { "↩ \($0)" } ?? tr("想说点什么？回车发送，Esc 收起")
         field.placeholderAttributedString = NSAttributedString(
             string: hint, attributes: [.font: ComicBubbleView.font, .foregroundColor: NSColor(white: 0.45, alpha: 1)])
         let previewHeight = sending.map { Self.previewHeight($0) } ?? 0
