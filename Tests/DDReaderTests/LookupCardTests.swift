@@ -76,7 +76,7 @@ struct LookupCardTests {
         #expect(!shown.contains { $0.contains("未找到") || $0.contains("未检测到") }, "\(shown)")
         // The sentence is marked on the page; the card does not repeat it.
         #expect(!shown.contains { $0.hasPrefix("As the batch") }, "\(shown)")
-        #expect(rig.panel.arrangedSubviews.compactMap { $0 as? DictionaryBar }.allSatisfy(\.isHidden))
+        #expect(rig.panel.arrangedSubviews.compactMap { $0 as? DictionaryBar }.allSatisfy { $0.isHidden })
         #expect(rig.space.card.frame.height < 180, "\(rig.space.card.frame.height)")
         #expect(await !rig.dictionary.requests.contains { $0.hasPrefix("As the batch") }, "no dictionary holds a sentence")
     }
@@ -281,7 +281,8 @@ struct LookupCardTests {
         try #require(rig.space.bounds.maxY - word.maxY < 100, "the word is near the top: \(word)")
         let card = rig.space.card.frame
         #expect(card.maxY < word.minY)
-        #expect(!card.intersects(try onScreen(lines[1])) && !card.intersects(try onScreen(lines[2])), "\(card)")
+        let second = try onScreen(lines[1]), third = try onScreen(lines[2])
+        #expect(!card.intersects(second) && !card.intersects(third), "\(card)")
     }
 
     // MARK: Four languages
