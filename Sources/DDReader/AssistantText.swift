@@ -147,12 +147,12 @@ enum AssistantStyle {
             // A page the book does not have is shown, but leads nowhere.
             guard number >= 1, number <= pageCount else {
                 // In the library there is no book to turn pages in.
-                let words = pageCount == 0 ? "（第 \(number) 页）" : "（第 \(number) 页，书里没有这一页）"
+                let words = pageCount == 0 ? tr("（第 \(number) 页）") : tr("（第 \(number) 页，书里没有这一页）")
                 return NSAttributedString(string: words, attributes: style)
             }
-            return mark(.page(number), "第 \(number) 页", style)
+            return mark(.page(number), tr("第 \(number) 页"), style)
         case let .note(id):
-            return mark(.note(id), "你的笔记", style)
+            return mark(.note(id), tr("你的笔记"), style)
         }
     }
 

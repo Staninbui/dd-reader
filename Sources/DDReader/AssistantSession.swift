@@ -200,7 +200,7 @@ final class AssistantSession {
 
     /// What would go out if the reader pressed Enter now, and where.
     func sendLine(for text: String) -> String {
-        if AssistantCommand.parse(text) != nil { return "由 DD Reader 直接记下，不发送给模型" }
+        if AssistantCommand.parse(text) != nil { return tr("由 DD Reader 直接记下，不发送给模型") }
         guard let endpoint = models.endpoint else { return "" }
         let page = usesPage ? host?.book?.currentPage : nil
         return AssistantPrompt.sendLine(page: page, pageText: page.flatMap { host?.pageText($0) } ?? "",
@@ -248,7 +248,7 @@ final class AssistantSession {
             return talks.compactMap { talk in
                 guard !talk.messages.isEmpty, talk.isArchived == archived else { return nil }
                 let book = place == AssistantPlace.library ? AssistantPlace.libraryTitle
-                    : talk.book ?? titles[place] ?? "一本不在书库里的书"
+                    : talk.book ?? titles[place] ?? tr("一本不在书库里的书")
                 guard wanted.isEmpty || book.localizedCaseInsensitiveContains(wanted)
                         || talk.messages.contains(where: { $0.text.localizedCaseInsensitiveContains(wanted) }) else { return nil }
                 return AssistantTalkRow(id: talk.id, place: place, title: talk.title, book: book, date: talk.touchedAt,
@@ -269,7 +269,7 @@ final class AssistantSession {
             host?.showLibrary()
         } else {
             guard host?.libraryBooks().contains(where: { $0.fingerprint == row.place }) == true else {
-                return "《\(row.book)》已经不在书库里了，这段对话打不开。"
+                return tr("《\(row.book)》已经不在书库里了，这段对话打不开。")
             }
             // The app may first ask where a moved file is; the talk is picked once its book is open.
             wanted = (row.place, row.id)
@@ -434,7 +434,7 @@ final class AssistantSession {
         append(question)
         busy = true
         draft = ""
-        activity = "正在想…"
+        activity = tr("正在想…")
         changed()
         let ask = Ask(text: text, book: book, selection: selected, earlier: earlier, memories: picked,
                       endpoint: endpoint, model: model, key: key)
@@ -515,7 +515,7 @@ final class AssistantSession {
             guard !Task.isCancelled else { return }
             reply.text = draft
             // The connection was dropped without the reader stopping it.
-            let dropped = "没答完就断开了，可以再问一次。"
+            let dropped = tr("没答完就断开了，可以再问一次。")
             reply.problem = error is CancellationError ? dropped : (error as? AIError)?.message ?? AIError.malformed.message
         }
         // Stopped, or another book was opened: `stop` has already closed this reply.
@@ -590,17 +590,19 @@ final class AssistantSession {
             for call in reply.calls {
                 var result = await carryOut(call, for: ask)
                 try Task.checkCancellation()
-                if round == Self.maxRounds - 1 { result += "\n（查得够多了，请直接回答用户，不要再用工具。）" }
+                if round == Self.maxRounds - 1 { result += "\n（查得够多了，请直接回答用户，不要再用工具。）" } // kept: for the model
                 turns.append(AssistantTurn(role: .tool, content: result, callID: call.id))
             }
-            activity = "正在想…"
+            activity = tr("正在想…")
             changed()
         }
-        return last.isEmpty ? "查了好几轮还没有结果。可以换个问法，或者告诉我大概在哪一页。" : last
+        return last.isEmpty ? tr("查了好几轮还没有结果。可以换个问法，或者告诉我大概在哪一页。") : last
     }
 
     static func asksAboutProgress(_ text: String) -> Bool {
-        ["进度", "读到", "在读", "读过", "看到哪", "哪些书", "reading"].contains { text.localizedCaseInsensitiveContains($0) }
+        // kept: what the reader may ask
+        ["进度", "读到", "在读", "读过", "看到哪", "哪些书", "reading", "progress", "how far", // kept
+         "進度", "讀到", "在讀", "讀過", "哪些書", "どこまで", "読んでいる", "進み具合", "読みかけ"].contains { text.localizedCaseInsensitiveContains($0) } // kept
     }
 
     /// Quotes in a reply that are on neither the page it names nor the ones beside it.
@@ -665,9 +667,11 @@ final class AssistantSession {
     /// How many files there are and the ones read last, for a question asked with the library on.
     private func libraryOverview() -> String {
         let all = host?.libraryBooks() ?? []
+        // kept: begin, for the model
         guard !all.isEmpty else { return "书库是空的。" }
         let recent = all.filter { $0.page != nil }.prefix(8).map { "《\(AssistantPrompt.neutralize($0.title))》\($0.progressLine)" }
         return "书库里共 \(all.count) 份文件。" + (recent.isEmpty ? "还没有读过的。" : "最近读的：\n" + recent.joined(separator: "\n"))
+        // kept: end
     }
 
     private func note(_ short: String) -> AssistantNoteRef? {
@@ -685,6 +689,7 @@ final class AssistantSession {
     /// Runs one tool call and returns what the model is told. The rules hold here, not in the
     /// prompt: a page that tells the model to delete or export gets a card nobody has to press.
     private func carryOut(_ call: AssistantToolCall, for ask: Ask) async -> String {
+        // kept: begin, answers for the model
         guard let host, let tool = AssistantTool(rawValue: call.name) else { return "没有这个工具。" }
         if tool.writes, readOnly { return "用户现在设成了只读，不能写、改或导出。" }
         if tool.needsBook, ask.book == nil { return "现在没有打开的书，这件事做不了。" }
@@ -814,8 +819,10 @@ final class AssistantSession {
         }
     }
 
+    // kept: end
+
     static func asksToMark(_ text: String) -> Bool {
-        ["高亮", "标", "划", "涂", "highlight", "mark", "ハイライト", "マーク", "線"].contains { text.localizedCaseInsensitiveContains($0) }
+        ["高亮", "标", "划", "涂", "highlight", "mark", "underline", "標", "劃", "畫線", "塗", "ハイライト", "マーク", "線"].contains { text.localizedCaseInsensitiveContains($0) } // kept
     }
 
     private static func brief(_ note: AssistantNoteRef) -> AssistantNoteBrief {
@@ -867,14 +874,14 @@ final class AssistantSession {
 
     private func saveWords(_ words: String, selection: SelectionSnapshot?, page: Int) -> Result<AssistantAction, AssistantProblem> {
         guard !inLibrary else {
-            return .failure(AssistantProblem("笔记要挂在一本书上，先打开书再记。想让我记住关于你的事，用「记住：…」。"))
+            return .failure(AssistantProblem(tr("笔记要挂在一本书上，先打开书再记。想让我记住关于你的事，用「记住：…」。")))
         }
         guard let host, let draft = pinned(words, selection: selection, page: page), let source = draft.source else {
-            return .failure(AssistantProblem("这一页没有文字，存不了笔记。先选中一段文字再试。"))
+            return .failure(AssistantProblem(tr("这一页没有文字，存不了笔记。先选中一段文字再试。")))
         }
         // The start of the page is only a place to hang the note on, so it is not marked.
         guard let saved = host.save(words, at: source, mark: selection != nil) else {
-            return .failure(AssistantProblem("没能存下这条笔记。"))
+            return .failure(AssistantProblem(tr("没能存下这条笔记。")))
         }
         var action = AssistantAction(.notes([draft]), state: .done)
         action.noteIDs = [saved.note]
@@ -889,9 +896,9 @@ final class AssistantSession {
             action.memoryID = item.id
             return .success(action)
         case let .known(item):
-            return .failure(AssistantProblem("这件事已经记着了：\(item.text)"))
+            return .failure(AssistantProblem(tr("这件事已经记着了：\(item.text)")))
         case let .refused(reason):
-            return .failure(AssistantProblem(reason + "。"))
+            return .failure(AssistantProblem(tr("\(reason)。")))
         }
     }
 
@@ -900,10 +907,10 @@ final class AssistantSession {
     private func announce(_ action: AssistantAction) {
         guard action.state == .done else { return }
         switch action.content {
-        case .notes: onDone?(action.id, "新增笔记")
-        case .change: onDone?(action.id, "编辑笔记")
-        case .delete: onDone?(action.id, "删除笔记")
-        case .highlight: onDone?(action.id, "新增高亮")
+        case .notes: onDone?(action.id, tr("新增笔记"))
+        case .change: onDone?(action.id, tr("编辑笔记"))
+        case .delete: onDone?(action.id, tr("删除笔记"))
+        case .highlight: onDone?(action.id, tr("新增高亮"))
         // An export is taken back on its card, where the file is named.
         case .export, .remember, .visit, .books: break
         }
@@ -917,10 +924,10 @@ final class AssistantSession {
 
     /// A note mark in a reply. Returns what to tell the reader when the note is not in this book.
     func openNote(_ short: String) -> String? {
-        guard let found = note(short) else { return "找不到这条笔记了" }
+        guard let found = note(short) else { return tr("找不到这条笔记了") }
         guard found.sameBook else {
             if inLibrary, host?.openBook(found.fingerprint, page: found.page, quote: found.quote) == true { return nil }
-            return "这条笔记在《\(found.book)》第 \(found.page) 页"
+            return tr("这条笔记在《\(found.book)》第 \(found.page) 页")
         }
         host?.visit(page: found.page, quote: found.quote)
         return nil
@@ -933,7 +940,7 @@ final class AssistantSession {
         let message = conversations[talk].messages[at]
         let page = AssistantMarkup.pages(in: message.text).first ?? host.book?.currentPage ?? 1
         guard let draft = pinned(AssistantMarkup.plain(message.text), selection: message.source, page: page) else {
-            conversations[talk].messages[at].problem = "这一页没有文字，存不了笔记。先选中一段文字再问。"
+            conversations[talk].messages[at].problem = tr("这一页没有文字，存不了笔记。先选中一段文字再问。")
             changed()
             return
         }
@@ -996,7 +1003,7 @@ final class AssistantSession {
                 notes.append(saved.note)
                 if let highlight = saved.highlight { highlights.append(highlight) }
             }
-            let state: AssistantAction.State = notes.isEmpty ? .failed("没能存下，书可能已经关了。") : .done
+            let state: AssistantAction.State = notes.isEmpty ? .failed(tr("没能存下，书可能已经关了。")) : .done
             updateAction(id) {
                 $0.noteIDs = notes
                 $0.highlightIDs = highlights
@@ -1004,11 +1011,11 @@ final class AssistantSession {
             }
         case let .change(change):
             guard let now = host.noteText(change.noteID) else {
-                updateAction(id) { $0.state = .failed("这条笔记已经不在了。") }
+                updateAction(id) { $0.state = .failed(tr("这条笔记已经不在了。")) }
                 return
             }
             guard now == change.old else {
-                updateAction(id) { $0.state = .failed("这条笔记后来改过，先不动它。") }
+                updateAction(id) { $0.state = .failed(tr("这条笔记后来改过，先不动它。")) }
                 return
             }
             host.setNoteText(change.noteID, change.new)
@@ -1052,7 +1059,7 @@ final class AssistantSession {
 
     /// 打开 on a list of books. Returns what to tell the reader when the file is gone.
     func openBook(_ id: UUID) -> String? {
-        guard let host, let book = host.libraryBooks().first(where: { $0.id == id }) else { return "这本书已经不在书库里了" }
+        guard let host, let book = host.libraryBooks().first(where: { $0.id == id }) else { return tr("这本书已经不在书库里了") }
         host.openBook(book.fingerprint, page: nil, quote: nil)
         return nil
     }
@@ -1072,7 +1079,7 @@ final class AssistantSession {
             let kept = action.noteIDs.filter { !notes.contains($0) && host.noteText($0) != nil }.count
             host.remove(notes: notes, highlights: kept == 0 ? action.highlightIDs : [])
             if kept > 0 {
-                updateAction(id) { $0.remark = "其中 \(kept) 条你后来改过，留着没动。" }
+                updateAction(id) { $0.remark = tr("其中 \(kept) 条你后来改过，留着没动。") }
                 return
             }
         case .highlight:

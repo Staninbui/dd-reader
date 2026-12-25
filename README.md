@@ -2,7 +2,7 @@
 
 读英文技术资料用的原生 macOS PDF 阅读器:在同一个窗口里查词、读懂长句、记下想法,然后从原来那一行接着读。
 
-A native macOS PDF reader for English technical papers and books, with in-place lookup, translation and notes. The interface is in Simplified Chinese.
+A native macOS PDF reader for English technical papers and books, with in-place lookup, translation and notes. The interface comes in Simplified Chinese, Traditional Chinese, English and Japanese; switch in DD Reader › Language.
 
 > 个人项目,1.0 版。Mac 版的安装包没有经过苹果公证,第一次打开要在系统设置里允许一次(见下面「安装」)。Windows 和 Linux 见 [desktop/](desktop/README.md)。
 
@@ -25,6 +25,17 @@ Windows 和 Linux 用 [desktop/](desktop/README.md) 里的跨平台版本:查词
 - **导航**:目录、页码跳转、内链往返、文内搜索、最近阅读和续读,`⌘B` 在书库和正在读的那一页之间切换。
 - **笔记**:五色高亮、下划线、删除线、摘录、写想法,从笔记列表回到原文位置。原 PDF 不会被改写,需要时另存一份带批注的 PDF。
 - **Notion(可选)**:把选中的单条笔记写入指定数据库,支持离线排队、限流重试和重复写入保护。
+
+## 界面语言
+
+界面有简体中文、繁體中文、English、日本語四种。在「DD Reader › 语言」里选,或者选「跟随系统」;改完重新打开 DD Reader 生效,读到哪里、笔记、书库和设置都不会变。它和「系统设置 › 通用 › 语言与地区 › 应用程序」里的设定是同一个。
+
+- 第一次用的人按系统语言显示,系统语言不在这四种里时用英语。以前就在用的人保持简体中文,直到自己换。
+- DD助手用你提问的语言回答;AI 解释用界面语言回答;翻译成什么语言、精灵说什么语言仍在各自的菜单里另外选。
+- 精灵现在也能说英语,用的是系统的英语声音(七个角色自己的声音只有中文和日语)。
+- 只想试一种语言、不改设置:`open -n -a "DD Reader" --args -AppleLanguages "(en)"`,也可以换成 `zh-Hans`、`zh-Hant`、`ja`。
+
+代码里的文字写成 `tr("简体中文原文")`,其他三种语言在 `Sources/DDReader/Languages/Words*.swift`。加了新文字没补译文、或者有中文没写进 `tr`,测试会报出来。
 
 ## 我的书库
 
@@ -225,8 +236,8 @@ macOS 默认往往只带系统语言的声音。中文系统要让她说日语,�
 右键角色打开「声音和语言」:
 
 - 精灵的声音:「角色声线」(默认)、「系统语音」或「不出声」。
-- 精灵说的语言:中文(默认)或日本語。换语言会清空刚才的对话。
-- 你说的语言:按住说话时用中文、日本語或 English 识别。
+- 精灵说的语言:中文、日本語或 English,默认和界面语言一样。换语言会清空刚才的对话。
+- 你说的语言:按住说话时用中文、日本語或 English 识别,默认也和界面语言一样。
 
 「角色声线」按顺序找这台 Mac 上能用的声音,找不到就用系统语音,所以什么都不装也能听到她说话:
 

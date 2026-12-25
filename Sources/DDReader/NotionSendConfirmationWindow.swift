@@ -14,16 +14,16 @@ final class NotionSendConfirmationWindowController: NSWindowController {
     private(set) lazy var statusBanner = StatusBanner(content: statusBannerLabel)
     private var mappingHeader: NSView?
     private var mappingCard: NSView?
-    let includeTranslationCheckbox = NSButton(checkboxWithTitle: "包含译文（默认不发送）", target: nil, action: nil)
-    let refreshSchemaButton = NSButton(title: "刷新字段", target: nil, action: nil)
-    let openInNotionButton = NSButton(title: "在 Notion 中查看", target: nil, action: nil)
-    let reconcileRemoteButton = NSButton(title: "核对远端", target: nil, action: nil)
-    let confirmSentManualButton = NSButton(title: "确认已发送", target: nil, action: nil)
-    let confirmUnsentRetryButton = NSButton(title: "确认未发送并重试", target: nil, action: nil)
-    let cancelTaskButton = NSButton(title: "取消任务", target: nil, action: nil)
-    let manualRetryButton = NSButton(title: "手动重试", target: nil, action: nil)
-    let cancelButton = NSButton(title: "关闭", target: nil, action: nil)
-    let confirmSendButton = NSButton(title: "确认发送", target: nil, action: nil)
+    let includeTranslationCheckbox = NSButton(checkboxWithTitle: tr("包含译文（默认不发送）"), target: nil, action: nil)
+    let refreshSchemaButton = NSButton(title: tr("刷新字段"), target: nil, action: nil)
+    let openInNotionButton = NSButton(title: tr("在 Notion 中查看"), target: nil, action: nil)
+    let reconcileRemoteButton = NSButton(title: tr("核对远端"), target: nil, action: nil)
+    let confirmSentManualButton = NSButton(title: tr("确认已发送"), target: nil, action: nil)
+    let confirmUnsentRetryButton = NSButton(title: tr("确认未发送并重试"), target: nil, action: nil)
+    let cancelTaskButton = NSButton(title: tr("取消任务"), target: nil, action: nil)
+    let manualRetryButton = NSButton(title: tr("手动重试"), target: nil, action: nil)
+    let cancelButton = NSButton(title: tr("关闭"), target: nil, action: nil)
+    let confirmSendButton = NSButton(title: tr("确认发送"), target: nil, action: nil)
     let previewTextView = NSTextView()
 
     private struct PreviewedSnapshot {
@@ -60,7 +60,7 @@ final class NotionSendConfirmationWindowController: NSWindowController {
             backing: .buffered,
             defer: false
         )
-        win.title = "发送到 Notion…"
+        win.title = tr("发送到 Notion…")
         win.backgroundColor = Theme.chrome
         win.isReleasedWhenClosed = false
         win.minSize = NSSize(width: 580, height: 480)
@@ -100,14 +100,14 @@ final class NotionSendConfirmationWindowController: NSWindowController {
     private func buildUI() {
         guard let content = window?.contentView else { return }
 
-        let titleField = NSTextField(labelWithString: "发送到 Notion（单条记录）")
+        let titleField = NSTextField(labelWithString: tr("发送到 Notion（单条记录）"))
         titleField.font = .systemFont(ofSize: 15, weight: .semibold)
 
         targetLabel.font = .systemFont(ofSize: 12.5, weight: .medium)
         targetLabel.textColor = Theme.textSecondary
 
         // Mapping rows
-        let mappingTitle = NSTextField(labelWithString: "字段映射（按属性 ID 保存）")
+        let mappingTitle = NSTextField(labelWithString: tr("字段映射（按属性 ID 保存）"))
         mappingTitle.font = .systemFont(ofSize: 12.5, weight: .semibold)
 
         refreshSchemaButton.controlSize = .small
@@ -131,7 +131,7 @@ final class NotionSendConfirmationWindowController: NSWindowController {
             popup.controlSize = .small
             popup.target = self
             popup.action = #selector(mappingChanged(_:))
-            popup.setAccessibilityLabel("\(field.displayName) 映射目标列")
+            popup.setAccessibilityLabel(tr("\(field.displayName) 映射目标列"))
             mappingPopups[field] = popup
 
             let row = NSStackView(views: [label, popup])
@@ -149,9 +149,9 @@ final class NotionSendConfirmationWindowController: NSWindowController {
         includeTranslationCheckbox.isHidden = !hasTranslation
         includeTranslationCheckbox.target = self
         includeTranslationCheckbox.action = #selector(translationToggled)
-        includeTranslationCheckbox.setAccessibilityLabel("发送包含译文")
+        includeTranslationCheckbox.setAccessibilityLabel(tr("发送包含译文"))
 
-        let previewHeader = NSTextField(labelWithString: "发送预览（由实际请求体直接渲染，不包含本地路径、指纹、前后文、坐标或令牌）")
+        let previewHeader = NSTextField(wrappingLabelWithString: tr("发送预览（由实际请求体直接渲染，不包含本地路径、指纹、前后文、坐标或令牌）"))
         previewHeader.font = .systemFont(ofSize: 12, weight: .semibold)
 
         previewTextView.isEditable = false
@@ -164,7 +164,7 @@ final class NotionSendConfirmationWindowController: NSWindowController {
         previewTextView.isHorizontallyResizable = false
         previewTextView.autoresizingMask = [.width]
         previewTextView.textContainer?.widthTracksTextView = true
-        previewTextView.setAccessibilityLabel("发送请求预览")
+        previewTextView.setAccessibilityLabel(tr("发送请求预览"))
 
         let previewScroll = NSScrollView()
         previewScroll.documentView = previewTextView
@@ -178,11 +178,11 @@ final class NotionSendConfirmationWindowController: NSWindowController {
         openInNotionButton.isHidden = true
 
         for (btn, sel, a11y) in [
-            (reconcileRemoteButton, #selector(reconcileRemoteClicked), "核对远端状态"),
-            (confirmSentManualButton, #selector(confirmSentManualClicked), "手动确认已发送"),
-            (confirmUnsentRetryButton, #selector(confirmUnsentRetryClicked), "确认未发送并重试"),
-            (cancelTaskButton, #selector(cancelTaskClicked), "取消发送任务"),
-            (manualRetryButton, #selector(manualRetryClicked), "手动重试任务")
+            (reconcileRemoteButton, #selector(reconcileRemoteClicked), tr("核对远端状态")),
+            (confirmSentManualButton, #selector(confirmSentManualClicked), tr("手动确认已发送")),
+            (confirmUnsentRetryButton, #selector(confirmUnsentRetryClicked), tr("确认未发送并重试")),
+            (cancelTaskButton, #selector(cancelTaskClicked), tr("取消发送任务")),
+            (manualRetryButton, #selector(manualRetryClicked), tr("手动重试任务"))
         ] {
             btn.bezelStyle = .rounded
             btn.target = self
@@ -195,13 +195,13 @@ final class NotionSendConfirmationWindowController: NSWindowController {
         cancelButton.keyEquivalent = "\u{1b}"
         cancelButton.target = self
         cancelButton.action = #selector(cancelClicked)
-        cancelButton.setAccessibilityLabel("取消发送")
+        cancelButton.setAccessibilityLabel(tr("取消发送"))
 
         confirmSendButton.bezelStyle = .rounded
         confirmSendButton.keyEquivalent = "\r"
         confirmSendButton.target = self
         confirmSendButton.action = #selector(confirmSendClicked)
-        confirmSendButton.setAccessibilityLabel("确认发送")
+        confirmSendButton.setAccessibilityLabel(tr("确认发送"))
 
         let footer = NSStackView(views: [
             openInNotionButton, reconcileRemoteButton, confirmSentManualButton,
@@ -251,7 +251,7 @@ final class NotionSendConfirmationWindowController: NSWindowController {
             }
             isLoadingSchema = false
             isUsingCachedSchema = false
-            setBanner(text: "当前离线且尚无数据源「\(target.title)」的缓存字段，无法生成发送快照；请先在联网后刷新字段。", kind: .error)
+            setBanner(text: tr("当前离线且尚无数据源「\(target.title)」的缓存字段，无法生成发送快照；请先在联网后刷新字段。"), kind: .error)
             confirmSendButton.isEnabled = false
             return
         }
@@ -264,14 +264,14 @@ final class NotionSendConfirmationWindowController: NSWindowController {
                 loadedSchema = cached.schema
                 isUsingCachedSchema = true
                 previewNeedsRefresh = false
-                overrideBannerMessage = reconfirmBanner ?? "Notion 限流冷却中（至 \(timeStr)），已使用缓存字段生成预览；点击「加入发送队列」后将等待窗口结束再发送。"
+                overrideBannerMessage = reconfirmBanner ?? tr("Notion 限流冷却中（至 \(timeStr)），已使用缓存字段生成预览；点击「加入发送队列」后将等待窗口结束再发送。")
                 isLoadingSchema = false
                 refreshState()
                 return
             }
             isLoadingSchema = false
             isUsingCachedSchema = false
-            setBanner(text: "Notion 限流冷却中（至 \(timeStr)）且尚无数据源「\(target.title)」的缓存字段，窗口结束前不会发出请求。", kind: .error)
+            setBanner(text: tr("Notion 限流冷却中（至 \(timeStr)）且尚无数据源「\(target.title)」的缓存字段，窗口结束前不会发出请求。"), kind: .error)
             confirmSendButton.isEnabled = false
             return
         }
@@ -298,11 +298,11 @@ final class NotionSendConfirmationWindowController: NSWindowController {
                 return
             }
             let fb = err.toUserFeedback()
-            setBanner(text: "\(fb.title)：\(fb.message)", kind: .error)
+            setBanner(text: tr("\(fb.title)：\(fb.message)"), kind: .error)
             confirmSendButton.isEnabled = false
         } catch {
             isLoadingSchema = false
-            setBanner(text: "获取目标数据源字段失败，无法确认映射。", kind: .error)
+            setBanner(text: tr("获取目标数据源字段失败，无法确认映射。"), kind: .error)
             confirmSendButton.isEnabled = false
         }
     }
@@ -314,7 +314,7 @@ final class NotionSendConfirmationWindowController: NSWindowController {
             let currentHash = NoteStore.contentHash(for: currentNote)
             if currentTargetID != snap.targetID || currentHash != snap.noteHash {
                 previewNeedsRefresh = true
-                overrideBannerMessage = "目标或笔记内容已变化，请重新刷新预览后再确认发送。"
+                overrideBannerMessage = tr("目标或笔记内容已变化，请重新刷新预览后再确认发送。")
             }
         }
         refreshState()
@@ -335,11 +335,11 @@ final class NotionSendConfirmationWindowController: NSWindowController {
         }
 
         if let task, task.status != .cancelled {
-            targetLabel.stringValue = "任务绑定目标：\(task.targetTitle)（数据源，ID: \(task.targetDataSourceID)）"
+            targetLabel.stringValue = tr("任务绑定目标：\(task.targetTitle)（数据源，ID: \(task.targetDataSourceID)）")
         } else if let target = connection.selectedTarget {
-            targetLabel.stringValue = "当前目标：\(target.title)（\(target.kind.displayName)，ID: \(target.id)）"
+            targetLabel.stringValue = tr("当前目标：\(target.title)（\(target.kind.displayName)，ID: \(target.id)）")
         } else {
-            targetLabel.stringValue = "当前目标：未选择"
+            targetLabel.stringValue = tr("当前目标：未选择")
         }
 
         let eligibility = coordinator.sendEligibility(for: note)
@@ -351,12 +351,12 @@ final class NotionSendConfirmationWindowController: NSWindowController {
             confirmSendButton.isEnabled = false
             confirmSendButton.isHidden = true
 
-            var msg = "该笔记已发送至 Notion（目标：\(record.targetTitle ?? "数据源")，页面 ID：\(record.remotePageID ?? "未知")）。不会重复发送。"
+            var msg = tr("该笔记已发送至 Notion（目标：\(record.targetTitle ?? tr("数据源"))，页面 ID：\(record.remotePageID ?? tr("未知"))）。不会重复发送。")
             if let url = record.pageURL {
-                msg += "\n链接：\(url)"
+                msg += tr("\n链接：\(url)")
             }
             if isModified {
-                msg += "\n提示：发送后已修改，远端未更新（不自动覆盖远端）。"
+                msg += tr("\n提示：发送后已修改，远端未更新（不自动覆盖远端）。")
             }
             setBanner(text: msg, kind: isModified ? .warning : .success)
             let canOpen = NotionURLValidator.validatedNotionHTTPSURL(record.pageURL) != nil
@@ -389,10 +389,10 @@ final class NotionSendConfirmationWindowController: NSWindowController {
 
                 let detail = task.reconcileBlockedReason ?? task.lastError ?? reason
                 let guidance = hasLocalID
-                    ? "\n可点击「核对远端」按 Local ID 查询；若长期无法查询，也可在 Notion 中核对后手动选择「确认已发送」或「确认未发送并重试」。"
-                    : "\n由于未映射 Local ID 列，无法自动核对；请前往 Notion 查看该数据源后手动选择「确认已发送」或「确认未发送并重试」。"
-                setBanner(text: "待确认（结果未知）：\(detail)", kind: .error)
-                previewTextView.string = "目标数据源：\(task.targetTitle) (ID: \(task.targetDataSourceID))\n状态：\(task.status.displayText)\n原因：\(detail)\(guidance)"
+                    ? tr("\n可点击「核对远端」按 Local ID 查询；若长期无法查询，也可在 Notion 中核对后手动选择「确认已发送」或「确认未发送并重试」。")
+                    : tr("\n由于未映射 Local ID 列，无法自动核对；请前往 Notion 查看该数据源后手动选择「确认已发送」或「确认未发送并重试」。")
+                setBanner(text: tr("待确认（结果未知）：\(detail)"), kind: .error)
+                previewTextView.string = tr("目标数据源：\(task.targetTitle) (ID: \(task.targetDataSourceID))\n状态：\(task.status.displayText)\n原因：\(detail)\(guidance)")
                 return
             }
 
@@ -404,16 +404,16 @@ final class NotionSendConfirmationWindowController: NSWindowController {
                 cancelTaskButton.isHidden = false
                 cancelTaskButton.isEnabled = true
 
-                var msg = "当前任务状态：\(task.status.displayText)\n绑定目标：\(task.targetTitle) (ID: \(task.targetDataSourceID))"
+                var msg = tr("当前任务状态：\(task.status.displayText)\n绑定目标：\(task.targetTitle) (ID: \(task.targetDataSourceID))")
                 if let nextAt = task.nextAttemptAt {
                     let df = DateFormatter()
                     df.dateFormat = "HH:mm:ss"
-                    msg += "\n下次重试时间：\(df.string(from: nextAt))"
+                    msg += tr("\n下次重试时间：\(df.string(from: nextAt))")
                 }
                 if let err = task.lastError, !err.isEmpty {
-                    msg += "\n说明：\(err)"
+                    msg += tr("\n说明：\(err)")
                 }
-                setBanner(text: task.status == .sending ? "正在发送中，取消将先核对远端结果。" : "已加入发送队列，待发送。", kind: .info)
+                setBanner(text: task.status == .sending ? tr("正在发送中，取消将先核对远端结果。") : tr("已加入发送队列，待发送。"), kind: .info)
                 previewTextView.string = msg
                 return
             }
@@ -443,20 +443,20 @@ final class NotionSendConfirmationWindowController: NSWindowController {
         }
 
         if isLoadingSchema {
-            setBanner(text: "正在读取数据源最新字段（GET /v1/data_sources/\(target.id)）…", kind: .info)
+            setBanner(text: tr("正在读取数据源最新字段（GET /v1/data_sources/\(target.id)）…"), kind: .info)
             confirmSendButton.isEnabled = false
             return
         }
 
         guard let schema = loadedSchema, schema.id == target.id else {
             previewedSnapshot = nil
-            setBanner(text: overrideBannerMessage ?? "请先刷新字段并预览后再确认发送。", kind: previewNeedsRefresh ? .warning : .info)
+            setBanner(text: overrideBannerMessage ?? tr("请先刷新字段并预览后再确认发送。"), kind: previewNeedsRefresh ? .warning : .info)
             confirmSendButton.isEnabled = false
             return
         }
 
         if previewNeedsRefresh {
-            setBanner(text: overrideBannerMessage ?? "内容已变化，请重新预览并确认。", kind: .warning)
+            setBanner(text: overrideBannerMessage ?? tr("内容已变化，请重新预览并确认。"), kind: .warning)
             confirmSendButton.isEnabled = false
             return
         }
@@ -472,7 +472,7 @@ final class NotionSendConfirmationWindowController: NSWindowController {
 
         var previewOutput = plan.previewText
         if !plan.hasMappedLocalID {
-            previewOutput += "\n\n【重要提示】未映射 Local ID 列：若遇到超时或网络中断（结果未知），系统将无法自动向 Notion 核对，需由您在 Notion 查看后手动确认。"
+            previewOutput += tr("\n\n【重要提示】未映射 Local ID 列：若遇到超时或网络中断（结果未知），系统将无法自动向 Notion 核对，需由您在 Notion 查看后手动确认。")
         }
         previewTextView.string = previewOutput
 
@@ -487,10 +487,10 @@ final class NotionSendConfirmationWindowController: NSWindowController {
             previewedSnapshot = nil
         }
 
-        confirmSendButton.title = (!coordinator.networkMonitor.isReachable || isUsingCachedSchema || coordinator.activeRateLimitUntil != nil) ? "加入发送队列" : "确认发送"
+        confirmSendButton.title = (!coordinator.networkMonitor.isReachable || isUsingCachedSchema || coordinator.activeRateLimitUntil != nil) ? tr("加入发送队列") : tr("确认发送")
 
         if isSending {
-            setBanner(text: "正在处理发送任务…", kind: .info)
+            setBanner(text: tr("正在处理发送任务…"), kind: .info)
             confirmSendButton.isEnabled = false
         } else if !plan.isReadyToSend {
             setBanner(text: plan.validationIssues.joined(separator: "\n"), kind: .error)
@@ -499,17 +499,17 @@ final class NotionSendConfirmationWindowController: NSWindowController {
             setBanner(text: overrideMsg, kind: .warning)
             confirmSendButton.isEnabled = true
         } else if isUsingCachedSchema || !coordinator.networkMonitor.isReachable {
-            let lidNote = plan.hasMappedLocalID ? "" : "；另注意：未映射 Local ID，若遇超时需手动核对。"
-            setBanner(text: "当前离线，正使用最近一次缓存字段生成预览；点击「加入发送队列」后将在联网恢复投递前复核最新字段\(lidNote)", kind: .warning)
+            let lidNote = plan.hasMappedLocalID ? "" : tr("；另注意：未映射 Local ID，若遇超时需手动核对。")
+            setBanner(text: tr("当前离线，正使用最近一次缓存字段生成预览；点击「加入发送队列」后将在联网恢复投递前复核最新字段\(lidNote)"), kind: .warning)
             confirmSendButton.isEnabled = true
         } else if !plan.hasMappedLocalID {
-            setBanner(text: "提示：未映射 Local ID 列。若发送时遇到超时、5xx 或断网，将无法自动核对远端是否已写入，需由您手动确认以防重复写入。", kind: .warning)
+            setBanner(text: tr("提示：未映射 Local ID 列。若发送时遇到超时、5xx 或断网，将无法自动核对远端是否已写入，需由您手动确认以防重复写入。"), kind: .warning)
             confirmSendButton.isEnabled = true
         } else if let task, task.status == .needsAction, let lastErr = task.lastError {
-            setBanner(text: "上次发送需要处理：\(lastErr)（可修正映射后点击「确认发送」，或点击「手动重试」）", kind: .warning)
+            setBanner(text: tr("上次发送需要处理：\(lastErr)（可修正映射后点击「确认发送」，或点击「手动重试」）"), kind: .warning)
             confirmSendButton.isEnabled = true
         } else {
-            setBanner(text: "字段核对通过。点击「确认发送」后将保存发送快照并核对字段后写入 1 条记录。", kind: .success)
+            setBanner(text: tr("字段核对通过。点击「确认发送」后将保存发送快照并核对字段后写入 1 条记录。"), kind: .success)
             confirmSendButton.isEnabled = true
         }
     }
@@ -518,7 +518,7 @@ final class NotionSendConfirmationWindowController: NSWindowController {
         for field in NotionLogicalField.allCases {
             guard let popup = mappingPopups[field] else { continue }
             popup.removeAllItems()
-            let noneTitle = field.isRequired ? "请选择（必填）" : "不映射（省略）"
+            let noneTitle = field.isRequired ? tr("请选择（必填）") : tr("不映射（省略）")
             popup.addItem(withTitle: noneTitle)
             popup.lastItem?.representedObject = ""
 
@@ -623,7 +623,7 @@ final class NotionSendConfirmationWindowController: NSWindowController {
         guard !isSending else { return }
         if previewNeedsRefresh || previewedSnapshot == nil {
             Task { @MainActor [weak self] in
-                await self?.reloadSchema(reconfirmBanner: "内容已变化，请重新确认")
+                await self?.reloadSchema(reconfirmBanner: tr("内容已变化，请重新确认"))
             }
             return
         }
@@ -651,10 +651,10 @@ final class NotionSendConfirmationWindowController: NSWindowController {
                 if let refreshedSchema = outcome.refreshedSchema {
                     self.loadedSchema = refreshedSchema
                     self.previewNeedsRefresh = false
-                    self.overrideBannerMessage = outcome.errorMessage ?? "内容已变化，请重新确认"
+                    self.overrideBannerMessage = outcome.errorMessage ?? tr("内容已变化，请重新确认")
                     self.refreshState()
                 } else {
-                    await self.reloadSchema(reconfirmBanner: outcome.errorMessage ?? "内容已变化，请重新确认")
+                    await self.reloadSchema(reconfirmBanner: outcome.errorMessage ?? tr("内容已变化，请重新确认"))
                 }
             } else {
                 self.refreshState()

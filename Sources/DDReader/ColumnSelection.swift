@@ -280,17 +280,17 @@ extension Reader {
             view.currentSelection = selection
             querySelection = view.currentSelection
             if finished {
-                previewSelection(message: limited ? "已限制在起始栏正文" : (drag.free ? "自由选区" : ""))
+                previewSelection(message: limited ? tr("已限制在起始栏正文") : (drag.free ? tr("自由选区") : ""))
             }
         case .blank:
             dismissPreview()
             view.clearSelection()
-            onPreview?(nil, "请从正文开始拖选")
+            onPreview?(nil, tr("请从正文开始拖选"))
         case .uncertain:
             guard finished else { return }
             view.currentSelection = drag.manual ?? drag.page.selection(from: drag.start, to: point)
             querySelection = drag.manual == nil ? view.currentSelection : nil
-            let message = "栏位不明确，请确认手动选区"
+            let message = tr("栏位不明确，请确认手动选区")
             if view.currentSelection != nil { previewSelection(message: message) }
             else { onPreview?(nil, message) }
         }

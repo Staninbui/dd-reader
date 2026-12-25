@@ -10,7 +10,7 @@ final class NotionPreviewWindowController: NSWindowController {
     private(set) var currentPayload: NotionNoteSendPayload
 
     let targetLabel = NSTextField(labelWithString: "")
-    let includeTranslationCheckbox = NSButton(checkboxWithTitle: "包含译文（取消仅影响本次预览，不修改本地笔记）", target: nil, action: nil)
+    let includeTranslationCheckbox = NSButton(checkboxWithTitle: tr("包含译文（取消仅影响本次预览，不修改本地笔记）"), target: nil, action: nil)
     let pagePreviewView = NSTextView()
     let databasePreviewView = NSTextView()
 
@@ -27,7 +27,7 @@ final class NotionPreviewWindowController: NSWindowController {
             backing: .buffered,
             defer: false
         )
-        win.title = "Notion 发送预览"
+        win.title = tr("Notion 发送预览")
         win.backgroundColor = Theme.chrome
         win.isReleasedWhenClosed = false
         win.minSize = NSSize(width: 620, height: 380)
@@ -58,7 +58,7 @@ final class NotionPreviewWindowController: NSWindowController {
         includeTranslationCheckbox.isHidden = !hasTranslation
         includeTranslationCheckbox.target = self
         includeTranslationCheckbox.action = #selector(toggleTranslation)
-        includeTranslationCheckbox.setAccessibilityLabel("预览包含译文")
+        includeTranslationCheckbox.setAccessibilityLabel(tr("预览包含译文"))
 
         let headerRow = NSStackView(views: [targetLabel, NSView(), includeTranslationCheckbox])
         headerRow.orientation = .horizontal
@@ -94,16 +94,16 @@ final class NotionPreviewWindowController: NSWindowController {
         }
 
         let leftCol = makePreviewColumn(
-            title: "每书一页（追加）",
-            subtitle: "按顺序追加到书籍页面（仅预览，不发送写请求）",
+            title: tr("每书一页（追加）"),
+            subtitle: tr("按顺序追加到书籍页面（仅预览，不发送写请求）"),
             textView: pagePreviewView,
-            a11y: "每书一页预览"
+            a11y: tr("每书一页预览")
         )
         let rightCol = makePreviewColumn(
-            title: "数据库每条一项",
-            subtitle: "默认字段名排版（仅预览，不读取也不校验远端字段）",
+            title: tr("数据库每条一项"),
+            subtitle: tr("默认字段名排版（仅预览，不读取也不校验远端字段）"),
             textView: databasePreviewView,
-            a11y: "数据库每条一项预览"
+            a11y: tr("数据库每条一项预览")
         )
 
         let columns = NSStackView(views: [leftCol, rightCol])
@@ -112,7 +112,7 @@ final class NotionPreviewWindowController: NSWindowController {
         columns.spacing = 12
         columns.setContentHuggingPriority(.defaultLow, for: .vertical)
 
-        let privacyNote = NSTextField(wrappingLabelWithString: "仅预览单条待发送载荷，本窗口不发出任何写请求。不包含整书内容、文件路径、文档指纹、前后文与坐标、其他笔记或任何凭证。")
+        let privacyNote = NSTextField(wrappingLabelWithString: tr("仅预览单条待发送载荷，本窗口不发出任何写请求。不包含整书内容、文件路径、文档指纹、前后文与坐标、其他笔记或任何凭证。"))
         privacyNote.font = .systemFont(ofSize: 11)
         privacyNote.textColor = Theme.textSecondary
 
@@ -145,7 +145,7 @@ final class NotionPreviewWindowController: NSWindowController {
             target: target,
             includeTranslation: includeTranslation
         )
-        targetLabel.stringValue = "发送目标：\(NotionPreviewFormatter.targetDisplayText(currentPayload.target))"
+        targetLabel.stringValue = tr("发送目标：\(NotionPreviewFormatter.targetDisplayText(currentPayload.target))")
         pagePreviewView.string = NotionPreviewFormatter.renderPerBookPagePreview(currentPayload)
         databasePreviewView.string = NotionPreviewFormatter.renderDatabaseItemText(currentPayload)
     }

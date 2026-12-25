@@ -39,30 +39,30 @@ enum PixelCycle: String, CaseIterable, Sendable {
 
     var title: String {
         switch self {
-        case .idle: "待机"
-        case .walk: "走路"
-        case .run: "跑步"
-        case .jump: "跳一下"
-        case .wave: "打招呼"
-        case .read: "看书"
-        case .listen: "听你说"
-        case .think: "想一想"
-        case .talk: "说话"
-        case .sad: "难过"
-        case .sleep: "睡觉"
-        case .cheer: "给你加油"
-        case .write: "记笔记"
-        case .stretch: "伸懒腰"
-        case .curtsy: "提裙行礼"
-        case .tea: "喝红茶"
-        case .salute: "敬礼"
-        case .sway: "晃双马尾"
-        case .solved: "想通了"
-        case .bamboo: "啃竹子"
-        case .glasses: "推眼镜"
-        case .trumpet: "扬鼻子"
-        case .gazeLeft: "看左边"
-        case .gazeRight: "看右边"
+        case .idle: tr("待机")
+        case .walk: tr("走路")
+        case .run: tr("跑步")
+        case .jump: tr("跳一下")
+        case .wave: tr("打招呼")
+        case .read: tr("看书")
+        case .listen: tr("听你说")
+        case .think: tr("想一想")
+        case .talk: tr("说话")
+        case .sad: tr("难过")
+        case .sleep: tr("睡觉")
+        case .cheer: tr("给你加油")
+        case .write: tr("记笔记")
+        case .stretch: tr("伸懒腰")
+        case .curtsy: tr("提裙行礼")
+        case .tea: tr("喝红茶")
+        case .salute: tr("敬礼")
+        case .sway: tr("晃双马尾")
+        case .solved: tr("想通了")
+        case .bamboo: tr("啃竹子")
+        case .glasses: tr("推眼镜")
+        case .trumpet: tr("扬鼻子")
+        case .gazeLeft: tr("看左边")
+        case .gazeRight: tr("看右边")
         }
     }
 
@@ -188,10 +188,10 @@ struct PixelCharacter: Equatable, Sendable {
 ///     <root>/dog/…
 ///     <root>/<any other name>/idle.png …   (an extra character)
 struct PixelLibrary: Sendable {
-    static let builtIn: [(id: String, title: String)] = [
-        ("cat", "味增"), ("dog", "旺财"), ("ella", "艾拉"), ("ellie", "艾莉"),
-        ("turing", "图灵"), ("yuanbao", "元宝"), ("doctor", "大象博士"),
-    ]
+    static var builtIn: [(id: String, title: String)] { [
+        ("cat", tr("味增")), ("dog", tr("旺财")), ("ella", tr("艾拉")), ("ellie", tr("艾莉")),
+        ("turing", tr("图灵")), ("yuanbao", tr("元宝")), ("doctor", tr("大象博士")),
+    ] }
     /// The girls the app came with before, and who took their places.
     static let successors = ["catgirl": "ella", "doggirl": "ellie"]
 

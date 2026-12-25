@@ -19,13 +19,13 @@ final class AssistantPanel: NSView {
     enum Page: Equatable { case talk, list, archive }
     private(set) var page = Page.talk
 
-    private let backButton = IconButton(symbol: "chevron.left", label: "返回")
+    private let backButton = IconButton(symbol: "chevron.left", label: tr("返回"))
     private let heading = NSTextField(labelWithString: "")
-    private let newButton = IconButton(symbol: "square.and.pencil", label: "新对话")
-    private let listButton = IconButton(symbol: "magnifyingglass", label: "全部对话")
-    private let memoryButton = IconButton(symbol: "person.text.rectangle", label: "关于你的记忆")
-    private let settingsButton = IconButton(symbol: "gearshape", label: "模型和 key")
-    private let closeButton = IconButton(symbol: "xmark", label: "收起")
+    private let newButton = IconButton(symbol: "square.and.pencil", label: tr("新对话"))
+    private let listButton = IconButton(symbol: "magnifyingglass", label: tr("全部对话"))
+    private let memoryButton = IconButton(symbol: "person.text.rectangle", label: tr("关于你的记忆"))
+    private let settingsButton = IconButton(symbol: "gearshape", label: tr("模型和 key"))
+    private let closeButton = IconButton(symbol: "xmark", label: tr("收起"))
 
     private let scroll = NSScrollView()
     private let list = AssistantFlippedView()
@@ -44,9 +44,9 @@ final class AssistantPanel: NSView {
     private let chips = NSStackView()
     let input = AssistantInputView()
     private let inputScroll = NSScrollView()
-    private lazy var plusButton = IconButton(symbol: "plus", label: "加内容", target: self, action: #selector(showContextMenu))
-    private(set) lazy var modelButton = AssistantMenuButton.make(label: "模型", target: self, action: #selector(showModelMenu))
-    private lazy var rightsButton = AssistantMenuButton.make(label: "DD助手可以做什么", target: self, action: #selector(showRightsMenu))
+    private lazy var plusButton = IconButton(symbol: "plus", label: tr("加内容"), target: self, action: #selector(showContextMenu))
+    private(set) lazy var modelButton = AssistantMenuButton.make(label: tr("模型"), target: self, action: #selector(showModelMenu))
+    private lazy var rightsButton = AssistantMenuButton.make(label: tr("DD助手可以做什么"), target: self, action: #selector(showRightsMenu))
     private(set) lazy var sendButton = AssistantSendButton.make(target: self, action: #selector(sendOrStop))
     private let sendLabel = NSTextField(labelWithString: "")
     private let allTalksHolder = NSView()
@@ -81,12 +81,12 @@ final class AssistantPanel: NSView {
     private var flashed: (text: String, until: Date)?
     private var lastTyped = ""
 
-    static let quickPage = "这一页讲什么"
-    static let quickSimpler = "讲简单点"
-    static let quickNote = "帮我记一笔"
-    static let quickNext = "接着读哪本"
-    static let quickFind = "找一本书"
-    static let quickNoted = "我记过什么"
+    static var quickPage: String { tr("这一页讲什么") }
+    static var quickSimpler: String { tr("讲简单点") }
+    static var quickNote: String { tr("帮我记一笔") }
+    static var quickNext: String { tr("接着读哪本") }
+    static var quickFind: String { tr("找一本书") }
+    static var quickNoted: String { tr("我记过什么") }
 
     init(session: AssistantSession) {
         self.session = session
@@ -161,7 +161,7 @@ final class AssistantPanel: NSView {
         sendLabel.textColor = Theme.textSecondary
         sendLabel.lineBreakMode = .byTruncatingTail
         sendLabel.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
-        let all = AssistantPill.make("全部对话 ›", tint: Theme.textSecondary) { [weak self] in self?.show(page: .list) }
+        let all = AssistantPill.make(tr("全部对话 ›"), tint: Theme.textSecondary) { [weak self] in self?.show(page: .list) }
         center(all, in: allTalksHolder)
 
         talks.onOpen = { [weak self] row in self?.open(row) }
@@ -222,8 +222,8 @@ final class AssistantPanel: NSView {
         input.minSize = .zero
         input.maxSize = NSSize(width: CGFloat.greatestFiniteMagnitude, height: CGFloat.greatestFiniteMagnitude)
         input.textContainer?.widthTracksTextView = true
-        input.placeholder = "问点什么 · @ 加内容 · / 用命令"
-        input.setAccessibilityLabel("对DD助手说")
+        input.placeholder = tr("问点什么 · @ 加内容 · / 用命令")
+        input.setAccessibilityLabel(tr("对DD助手说"))
         input.onSubmit = { [weak self] in self?.submit() }
         input.onCancel = { [weak self] in self?.onLeave?() }
         input.onEdit = { [weak self] in self?.typed() }
@@ -321,13 +321,13 @@ final class AssistantPanel: NSView {
         let listing = page != .talk
         let place = session.host?.book?.title ?? AssistantPlace.libraryTitle
         heading.stringValue = switch page {
-        case .list: "全部对话"
-        case .archive: "归档"
-        case .talk: home ? place : session.current?.title ?? "新对话"
+        case .list: tr("全部对话")
+        case .archive: tr("归档")
+        case .talk: home ? place : session.current?.title ?? tr("新对话")
         }
         heading.toolTip = home || listing ? heading.stringValue : "\(heading.stringValue)\n\(place)"
         backButton.isHidden = home
-        backButton.toolTip = listing ? "返回" : "回到开始页"
+        backButton.toolTip = listing ? tr("返回") : tr("回到开始页")
         newButton.isHidden = home || listing
         listButton.isHidden = listing
         memoryButton.isHidden = listing
@@ -340,8 +340,8 @@ final class AssistantPanel: NSView {
         for view in [composer, sendLabel] as [NSView] { view.isHidden = listing }
 
         let library = session.inLibrary
-        greeting.stringValue = library ? "今天想读点什么？" : "想弄懂哪一处？"
-        greetingDetail.stringValue = library ? "帮你挑书、找书，翻以前记过的笔记" : "回答会标出页码。写笔记和导出，动手前都先给你看"
+        greeting.stringValue = library ? tr("今天想读点什么？") : tr("想弄懂哪一处？")
+        greetingDetail.stringValue = library ? tr("帮你挑书、找书，翻以前记过的笔记") : tr("回答会标出页码。写笔记和导出，动手前都先给你看")
         let key = library ? "library" : "book"
         guard key != quickKey else { return }
         quickKey = key
@@ -418,17 +418,17 @@ final class AssistantPanel: NSView {
         let hasSelection = session.activeSelection != nil
         switch title {
         case Self.quickNote:
-            fill("记一笔：")
+            fill(tr("记一笔："))
         case Self.quickSimpler:
-            ask(hasSelection ? "把选中的这段讲简单点，像讲给第一次接触的人听" : "把这一页讲简单点，像讲给第一次接触的人听")
+            ask(hasSelection ? tr("把选中的这段讲简单点，像讲给第一次接触的人听") : tr("把这一页讲简单点，像讲给第一次接触的人听"))
         case Self.quickNext:
-            ask("我最近在读的书里，接着读哪本好？")
+            ask(tr("我最近在读的书里，接着读哪本好？"))
         case Self.quickFind:
-            fill("帮我找一本讲")
+            fill(tr("帮我找一本讲"))
         case Self.quickNoted:
-            ask("我最近的笔记都记了些什么？")
+            ask(tr("我最近的笔记都记了些什么？"))
         default:
-            ask("这一页讲什么？")
+            ask(tr("这一页讲什么？"))
         }
     }
 
@@ -441,9 +441,9 @@ final class AssistantPanel: NSView {
     private func questionView(_ message: AssistantMessage) -> NSView {
         var rows: [NSView] = []
         if let quote = message.source?.rawQuote {
-            rows.append(AssistantStyle.label("选中：“\(AssistantCardView.short(quote, 60))”"))
+            rows.append(AssistantStyle.label(tr("选中：“\(AssistantCardView.short(quote, 60))”")))
         }
-        let text = FlowTextView.make(label: "你说")
+        let text = FlowTextView.make(label: tr("你说"))
         text.show(AssistantStyle.plain(message.text))
         rows.append(text)
         let bubble = SurfaceView(fill: Theme.statusBlue.withAlphaComponent(0.10), radius: 10)
@@ -466,19 +466,19 @@ final class AssistantPanel: NSView {
         let id = message.id
         if !message.steps.isEmpty { rows.append(AssistantStyle.label(message.steps.joined(separator: " · "))) }
         if !message.text.isEmpty {
-            let text = FlowTextView.make(label: "DD助手说")
+            let text = FlowTextView.make(label: tr("DD助手说"))
             text.show(AssistantStyle.reply(message.text, pageCount: pageCount))
             text.onMark = { [weak self] mark in self?.follow(mark, from: id) }
             rows.append(text)
         }
-        if message.stopped { rows.append(AssistantStyle.label("已停下")) }
+        if message.stopped { rows.append(AssistantStyle.label(tr("已停下"))) }
         if !message.unverified.isEmpty {
-            let quotes = message.unverified.prefix(3).map { "“\(AssistantCardView.short($0, 40))”" }.joined(separator: "、")
-            rows.append(AssistantStyle.label("这句在标出的那页原文里没找到，引用前请核对：\(quotes)", color: Theme.statusOrange))
+            let quotes = message.unverified.prefix(3).map { "“\(AssistantCardView.short($0, 40))”" }
+            rows.append(AssistantStyle.label(tr("这句在标出的那页原文里没找到，引用前请核对：\(listed(quotes))"), color: Theme.statusOrange))
         }
         if let problem = message.problem { rows.append(AssistantStyle.label(problem, color: Theme.statusOrange, font: .systemFont(ofSize: 12))) }
         if !message.memories.isEmpty {
-            rows.append(AssistantStyle.label("带上了你的记忆：" + message.memories.map { AssistantCardView.short($0, 24) }.joined(separator: "、")))
+            rows.append(AssistantStyle.label(tr("带上了你的记忆：\(listed(message.memories.map { AssistantCardView.short($0, 24) }))")))
         }
         for action in message.actions {
             rows.append(AssistantCardView(
@@ -494,7 +494,7 @@ final class AssistantPanel: NSView {
                 }))
         }
         if !message.text.isEmpty { rows.append(replyButtons(message, last: last)) }
-        if rows.isEmpty { rows.append(AssistantStyle.label("没有回答")) }
+        if rows.isEmpty { rows.append(AssistantStyle.label(tr("没有回答"))) }
         return fullWidthStack(rows, spacing: 7)
     }
 
@@ -503,14 +503,14 @@ final class AssistantPanel: NSView {
         var views: [NSView] = []
         // A note hangs on a page, and the library has none.
         if !session.inLibrary {
-            views.append(AssistantPill.make("存为笔记", tint: Theme.textSecondary) { [weak self] in self?.session.proposeNote(from: id) })
+            views.append(AssistantPill.make(tr("存为笔记"), tint: Theme.textSecondary) { [weak self] in self?.session.proposeNote(from: id) })
         }
         if last {
             views.append(AssistantPill.make(Self.quickSimpler, tint: Theme.textSecondary) { [weak self] in
-                self?.ask("把刚才的回答讲简单点，举个例子")
+                self?.ask(tr("把刚才的回答讲简单点，举个例子"))
             })
         }
-        views.append(AssistantPill.make("复制", tint: Theme.textSecondary) {
+        views.append(AssistantPill.make(tr("复制"), tint: Theme.textSecondary) {
             NSPasteboard.general.clearContents()
             NSPasteboard.general.setString(AssistantMarkup.plain(message.text), forType: .string)
         })
@@ -533,17 +533,17 @@ final class AssistantPanel: NSView {
         let content = session.host?.exportPreview(target) ?? ""
         let alert = NSAlert()
         alert.messageText = target.title
-        alert.informativeText = "文件里会是下面的内容。还没有写。"
+        alert.informativeText = tr("文件里会是下面的内容。还没有写。")
         let view = NSTextView.scrollableTextView()
         view.frame = NSRect(x: 0, y: 0, width: 520, height: 320)
         view.borderType = .bezelBorder
         if let text = view.documentView as? NSTextView {
             text.isEditable = false
             text.font = .monospacedSystemFont(ofSize: 11.5, weight: .regular)
-            text.string = content.isEmpty ? "（没有内容）" : content
+            text.string = content.isEmpty ? tr("（没有内容）") : content
         }
         alert.accessoryView = view
-        alert.addButton(withTitle: "好")
+        alert.addButton(withTitle: tr("好"))
         if let window { alert.beginSheetModal(for: window) } else { alert.runModal() }
     }
 
@@ -578,24 +578,24 @@ final class AssistantPanel: NSView {
             switch session.availability {
             case .ready:
                 if session.toolsUnavailable {
-                    rows = [AssistantStyle.label("这个模型不会自己动手，所以搜不了全书，也不会自己写卡片。回答下面的「存为笔记」和「记一笔：…」照样能用。")]
+                    rows = [AssistantStyle.label(tr("这个模型不会自己动手，所以搜不了全书，也不会自己写卡片。回答下面的「存为笔记」和「记一笔：…」照样能用。"))]
                 }
             case .needsSetup:
                 // The same five as in the menu of the model button, where they cannot be missed.
                 let pills = (AssistantModels.cloud + [AssistantModels.ollama]).map { service in
                     AssistantPill.make(service.title) { [weak self] in self?.pick(service) }
                 }
-                rows = [AssistantStyle.label("选一个模型服务就能聊：", color: .labelColor, font: .systemFont(ofSize: 12, weight: .semibold)),
+                rows = [AssistantStyle.label(tr("选一个模型服务就能聊："), color: .labelColor, font: .systemFont(ofSize: 12, weight: .semibold)),
                         buttonRow(Array(pills.prefix(3))), buttonRow(Array(pills.dropFirst(3))),
-                        AssistantStyle.label("前四个要你自己的 API key（不是会员账号），key 只存在这台 Mac 的钥匙串里。Ollama 在这台 Mac 上跑，不用 key，不收费，内容也不出去。")]
+                        AssistantStyle.label(tr("前四个要你自己的 API key（不是会员账号），key 只存在这台 Mac 的钥匙串里。Ollama 在这台 Mac 上跑，不用 key，不收费，内容也不出去。"))]
             case .needsKey:
-                rows = [AssistantStyle.label("\(session.models.service?.title ?? "这个服务")还没有 key，填好就能聊。"),
-                        buttonRow([AssistantPill.make("填 API key…", prominent: true) { [weak self] in
+                rows = [AssistantStyle.label(tr("\(session.models.service?.title ?? tr("这个服务"))还没有 key，填好就能聊。")),
+                        buttonRow([AssistantPill.make(tr("填 API key…"), prominent: true) { [weak self] in
                             self?.openKeyCard(self?.session.models.service)
                         }])]
             case .needsConsent:
-                rows = [AssistantStyle.label("你选的是云端服务（\(session.serviceLabel)）。DD助手要把书里的内容发过去才能回答，先看看会发什么，再决定开不开。"),
-                        buttonRow([AssistantPill.make("看看会发什么…") { [weak self] in _ = self?.onAskConsent?() }])]
+                rows = [AssistantStyle.label(tr("你选的是云端服务（\(session.serviceLabel)）。DD助手要把书里的内容发过去才能回答，先看看会发什么，再决定开不开。")),
+                        buttonRow([AssistantPill.make(tr("看看会发什么…")) { [weak self] in _ = self?.onAskConsent?() }])]
             }
         }
         for row in rows {
@@ -624,17 +624,17 @@ final class AssistantPanel: NSView {
         var views: [NSView] = []
         if let book {
             views = [
-                AssistantChip.make("第 \(book.currentPage) 页", on: session.usesPage, tip: "把眼前这一页的文字一起给模型") { session.usesPage = $0 },
-                AssistantChip.make("整篇", on: session.usesBook, tip: "让DD助手在这本书里搜和读别的页") { session.usesBook = $0 }
+                AssistantChip.make(tr("第 \(book.currentPage) 页"), on: session.usesPage, tip: tr("把眼前这一页的文字一起给模型")) { session.usesPage = $0 },
+                AssistantChip.make(tr("整篇"), on: session.usesBook, tip: tr("让DD助手在这本书里搜和读别的页")) { session.usesBook = $0 }
             ]
         }
         if book == nil || session.usesLibrary {
-            views.append(AssistantChip.make("书库", on: session.usesLibrary, tip: "让DD助手看书名、作者和进度，也能按这些找书") { session.usesLibrary = $0 })
+            views.append(AssistantChip.make(tr("书库"), on: session.usesLibrary, tip: tr("让DD助手看书名、作者和进度，也能按这些找书")) { session.usesLibrary = $0 })
         }
-        views.append(AssistantChip.make("我的笔记", on: session.usesNotes, tip: "让DD助手翻你的笔记") { session.usesNotes = $0 })
+        views.append(AssistantChip.make(tr("我的笔记"), on: session.usesNotes, tip: tr("让DD助手翻你的笔记")) { session.usesNotes = $0 })
         if let quote = selected?.rawQuote {
-            let chip = AssistantChip.make("选中：\(AssistantCardView.short(quote, 8))", on: session.usesSelection,
-                                          tip: "把选中的文字一起给模型") { session.usesSelection = $0 }
+            let chip = AssistantChip.make(tr("选中：\(AssistantCardView.short(quote, 8))"), on: session.usesSelection,
+                                          tip: tr("把选中的文字一起给模型")) { session.usesSelection = $0 }
             chip.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
             views.append(chip)
         }
@@ -643,11 +643,11 @@ final class AssistantPanel: NSView {
 
     private func renderComposer() {
         let model = session.models.model ?? ""
-        modelButton.title = model.isEmpty ? "选模型" : model
+        modelButton.title = model.isEmpty ? tr("选模型") : model
         modelButton.look = model.isEmpty ? .calling : .framed
-        modelButton.toolTip = model.isEmpty ? "选一个模型" : "模型：\(session.serviceLabel)"
-        rightsButton.title = session.readOnly ? "只读" : "先问我"
-        rightsButton.toolTip = session.readOnly ? "只回答和查找，不写任何东西" : "写、改、删和导出之前，都先给你看"
+        modelButton.toolTip = model.isEmpty ? tr("选一个模型") : tr("模型：\(session.serviceLabel)")
+        rightsButton.title = session.readOnly ? tr("只读") : tr("先问我")
+        rightsButton.toolTip = session.readOnly ? tr("只回答和查找，不写任何东西") : tr("写、改、删和导出之前，都先给你看")
         if let modelMenu { refill(modelMenu) }
         renderSendLine()
     }
@@ -723,15 +723,15 @@ final class AssistantPanel: NSView {
             item.isEnabled = enabled
             menu.addItem(item)
         }
-        menu.addItem(.sectionHeader(title: "一起给模型看的"))
+        menu.addItem(.sectionHeader(title: tr("一起给模型看的")))
         if let book = session.host?.book {
-            add("眼前这一页（第 \(book.currentPage) 页）", session.usesPage) { session.usesPage = $0 }
-            add("整篇：需要时搜和读别的页", session.usesBook) { session.usesBook = $0 }
+            add(tr("眼前这一页（第 \(book.currentPage) 页）"), session.usesPage) { session.usesPage = $0 }
+            add(tr("整篇：需要时搜和读别的页"), session.usesBook) { session.usesBook = $0 }
             let selected = session.host?.selection != nil
-            add(selected ? "选中的文字" : "选中的文字（现在没有选）", session.usesSelection && selected, enabled: selected) { session.usesSelection = $0 }
+            add(selected ? tr("选中的文字") : tr("选中的文字（现在没有选）"), session.usesSelection && selected, enabled: selected) { session.usesSelection = $0 }
         }
-        add("书库：书名、作者和进度", session.usesLibrary) { session.usesLibrary = $0 }
-        add("我的笔记", session.usesNotes) { session.usesNotes = $0 }
+        add(tr("书库：书名、作者和进度"), session.usesLibrary) { session.usesLibrary = $0 }
+        add(tr("我的笔记"), session.usesNotes) { session.usesNotes = $0 }
         return menu
     }
 
@@ -752,12 +752,12 @@ final class AssistantPanel: NSView {
         } else {
             for title in [Self.quickPage, Self.quickSimpler] { add(title) { $0.quick(title) } }
             menu.addItem(.separator())
-            add("记一笔：存下你的原话") { $0.fill("记一笔：") }
+            add(tr("记一笔：存下你的原话")) { $0.fill(tr("记一笔：")) }
             for target in AssistantExportTarget.allCases { add(target.title) { $0.session.proposeExport(target) } }
         }
         menu.addItem(.separator())
-        add("记住：关于你的一件事") { $0.fill("记住：") }
-        add("新对话") { $0.startNew() }
+        add(tr("记住：关于你的一件事")) { $0.fill(tr("记住：")) }
+        add(tr("新对话")) { $0.startNew() }
         return menu
     }
 
@@ -766,8 +766,8 @@ final class AssistantPanel: NSView {
     @objc private func showRightsMenu() {
         let session = self.session
         let menu = NSMenu()
-        menu.addItem(LibraryMenuItem("先问我：写、改、删和导出之前都给你看", on: !session.readOnly) { session.readOnly = false })
-        menu.addItem(LibraryMenuItem("只读：只回答和查找，什么都不写", on: session.readOnly) { session.readOnly = true })
+        menu.addItem(LibraryMenuItem(tr("先问我：写、改、删和导出之前都给你看"), on: !session.readOnly) { session.readOnly = false })
+        menu.addItem(LibraryMenuItem(tr("只读：只回答和查找，什么都不写"), on: session.readOnly) { session.readOnly = true })
         pop(menu, from: rightsButton)
     }
 
@@ -808,15 +808,15 @@ final class AssistantPanel: NSView {
                 add(names, of: current, to: menu)
             } else {
                 add([model], of: current, to: menu)
-                let more = menu.addItem(withTitle: "全部 \(names.count) 个模型", action: nil, keyEquivalent: "")
+                let more = menu.addItem(withTitle: tr("全部 \(names.count) 个模型"), action: nil, keyEquivalent: "")
                 let list = NSMenu()
                 add(names, of: current, to: list)
                 more.submenu = list
             }
             switch listing {
-            case .loading: menu.addItem(words("正在读取模型列表…"))
+            case .loading: menu.addItem(words(tr("正在读取模型列表…")))
             case let .failed(problem): menu.addItem(words(problem))
-            case nil where !current.isLocal && !session.cloudAllowed: menu.addItem(words("打开联网后能看到全部模型"))
+            case nil where !current.isLocal && !session.cloudAllowed: menu.addItem(words(tr("打开联网后能看到全部模型")))
             default: break
             }
             if AssistantModels.same(current.baseURL, AssistantModels.ollama.baseURL), let missing = Self.ollamaNote(models.local) {
@@ -824,13 +824,13 @@ final class AssistantPanel: NSView {
             }
             menu.addItem(.separator())
         }
-        menu.addItem(.sectionHeader(title: current == nil ? "选一个服务" : "换服务"))
+        menu.addItem(.sectionHeader(title: current == nil ? tr("选一个服务") : tr("换服务")))
         for service in models.services where !(current.map { AssistantModels.same($0.baseURL, service.baseURL) } ?? false) {
             let isOllama = AssistantModels.same(service.baseURL, AssistantModels.ollama.baseURL)
             if isOllama, let missing = Self.ollamaNote(models.local) {
                 menu.addItem(LibraryMenuItem("\(service.title) · \(missing)") { [weak self] in self?.pick(service) })
             } else if !models.hasKey(service.baseURL) {
-                menu.addItem(LibraryMenuItem("\(service.title) · 填 key…") { [weak self] in self?.openKeyCard(service) })
+                menu.addItem(LibraryMenuItem(tr("\(service.title) · 填 key…")) { [weak self] in self?.openKeyCard(service) })
             } else if case let .ready(names) = models.listing(service), !names.isEmpty {
                 let item = menu.addItem(withTitle: service.title, action: nil, keyEquivalent: "")
                 let list = NSMenu()
@@ -842,12 +842,12 @@ final class AssistantPanel: NSView {
         }
         menu.addItem(.separator())
         if let current, !current.isLocal {
-            menu.addItem(LibraryMenuItem("换 \(current.title) 的 key…") { [weak self] in self?.openKeyCard(current) })
+            menu.addItem(LibraryMenuItem(tr("换 \(current.title) 的 key…")) { [weak self] in self?.openKeyCard(current) })
         }
         if models.hasOwnChoice {
-            menu.addItem(LibraryMenuItem("和「AI 解释」用同一个模型") { models.follow() })
+            menu.addItem(LibraryMenuItem(tr("和「AI 解释」用同一个模型")) { models.follow() })
         }
-        menu.addItem(LibraryMenuItem("AI 解释设置…") { Self.openAISettings() })
+        menu.addItem(LibraryMenuItem(tr("AI 解释设置…")) { Self.openAISettings() })
         return menu
     }
 
@@ -873,10 +873,10 @@ final class AssistantPanel: NSView {
     private static func ollamaNote(_ state: AssistantModels.LocalState) -> String? {
         switch state {
         case .ready: nil
-        case .searching: "正在找…"
-        case .noModels: "还没有模型…"
-        case .closed: "没有打开…"
-        case .missing: "还没装…"
+        case .searching: tr("正在找…")
+        case .noModels: tr("还没有模型…")
+        case .closed: tr("没有打开…")
+        case .missing: tr("还没装…")
         }
     }
 
@@ -899,7 +899,7 @@ final class AssistantPanel: NSView {
     /// the reader pick.
     private func use(_ service: AssistantModels.Service) {
         if !service.isLocal, !session.cloudAllowed, onAskConsent?() != true { return }
-        flash("正在读取 \(service.title) 的模型…")
+        flash(tr("正在读取 \(service.title) 的模型…"))
         Task { [weak self] in
             guard let models = self?.session.models else { return }
             await models.list(service)
@@ -908,7 +908,7 @@ final class AssistantPanel: NSView {
             case let .ready(names):
                 if let name = AssistantModels.firstChoice(service, among: names) {
                     models.choose(service.baseURL, name)
-                    self.flash("换成了 \(name)")
+                    self.flash(tr("换成了 \(name)"))
                 } else {
                     self.pickModel(of: service, names)
                 }
@@ -923,7 +923,7 @@ final class AssistantPanel: NSView {
     private func pickModel(of service: AssistantModels.Service, _ names: [String]) {
         guard window != nil, !names.isEmpty else { return }
         let menu = NSMenu()
-        menu.addItem(.sectionHeader(title: "\(service.title)：选一个模型"))
+        menu.addItem(.sectionHeader(title: tr("\(service.title)：选一个模型")))
         add(names, of: service, to: menu)
         pop(menu, from: modelButton)
     }
@@ -932,7 +932,7 @@ final class AssistantPanel: NSView {
     private func useOllama(quietly: Bool = false) {
         if keyCard != nil { closeKeyCard() }
         show(page: .talk)
-        if !quietly { flash("正在找这台 Mac 上的 Ollama…") }
+        if !quietly { flash(tr("正在找这台 Mac 上的 Ollama…")) }
         Task { [weak self] in
             guard let models = self?.session.models else { return }
             await models.findLocal()
@@ -956,23 +956,23 @@ final class AssistantPanel: NSView {
         let app = session.models.findOllamaApp()
         switch session.models.local {
         case .ready, .searching:
-            words = "正在找这台 Mac 上的 Ollama…"
+            words = tr("正在找这台 Mac 上的 Ollama…")
         case .missing:
-            words = "这台 Mac 上还没装 Ollama。它是免费的，模型在你自己的 Mac 上跑，内容不出去。装好、打开、下载一个模型，再回来点「再找一次」。"
-            buttons.append(AssistantPill.make("去 ollama.com 下载", prominent: true) { Self.visit("https://ollama.com/download") })
+            words = tr("这台 Mac 上还没装 Ollama。它是免费的，模型在你自己的 Mac 上跑，内容不出去。装好、打开、下载一个模型，再回来点「再找一次」。")
+            buttons.append(AssistantPill.make(tr("去 ollama.com 下载"), prominent: true) { Self.visit("https://ollama.com/download") })
         case .closed:
             if let app, app.pathExtension == "app" {
-                words = "Ollama 装好了，但没有打开。"
-                buttons.append(AssistantPill.make("打开 Ollama", prominent: true) { [weak self] in self?.launchOllama(app) })
+                words = tr("Ollama 装好了，但没有打开。")
+                buttons.append(AssistantPill.make(tr("打开 Ollama"), prominent: true) { [weak self] in self?.launchOllama(app) })
             } else {
-                words = "Ollama 装好了，但没有运行。在「终端」里运行 ollama serve，再点「再找一次」。"
+                words = tr("Ollama 装好了，但没有运行。在「终端」里运行 ollama serve，再点「再找一次」。")
             }
         case .noModels:
-            words = "Ollama 开着，但还没有模型。在 Ollama 里下载一个，标着「tools」的才会自己查书、写笔记卡片。下载好再点「再找一次」。"
-            buttons.append(AssistantPill.make("看看有哪些模型", prominent: true) { Self.visit("https://ollama.com/search?c=tools") })
+            words = tr("Ollama 开着，但还没有模型。在 Ollama 里下载一个，标着「tools」的才会自己查书、写笔记卡片。下载好再点「再找一次」。")
+            buttons.append(AssistantPill.make(tr("看看有哪些模型"), prominent: true) { Self.visit("https://ollama.com/search?c=tools") })
         }
-        buttons.append(AssistantPill.make("再找一次") { [weak self] in self?.useOllama() })
-        buttons.append(AssistantPill.make("取消", tint: Theme.textSecondary) { [weak self] in
+        buttons.append(AssistantPill.make(tr("再找一次")) { [weak self] in self?.useOllama() })
+        buttons.append(AssistantPill.make(tr("取消"), tint: Theme.textSecondary) { [weak self] in
             self?.showsOllamaHelp = false
             self?.renderNotice()
         })
@@ -985,7 +985,7 @@ final class AssistantPanel: NSView {
 
     /// Opens the app the reader installed and waits a little for it to answer.
     private func launchOllama(_ app: URL) {
-        flash("正在打开 Ollama…")
+        flash(tr("正在打开 Ollama…"))
         let settings = NSWorkspace.OpenConfiguration()
         settings.activates = false
         NSWorkspace.shared.openApplication(at: app, configuration: settings)
@@ -1026,7 +1026,7 @@ final class AssistantPanel: NSView {
     private func connect(_ service: AssistantModels.Service, key: String) {
         guard let card = keyCard else { return }
         if !session.cloudAllowed, onAskConsent?() != true {
-            card.show(problem: "没有打开联网，key 没有保存。")
+            card.show(problem: tr("没有打开联网，key 没有保存。"))
             return
         }
         connecting = Task { [weak self] in
@@ -1036,7 +1036,7 @@ final class AssistantPanel: NSView {
             switch outcome {
             case .ready:
                 self.closeKeyCard()
-                self.flash("接好了，现在用的是 \(models.model ?? "")，点它可以换。")
+                self.flash(tr("接好了，现在用的是 \(models.model ?? "")，点它可以换。"))
             case .pickModel:
                 self.closeKeyCard()
                 if case let .ready(names) = models.listing(service) { self.pickModel(of: service, names) }
@@ -1111,7 +1111,7 @@ final class AssistantPanel: NSView {
     private func open(_ row: AssistantTalkRow) {
         if let problem = session.open(row) {
             let alert = NSAlert()
-            alert.messageText = "打不开这段对话"
+            alert.messageText = tr("打不开这段对话")
             alert.informativeText = problem
             if let window { alert.beginSheetModal(for: window) }
             return
@@ -1127,11 +1127,11 @@ final class AssistantPanel: NSView {
 
     @objc private func showSettingsMenu() {
         let menu = NSMenu()
-        menu.addItem(LibraryMenuItem("填 API key…") { [weak self] in self?.openKeyCard(self?.session.models.service) })
-        menu.addItem(LibraryMenuItem("用本机的 Ollama") { [weak self] in self?.useOllama() })
-        menu.addItem(LibraryMenuItem("AI 解释设置…") { Self.openAISettings() })
+        menu.addItem(LibraryMenuItem(tr("填 API key…")) { [weak self] in self?.openKeyCard(self?.session.models.service) })
+        menu.addItem(LibraryMenuItem(tr("用本机的 Ollama")) { [weak self] in self?.useOllama() })
+        menu.addItem(LibraryMenuItem(tr("AI 解释设置…")) { Self.openAISettings() })
         menu.addItem(.separator())
-        menu.addItem(LibraryMenuItem("关于你的记忆…") { [weak self] in self?.onOpenMemory?() })
+        menu.addItem(LibraryMenuItem(tr("关于你的记忆…")) { [weak self] in self?.onOpenMemory?() })
         pop(menu, from: settingsButton)
     }
 }
@@ -1143,7 +1143,7 @@ final class AssistantFlippedView: NSView {
 
 /// The reply being written. Kept apart so that only its text is redrawn as words arrive.
 private final class AssistantLiveRow: NSStackView {
-    private let text = FlowTextView.make(label: "DD助手正在说")
+    private let text = FlowTextView.make(label: tr("DD助手正在说"))
     private let status = AssistantStyle.label("")
 
     init() {

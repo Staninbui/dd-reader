@@ -10,8 +10,8 @@ final class WelcomeView: NSView {
 
     private let dropZone = DropZoneView()
     private let caption = NSTextField(labelWithString: WelcomeView.idleCaption)
-    private static let idleCaption = "把一个 PDF 拖进来直接读，把整个文件夹拖进来建书库"
-    private static let hoverCaption = "松开鼠标就好"
+    private static var idleCaption: String { tr("把一个 PDF 拖进来直接读，把整个文件夹拖进来建书库") }
+    private static var hoverCaption: String { tr("松开鼠标就好") }
 
     init(openTarget: AnyObject, openAction: Selector, sampleAction: Selector? = nil) {
         super.init(frame: .zero)
@@ -19,20 +19,20 @@ final class WelcomeView: NSView {
 
         let icon = NSImageView(image: NSApp.applicationIconImage ?? NSImage())
         icon.imageScaling = .scaleProportionallyUpOrDown
-        icon.setAccessibilityLabel("DD Reader 应用图标")
+        icon.setAccessibilityLabel(tr("DD Reader 应用图标"))
 
         let heading = NSTextField(labelWithString: "DD Reader")
         heading.font = .systemFont(ofSize: 24, weight: .semibold)
-        let subtitle = NSTextField(wrappingLabelWithString: "双栏英文技术阅读 · 长按滑查 · 整句翻译 · Notion 随读随记")
+        let subtitle = NSTextField(wrappingLabelWithString: tr("双栏英文技术阅读 · 长按滑查 · 整句翻译 · Notion 随读随记"))
         subtitle.font = .systemFont(ofSize: 12)
         subtitle.textColor = Theme.textSecondary
         subtitle.alignment = .center
 
-        let openButton = PillButton(title: "打开 PDF…  ⌘O", target: openTarget, action: openAction)
+        let openButton = PillButton(title: tr("打开 PDF…  ⌘O"), target: openTarget, action: openAction)
         openButton.prominent = true
         openButton.controlSize = .large
         openButton.restyle(symbol: "doc.badge.plus")
-        openButton.setAccessibilityLabel("打开 PDF…")
+        openButton.setAccessibilityLabel(tr("打开 PDF…"))
 
         caption.font = .systemFont(ofSize: 11.5)
         caption.textColor = Theme.textSecondary
@@ -43,10 +43,10 @@ final class WelcomeView: NSView {
         var dropViews: [NSView] = [openButton]
         if let sampleAction {
             // For a first look without a PDF at hand: a short easy page and a short paper page.
-            let sampleButton = PillButton(title: "先用示例试试", target: openTarget, action: sampleAction)
+            let sampleButton = PillButton(title: tr("先用示例试试"), target: openTarget, action: sampleAction)
             sampleButton.controlSize = .large
             sampleButton.restyle(symbol: "book")
-            sampleButton.setAccessibilityLabel("打开示例文档")
+            sampleButton.setAccessibilityLabel(tr("打开示例文档"))
             dropViews.append(sampleButton)
         }
         dropViews.append(caption)

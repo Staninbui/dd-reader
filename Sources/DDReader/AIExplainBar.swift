@@ -6,9 +6,9 @@ import AppKit
 @MainActor
 final class AIExplainBar: NSStackView {
     let model: AIExplainModel
-    private let action = NSButton(title: "AI 解释", target: nil, action: nil)
-    private let more = NSButton(title: "接着问", target: nil, action: nil)
-    private let label = NSTextField(labelWithString: "AI 解释")
+    private let action = NSButton(title: tr("AI 解释"), target: nil, action: nil)
+    private let more = NSButton(title: tr("接着问"), target: nil, action: nil)
+    private let label = NSTextField(labelWithString: tr("AI 解释"))
     private let scroll = NSTextView.scrollableTextView()
     private lazy var scrollHeight = scroll.heightAnchor.constraint(equalToConstant: Self.noteHeight)
     var onLayout: (() -> Void)?
@@ -33,7 +33,7 @@ final class AIExplainBar: NSStackView {
         more.controlSize = .small
         more.target = self
         more.action = #selector(continueAsking)
-        more.toolTip = "在DD助手里接着问这段"
+        more.toolTip = tr("在DD助手里接着问这段")
         more.isHidden = true
         label.font = .systemFont(ofSize: 12, weight: .medium)
         label.textColor = Theme.textSecondary
@@ -54,7 +54,7 @@ final class AIExplainBar: NSStackView {
             text.isSelectable = true
             text.drawsBackground = false
             text.textContainer?.lineFragmentPadding = 0
-            text.setAccessibilityLabel("AI 解释")
+            text.setAccessibilityLabel(tr("AI 解释"))
         }
         for view in [heading, scroll] {
             addArrangedSubview(view)
@@ -90,32 +90,32 @@ final class AIExplainBar: NSStackView {
     private func render() {
         let oldHeight = extraHeight
         let service = model.serviceLabel
-        var title = "AI 解释"
+        var title = tr("AI 解释")
         var message = ""
-        var heading = service.isEmpty ? "AI 解释" : "AI 解释 · \(service)"
+        var heading = service.isEmpty ? tr("AI 解释") : tr("AI 解释 · \(service)")
         switch model.state {
         case .off:
             break
         case let .needsSetup(reason):
-            title = "设置…"
+            title = tr("设置…")
             message = reason
         case .ready:
             if let request = model.request {
                 message = model.isLocal
-                    ? "会把选中文字和前后少量原文（约 \(request.characterCount) 字）交给本机模型，不出本机，不收费。"
-                    : "点「AI 解释」后，会把选中文字和同页前后少量原文（共约 \(request.characterCount) 字）发送到 \(model.host)，按服务商价格计费。"
-                        + "不会发送文件名、路径、笔记或其他页面。"
+                    ? tr("会把选中文字和前后少量原文（约 \(request.characterCount) 字）交给本机模型，不出本机，不收费。")
+                    : tr("点「AI 解释」后，会把选中文字和同页前后少量原文（共约 \(request.characterCount) 字）发送到 \(model.host)，按服务商价格计费。"
+                        + "不会发送文件名、路径、笔记或其他页面。")
             }
         case .explaining:
-            title = "取消"
-            message = model.isLocal ? "本机模型正在生成…第一次使用时要先把模型载入内存，可能要等几十秒。"
-                : "正在等待 \(model.host) 回复…"
+            title = tr("取消")
+            message = model.isLocal ? tr("本机模型正在生成…第一次使用时要先把模型载入内存，可能要等几十秒。")
+                : tr("正在等待 \(model.host) 回复…")
         case let .result(text):
-            title = "重新解释"
-            heading += " · 可能出错，请对照原文"
+            title = tr("重新解释")
+            heading += tr(" · 可能出错，请对照原文")
             message = text
         case let .failed(reason):
-            title = "重试"
+            title = tr("重试")
             message = reason
         }
         isHidden = model.state == .off || model.request == nil
@@ -160,9 +160,9 @@ final class AIExplainBar: NSStackView {
     /// Exactly the material that would be sent, for the button's tooltip.
     nonisolated static func preview(_ request: ExplainRequest) -> String {
         var lines: [String] = []
-        if !request.before.isEmpty { lines.append("上文：…" + request.before) }
-        lines.append("选中：" + request.selection)
-        if !request.after.isEmpty { lines.append("下文：" + request.after + "…") }
+        if !request.before.isEmpty { lines.append(tr("上文：…\(request.before)")) }
+        lines.append(tr("选中：\(request.selection)"))
+        if !request.after.isEmpty { lines.append(tr("下文：\(request.after)…")) }
         return lines.joined(separator: "\n\n")
     }
 }

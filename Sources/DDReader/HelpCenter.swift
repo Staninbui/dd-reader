@@ -7,28 +7,28 @@ enum HelpCenter {
     static let seenQuickStartKey = "DDReader.seenQuickStart"
     static let homepage = URL(string: "https://github.com/Staninbui/dd-reader")!
 
-    static let quickStartSteps: [(title: String, text: String)] = [
-        ("双击一个单词", "右边显示系统词典的释义，可以发音。查过的词会记下来，可以导出成 Anki 生词卡。"),
-        ("拖选一句话再松开", "显示整句翻译（用 Mac 自带的设备端翻译，不联网）。选一个词后按 ⇧⌘D 扩到整句。"),
-        ("高亮、记一笔", "选中后点「高亮」或「记一笔」写想法。点页面上的标记可以换颜色、删除，都能撤销。"),
-        ("笔记带走", "⇧⌘L 打开笔记侧栏；⇧⌘E 导出到 Obsidian；⌥⌘E 导出生词卡到 Anki；「文件 › 导出带批注的 PDF」另存一份。")
-    ]
+    static var quickStartSteps: [(title: String, text: String)] { [
+        (tr("双击一个单词"), tr("右边显示系统词典的释义，可以发音。查过的词会记下来，可以导出成 Anki 生词卡。")),
+        (tr("拖选一句话再松开"), tr("显示整句翻译（用 Mac 自带的设备端翻译，不联网）。选一个词后按 ⇧⌘D 扩到整句。")),
+        (tr("高亮、记一笔"), tr("选中后点「高亮」或「记一笔」写想法。点页面上的标记可以换颜色、删除，都能撤销。")),
+        (tr("笔记带走"), tr("⇧⌘L 打开笔记侧栏；⇧⌘E 导出到 Obsidian；⌥⌘E 导出生词卡到 Anki；「文件 › 导出带批注的 PDF」另存一份。"))
+    ] }
 
     static var quickStartText: String {
         quickStartSteps.enumerated().map { index, step in
             "\(index + 1). \(step.title)\n\(step.text)"
-        }.joined(separator: "\n\n") + "\n\n随时可以在「帮助 › 快速上手」再看这页。读到哪里会自动记住，打开过的文件都在「书库」（⌘B）里。"
+        }.joined(separator: "\n\n") + tr("\n\n随时可以在「帮助 › 快速上手」再看这页。读到哪里会自动记住，打开过的文件都在「书库」（⌘B）里。")
     }
 
-    static let shortcuts: [(String, String)] = [
-        ("我的书库", "⌘B"), ("打开 PDF", "⌘O"), ("添加到书库", "⇧⌘O"), ("查找 / 下一处", "⌘F / ⌥⌘G"), ("后退 / 前进", "⌘[ / ⌘]"), ("目录", "⌘T"), ("前往页", "⌘G"),
-        ("查询选区 / 整句", "⌘D / ⇧⌘D"), ("高亮选区", "⇧⌘H"), ("记一笔", "⇧⌘N"), ("加便签 / 文本框", "⌥⌘N / ⌥⌘T"),
-        ("笔记侧栏", "⇧⌘L"), ("DD助手", "⌘J"), ("导出本书笔记到 Obsidian", "⇧⌘E"), ("导出全部生词卡到 Anki", "⌥⌘E"),
-        ("保存笔记", "⌘↩"), ("存储填好的表单", "⌘S"), ("设置", "⌘,")
-    ]
+    static var shortcuts: [(String, String)] { [
+        (tr("我的书库"), "⌘B"), (tr("打开 PDF"), "⌘O"), (tr("添加到书库"), "⇧⌘O"), (tr("查找 / 下一处"), "⌘F / ⌥⌘G"), (tr("后退 / 前进"), "⌘[ / ⌘]"), (tr("目录"), "⌘T"), (tr("前往页"), "⌘G"),
+        (tr("查询选区 / 整句"), "⌘D / ⇧⌘D"), (tr("高亮选区"), "⇧⌘H"), (tr("记一笔"), "⇧⌘N"), (tr("加便签 / 文本框"), "⌥⌘N / ⌥⌘T"),
+        (tr("笔记侧栏"), "⇧⌘L"), (tr("DD助手"), "⌘J"), (tr("导出本书笔记到 Obsidian"), "⇧⌘E"), (tr("导出全部生词卡到 Anki"), "⌥⌘E"),
+        (tr("保存笔记"), "⌘↩"), (tr("存储填好的表单"), "⌘S"), (tr("设置"), "⌘,")
+    ] }
 
     static var shortcutText: String {
-        shortcuts.map { "\($0.0)：\($0.1)" }.joined(separator: "\n")
+        shortcuts.map { tr("\($0.0)：\($0.1)") }.joined(separator: "\n")
     }
 
     /// Only debug builds know where their source is: #filePath would write this folder's path
@@ -62,17 +62,17 @@ enum HelpCenter {
 
     static func showQuickStart(in window: NSWindow?) {
         let alert = NSAlert()
-        alert.messageText = "快速上手"
+        alert.messageText = tr("快速上手")
         alert.informativeText = quickStartText
-        alert.addButton(withTitle: "开始阅读")
+        alert.addButton(withTitle: tr("开始阅读"))
         if let window, window.isVisible { alert.beginSheetModal(for: window) } else { alert.runModal() }
     }
 
     static func showShortcuts(in window: NSWindow?) {
         let alert = NSAlert()
-        alert.messageText = "快捷键"
+        alert.messageText = tr("快捷键")
         alert.informativeText = shortcutText
-        alert.addButton(withTitle: "好")
+        alert.addButton(withTitle: tr("好"))
         if let window, window.isVisible { alert.beginSheetModal(for: window) } else { alert.runModal() }
     }
 }

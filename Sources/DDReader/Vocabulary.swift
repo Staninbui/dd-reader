@@ -18,9 +18,9 @@ struct WordContext: Codable, Equatable, Sendable {
     /// "印刷页 42", or "PDF 第 43 页" when the page has no printed label.
     var pageDisplay: String {
         if let label = pageLabel?.trimmingCharacters(in: .whitespacesAndNewlines), !label.isEmpty {
-            return "印刷页 \(label)"
+            return tr("印刷页 \(label)")
         }
-        return "PDF 第 \(pageIndex + 1) 页"
+        return tr("PDF 第 \(pageIndex + 1) 页")
     }
 }
 

@@ -11,6 +11,11 @@ enum CompanionLearning {
 
     static let shortest = 4
     static let longest = 60
+    /// The same amount of sense takes more letters in English.
+    private static func fits(_ text: String) -> Bool {
+        let wide = text.unicodeScalars.contains { LanguageDetector.isCJK($0) }
+        return text.count <= (wide ? longest : longest * 2)
+    }
 
     private static let habits = [
         #"^我(比较|更|最|挺|很|还是|一般|平时|通常|向来|一直)*(不|不太|不怎么)?(喜欢|习惯|偏好|讨厌|爱看|爱用|爱听).{2,}"#,
@@ -40,8 +45,8 @@ enum CompanionLearning {
         for sentence in sentences(line) {
             if sentence.hasSuffix("？") || sentence.hasSuffix("?") { continue }
             let text = sentence.trimmingCharacters(in: CharacterSet(charactersIn: "。！!；;，,、～~… "))
-            guard text.count >= shortest, text.count <= longest,
-                  !["吗", "呢", "么", "か"].contains(where: text.hasSuffix),
+            guard text.count >= shortest, fits(text),
+                  !["吗", "嗎", "呢", "么", "麼", "か"].contains(where: text.hasSuffix), // kept
                   !matches(text, passing), !matches(text, personal),
                   UserMemoryRules.refusal(text) == nil else { continue }
             if habits.contains(where: { matches(text, $0) }) { return Fact(text: text, kind: .habit) }
@@ -66,14 +71,14 @@ enum CompanionLearning {
     /// What a sentence is about, with liking or not liking left out. Two with the same
     /// subject are one opinion that changed.
     static func subject(_ text: String) -> String {
-        let words = text.replacingOccurrences(
-            of: #"我|比较|更|最|挺|很|还是|一般|平时|通常|向来|一直|现在|目前|以前|之前|已经|从来|不太|不怎么|不|没有|没|喜欢|讨厌|习惯|偏好|爱看|爱用|爱听|学过|了解|熟悉|懂|会|了|\s"#,
+        let words = Script.simplified(text).replacingOccurrences(
+            of: #"(?i)我|比较|更|最|挺|很|还是|一般|平时|通常|向来|一直|现在|目前|以前|之前|已经|从来|不太|不怎么|不|没有|没|喜欢|讨厌|习惯|偏好|爱看|爱用|爱听|学过|了解|熟悉|懂|会|了|\b(i|i'm|am|really|usually|always|don't|do|not|prefer|like|hate)\b|\s"#,
             with: "", options: .regularExpression)
         return words.folding(options: [.caseInsensitive, .widthInsensitive], locale: nil)
     }
 
     private static func matches(_ text: String, _ pattern: String) -> Bool {
-        text.range(of: pattern, options: .regularExpression) != nil
+        Script.simplified(text).range(of: pattern, options: .regularExpression) != nil
     }
 
     /// She asks 懂了吗 only after explaining something, not after small talk.
@@ -85,25 +90,34 @@ enum CompanionLearning {
 
     // MARK: 懂了 and 没懂
 
+    // kept: begin, stored in the memory file as every version wrote it, and known to the model
     static let unclear = "还没弄懂："
     static let clear = "已经弄懂："
     /// Kept after an explanation that got through the second time.
     static let simplerHelps = "没听懂时，打个比方就懂"
+    // kept: end
+
+    /// A line of the memory as the reader sees it: what she wrote herself in the app's language,
+    /// the reader's own words untouched.
+    static func shown(_ item: UserMemoryItem) -> String {
+        guard item.author == .companion else { return item.text }
+        if item.text == simplerHelps { return tr("没听懂时，打个比方就懂") }
+        if item.text.hasPrefix(unclear) { return tr("还没弄懂：\(String(item.text.dropFirst(unclear.count)))") }
+        if item.text.hasPrefix(clear) { return tr("已经弄懂：\(String(item.text.dropFirst(clear.count)))") }
+        return item.text
+    }
 
     /// What 没懂 is about: the reader's question, when it still says something without the page.
     static func topic(of question: String) -> String? {
         let text = ExplainRequest.collapse(asked(in: question)).trimmingCharacters(in: CharacterSet(charactersIn: "？?。！! "))
-        guard text.count >= 3, text.count <= longest, !matches(text, passing), !matches(text, personal),
+        guard text.count >= 3, fits(text), !matches(text, passing), !matches(text, personal),
               UserMemoryRules.refusal(text) == nil else { return nil }
         return text
     }
 
     /// Asked again for the reader when they press 没懂.
     static func again(_ language: CompanionLanguage) -> String {
-        switch language {
-        case .chinese: "我还没懂。换个更简单的说法，打个比方再讲一次。"
-        case .japanese: "まだわからない。もっと簡単な言い方で、たとえ話でもう一度教えて。"
-        }
+        CompanionLine.again.words(in: language)
     }
 }
 
@@ -116,27 +130,23 @@ enum CompanionRecall: Equatable, Sendable {
     case memory
 
     static func parse(_ line: String) -> CompanionRecall? {
+        let line = Script.simplified(line)
         func asks(_ pattern: String) -> Bool { line.range(of: pattern, options: .regularExpression) != nil }
-        if asks(#"你(还|都)*(记得|记住)(了)?(我的?)?(什么|哪些|多少)(?!是|叫|意思)|你(还|都)*(知道|了解)我(的)?(什么|哪些|多少)|(关于我|我的)的?记忆|(私|僕|ぼく)のこと.*(覚えて|知って)"#) { return .memory }
-        if asks(#"(上次|之前|昨天|我)?(读|看)到(了)?(哪|第几)|(阅读|读书)进度|(我|最近)正?在?(读|看)(什么|哪些|哪几本)书|どこまで読んだ"#) { return .progress }
+        if asks(#"你(还|都)*(记得|记住)(了)?(我的?)?(什么|哪些|多少)(?!是|叫|意思)|你(还|都)*(知道|了解)我(的)?(什么|哪些|多少)|(关于我|我的)的?记忆|(私|僕|ぼく)のこと.*(覚えて|知って)|(?i)\bwhat (do|can) you (remember|know) about me\b|\bwhat have you noted\b"#) { return .memory }
+        if asks(#"(上次|之前|昨天|我)?(读|看)到(了)?(哪|第几)|(阅读|读书)进度|(我|最近)正?在?(读|看)(什么|哪些|哪几本)书|どこまで読んだ|(?i)\b(where|how far) (was|am|did|have) i\b.*\b(read|reading|get|got|book)|\breading progress\b|\bwhat (am i|have i been) reading\b"#) { return .progress }
         return nil
     }
 
     static func progressLine(_ books: [String], language: CompanionLanguage) -> String {
-        guard !books.isEmpty else {
-            return language == .japanese ? "まだ読書の記録がないみたい。" : "还没有阅读记录呢，先打开一本书吧。"
-        }
-        return (language == .japanese ? "最近読んでいるのはこれだよ。\n" : "你最近在读：\n") + books.joined(separator: "\n")
+        guard !books.isEmpty else { return CompanionLine.noBooks.words(in: language) }
+        return CompanionLine.reading.words(in: language) + "\n" + books.joined(separator: "\n")
     }
 
     static func memoryLine(count: Int, paused: Bool, language: CompanionLanguage) -> String {
-        if paused {
-            return language == .japanese ? "いまは記憶をお休みしているよ。開いたウィンドウで再開できるよ。" : "记忆现在暂停着，在打开的窗口里可以恢复。"
-        }
-        if count == 0 {
-            return language == .japanese ? "まだ何も覚えていないよ。「记住…」と言ってくれたら覚えるね。" : "我还没记下什么。对我说「记住……」，我就记下来。"
-        }
-        return language == .japanese ? "\(count)個覚えているよ。ウィンドウに全部出したから、直しても消してもいいよ。" : "我记得 \(count) 条，都摆在窗口里了，改掉、删掉都行。"
+        if paused { return CompanionLine.memoryPaused.words(in: language) }
+        if count == 0 { return CompanionLine.memoryEmpty.words(in: language) }
+        if count == 1, language == .english { return "I remember one thing. It's in the window, so change or delete it if you like." }
+        return CompanionLine.memoryCount.words(in: language).replacingOccurrences(of: "{count}", with: String(count))
     }
 }
 
@@ -156,11 +166,13 @@ struct EarlierVisit: Equatable, Sendable {
         return .returning(page: page, away: Self.length(away))
     }
 
+    // kept: begin, for the model
     static func length(_ seconds: TimeInterval) -> String {
         let hours = Int(seconds / 3600)
         if hours < 1 { return "半个多小时" }
         return hours < 24 ? "\(hours) 小时" : "\(hours / 24) 天"
     }
+    // kept: end
 }
 
 extension UserMemoryStore {

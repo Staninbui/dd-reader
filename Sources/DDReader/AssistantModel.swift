@@ -46,16 +46,16 @@ struct AssistantLibraryBook: Equatable, Sendable {
 
     /// `读到第 12 页，共 200 页`
     var progressLine: String {
-        if finished { return "读完了" }
-        guard let page else { return "还没开始读" }
-        return pageCount > 0 ? "读到第 \(page) 页，共 \(pageCount) 页" : "读到第 \(page) 页"
+        if finished { return tr("读完了") }
+        guard let page else { return tr("还没开始读") }
+        return pageCount > 0 ? tr("读到第 \(page) 页，共 \(pageCount) 页") : tr("读到第 \(page) 页")
     }
 }
 
 /// Where a conversation belongs: one book, or the library when no book is on screen.
 enum AssistantPlace {
     static let library = "library"
-    static let libraryTitle = "书库"
+    static var libraryTitle: String { tr("书库") }
 }
 
 // MARK: - What the assistant can propose or do
@@ -96,9 +96,9 @@ enum AssistantExportTarget: String, Codable, CaseIterable, Sendable {
 
     var title: String {
         switch self {
-        case .obsidian: "导出到 Obsidian"
-        case .anki: "导出生词卡到 Anki"
-        case .pdf: "导出带批注的 PDF"
+        case .obsidian: tr("导出到 Obsidian")
+        case .anki: tr("导出生词卡到 Anki")
+        case .pdf: tr("导出带批注的 PDF")
         }
     }
 }
@@ -164,12 +164,13 @@ struct AssistantAction: Codable, Equatable, Identifiable, Sendable {
     }
 
     /// Told to the model in later turns, so it knows what became of a card.
+    // kept: begin, for the model
     var summary: String {
         let what: String = switch content {
         case let .notes(drafts): "存 \(drafts.filter(\.included).count) 条笔记"
         case let .change(change): "改第 \(change.page) 页的一条笔记"
         case let .delete(briefs): "删 \(briefs.count) 条笔记"
-        case let .export(plan): plan.target.title
+        case let .export(plan): "导出 \(plan.target.rawValue)"
         case let .highlight(page, _): "高亮第 \(page) 页选中的文字"
         case .remember: "记住一件事"
         case let .visit(page): "翻到第 \(page) 页"
@@ -185,6 +186,7 @@ struct AssistantAction: Codable, Equatable, Identifiable, Sendable {
         }
         return "\(what)：\(outcome)"
     }
+    // kept: end
 }
 
 // MARK: - Conversation
@@ -236,7 +238,7 @@ struct AssistantConversation: Codable, Equatable, Identifiable, Sendable {
     var touchedAt: Date { messages.last?.createdAt ?? createdAt }
 
     var title: String {
-        let first = messages.first { $0.role == .user }?.text ?? "新对话"
+        let first = messages.first { $0.role == .user }?.text ?? tr("新对话")
         let line = ExplainRequest.collapse(first)
         return line.count > 24 ? String(line.prefix(24)) + "…" : line
     }
@@ -254,15 +256,17 @@ struct AssistantTalkRow: Equatable, Identifiable, Sendable {
     /// `刚刚`, `20 分钟前`, `3 小时前`, `昨天`, `3 天前`, then the date.
     static func when(_ date: Date, now: Date = Date(), calendar: Calendar = .current) -> String {
         let seconds = now.timeIntervalSince(date)
-        if seconds < 60 { return "刚刚" }
-        if seconds < 3600 { return "\(Int(seconds / 60)) 分钟前" }
+        if seconds < 60 { return tr("刚刚") }
+        if seconds < 3600 { return tr("\(Int(seconds / 60)) 分钟前") }
         let days = calendar.dateComponents([.day], from: calendar.startOfDay(for: date), to: calendar.startOfDay(for: now)).day ?? 0
-        if days <= 0 { return "\(Int(seconds / 3600)) 小时前" }
-        if days == 1 { return "昨天" }
-        if days < 7 { return "\(days) 天前" }
+        if days <= 0 { return tr("\(Int(seconds / 3600)) 小时前") }
+        if days == 1 { return tr("昨天") }
+        if days < 7 { return tr("\(days) 天前") }
         let parts = calendar.dateComponents([.year, .month, .day], from: date)
-        let day = "\(parts.month ?? 0) 月 \(parts.day ?? 0) 日"
-        return parts.year == calendar.component(.year, from: now) ? day : "\(parts.year ?? 0) 年 \(day)"
+        let thisYear = parts.year == calendar.component(.year, from: now)
+        if AppLanguage.current == .english { return AppDate.english(date, year: !thisYear, calendar: calendar) }
+        let day = tr("\(parts.month ?? 0) 月 \(parts.day ?? 0) 日")
+        return thisYear ? day : tr("\(parts.year ?? 0) 年 \(day)")
     }
 }
 
@@ -277,25 +281,37 @@ enum AssistantCommand: Equatable, Sendable {
 
     static func parse(_ raw: String) -> AssistantCommand? {
         let text = raw.trimmingCharacters(in: .whitespacesAndNewlines)
-        for prefix in ["帮我记一笔", "记一笔"] where text.hasPrefix(prefix) {
+        // Each language's words work in every language of the app.
+        // kept: begin, what the reader may type
+        let noteWords = ["帮我记一笔", "幫我記一筆", "记一笔", "記一筆", "take a note", "note", "メモして", "メモ"]
+        let rememberWords = ["请你记住", "請你記住", "请记住", "請記住", "记住", "記住", "please remember", "remember", "覚えておいて", "覚えて"]
+        let pageWords = ["这", "那", "這", "本页", "本頁", "本章", "上面", "下面", "选中", "選取", "this", "these", "the page", "the selected",
+                         "この", "その", "ここ"]
+        let asking = ["吗", "嗎", "？", "?"]
+        // kept: end
+        for prefix in noteWords where text.lowercased().hasPrefix(prefix) {
             // "记一笔这段的重点" asks for a note to be written; only words after a colon are the note itself.
             let rest = text.dropFirst(prefix.count)
             guard let mark = rest.first, "：:\n".contains(mark) else { return nil }
             let words = rest.dropFirst().trimmingCharacters(in: .whitespacesAndNewlines)
             return words.isEmpty ? nil : .note(words)
         }
-        for prefix in ["请你记住", "请记住", "记住"] where text.hasPrefix(prefix) {
+        for prefix in rememberWords where text.lowercased().hasPrefix(prefix) {
             var rest = text.dropFirst(prefix.count)
+            // "Remembering names is hard" is not addressed to the app.
+            if let last = prefix.last, last.isASCII, let next = rest.first, next.isLetter { return nil }
             var explicit = false
             while let mark = rest.first, "：:，, \n".contains(mark) {
                 explicit = explicit || "：:".contains(mark)
                 rest = rest.dropFirst()
             }
-            let words = rest.trimmingCharacters(in: .whitespacesAndNewlines)
+            var words = rest.trimmingCharacters(in: .whitespacesAndNewlines)
+            if !explicit, words.lowercased().hasPrefix("that i") { words = String(words.dropFirst("that ".count)) }
             guard words.count >= 2, words.count <= UserMemoryRules.longest else { return nil }
             // "记住这一页讲了什么" is about the page, not about the reader.
-            let aboutPage = ["这", "那", "本页", "本章", "上面", "下面", "选中"].contains { words.hasPrefix($0) }
-            let question = words.hasSuffix("？") || words.hasSuffix("?") || words.hasSuffix("吗")
+            let start = words.lowercased()
+            let aboutPage = pageWords.contains { start.hasPrefix($0) } || (prefix.last?.isASCII == true && start.hasPrefix("that"))
+            let question = asking.contains { words.hasSuffix($0) }
             return explicit || !(aboutPage || question) ? .remember(words) : nil
         }
         return nil
@@ -326,7 +342,7 @@ enum AssistantMarkup {
     private static let marks = try! NSRegularExpression(pattern: [
         #"\*\*([^*\n]+)\*\*"#,
         #"`([^`\n]+)`"#,
-        #"(?:\[\[|【)\s*(?:[pP]\.?|第)\s*(\d{1,5})(?:\s*[-–~]\s*[pP]?\.?\d{1,5})?\s*页?\s*(?:\]\]|】)"#,
+        #"(?:\[\[|【)\s*(?:[pP]\.?|第)\s*(\d{1,5})(?:\s*[-–~]\s*[pP]?\.?\d{1,5})?\s*(?:页|頁|ページ)?\s*(?:\]\]|】)"#,
         #"\[\[\s*[nN]\s*[:：]?\s*([0-9a-fA-F]{8})\s*\]\]"#
     ].joined(separator: "|"))
 
@@ -394,7 +410,7 @@ enum AssistantMarkup {
             let words = line.spans.map { span -> String in
                 switch span {
                 case let .text(value), let .bold(value), let .code(value): return value
-                case let .page(number): return "（第 \(number) 页）"
+                case let .page(number): return tr("（第 \(number) 页）")
                 case .note: return ""
                 }
             }.joined()

@@ -53,7 +53,7 @@ enum NoteOrdering {
 
     static func columnLabel(for rect: CGRect, layout: PageColumnLayout) -> String? {
         guard layout.isTwoColumn, rect.width < layout.pageWidth * 0.58 else { return nil }
-        return rect.midX < layout.splitX ? "左栏" : "右栏"
+        return rect.midX < layout.splitX ? tr("左栏") : tr("右栏")
     }
 
     static func sortNotes(_ notes: [ReadingNote], pageLayouts: [Int: PageColumnLayout]) -> [ReadingNote] {
@@ -96,7 +96,7 @@ enum NoteOrdering {
     static func matchesQuery(_ note: ReadingNote, query: String) -> Bool {
         let needle = query.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !needle.isEmpty else { return true }
-        let pageNumberText = "第 \(note.source.pageIndex + 1) 页"
+        let pageNumberText = tr("第 \(note.source.pageIndex + 1) 页")
         let fields: [String?] = [
             note.thought,
             note.source.rawQuote,

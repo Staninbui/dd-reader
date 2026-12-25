@@ -385,7 +385,7 @@ final class StatusBanner: SurfaceView {
     func show(symbol: String, color: NSColor) {
         fill = color.withAlphaComponent(0.10)
         stroke = color.withAlphaComponent(0.40)
-        icon.image = Theme.symbol(symbol, "状态", size: 14, weight: .medium)
+        icon.image = Theme.symbol(symbol, tr("状态"), size: 14, weight: .medium)
         icon.contentTintColor = color
     }
 }

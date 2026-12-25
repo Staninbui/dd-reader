@@ -94,10 +94,10 @@ enum LibraryDrawing {
 
     /// "32%", "✓ 读完" or "未读", with its color.
     static func state(of entry: LibraryEntry) -> (text: String, color: NSColor) {
-        if entry.missing { return ("找不到文件", Theme.statusOrange) }
+        if entry.missing { return (tr("找不到文件"), Theme.statusOrange) }
         switch entry.item.progress {
-        case .unread: return ("未读", Theme.statusBlue)
-        case .finished: return ("✓ 读完", Theme.statusGreen)
+        case .unread: return (tr("未读"), Theme.statusBlue)
+        case .finished: return (tr("✓ 读完"), Theme.statusGreen)
         case .reading: return ("\(percent(entry.item))%", Theme.textSecondary)
         }
     }
@@ -186,19 +186,21 @@ enum LibraryDrawing {
 
     private static let relative: RelativeDateTimeFormatter = {
         let formatter = RelativeDateTimeFormatter()
-        formatter.locale = Locale(identifier: "zh_Hans")
+        formatter.locale = AppLanguage.current.locale
         return formatter
     }()
 
     static func date(_ date: Date?, now: Date = Date()) -> String {
-        guard let date else { return "没打开过" }
+        guard let date else { return tr("没打开过") }
         let age = now.timeIntervalSince(date)
-        if abs(age) < 60 { return "刚刚" }
+        if abs(age) < 60 { return tr("刚刚") }
         if age > 0, age < 48 * 3600 { return relative.localizedString(for: date, relativeTo: now) }
         let calendar = Calendar.current
         let parts = calendar.dateComponents([.year, .month, .day], from: date)
-        let day = "\(parts.month ?? 1)月\(parts.day ?? 1)日"
-        return parts.year == calendar.component(.year, from: now) ? day : "\(parts.year ?? 0)年\(day)"
+        let thisYear = parts.year == calendar.component(.year, from: now)
+        if AppLanguage.current == .english { return AppDate.english(date, year: !thisYear, calendar: calendar) }
+        let day = tr("\(parts.month ?? 1)月\(parts.day ?? 1)日")
+        return thisYear ? day : tr("\(parts.year ?? 0)年\(day)")
     }
 }
 
@@ -235,7 +237,7 @@ class LibraryCellView: NSView {
         let item = match.entry.item
         let state = LibraryDrawing.state(of: match.entry).text
         setAccessibilityLabel([item.shownKind.title, item.shownTitle, item.authorLine, item.shownYear.map(String.init) ?? "", state]
-            .filter { !$0.isEmpty }.joined(separator: "，"))
+            .filter { !$0.isEmpty }.joined(separator: tr("，")))
         setAccessibilitySelected(chosen)
         toolTip = item.shownTitle + "\n" + (item.path.isEmpty ? item.fileName : item.path)
         needsDisplay = true
@@ -336,7 +338,7 @@ final class LibraryTileView: LibraryCellView {
         // A paper's cover already is its title, so the line below names the people.
         let isPaper = item.shownKind == .paper
         let name = isPaper ? (item.authorLine.isEmpty ? item.fileName : item.authorLine) : item.shownTitle
-        let detail = isPaper ? (item.shownYear.map(String.init) ?? "论文") : (item.authorLine.isEmpty ? item.shownKind.title : item.authorLine)
+        let detail = isPaper ? (item.shownYear.map(String.init) ?? tr("论文", "封面")) : (item.authorLine.isEmpty ? item.shownKind.title : item.authorLine)
         let state = LibraryDrawing.state(of: match.entry)
         var top = frame.maxY + 8
         LibraryDrawing.draw(LibraryDrawing.text(name, .systemFont(ofSize: 12.5, weight: .semibold), .labelColor),
@@ -403,7 +405,7 @@ final class LibraryRowView: LibraryCellView {
         let detail: String
         if let hit = match.hit {
             // Quoting comes first: it is why the file is in the list.
-            detail = "\(hit.source.rawValue)：\(hit.snippet)" + (people.isEmpty ? "" : " · " + people.joined(separator: " · "))
+            detail = tr("\(hit.source.title)：\(hit.snippet)") + (people.isEmpty ? "" : " · " + people.joined(separator: " · "))
         } else {
             detail = (people + [item.fileName]).joined(separator: " · ")
         }
@@ -423,7 +425,7 @@ final class LibraryRowView: LibraryCellView {
                                 in: CGRect(x: columns.date.minX, y: 18, width: columns.date.width, height: 16))
         }
         if !columns.notes.isEmpty, match.entry.noteCount > 0 {
-            LibraryDrawing.draw(LibraryDrawing.text("\(match.entry.noteCount) 条笔记", small, Theme.textSecondary),
+            LibraryDrawing.draw(LibraryDrawing.text(tr("\(match.entry.noteCount) 条笔记"), small, Theme.textSecondary),
                                 in: CGRect(x: columns.notes.minX, y: 18, width: columns.notes.width, height: 16))
         }
         drawMore()
@@ -453,7 +455,7 @@ final class LibraryCardView: LibraryCellView {
         let left: CGFloat = 82, width = max(0, bounds.width - left - 12)
         LibraryDrawing.draw(LibraryDrawing.text(item.shownTitle, .systemFont(ofSize: 13, weight: .semibold), .labelColor, lines: 2),
                             in: CGRect(x: left, y: 11, width: hovering ? width - 24 : width, height: 35))
-        let place = "第 \((item.page ?? 0) + 1) / \(item.pageCount) 页 · \(LibraryDrawing.date(item.openedAt))"
+        let place = tr("第 \((item.page ?? 0) + 1) / \(item.pageCount) 页 · \(LibraryDrawing.date(item.openedAt))")
         LibraryDrawing.draw(LibraryDrawing.text(place, .monospacedDigitSystemFont(ofSize: 11.5, weight: .regular), Theme.textSecondary),
                             in: CGRect(x: left, y: 60, width: width, height: 16))
         LibraryDrawing.progressBar(item.fraction, in: CGRect(x: left, y: 81, width: width, height: 4))
@@ -469,7 +471,7 @@ final class LibraryAddTileView: NSView {
         super.init(frame: frame)
         setAccessibilityElement(true)
         setAccessibilityRole(.button)
-        setAccessibilityLabel("添加 PDF 或文件夹")
+        setAccessibilityLabel(tr("添加 PDF 或文件夹"))
     }
 
     required init?(coder: NSCoder) { fatalError("Programmatic view") }
@@ -488,7 +490,7 @@ final class LibraryAddTileView: NSView {
         path.stroke()
         LibraryDrawing.draw(LibraryDrawing.text("＋", .systemFont(ofSize: 22, weight: .light), Theme.textSecondary, alignment: .center),
                             in: CGRect(x: rect.minX + 8, y: rect.midY - 40, width: rect.width - 16, height: 30))
-        LibraryDrawing.draw(LibraryDrawing.text("把 PDF 或\n整个文件夹拖进来", .systemFont(ofSize: 12), Theme.textSecondary, lines: 2, alignment: .center),
+        LibraryDrawing.draw(LibraryDrawing.text(tr("把 PDF 或\n整个文件夹拖进来"), .systemFont(ofSize: 12), Theme.textSecondary, lines: 2, alignment: .center),
                             in: CGRect(x: rect.minX + 8, y: rect.midY - 4, width: rect.width - 16, height: 36))
     }
 
@@ -520,7 +522,7 @@ final class LibraryHeaderView: NSView, NSCollectionViewElement {
         showsColumns = columns
         setAccessibilityElement(true)
         setAccessibilityRole(.staticText)
-        setAccessibilityLabel([title, detail].filter { !$0.isEmpty }.joined(separator: "，"))
+        setAccessibilityLabel([title, detail].filter { !$0.isEmpty }.joined(separator: tr("，")))
         needsDisplay = true
     }
 
@@ -539,7 +541,7 @@ final class LibraryHeaderView: NSView, NSCollectionViewElement {
         guard showsColumns else { return }
         let columns = LibraryRowView.Columns(width: bounds.width - inset * 2, height: 16)
         let small = NSFont.systemFont(ofSize: 11)
-        for (label, column) in [("标题 / 作者 · 年份 · 文件名", columns.text), ("进度", columns.progress), ("最近打开", columns.date), ("笔记", columns.notes)]
+        for (label, column) in [(tr("标题 / 作者 · 年份 · 文件名"), columns.text), (tr("进度"), columns.progress), (tr("最近打开", "列"), columns.date), (tr("笔记"), columns.notes)]
         where !column.isEmpty {
             LibraryDrawing.draw(LibraryDrawing.text(label, small, Theme.textSecondary),
                                 in: CGRect(x: inset + column.minX, y: Self.titleHeight + 2, width: column.width, height: 15))

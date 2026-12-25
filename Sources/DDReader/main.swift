@@ -28,7 +28,7 @@ final class Application: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
     private let hud = ReaderHUD()
     private let lookupGestureMenu = LookupGestureMenu()
     private let translationLanguageMenu = TranslationLanguageMenu()
-    private let recentMenu = NSMenu(title: "最近打开")
+    private let recentMenu = NSMenu(title: tr("最近打开"))
     private let recentPopover = NSPopover()
     private var popoverList: RecentListView?
     private lazy var toolbar = MainToolbar(actions: .init(
@@ -46,6 +46,8 @@ final class Application: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
     /// Holds DD助手 while the library is on screen.
     private let assistantDock = AssistantDock()
     private var libraryTrailing: NSLayoutConstraint?
+    private let languageMenu = AppLanguageMenu()
+    private var reopens = false
     private var notesCount = 0
     private var workspace: ReadingWorkspace?
 
@@ -73,15 +75,15 @@ final class Application: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
             return sub
         }
         let appMenu = submenu("DD Reader")
-        appMenu.addItem(withTitle: "关于 DD Reader", action: #selector(NSApplication.orderFrontStandardAboutPanel(_:)), keyEquivalent: "")
+        appMenu.addItem(withTitle: tr("关于 DD Reader"), action: #selector(NSApplication.orderFrontStandardAboutPanel(_:)), keyEquivalent: "")
         appMenu.addItem(.separator())
-        appMenu.addItem(withTitle: "设置…", action: #selector(openSettings), keyEquivalent: ",").target = self
-        appMenu.addItem(withTitle: "Notion 发送队列…", action: #selector(openNotionSendQueueMenu), keyEquivalent: "").target = self
-        appMenu.addItem(withTitle: "AI 解释设置…", action: #selector(openAISettings(_:)), keyEquivalent: "").target = self
-        appMenu.addItem(withTitle: "Obsidian 导出设置…", action: #selector(chooseObsidianVault), keyEquivalent: "").target = self
-        appMenu.addItem(withTitle: "Anki 生词卡设置…", action: #selector(chooseAnkiFolder), keyEquivalent: "").target = self
-        let onlineItem = appMenu.addItem(withTitle: "联网功能", action: nil, keyEquivalent: "")
-        let onlineMenu = NSMenu(title: "联网功能")
+        appMenu.addItem(withTitle: tr("设置…"), action: #selector(openSettings), keyEquivalent: ",").target = self
+        appMenu.addItem(withTitle: tr("Notion 发送队列…"), action: #selector(openNotionSendQueueMenu), keyEquivalent: "").target = self
+        appMenu.addItem(withTitle: tr("AI 解释设置…"), action: #selector(openAISettings(_:)), keyEquivalent: "").target = self
+        appMenu.addItem(withTitle: tr("Obsidian 导出设置…"), action: #selector(chooseObsidianVault), keyEquivalent: "").target = self
+        appMenu.addItem(withTitle: tr("Anki 生词卡设置…"), action: #selector(chooseAnkiFolder), keyEquivalent: "").target = self
+        let onlineItem = appMenu.addItem(withTitle: tr("联网功能"), action: nil, keyEquivalent: "")
+        let onlineMenu = NSMenu(title: tr("联网功能"))
         onlineItem.submenu = onlineMenu
         for feature in OnlineFeature.allCases {
             let item = onlineMenu.addItem(withTitle: feature.title, action: #selector(toggleOnlineFeature(_:)), keyEquivalent: "")
@@ -92,69 +94,74 @@ final class Application: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
                 item?.state = OnlineAccess.shared.isEnabled(feature) ? .on : .off
             }
         }
+        languageMenu.install(in: appMenu)
+        languageMenu.onReopen = { [weak self] in
+            self?.reopens = true
+            NSApp.terminate(nil)
+        }
         appMenu.addItem(.separator())
-        appMenu.addItem(withTitle: "退出 DD Reader", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
-        let file = submenu("文件")
-        file.addItem(withTitle: "打开…", action: #selector(choose), keyEquivalent: "o").target = self
-        let addToLibrary = file.addItem(withTitle: "添加到书库…", action: #selector(chooseForLibrary), keyEquivalent: "o")
+        appMenu.addItem(withTitle: tr("退出 DD Reader"), action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
+        let file = submenu(tr("文件"))
+        file.addItem(withTitle: tr("打开…"), action: #selector(choose), keyEquivalent: "o").target = self
+        let addToLibrary = file.addItem(withTitle: tr("添加到书库…"), action: #selector(chooseForLibrary), keyEquivalent: "o")
         addToLibrary.keyEquivalentModifierMask = [.command, .shift]
         addToLibrary.target = self
-        let recentItem = file.addItem(withTitle: "最近打开", action: nil, keyEquivalent: "")
+        let recentItem = file.addItem(withTitle: tr("最近打开"), action: nil, keyEquivalent: "")
         recentItem.submenu = recentMenu
         file.addItem(.separator())
-        file.addItem(withTitle: "存储填好的表单", action: #selector(saveForm), keyEquivalent: "s").target = self
+        file.addItem(withTitle: tr("存储填好的表单"), action: #selector(saveForm), keyEquivalent: "s").target = self
         file.addItem(.separator())
-        let exportBook = file.addItem(withTitle: "导出本书笔记到 Obsidian", action: #selector(exportBookToObsidian), keyEquivalent: "e")
+        let exportBook = file.addItem(withTitle: tr("导出本书笔记到 Obsidian"), action: #selector(exportBookToObsidian), keyEquivalent: "e")
         exportBook.keyEquivalentModifierMask = [.command, .shift]
         exportBook.target = self
-        file.addItem(withTitle: "导出全部笔记到 Obsidian", action: #selector(exportAllToObsidian), keyEquivalent: "").target = self
-        let exportWords = file.addItem(withTitle: "导出全部生词卡到 Anki", action: #selector(exportAllToAnki), keyEquivalent: "e")
+        file.addItem(withTitle: tr("导出全部笔记到 Obsidian"), action: #selector(exportAllToObsidian), keyEquivalent: "").target = self
+        let exportWords = file.addItem(withTitle: tr("导出全部生词卡到 Anki"), action: #selector(exportAllToAnki), keyEquivalent: "e")
         exportWords.keyEquivalentModifierMask = [.command, .option]
         exportWords.target = self
-        file.addItem(withTitle: "导出本书生词卡到 Anki", action: #selector(exportBookToAnki), keyEquivalent: "").target = self
-        file.addItem(withTitle: "导出带批注的 PDF…", action: #selector(exportAnnotatedPDF), keyEquivalent: "").target = self
+        file.addItem(withTitle: tr("导出本书生词卡到 Anki"), action: #selector(exportBookToAnki), keyEquivalent: "").target = self
+        file.addItem(withTitle: tr("导出带批注的 PDF…"), action: #selector(exportAnnotatedPDF), keyEquivalent: "").target = self
         file.addItem(.separator())
-        file.addItem(withTitle: "关闭", action: #selector(NSWindow.performClose(_:)), keyEquivalent: "w")
-        let edit = submenu("编辑")
-        edit.addItem(withTitle: "撤销", action: Selector(("undo:")), keyEquivalent: "z")
-        let redo = edit.addItem(withTitle: "重做", action: Selector(("redo:")), keyEquivalent: "z")
+        file.addItem(withTitle: tr("关闭"), action: #selector(NSWindow.performClose(_:)), keyEquivalent: "w")
+        let edit = submenu(tr("编辑"))
+        edit.addItem(withTitle: tr("撤销"), action: Selector(("undo:")), keyEquivalent: "z")
+        let redo = edit.addItem(withTitle: tr("重做"), action: Selector(("redo:")), keyEquivalent: "z")
         redo.keyEquivalentModifierMask = [.command, .shift]
         edit.addItem(.separator())
-        edit.addItem(withTitle: "剪切", action: #selector(NSText.cut(_:)), keyEquivalent: "x")
-        edit.addItem(withTitle: "复制", action: #selector(NSText.copy(_:)), keyEquivalent: "c")
-        edit.addItem(withTitle: "粘贴", action: #selector(NSText.paste(_:)), keyEquivalent: "v")
-        edit.addItem(withTitle: "全选", action: #selector(NSText.selectAll(_:)), keyEquivalent: "a")
+        edit.addItem(withTitle: tr("剪切"), action: #selector(NSText.cut(_:)), keyEquivalent: "x")
+        edit.addItem(withTitle: tr("复制"), action: #selector(NSText.copy(_:)), keyEquivalent: "c")
+        edit.addItem(withTitle: tr("粘贴"), action: #selector(NSText.paste(_:)), keyEquivalent: "v")
+        edit.addItem(withTitle: tr("全选"), action: #selector(NSText.selectAll(_:)), keyEquivalent: "a")
         edit.addItem(.separator())
-        let find = edit.addItem(withTitle: "查找…", action: #selector(ReadingWindow.openSearch), keyEquivalent: "f")
+        let find = edit.addItem(withTitle: tr("查找…"), action: #selector(ReadingWindow.openSearch), keyEquivalent: "f")
         find.target = window
-        let findNext = edit.addItem(withTitle: "查找下一处", action: #selector(ReadingWindow.nextSearchMatch), keyEquivalent: "g")
+        let findNext = edit.addItem(withTitle: tr("查找下一处"), action: #selector(ReadingWindow.nextSearchMatch), keyEquivalent: "g")
         findNext.target = window
         findNext.keyEquivalentModifierMask = [.command, .option]
-        let findPrev = edit.addItem(withTitle: "查找上一处", action: #selector(ReadingWindow.previousSearchMatch), keyEquivalent: "g")
+        let findPrev = edit.addItem(withTitle: tr("查找上一处"), action: #selector(ReadingWindow.previousSearchMatch), keyEquivalent: "g")
         findPrev.target = window
         findPrev.keyEquivalentModifierMask = [.command, .option, .shift]
-        let navigation = submenu("导航")
-        for (title, command, key) in [("我的书库", #selector(toggleLibrary), "b"),
-                                      ("后退", #selector(previousLocation), "["),
-                                      ("前进", #selector(nextLocation), "]"),
-                                      ("显示或隐藏目录", #selector(toggleOutline), "t"),
-                                      ("前往文件页", #selector(editPage), "g")] {
+        let navigation = submenu(tr("导航"))
+        for (title, command, key) in [(tr("我的书库"), #selector(toggleLibrary), "b"),
+                                      (tr("后退"), #selector(previousLocation), "["),
+                                      (tr("前进"), #selector(nextLocation), "]"),
+                                      (tr("显示或隐藏目录"), #selector(toggleOutline), "t"),
+                                      (tr("前往文件页"), #selector(editPage), "g")] {
             let item = navigation.addItem(withTitle: title, action: command, keyEquivalent: key)
             item.target = self
         }
-        let lookup = submenu("查询")
+        let lookup = submenu(tr("查询"))
         func action(_ title: String, _ selector: Selector, _ key: String, shift: Bool = false) {
             let item = lookup.addItem(withTitle: title, action: selector, keyEquivalent: key)
             item.target = window
             item.keyEquivalentModifierMask = shift ? [.command, .shift] : .command
         }
-        action("查询选区", #selector(ReadingWindow.querySelection), "d")
-        action("整句 / 恢复选区", #selector(ReadingWindow.toggleSentence), "d", shift: true)
-        action("固定 / 浮动", #selector(ReadingWindow.toggleSidebar), "s", shift: true)
-        action("显示或隐藏笔记侧栏", #selector(ReadingWindow.toggleNotesSidebar), "l", shift: true)
-        action("高亮选区", #selector(ReadingWindow.highlightSelection), "h", shift: true)
-        let markAs = lookup.addItem(withTitle: "标记选区为", action: nil, keyEquivalent: "")
-        let markMenu = NSMenu(title: "标记选区为")
+        action(tr("查询选区"), #selector(ReadingWindow.querySelection), "d")
+        action(tr("整句 / 恢复选区"), #selector(ReadingWindow.toggleSentence), "d", shift: true)
+        action(tr("固定 / 浮动"), #selector(ReadingWindow.toggleSidebar), "s", shift: true)
+        action(tr("显示或隐藏笔记侧栏"), #selector(ReadingWindow.toggleNotesSidebar), "l", shift: true)
+        action(tr("高亮选区"), #selector(ReadingWindow.highlightSelection), "h", shift: true)
+        let markAs = lookup.addItem(withTitle: tr("标记选区为"), action: nil, keyEquivalent: "")
+        let markMenu = NSMenu(title: tr("标记选区为"))
         for kind in MarkKind.menuChoices {
             let item = markMenu.addItem(withTitle: kind.title, action: #selector(ReadingWindow.markSelectionAs(_:)), keyEquivalent: "")
             item.target = window
@@ -162,36 +169,36 @@ final class Application: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
             item.image = MarkSwatch.image(for: kind)
         }
         markAs.submenu = markMenu
-        let removeHL = lookup.addItem(withTitle: "移除选区内的高亮", action: #selector(ReadingWindow.removeHighlightsInSelection), keyEquivalent: "")
+        let removeHL = lookup.addItem(withTitle: tr("移除选区内的高亮"), action: #selector(ReadingWindow.removeHighlightsInSelection), keyEquivalent: "")
         removeHL.target = window
-        action("记一笔", #selector(ReadingWindow.composeNote), "n", shift: true)
-        for (title, selector, key) in [("加便签", #selector(ReadingWindow.addStickyNote), "n"),
-                                       ("加文本框", #selector(ReadingWindow.addTextBox), "t")] {
+        action(tr("记一笔"), #selector(ReadingWindow.composeNote), "n", shift: true)
+        for (title, selector, key) in [(tr("加便签"), #selector(ReadingWindow.addStickyNote), "n"),
+                                       (tr("加文本框"), #selector(ReadingWindow.addTextBox), "t")] {
             let item = lookup.addItem(withTitle: title, action: selector, keyEquivalent: key)
             item.target = window
             item.keyEquivalentModifierMask = [.command, .option]
         }
-        action("返回正文", #selector(ReadingWindow.returnToText), "\r", shift: true)
+        action(tr("返回正文"), #selector(ReadingWindow.returnToText), "\r", shift: true)
         lookupGestureMenu.install(in: lookup)
         translationLanguageMenu.install(in: lookup)
-        let assistantMenu = submenu("DD助手")
-        assistantMenu.addItem(withTitle: "显示或隐藏DD助手", action: #selector(toggleAssistant), keyEquivalent: "j").target = self
-        assistantMenu.addItem(withTitle: "新对话", action: #selector(newAssistantChat), keyEquivalent: "").target = self
+        let assistantMenu = submenu(tr("DD助手"))
+        assistantMenu.addItem(withTitle: tr("显示或隐藏DD助手"), action: #selector(toggleAssistant), keyEquivalent: "j").target = self
+        assistantMenu.addItem(withTitle: tr("新对话"), action: #selector(newAssistantChat), keyEquivalent: "").target = self
         assistantMenu.addItem(.separator())
-        assistantMenu.addItem(withTitle: "关于你的记忆…", action: #selector(openMemoryWindow), keyEquivalent: "").target = self
-        let companion = submenu("精灵")
-        let live2D = companion.addItem(withTitle: "显示或隐藏精灵（Live2D 原型）", action: #selector(toggleLive2DPrototype), keyEquivalent: "j")
+        assistantMenu.addItem(withTitle: tr("关于你的记忆…"), action: #selector(openMemoryWindow), keyEquivalent: "").target = self
+        let companion = submenu(tr("精灵"))
+        let live2D = companion.addItem(withTitle: tr("显示或隐藏精灵（Live2D 原型）"), action: #selector(toggleLive2DPrototype), keyEquivalent: "j")
         live2D.keyEquivalentModifierMask = [.command, .shift]
         live2D.target = self
-        let talk = companion.addItem(withTitle: "和精灵说话…", action: #selector(talkToCompanion), keyEquivalent: "k")
+        let talk = companion.addItem(withTitle: tr("和精灵说话…"), action: #selector(talkToCompanion), keyEquivalent: "k")
         talk.keyEquivalentModifierMask = [.command, .shift]
         talk.target = self
-        let help = submenu("帮助")
-        help.addItem(withTitle: "快速上手", action: #selector(showQuickStart), keyEquivalent: "").target = self
-        help.addItem(withTitle: "打开示例文档", action: #selector(openSample), keyEquivalent: "").target = self
-        help.addItem(withTitle: "快捷键一览", action: #selector(showShortcuts), keyEquivalent: "").target = self
+        let help = submenu(tr("帮助"))
+        help.addItem(withTitle: tr("快速上手"), action: #selector(showQuickStart), keyEquivalent: "").target = self
+        help.addItem(withTitle: tr("打开示例文档"), action: #selector(openSample), keyEquivalent: "").target = self
+        help.addItem(withTitle: tr("快捷键一览"), action: #selector(showShortcuts), keyEquivalent: "").target = self
         help.addItem(.separator())
-        help.addItem(withTitle: "DD Reader 项目主页", action: #selector(openHomepage), keyEquivalent: "").target = self
+        help.addItem(withTitle: tr("DD Reader 项目主页"), action: #selector(openHomepage), keyEquivalent: "").target = self
         NSApp.helpMenu = help
         NSApp.mainMenu = menu
 
@@ -334,8 +341,8 @@ final class Application: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
     @objc func openSample() {
         guard let url = HelpCenter.sampleURL() else {
             let alert = NSAlert()
-            alert.messageText = "找不到示例文档"
-            alert.informativeText = "这个版本没有带示例 PDF。可以打开任意一个带文字的英文 PDF 试试。"
+            alert.messageText = tr("找不到示例文档")
+            alert.informativeText = tr("这个版本没有带示例 PDF。可以打开任意一个带文字的英文 PDF 试试。")
             alert.beginSheetModal(for: window)
             return
         }
@@ -357,7 +364,13 @@ final class Application: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
 
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
         guard reader.hasUnsavedForm() else { return .terminateNow }
-        formSave.beforeLosingForm { NSApp.terminate(nil) }
+        // When the reader decides to stay, a later quit is an ordinary one.
+        let again = reopens
+        reopens = false
+        formSave.beforeLosingForm { [weak self] in
+            self?.reopens = again
+            NSApp.terminate(nil)
+        }
         return .terminateCancel
     }
 
@@ -388,6 +401,7 @@ final class Application: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         library.flush()
         assistantSession.flush()
         notionSendCoordinator.stopMonitoring()
+        if reopens { AppReopener.reopenAfterQuit() }
     }
 
     @objc private func flushProgress() {
@@ -432,18 +446,18 @@ final class Application: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
 
         recentMenu.removeAllItems()
         if history.records.isEmpty {
-            let empty = recentMenu.addItem(withTitle: "暂无最近阅读记录", action: nil, keyEquivalent: "")
+            let empty = recentMenu.addItem(withTitle: tr("暂无最近阅读记录"), action: nil, keyEquivalent: "")
             empty.isEnabled = false
         } else {
             for record in history.records.prefix(20) {
-                let label = "\(history.displayLabel(for: record))  ·  第 \(record.location.pageIndex + 1) / \(record.pageCount) 页"
+                let label = tr("\(history.displayLabel(for: record))  ·  第 \(record.location.pageIndex + 1) / \(record.pageCount) 页")
                 let item = recentMenu.addItem(withTitle: label, action: #selector(openRecentMenuItem(_:)), keyEquivalent: "")
                 item.target = self
                 item.representedObject = record.id
                 item.toolTip = record.lastPath
             }
             recentMenu.addItem(.separator())
-            let clear = recentMenu.addItem(withTitle: "清空最近记录（书库里的文件和进度都还在）",
+            let clear = recentMenu.addItem(withTitle: tr("清空最近记录（书库里的文件和进度都还在）"),
                                            action: #selector(clearRecentRecords), keyEquivalent: "")
             clear.target = self
         }
@@ -540,7 +554,7 @@ final class Application: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         }
         workspace.panel.onAskAssistant = { [weak self] in self?.showAssistant() }
         workspace.panel.onContinueInAssistant = { [weak self] request, answer in
-            self?.continueInAssistant(question: "这段是什么意思？", source: self?.reader.currentSelectionSnapshot(),
+            self?.continueInAssistant(question: tr("这段是什么意思？"), source: self?.reader.currentSelectionSnapshot(),
                                       quote: request.selection, answer: answer)
         }
         if wasOpen { workspace.showAssistant() }
@@ -663,7 +677,7 @@ final class Application: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         if !window.showsLibrary, let name = reader.currentURL?.lastPathComponent, reader.view.document != nil {
             return name + " — DD Reader"
         }
-        return "我的书库 — DD Reader"
+        return tr("我的书库 — DD Reader")
     }
 
     /// 书库 (⌘B): to the library, and back to the page that is still open.
@@ -743,8 +757,8 @@ final class Application: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         panel.allowedContentTypes = [.pdf]
         panel.canChooseDirectories = true
         panel.allowsMultipleSelection = true
-        panel.prompt = "添加"
-        panel.message = "选 PDF，可以多选；选文件夹会把里面的 PDF 都加进来，并按文件夹名归成合集。"
+        panel.prompt = tr("添加")
+        panel.message = tr("选 PDF，可以多选；选文件夹会把里面的 PDF 都加进来，并按文件夹名归成合集。")
         panel.beginSheetModal(for: window) { [weak self] response in
             guard let self, response == .OK else { return }
             let urls = panel.urls
@@ -777,7 +791,7 @@ final class Application: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
     private func chooseFileForOfflineNotes(expectedFingerprint: String) {
         let panel = NSOpenPanel()
         panel.allowedContentTypes = [.pdf]
-        panel.message = "重新选择对应 PDF 文件以恢复原文跳转"
+        panel.message = tr("重新选择对应 PDF 文件以恢复原文跳转")
         panel.beginSheetModal(for: window) { [weak self] response in
             guard let self, response == .OK, let url = panel.url else { return }
             self.formSave.beforeLosingForm { [weak self] in
@@ -810,7 +824,7 @@ final class Application: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
             rebuildRecentUI()
         } catch {
             let alert = NSAlert()
-            alert.messageText = "无法打开「\(url.lastPathComponent)」"
+            alert.messageText = tr("无法打开「\(url.lastPathComponent)」")
             alert.informativeText = error.localizedDescription
             alert.beginSheetModal(for: window)
         }
@@ -837,7 +851,7 @@ final class Application: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
             }
         } catch {
             let alert = NSAlert()
-            alert.messageText = "无法打开「\(record.displayName)」"
+            alert.messageText = tr("无法打开「\(record.displayName)」")
             alert.informativeText = error.localizedDescription
             alert.beginSheetModal(for: window)
         }
@@ -847,27 +861,27 @@ final class Application: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         let alert = NSAlert()
         switch reason {
         case .missingFile:
-            alert.messageText = "找不到「\(record.displayName)」"
-            alert.informativeText = "文件可能已被移动、重命名或删除。可重新选择该 PDF 以恢复阅读进度；取消将保留此记录。"
+            alert.messageText = tr("找不到「\(record.displayName)」")
+            alert.informativeText = tr("文件可能已被移动、重命名或删除。可重新选择该 PDF 以恢复阅读进度；取消将保留此记录。")
         case .authorizationFailed:
-            alert.messageText = "「\(record.displayName)」的访问授权已失效"
-            alert.informativeText = "请重新选择该 PDF 文件以恢复访问授权与上次阅读进度；取消将保留此记录。"
+            alert.messageText = tr("「\(record.displayName)」的访问授权已失效")
+            alert.informativeText = tr("请重新选择该 PDF 文件以恢复访问授权与上次阅读进度；取消将保留此记录。")
         }
         let hasNotes = !notes.notes(for: record.fingerprint).isEmpty
-        alert.addButton(withTitle: "重新选择文件…")
-        alert.addButton(withTitle: "取消")
+        alert.addButton(withTitle: tr("重新选择文件…"))
+        alert.addButton(withTitle: tr("取消"))
         if hasNotes {
-            alert.addButton(withTitle: "查看笔记")
+            alert.addButton(withTitle: tr("查看笔记"))
         }
         if reason == .missingFile {
-            alert.addButton(withTitle: "从书库移除")
+            alert.addButton(withTitle: tr("从书库移除"))
         }
         alert.beginSheetModal(for: window) { [weak self] response in
             guard let self else { return }
             if response == .alertFirstButtonReturn {
                 let panel = NSOpenPanel()
                 panel.allowedContentTypes = [.pdf]
-                panel.message = "重新关联「\(record.displayName)」"
+                panel.message = tr("重新关联「\(record.displayName)」")
                 panel.beginSheetModal(for: self.window) { [weak self] panelResponse in
                     if panelResponse == .OK, let url = panel.url {
                         self?.open(url, relinking: record.id)
@@ -894,7 +908,7 @@ final class Application: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
                        canGoBack: reader.view.canGoBack && !inLibrary,
                        canGoForward: reader.view.canGoForward && !inLibrary, inLibrary: inLibrary)
         hud.isHidden = !open
-        hud.printedLabel.stringValue = reader.printedLabel.map { "· 印刷页 " + $0 } ?? ""
+        hud.printedLabel.stringValue = reader.printedLabel.map { tr("· 印刷页 \($0)") } ?? ""
         if hud.pageField.currentEditor() == nil { hud.pageField.integerValue = reader.pageNumber }
         hud.totalLabel.stringValue = "/ \(reader.view.document?.pageCount ?? 0)"
         hud.scaleLabel.stringValue = "\(Int((reader.view.scaleFactor * 100).rounded()))%"
@@ -984,10 +998,10 @@ final class Application: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         panel.onAskAssistant = { [weak self] exchange in
             guard let self else { return }
             guard exchange.documentFingerprint == self.reader.currentFingerprint else {
-                self.reader.view.showNotice("换了一本书，先回到原来那本再问")
+                self.reader.view.showNotice(tr("换了一本书，先回到原来那本再问"))
                 return
             }
-            self.continueInAssistant(question: exchange.question ?? "说说这一页", source: exchange.source, quote: nil,
+            self.continueInAssistant(question: exchange.question ?? tr("说说这一页"), source: exchange.source, quote: nil,
                                      answer: exchange.answer)
         }
         panel.progressLines = { [weak self] in self?.assistantBridge.progressLines() ?? [] }
@@ -1012,16 +1026,16 @@ final class Application: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
     private func askToTurnOn(_ feature: OnlineFeature) -> Bool {
         let access = OnlineAccess.shared
         let alert = NSAlert()
-        alert.messageText = "打开「\(feature.title)」？"
-        alert.informativeText = feature.consent + "\n\n可以随时在「DD Reader › 联网功能」里关掉。"
-        alert.addButton(withTitle: "打开")
-        alert.addButton(withTitle: "取消")
+        alert.messageText = tr("打开「\(feature.title)」？")
+        alert.informativeText = feature.consent + tr("\n\n可以随时在「DD Reader › 联网功能」里关掉。")
+        alert.addButton(withTitle: tr("打开", "开关"))
+        alert.addButton(withTitle: tr("取消"))
         guard alert.runModal() == .alertFirstButtonReturn else { return false }
         access.setEnabled(feature, true)
         if access.lastSaveFailed {
             let warning = NSAlert()
-            warning.messageText = "设置没能保存"
-            warning.informativeText = "这次打开仍然有效，但重启后会恢复为关闭。"
+            warning.messageText = tr("设置没能保存")
+            warning.informativeText = tr("这次打开仍然有效，但重启后会恢复为关闭。")
             warning.runModal()
         }
         return true
@@ -1062,6 +1076,7 @@ final class Application: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { true }
 }
 
+AppLanguage.startUp()
 let app = NSApplication.shared
 let delegate = Application()
 app.delegate = delegate

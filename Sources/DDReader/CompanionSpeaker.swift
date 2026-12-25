@@ -86,8 +86,12 @@ final class CompanionSpeaker {
 
     /// What to tell the reader when no voice is installed for her language.
     nonisolated static func missingVoiceMessage(language: String) -> String {
-        let name = language.lowercased().hasPrefix("ja") ? "日语" : "中文"
-        return "这台 Mac 还没有\(name)的系统语音，所以我先不出声。可以在「系统设置 › 辅助功能 › 朗读内容 › 系统嗓音 › 管理嗓音…」里下载一个\(name)声音，或者装上 VOICEVOX。"
+        let name = switch language.prefix(2).lowercased() {
+        case "ja": tr("日语")
+        case "en": tr("英语")
+        default: tr("中文")
+        }
+        return tr("这台 Mac 还没有\(name)的系统语音，所以我先不出声。可以在「系统设置 › 辅助功能 › 朗读内容 › 系统嗓音 › 管理嗓音…」里下载一个\(name)声音，或者装上 VOICEVOX。")
     }
 
     /// Plays the line straight to the speakers, for voices that do not render to buffers.
@@ -159,7 +163,9 @@ final class CompanionSpeaker {
     nonisolated static func estimatedDuration(of text: String, rate: Float) -> TimeInterval {
         let speed = Double(max(0.2, rate) / AVSpeechUtteranceDefaultSpeechRate)
         let japanese = CompanionLanguage.detect(text) == .japanese
-        return Double(text.count) / ((japanese ? 7.5 : 4.5) * speed)
+        // A Latin letter is a small part of a word; a Chinese character is a syllable.
+        let latin = text.unicodeScalars.filter { $0.isASCII }.count * 5 > text.unicodeScalars.count * 4
+        return Double(text.count) / ((japanese ? 7.5 : latin ? 14 : 4.5) * speed)
     }
 
     func stop() {

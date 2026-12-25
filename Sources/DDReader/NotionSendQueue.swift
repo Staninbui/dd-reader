@@ -142,12 +142,12 @@ enum NotionSendTaskStatus: String, Codable, Equatable, Sendable {
 
     var displayText: String {
         switch self {
-        case .pending: "待发送"
-        case .sending: "发送中"
-        case .sent: "已发送"
-        case .needsAction: "需要处理"
-        case .unconfirmed: "待确认（结果未知）"
-        case .cancelled: "已取消"
+        case .pending: tr("待发送")
+        case .sending: tr("发送中")
+        case .sent: tr("已发送")
+        case .needsAction: tr("需要处理")
+        case .unconfirmed: tr("待确认（结果未知）")
+        case .cancelled: tr("已取消")
         }
     }
 
@@ -289,9 +289,9 @@ final class NotionSendQueueStore {
         var message: String {
             switch self {
             case let .corruptData(url):
-                "发送队列文件损坏，已备份至 \(url.lastPathComponent)，当前以空队列继续（本地笔记未受影响）。"
+                tr("发送队列文件损坏，已备份至 \(url.lastPathComponent)，当前以空队列继续（本地笔记未受影响）。")
             case let .unsupportedVersion(ver, url):
-                "发送队列版本（v\(ver)）不受支持，已备份至 \(url.lastPathComponent)，当前以空队列继续（本地笔记未受影响）。"
+                tr("发送队列版本（v\(ver)）不受支持，已备份至 \(url.lastPathComponent)，当前以空队列继续（本地笔记未受影响）。")
             }
         }
     }
@@ -372,9 +372,9 @@ final class NotionSendQueueStore {
                 loaded[idx].status = .unconfirmed
                 loaded[idx].unconfirmedAt = loaded[idx].unconfirmedAt ?? now
                 loaded[idx].updatedAt = now
-                loaded[idx].lastError = "上次发送尚未确认结果即已退出，需先核对远端状态，禁止自动重发。"
+                loaded[idx].lastError = tr("上次发送尚未确认结果即已退出，需先核对远端状态，禁止自动重发。")
                 if loaded[idx].localIDPropertyID == nil {
-                    loaded[idx].reconcileBlockedReason = "未映射 Local ID 列，无法自动核对；请在 Notion 中查看后手动确认。"
+                    loaded[idx].reconcileBlockedReason = tr("未映射 Local ID 列，无法自动核对；请在 Notion 中查看后手动确认。")
                 }
                 convertedSending.append(loaded[idx])
             }
@@ -419,7 +419,7 @@ final class NotionSendQueueStore {
             lastSaveError = nil
             hasUnpersistedPostSendState = false
         } catch {
-            lastSaveError = "无法写入发送队列文件（\(error.localizedDescription)），本地笔记未受影响。"
+            lastSaveError = tr("无法写入发送队列文件（\(error.localizedDescription)），本地笔记未受影响。")
             notifyChange()
             throw error
         }

@@ -7,10 +7,10 @@ enum HoverModifier: String, CaseIterable, Sendable {
 
     var title: String {
         switch self {
-        case .option: "按住 ⌥ Option"
-        case .control: "按住 ⌃ Control"
-        case .function: "按住 fn"
-        case .off: "关闭"
+        case .option: tr("按住 ⌥ Option")
+        case .control: tr("按住 ⌃ Control")
+        case .function: tr("按住 fn")
+        case .off: tr("关闭", "开关")
         }
     }
 
@@ -140,14 +140,14 @@ final class LookupGestureMenu: NSObject {
 
     init(gestures: LookupGestures = .shared) {
         self.gestures = gestures
-        dragItem = NSMenuItem(title: "拖选松手即查询", action: nil, keyEquivalent: "")
+        dragItem = NSMenuItem(title: tr("拖选松手即查询"), action: nil, keyEquivalent: "")
         super.init()
     }
 
     func install(in menu: NSMenu) {
         menu.addItem(.separator())
-        let hoverItem = menu.addItem(withTitle: "悬停查词", action: nil, keyEquivalent: "")
-        let hoverMenu = NSMenu(title: "悬停查词")
+        let hoverItem = menu.addItem(withTitle: tr("悬停查词"), action: nil, keyEquivalent: "")
+        let hoverMenu = NSMenu(title: tr("悬停查词"))
         hoverItem.submenu = hoverMenu
         hoverItems = HoverModifier.allCases.map { modifier in
             let item = hoverMenu.addItem(withTitle: modifier.title, action: #selector(chooseHover(_:)), keyEquivalent: "")
@@ -157,7 +157,7 @@ final class LookupGestureMenu: NSObject {
         }
         dragItem.target = self
         dragItem.action = #selector(toggleDrag)
-        dragItem.toolTip = "普通拖选松开鼠标后直接显示查询，四个词以上（中日文十个字以上）自动翻译"
+        dragItem.toolTip = tr("普通拖选松开鼠标后直接显示查询，四个词以上（中日文十个字以上）自动翻译")
         menu.addItem(dragItem)
         refresh()
         gestures.addObserver { [weak self] in self?.refresh() }

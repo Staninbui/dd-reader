@@ -11,8 +11,8 @@ enum PageItemKind: String, Codable, CaseIterable, Sendable {
 
     var title: String {
         switch self {
-        case .sticky: "便签"
-        case .textBox: "文本框"
+        case .sticky: tr("便签")
+        case .textBox: tr("文本框")
         }
     }
 }
@@ -393,7 +393,7 @@ extension Reader {
             }
             item.text = cleaned
             item.frame = CodableRect(PageItemLayout.refit(item, page: page))
-            setPageItem(id: id, to: item, at: nil, actionName: "添加\(item.kind.title)", undoManager: undoManager)
+            setPageItem(id: id, to: item, at: nil, actionName: tr("添加\(item.kind.title)"), undoManager: undoManager)
             return
         }
         guard let old = notes.pageItem(id: id)?.item else { return }
@@ -406,7 +406,7 @@ extension Reader {
         item.text = cleaned
         item.updatedAt = Date()
         item.frame = CodableRect(PageItemLayout.refit(item, page: page))
-        setPageItem(id: id, to: item, at: nil, actionName: "编辑\(old.kind.title)", undoManager: undoManager)
+        setPageItem(id: id, to: item, at: nil, actionName: tr("编辑\(old.kind.title)"), undoManager: undoManager)
     }
 
     /// Shows an item at `frame` while it is being dragged, without saving.
@@ -432,7 +432,7 @@ extension Reader {
             redrawPageItem(id: id)
             return true
         }
-        setPageItem(id: id, to: item, at: nil, actionName: "移动\(item.kind.title)", undoManager: undoManager)
+        setPageItem(id: id, to: item, at: nil, actionName: tr("移动\(item.kind.title)"), undoManager: undoManager)
         return true
     }
 
@@ -446,7 +446,7 @@ extension Reader {
             return true
         }
         item.updatedAt = Date()
-        setPageItem(id: id, to: item, at: nil, actionName: "更改\(item.kind.title)颜色", undoManager: undoManager)
+        setPageItem(id: id, to: item, at: nil, actionName: tr("更改\(item.kind.title)颜色"), undoManager: undoManager)
         return true
     }
 
@@ -461,9 +461,9 @@ extension Reader {
             return
         }
         guard let item = notes?.pageItem(id: id)?.item else { return }
-        setPageItem(id: id, to: nil, at: nil, actionName: "删除\(item.kind.title)", undoManager: undoManager)
+        setPageItem(id: id, to: nil, at: nil, actionName: tr("删除\(item.kind.title)"), undoManager: undoManager)
         if undoManager?.isUndoing != true && undoManager?.isRedoing != true {
-            view.showUndoNotice("已删除\(item.kind.title)") { [weak undoManager] in undoManager?.undo() }
+            view.showUndoNotice(tr("已删除\(item.kind.title)")) { [weak undoManager] in undoManager?.undo() }
         }
     }
 
@@ -525,12 +525,12 @@ final class PageItemEditor: NSObject, NSPopoverDelegate {
         textView.autoresizingMask = [.width]
         textView.textContainer?.containerSize = NSSize(width: 260, height: CGFloat.greatestFiniteMagnitude)
         textView.textContainer?.widthTracksTextView = true
-        textView.placeholderText = "写点什么… ⌘↩ 完成，清空即删除"
+        textView.placeholderText = tr("写点什么… ⌘↩ 完成，清空即删除")
         textView.setAccessibilityLabel(item.kind.title)
         textView.onSubmit = { [weak self] in self?.finish() }
         textView.onCancel = { [weak self] in self?.finish() }
 
-        let title = NSTextField(labelWithString: item.text.isEmpty ? "新\(item.kind.title)" : item.kind.title)
+        let title = NSTextField(labelWithString: item.text.isEmpty ? tr("新\(item.kind.title)") : item.kind.title)
         title.font = NSFont.systemFont(ofSize: 12, weight: .semibold)
         title.textColor = .secondaryLabelColor
         let scroll = NSScrollView()
@@ -626,12 +626,12 @@ extension ReadingView {
     /// 编辑 / 颜色 / 删除 for one sticky note or text box.
     func pageItemMenu(for item: PageItem) -> NSMenu {
         let menu = NSMenu(title: item.kind.title)
-        let edit = menu.addItem(withTitle: "编辑\(item.kind.title)", action: #selector(editPageItemFromMenu(_:)),
+        let edit = menu.addItem(withTitle: tr("编辑\(item.kind.title)"), action: #selector(editPageItemFromMenu(_:)),
                                 keyEquivalent: "")
         edit.target = self
         edit.representedObject = PageItemMenuTarget(id: item.id)
-        let colorItem = menu.addItem(withTitle: "颜色", action: nil, keyEquivalent: "")
-        let colors = NSMenu(title: "颜色")
+        let colorItem = menu.addItem(withTitle: tr("颜色"), action: nil, keyEquivalent: "")
+        let colors = NSMenu(title: tr("颜色"))
         for color in MarkColor.allCases {
             let choice = colors.addItem(withTitle: color.title, action: #selector(recolorPageItemFromMenu(_:)),
                                         keyEquivalent: "")
@@ -642,7 +642,7 @@ extension ReadingView {
         }
         colorItem.submenu = colors
         menu.addItem(.separator())
-        let delete = menu.addItem(withTitle: "删除\(item.kind.title)", action: #selector(deletePageItemFromMenu(_:)),
+        let delete = menu.addItem(withTitle: tr("删除\(item.kind.title)"), action: #selector(deletePageItemFromMenu(_:)),
                                   keyEquivalent: "")
         delete.target = self
         delete.representedObject = PageItemMenuTarget(id: item.id)
@@ -652,7 +652,7 @@ extension ReadingView {
     /// "在这里加便签" and "在这里加文本框" for a right-click on the page.
     func addPageItemMenuItems(pageIndex: Int, pagePoint: CGPoint) -> [NSMenuItem] {
         PageItemKind.allCases.map { kind in
-            let item = NSMenuItem(title: "在这里加\(kind.title)", action: #selector(addPageItemFromMenu(_:)),
+            let item = NSMenuItem(title: tr("在这里加\(kind.title)"), action: #selector(addPageItemFromMenu(_:)),
                                   keyEquivalent: "")
             item.target = self
             item.representedObject = PageSpotMenuTarget(kind: kind, pageIndex: pageIndex, point: pagePoint)

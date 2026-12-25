@@ -41,7 +41,7 @@ final class AIExplainModel {
     /// Host and model shown next to the answer, so it is never mistaken for the dictionary.
     var serviceLabel: String {
         guard let endpoint = settings.endpoint, let model = settings.settings?.model else { return "" }
-        return isLocal ? "本机 · \(model)" : "\(model) · \(endpoint.host ?? "")"
+        return isLocal ? tr("本机 · \(model)") : "\(model) · \(endpoint.host ?? "")"
     }
 
     var host: String { settings.endpoint?.host ?? "" }
@@ -136,7 +136,7 @@ final class AIExplainModel {
         let local = settings.settings?.isLocal ?? false
         guard local || online.isEnabled(.aiExplanation) else { return .off }
         guard let current = settings.settings else {
-            return .needsSetup("还没有设置 AI 服务。打开「AI 解释设置」选本机模型，或填写云端服务和 API key。")
+            return .needsSetup(tr("还没有设置 AI 服务。打开「AI 解释设置」选本机模型，或填写云端服务和 API key。"))
         }
         if current.model.isEmpty { return .needsSetup(AIError.missingModel.message) }
         do {

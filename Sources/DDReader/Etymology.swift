@@ -253,7 +253,7 @@ enum WiktionaryParser {
 /// English etymology from the English Wiktionary. Two small API calls: the
 /// page's section list, then the HTML of each etymology section.
 actor WiktionaryEtymology: EtymologyService {
-    static let sourceLabel = "维基词典 · CC BY-SA 4.0"
+    static var sourceLabel: String { tr("维基词典 · CC BY-SA 4.0") }
 
     private let transport: any WiktionaryTransport
     private var cache: [String: EtymologyLookup] = [:]
@@ -300,7 +300,7 @@ actor WiktionaryEtymology: EtymologyService {
                 "disableeditsection": "1", "disablelimitreport": "1", "disabletoc": "1"
             ]))
             guard let text = try WiktionaryParser.sectionText(from: data) else { continue }
-            parts.append(indexes.count > 1 ? "词源 \(position + 1)：\(text)" : text)
+            parts.append(indexes.count > 1 ? tr("词源 \(position + 1)：\(text)") : text)
         }
         guard !parts.isEmpty else { return .missing }
         return .found(EtymologyEntry(text: parts.joined(separator: "\n\n"),

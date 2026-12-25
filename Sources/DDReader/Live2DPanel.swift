@@ -248,9 +248,9 @@ final class Live2DPanelController: NSWindowController, NSWindowDelegate {
     let expressionPopup = NSPopUpButton()
     let motionPopup = NSPopUpButton()
     let lineField = NSTextField()
-    let speakButton = NSButton(title: "说一句", target: nil, action: nil)
-    let followBox = NSButton(checkboxWithTitle: "视线跟随鼠标", target: nil, action: nil)
-    let readingBox = NSButton(checkboxWithTitle: "跟着阅读反应", target: nil, action: nil)
+    let speakButton = NSButton(title: tr("说一句"), target: nil, action: nil)
+    let followBox = NSButton(checkboxWithTitle: tr("视线跟随鼠标"), target: nil, action: nil)
+    let readingBox = NSButton(checkboxWithTitle: tr("跟着阅读反应"), target: nil, action: nil)
     let statsLabel = NSTextField(wrappingLabelWithString: "")
     let notice = NSTextField(wrappingLabelWithString: "")
     let dragSurface = CompanionDragSurface()
@@ -274,8 +274,8 @@ final class Live2DPanelController: NSWindowController, NSWindowDelegate {
     private static let modelKey = "live2d.model"
     private static let frequencyKey = "live2d.initiative"
     private static let voiceKey = "live2d.voice"
-    private static let languageKey = "live2d.language"
-    private static let hearingKey = "live2d.hearing"
+    static let languageKey = "live2d.language"
+    static let hearingKey = "live2d.hearing"
 
     init(library: Live2DLibrary = Live2DLibrary(), pixels: PixelLibrary = PixelLibrary(), host: NSWindow? = nil, pdfView: PDFView? = nil,
          defaults: UserDefaults = .standard, aiSettings: AISettingsStore = .shared,
@@ -292,7 +292,7 @@ final class Live2DPanelController: NSWindowController, NSWindowDelegate {
         let panel = CompanionPanel(contentRect: NSRect(origin: .zero, size: Self.defaultSize),
                                    styleMask: [.borderless, .nonactivatingPanel],
                                    backing: .buffered, defer: false)
-        panel.title = "读书精灵"
+        panel.title = tr("读书精灵")
         panel.isFloatingPanel = false
         panel.hidesOnDeactivate = false
         panel.becomesKeyOnlyIfNeeded = true
@@ -531,9 +531,9 @@ final class Live2DPanelController: NSWindowController, NSWindowDelegate {
         controls.isHidden = true
 
         notice.font = .systemFont(ofSize: 12)
-        let openButton = NSButton(title: "打开 Live2D 文件夹", target: self, action: #selector(openFolder))
-        let recheckButton = NSButton(title: "重新检查", target: self, action: #selector(recheck))
-        let laterButton = NSButton(title: "先不装", target: self, action: #selector(closeSetup))
+        let openButton = NSButton(title: tr("打开 Live2D 文件夹"), target: self, action: #selector(openFolder))
+        let recheckButton = NSButton(title: tr("重新检查"), target: self, action: #selector(recheck))
+        let laterButton = NSButton(title: tr("先不装"), target: self, action: #selector(closeSetup))
         let setupStack = NSStackView(views: [notice, NSStackView(views: [openButton, recheckButton, laterButton])])
         setupStack.orientation = .vertical
         setupStack.alignment = .leading
@@ -551,8 +551,8 @@ final class Live2DPanelController: NSWindowController, NSWindowDelegate {
         expressionPopup.action = #selector(pickExpression)
         motionPopup.target = self
         motionPopup.action = #selector(pickMotion)
-        lineField.placeholderString = "写一句话念出来，看口型"
-        lineField.stringValue = "今天读到第几页啦？我陪你一起看。"
+        lineField.placeholderString = tr("写一句话念出来，看口型")
+        lineField.stringValue = tr("今天读到第几页啦？我陪你一起看。")
         lineField.target = self
         lineField.action = #selector(speakLine)
         speakButton.target = self
@@ -561,7 +561,7 @@ final class Live2DPanelController: NSWindowController, NSWindowDelegate {
         followBox.state = .on
         followBox.target = self
         followBox.action = #selector(toggleFollow)
-        let collapse = NSButton(title: "收起", target: self, action: #selector(toggleControls))
+        let collapse = NSButton(title: tr("收起"), target: self, action: #selector(toggleControls))
         collapse.bezelStyle = .inline
         statsLabel.font = .monospacedDigitSystemFont(ofSize: 10, weight: .regular)
         statsLabel.textColor = Theme.textSecondary
@@ -575,7 +575,7 @@ final class Live2DPanelController: NSWindowController, NSWindowDelegate {
         let spacer = NSView()
         spacer.setContentHuggingPriority(.defaultLow, for: .horizontal)
         let toggles = NSStackView(views: [followBox, readingBox, spacer, collapse])
-        let stack = NSStackView(views: [row("角色", modelPopup), row("表情", expressionPopup), row("动作", motionPopup),
+        let stack = NSStackView(views: [row(tr("角色"), modelPopup), row(tr("表情"), expressionPopup), row(tr("动作"), motionPopup),
                                         NSStackView(views: [lineField, speakButton]), toggles, statsLabel])
         stack.orientation = .vertical
         stack.alignment = .leading
@@ -621,15 +621,15 @@ final class Live2DPanelController: NSWindowController, NSWindowDelegate {
 
     /// Right-click menu on the character.
     private func companionMenu() -> NSMenu {
-        let menu = NSMenu(title: "读书精灵")
+        let menu = NSMenu(title: tr("读书精灵"))
         func add(_ title: String, _ action: Selector, on: Bool? = nil) {
             let item = menu.addItem(withTitle: title, action: action, keyEquivalent: "")
             item.target = self
             if let on { item.state = on ? .on : .off }
         }
-        add("和精灵说话…", #selector(talkFromMenu))
-        let talkItem = menu.addItem(withTitle: "主动搭话", action: nil, keyEquivalent: "")
-        let talkMenu = NSMenu(title: "主动搭话")
+        add(tr("和精灵说话…"), #selector(talkFromMenu))
+        let talkItem = menu.addItem(withTitle: tr("主动搭话"), action: nil, keyEquivalent: "")
+        let talkMenu = NSMenu(title: tr("主动搭话"))
         for frequency in CompanionInitiative.Frequency.allCases {
             let item = talkMenu.addItem(withTitle: frequency.title, action: #selector(pickFrequency(_:)), keyEquivalent: "")
             item.target = self
@@ -637,24 +637,24 @@ final class Live2DPanelController: NSWindowController, NSWindowDelegate {
             item.state = initiative.frequency == frequency ? .on : .off
         }
         talkItem.submenu = talkMenu
-        let hint = menu.addItem(withTitle: "按住精灵或按住 ⌥空格 说话", action: nil, keyEquivalent: "")
+        let hint = menu.addItem(withTitle: tr("按住精灵或按住 ⌥空格 说话"), action: nil, keyEquivalent: "")
         hint.isEnabled = false
-        let voiceItem = menu.addItem(withTitle: "声音和语言", action: nil, keyEquivalent: "")
+        let voiceItem = menu.addItem(withTitle: tr("声音和语言"), action: nil, keyEquivalent: "")
         voiceItem.submenu = voiceMenu()
         if lastExchange != nil {
-            add("复制精灵刚才的话", #selector(copyLastLine))
-            add("把精灵刚才的话存为笔记", #selector(saveLastLineAsNote))
-            if onAskAssistant != nil { add("让DD助手细说", #selector(askAssistantAboutLastLine)) }
+            add(tr("复制精灵刚才的话"), #selector(copyLastLine))
+            add(tr("把精灵刚才的话存为笔记"), #selector(saveLastLineAsNote))
+            if onAskAssistant != nil { add(tr("让DD助手细说"), #selector(askAssistantAboutLastLine)) }
         }
-        if !history.isEmpty { add("忘掉刚才的对话", #selector(forgetChat)) }
-        if onOpenMemory != nil { add("关于你的记忆…", #selector(openMemory)) }
+        if !history.isEmpty { add(tr("忘掉刚才的对话"), #selector(forgetChat)) }
+        if onOpenMemory != nil { add(tr("关于你的记忆…"), #selector(openMemory)) }
         menu.addItem(.separator())
-        add(controls.isHidden ? "显示控制栏" : "收起控制栏", #selector(toggleControls))
-        add("视线跟随鼠标", #selector(toggleFollowFromMenu), on: followBox.state == .on)
-        add("跟着阅读反应", #selector(toggleReadingFromMenu), on: readingBox.state == .on)
+        add(controls.isHidden ? tr("显示控制栏") : tr("收起控制栏"), #selector(toggleControls))
+        add(tr("视线跟随鼠标"), #selector(toggleFollowFromMenu), on: followBox.state == .on)
+        add(tr("跟着阅读反应"), #selector(toggleReadingFromMenu), on: readingBox.state == .on)
         if modelPopup.numberOfItems > 1 {
-            let item = menu.addItem(withTitle: "换角色", action: nil, keyEquivalent: "")
-            let sub = NSMenu(title: "换角色")
+            let item = menu.addItem(withTitle: tr("换角色"), action: nil, keyEquivalent: "")
+            let sub = NSMenu(title: tr("换角色"))
             for entry in modelPopup.itemArray {
                 let choice = sub.addItem(withTitle: entry.title, action: #selector(pickModelFromMenu(_:)), keyEquivalent: "")
                 choice.target = self
@@ -663,11 +663,11 @@ final class Live2DPanelController: NSWindowController, NSWindowDelegate {
             }
             item.submenu = sub
         }
-        add("打开像素角色文件夹", #selector(openPixelFolder))
-        if !library.isInstalled { add("怎么装 Live2D 角色…", #selector(openSetup)) }
+        add(tr("打开像素角色文件夹"), #selector(openPixelFolder))
+        if !library.isInstalled { add(tr("怎么装 Live2D 角色…"), #selector(openSetup)) }
         menu.addItem(.separator())
-        add("放回阅读窗口右下角", #selector(resetPlacement))
-        add("隐藏精灵", #selector(hideFromMenu))
+        add(tr("放回阅读窗口右下角"), #selector(resetPlacement))
+        add(tr("隐藏精灵"), #selector(hideFromMenu))
         return menu
     }
 
@@ -681,12 +681,12 @@ final class Live2DPanelController: NSWindowController, NSWindowDelegate {
         let missing = library.missingRuntime
         let live2DReady = missing.isEmpty && !models.isEmpty
         if live2DReady { showingSetup = false }
-        var lines = ["还没装好 Live2D。",
-                     "1. 到 Live2D 官网下载「Cubism SDK for Web」，在那里阅读并接受它的许可。",
-                     "2. 解压后在终端运行：Scripts/setup-live2d.sh <SDK 文件夹>",
-                     "3. 回到这里按「重新检查」。"]
-        if !missing.isEmpty { lines.append("缺少：" + missing.joined(separator: "、")) }
-        else if models.isEmpty { lines.append("没有找到模型（models 文件夹里应有 *.model3.json）。") }
+        var lines = [tr("还没装好 Live2D。"),
+                     tr("1. 到 Live2D 官网下载「Cubism SDK for Web」，在那里阅读并接受它的许可。"),
+                     tr("2. 解压后在终端运行：Scripts/setup-live2d.sh <SDK 文件夹>"),
+                     tr("3. 回到这里按「重新检查」。")]
+        if !missing.isEmpty { lines.append(tr("缺少：\(listed(missing))")) }
+        else if models.isEmpty { lines.append(tr("没有找到模型（models 文件夹里应有 *.model3.json）。")) }
         notice.stringValue = lines.joined(separator: "\n")
         var choices: [(title: String, character: CompanionCharacter)] = []
         if live2DReady { choices += models.map { (title: $0.name, character: CompanionCharacter.live2D($0.name)) } }
@@ -758,7 +758,7 @@ final class Live2DPanelController: NSWindowController, NSWindowDelegate {
         case "fps":
             fps = message["value"] as? Int ?? 0
         case "error":
-            lastError = message["message"] as? String ?? "未知错误"
+            lastError = message["message"] as? String ?? tr("未知错误")
             if controls.isHidden { toggleControls() }
         case "log":
             NSLog("Live2D: %@", message["message"] as? String ?? "")
@@ -770,14 +770,14 @@ final class Live2DPanelController: NSWindowController, NSWindowDelegate {
 
     private func fill(expressions: [String], motions: [String: Int]) {
         expressionPopup.removeAllItems()
-        expressionPopup.addItem(withTitle: "默认")
+        expressionPopup.addItem(withTitle: tr("默认"))
         expressionPopup.addItems(withTitles: expressions)
         expressionPopup.isEnabled = !expressions.isEmpty
         motionPopup.removeAllItems()
-        motionPopup.addItem(withTitle: "随机待机")
+        motionPopup.addItem(withTitle: tr("随机待机"))
         for group in motions.keys.sorted() {
             for index in 0..<(motions[group] ?? 0) {
-                let item = NSMenuItem(title: "\(group.isEmpty ? "动作" : group) \(index + 1)", action: nil, keyEquivalent: "")
+                let item = NSMenuItem(title: "\(group.isEmpty ? tr("动作") : group) \(index + 1)", action: nil, keyEquivalent: "")
                 item.representedObject = [group, String(index)]
                 motionPopup.menu?.addItem(item)
             }
@@ -807,7 +807,7 @@ final class Live2DPanelController: NSWindowController, NSWindowDelegate {
             pixelStage.isHidden = false
             mood = PetMood()
             nextFlourish = Self.flourishTime(after: Date())
-            lastError = pixelStage.load(character) ? nil : "读不出「\(character.title)」的像素图（idle.png）"
+            lastError = pixelStage.load(character) ? nil : tr("读不出「\(character.title)」的像素图（idle.png）")
             arrangeStage()
             // Pets and the other characters start at different sizes.
             if isShown, host != nil { place() }
@@ -850,7 +850,7 @@ final class Live2DPanelController: NSWindowController, NSWindowDelegate {
     /// The pixel character's cycles, in the motion picker.
     private func fillPixelMotions() {
         motionPopup.removeAllItems()
-        motionPopup.addItem(withTitle: "站着")
+        motionPopup.addItem(withTitle: tr("站着"))
         for cycle in pixelStage.cycles where cycle != .idle {
             let item = NSMenuItem(title: cycle.title, action: nil, keyEquivalent: "")
             item.representedObject = cycle.rawValue
@@ -1006,11 +1006,11 @@ final class Live2DPanelController: NSWindowController, NSWindowDelegate {
     }
 
     private var language: CompanionLanguage {
-        CompanionLanguage(rawValue: defaults.string(forKey: Self.languageKey) ?? "") ?? .chinese
+        CompanionLanguage(rawValue: defaults.string(forKey: Self.languageKey) ?? "") ?? .firstChoice
     }
 
     private var hearing: CompanionHearing {
-        CompanionHearing(rawValue: defaults.string(forKey: Self.hearingKey) ?? "") ?? .chinese
+        CompanionHearing(rawValue: defaults.string(forKey: Self.hearingKey) ?? "") ?? .firstChoice
     }
 
     private var persona: CompanionPersona {
@@ -1058,7 +1058,7 @@ final class Live2DPanelController: NSWindowController, NSWindowDelegate {
     }
 
     /// What 问精灵 asks when the reader just presses Enter.
-    static let selectionQuestion = "选中的这段在讲什么？"
+    static var selectionQuestion: String { tr("选中的这段在讲什么？") }
 
     /// From 问精灵 in the lookup bar: talk about the selected text.
     func askAboutSelection() {
@@ -1078,7 +1078,7 @@ final class Live2DPanelController: NSWindowController, NSWindowDelegate {
     // MARK: Voice
 
     private func voiceMenu() -> NSMenu {
-        let menu = NSMenu(title: "声音和语言")
+        let menu = NSMenu(title: tr("声音和语言"))
         func section(_ title: String) {
             let item = menu.addItem(withTitle: title, action: nil, keyEquivalent: "")
             item.isEnabled = false
@@ -1090,23 +1090,23 @@ final class Live2DPanelController: NSWindowController, NSWindowDelegate {
             item.state = on ? .on : .off
             item.indentationLevel = 1
         }
-        section("精灵的声音")
+        section(tr("精灵的声音"))
         for mode in CompanionVoiceMode.allCases {
             choice(mode.title, #selector(pickVoiceMode(_:)), mode.rawValue, on: mode == voiceMode)
         }
-        section("精灵说的语言")
+        section(tr("精灵说的语言"))
         for option in CompanionLanguage.allCases {
             choice(option.title, #selector(pickLanguage(_:)), option.rawValue, on: option == language)
         }
-        section("你说的语言（按住说话时）")
+        section(tr("你说的语言（按住说话时）"))
         for option in CompanionHearing.allCases {
             choice(option.title, #selector(pickHearing(_:)), option.rawValue, on: option == hearing)
         }
         menu.addItem(.separator())
-        let edit = menu.addItem(withTitle: "编辑声线设置…", action: #selector(editVoices), keyEquivalent: "")
+        let edit = menu.addItem(withTitle: tr("编辑声线设置…"), action: #selector(editVoices), keyEquivalent: "")
         edit.target = self
         if !voice.lastCredit.isEmpty {
-            let last = menu.addItem(withTitle: "上一句的声音：\(voice.lastCredit)", action: nil, keyEquivalent: "")
+            let last = menu.addItem(withTitle: tr("上一句的声音：\(voice.lastCredit)"), action: nil, keyEquivalent: "")
             last.isEnabled = false
         }
         return menu
@@ -1138,7 +1138,7 @@ final class Live2DPanelController: NSWindowController, NSWindowDelegate {
             let textEdit = URL(fileURLWithPath: "/System/Applications/TextEdit.app")
             NSWorkspace.shared.open([file], withApplicationAt: textEdit, configuration: NSWorkspace.OpenConfiguration())
         } catch {
-            if let panel = window { bubble.say("声线设置文件建不出来：\(error.localizedDescription)", parent: panel, typing: false) }
+            if let panel = window { bubble.say(tr("声线设置文件建不出来：\(error.localizedDescription)"), parent: panel, typing: false) }
         }
     }
 
@@ -1197,7 +1197,7 @@ final class Live2DPanelController: NSWindowController, NSWindowDelegate {
         listener.stop { [weak self] text in
             guard let self, let panel = self.window else { return }
             if text.isEmpty {
-                self.bubble.say("没听清，再说一次？", parent: panel, typing: false)
+                self.bubble.say(tr("没听清，再说一次？"), parent: panel, typing: false)
             } else {
                 self.bubble.hide()
                 self.send(text)
@@ -1230,16 +1230,14 @@ final class Live2DPanelController: NSWindowController, NSWindowDelegate {
 
     /// 记住…: the reader's own words, kept as they are.
     private func remember(_ words: String) {
-        let japanese = language == .japanese
         switch memory.add(words, author: .reader) {
         case let .saved(item):
             noted = [UserMemoryStore.Learned(item: item)]
-            say(memory.lastSaveFailed ? (japanese ? "ディスクに書けなかったから、終了すると忘れちゃう。" : "没能写到硬盘上，退出后这条会丢。")
-                : (japanese ? "うん、覚えておくね。" : "好，我记住了。"))
+            say((memory.lastSaveFailed ? CompanionLine.notWritten : .remembered).words(in: language))
         case .known:
-            say(japanese ? "それはもう覚えているよ。" : "这个我已经记着啦。")
+            say(CompanionLine.known.words(in: language))
         case let .refused(reason):
-            say("\(reason)，所以我没有记。")
+            say(tr("\(reason)，所以我没有记。"))
         }
     }
 
@@ -1261,13 +1259,13 @@ final class Live2DPanelController: NSWindowController, NSWindowDelegate {
     }
 
     private static func rows(_ notes: [UserMemoryStore.Learned]) -> [CompanionBubble.Extras.Note] {
-        notes.prefix(CompanionBubble.noteRows).map { .init(text: "记下了：" + $0.item.text) }
+        notes.prefix(CompanionBubble.noteRows).map { .init(text: tr("记下了：\(CompanionLearning.shown($0.item))")) }
     }
 
     private func undoNote(_ row: Int) {
         guard shownNotes.indices.contains(row), extras.notes.indices.contains(row), extras.notes[row].canUndo else { return }
         memory.undo(shownNotes[row])
-        extras.notes[row] = .init(text: "已撤销，没有记", canUndo: false)
+        extras.notes[row] = .init(text: tr("已撤销，没有记"), canUndo: false)
         bubble.show(extras)
     }
 
@@ -1296,8 +1294,8 @@ final class Live2DPanelController: NSWindowController, NSWindowDelegate {
     private func lineMenu() -> NSMenu? {
         // Only on her reply itself, not on an error or a line she said without the model.
         guard let exchange = lastExchange, bubble.currentLine.hasPrefix(exchange.answer) else { return nil }
-        let menu = NSMenu(title: "精灵的话")
-        for (title, action) in [("复制", #selector(copyLastLine)), ("存为笔记", #selector(saveLastLineAsNote))] {
+        let menu = NSMenu(title: tr("精灵的话"))
+        for (title, action) in [(tr("复制"), #selector(copyLastLine)), (tr("存为笔记"), #selector(saveLastLineAsNote))] {
             menu.addItem(withTitle: title, action: action, keyEquivalent: "").target = self
         }
         return menu
@@ -1318,19 +1316,19 @@ final class Live2DPanelController: NSWindowController, NSWindowDelegate {
     @objc private func saveLastLineAsNote() {
         guard let exchange = lastExchange else { return }
         guard let reader, reader.notes != nil, let fingerprint = reader.currentFingerprint else {
-            say("现在存不了笔记呢，先打开一本书吧。")
+            say(tr("现在存不了笔记呢，先打开一本书吧。"))
             return
         }
         guard exchange.documentFingerprint == fingerprint else {
-            reader.view.showNotice("换了一本书，这句存不回原来那本了")
+            reader.view.showNotice(tr("换了一本书，这句存不回原来那本了"))
             return
         }
         guard let source = exchange.source ?? reader.pageOpeningSnapshot(pageIndex: exchange.pageIndex) else {
-            reader.view.showNotice("这一页没有文字，没法存成笔记")
+            reader.view.showNotice(tr("这一页没有文字，没法存成笔记"))
             return
         }
         if reader.saveNote(from: source, thought: exchange.noteThought, translation: nil, translationSource: nil) != nil {
-            reader.view.showNotice("已存为笔记")
+            reader.view.showNotice(tr("已存为笔记"), success: true)
         }
     }
 
@@ -1377,14 +1375,14 @@ final class Live2DPanelController: NSWindowController, NSWindowDelegate {
     /// online switch, because chatting sends the page.
     private func brain() -> Brain {
         guard let endpoint = aiSettings.endpoint, let model = aiSettings.settings?.model else {
-            return .unavailable("我还不能聊天哦。在「DD Reader › AI 解释设置」里配一个模型就好，本机的 Ollama 也可以。")
+            return .unavailable(tr("我还不能聊天哦。在「DD Reader › AI 解释设置」里配一个模型就好，本机的 Ollama 也可以。"))
         }
         if AIEndpoint.isLocal(endpoint) { return .ready(endpoint: endpoint, model: model, key: nil) }
         guard online.isEnabled(.readingCompanion) else {
-            return .unavailable("要用云端模型和我聊天，先在「DD Reader › 联网功能」里打开「\(OnlineFeature.readingCompanion.title)」。")
+            return .unavailable(tr("要用云端模型和我聊天，先在「DD Reader › 联网功能」里打开「\(OnlineFeature.readingCompanion.title)」。"))
         }
         guard let key = try? keys.loadKey(account: AIEndpoint.keyAccount(for: endpoint)), !key.isEmpty else {
-            return .unavailable("云端服务还没有 API key，在「AI 解释设置」里填一下吧。")
+            return .unavailable(tr("云端服务还没有 API key，在「AI 解释设置」里填一下吧。"))
         }
         return .ready(endpoint: endpoint, model: model, key: key)
     }
@@ -1486,7 +1484,7 @@ final class Live2DPanelController: NSWindowController, NSWindowDelegate {
             history.append(ChatTurn(role: .assistant, text: line))
             history = Array(history.suffix(CompanionPrompt.historyLimit * 2))
             initiative.spoke(at: Date())
-            lastExchange = CompanionExchange(question: userLine, answer: line, speaker: asked.persona.name,
+            lastExchange = CompanionExchange(question: userLine, answer: line, speaker: asked.persona.shownName,
                                              documentFingerprint: asked.fingerprint, pageIndex: asked.pageIndex,
                                              source: asked.source, stopped: stopped, plainAnswer: asked.persona.plain(line))
             if asked.nudge?.isGreeting == true { playTapMotion(petCycle: .wave) }
@@ -1505,7 +1503,7 @@ final class Live2DPanelController: NSWindowController, NSWindowDelegate {
             }
             let message = (error as? AIError)?.message ?? AIError.malformed.message
             mood.troubledUntil = Date().addingTimeInterval(Self.troubleTime)
-            say("呜，我这边出错了：\(message)")
+            say(tr("呜，我这边出错了：\(message)"))
         }
     }
 
@@ -1526,14 +1524,15 @@ final class Live2DPanelController: NSWindowController, NSWindowDelegate {
             return
         }
         let model = selectedCharacter?.personaKey ?? ""
-        if typed, self.voice.waits(mode: mode, line: line, model: model), bubble.mode != .thinking {
+        if typed, self.voice.waits(mode: mode, line: line, model: model, latin: language.latin), bubble.mode != .thinking {
             bubble.think(parent: panel)
         } else if !typed {
             bubble.say(line, parent: panel, typing: false, extras: extras)
         }
         let voice = self.voice
+        let latin = language.latin
         voiceTask = Task { [weak self] in
-            let rendition = await voice.render(line, model: model, mode: mode)
+            let rendition = await voice.render(line, model: model, mode: mode, latin: latin)
             guard !Task.isCancelled, let self, let panel = self.window else {
                 if case let .parts(parts, _) = rendition { voice.stop(parts) }
                 return
@@ -1678,21 +1677,21 @@ final class Live2DPanelController: NSWindowController, NSWindowDelegate {
         guard !controls.isHidden else { return }
         if let lastError {
             statsLabel.textColor = Theme.statusRed
-            statsLabel.stringValue = "出错：\(lastError)"
+            statsLabel.stringValue = tr("出错：\(lastError)")
             return
         }
         statsLabel.textColor = Theme.textSecondary
         if pixelActive, case let .pixel(id)? = selectedCharacter {
             let own = Self.footprint(of: getpid()).map { ByteCountFormatter.string(fromByteCount: Int64($0), countStyle: .memory) } ?? "?"
             let builtIn = pixelCharacters.first { $0.id == id }?.isBuiltIn == true
-            statsLabel.stringValue = "像素角色 · \(pixelStage.isPet ? "宠物" : "侧面角色") · \(builtIn ? "自带的图" : "自己的图")\n内存：本程序 \(own)"
+            statsLabel.stringValue = tr("像素角色 · \(pixelStage.isPet ? tr("宠物") : tr("侧面角色")) · \(builtIn ? tr("自带的图") : tr("自己的图"))\n内存：本程序 \(own)")
             return
         }
         let model = models.first { $0.name == selectedCharacter?.personaKey }
         let size = ByteCountFormatter.string(fromByteCount: model?.bytes ?? 0, countStyle: .file)
         let own = Self.footprint(of: getpid()).map { ByteCountFormatter.string(fromByteCount: Int64($0), countStyle: .memory) } ?? "?"
         let web = webContentPID().flatMap(Self.footprint(of:)).map { ByteCountFormatter.string(fromByteCount: Int64($0), countStyle: .memory) } ?? "?"
-        statsLabel.stringValue = "帧率 \(fps) · 加载 \(loadMs) ms · 贴图 \(textures) 张 · 模型 \(size)\n内存：本程序 \(own) · 网页进程 \(web)（显卡进程另算）"
+        statsLabel.stringValue = tr("帧率 \(fps) · 加载 \(loadMs) ms · 贴图 \(textures) 张 · 模型 \(size)\n内存：本程序 \(own) · 网页进程 \(web)（显卡进程另算）")
     }
 
     /// Prototype measurement only: WebKit does not publish the page's process id.

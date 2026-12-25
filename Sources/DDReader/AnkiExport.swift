@@ -3,8 +3,18 @@ import Foundation
 // MARK: - Settings
 
 struct AnkiExportSettings: Codable, Equatable, Sendable {
-    static let defaultDeckName = "DD Reader 生词"
-    static let fileName = "DD Reader 生词卡.txt"
+    static var defaultDeckName: String { tr("DD Reader 生词") }
+    static var fileName: String { tr("DD Reader 生词卡.txt") }
+
+    /// The file for one book's words, or for all of them. A folder that already holds the file under
+    /// its name in another language keeps that one, so an export never leaves a second copy.
+    static func fileName(forBook title: String? = nil, in folder: URL?, files: FileManager = .default) -> String {
+        func name() -> String { title.map(AnkiExporter.fileName(forBook:)) ?? fileName }
+        let now = name()
+        guard let folder else { return now }
+        let names = [now] + AppLanguage.allCases.map { AppLanguage.$forNow.withValue($0) { name() } }
+        return names.first { files.fileExists(atPath: folder.appendingPathComponent($0).path) } ?? now
+    }
 
     /// The folder the card file is written to.
     var folderPath: String?
@@ -88,10 +98,10 @@ enum AnkiExportError: Error, Equatable, LocalizedError {
 
     var errorDescription: String? {
         switch self {
-        case .noFolderChosen: "还没选生词卡文件存放的文件夹。"
-        case let .folderMissing(path): "找不到生词卡文件夹：\(path)。可能被移动或改名了，请重新选择。"
-        case .nothingToExport: "还没有查过的词。在书里查词后，查到释义的单词和短语会自动记下来。"
-        case let .writeFailed(reason): "写入失败：\(reason)"
+        case .noFolderChosen: tr("还没选生词卡文件存放的文件夹。")
+        case let .folderMissing(path): tr("找不到生词卡文件夹：\(path)。可能被移动或改名了，请重新选择。")
+        case .nothingToExport: tr("还没有查过的词。在书里查词后，查到释义的单词和短语会自动记下来。")
+        case let .writeFailed(reason): tr("写入失败：\(reason)")
         }
     }
 }
@@ -198,21 +208,21 @@ enum AnkiCards {
             guard !text.isEmpty else { continue }
             var credit = escape(etymology.source)
             if let link = etymology.link, let url = URL(string: link), url.scheme == "https" {
-                credit += " · <a href='\(escape(link))'>原页面</a>"
+                credit += " · <a href='\(escape(link))'>\(tr("原页面"))</a>"
             }
-            parts.append("<div><b>词源</b><br>\(escapeLines(text))</div>"
+            parts.append("<div><b>\(tr("词源"))</b><br>\(escapeLines(text))</div>"
                          + "<div style='color:#999;font-size:0.8em'>\(credit)</div>")
         }
         let others = entry.contexts.dropFirst().filter { !$0.sentence.isEmpty }
         if !others.isEmpty {
             let lines = others.map { context in
                 highlighted(sentence: context.sentence, surface: context.surface, term: entry.term)
-                    + " <span style='color:#999'>（\(escape(context.bookTitle)) · \(escape(context.pageDisplay))）</span>"
+                    + " <span style='color:#999'>\(tr("（\(escape(context.bookTitle)) · \(escape(context.pageDisplay))）"))</span>"
             }
-            parts.append("<div><b>其他例句</b><br>" + lines.joined(separator: "<br>") + "</div>")
+            parts.append("<div><b>\(tr("其他例句"))</b><br>" + lines.joined(separator: "<br>") + "</div>")
         }
         if let context = entry.contexts.first {
-            parts.append("<div style='color:#999;font-size:0.8em'>出自《\(escape(context.bookTitle))》\(escape(context.pageDisplay))</div>")
+            parts.append("<div style='color:#999;font-size:0.8em'>\(tr("出自《\(escape(context.bookTitle))》\(escape(context.pageDisplay))"))</div>")
         }
         return parts.joined(separator: "<hr>")
     }
@@ -257,7 +267,7 @@ enum AnkiCards {
             "#separator:tab",
             "#html:true",
             "#deck:\(deckName)",
-            "#columns:GUID\t正面\t背面\t标签",
+            "#columns:GUID\t" + [tr("正面"), tr("背面"), tr("标签")].joined(separator: "\t"),
             "#guid column:1",
             "#tags column:4"
         ]
@@ -277,7 +287,7 @@ struct AnkiExporter: NoteExportTarget {
     var name: String { "Anki" }
 
     func export(_ entries: [VocabularyEntry]) throws -> NoteExportResult {
-        try export(entries, fileName: AnkiExportSettings.fileName)
+        try export(entries, fileName: AnkiExportSettings.fileName(in: settings.folderURL, files: fileManager))
     }
 
     func export(_ entries: [VocabularyEntry], fileName: String) throws -> NoteExportResult {
@@ -300,6 +310,6 @@ struct AnkiExporter: NoteExportTarget {
 
     /// "DD Reader 生词卡 · 书名.txt" for one book's words.
     static func fileName(forBook title: String) -> String {
-        "DD Reader 生词卡 · \(ObsidianMarkdown.safeName(title)).txt"
+        tr("DD Reader 生词卡 · \(ObsidianMarkdown.safeName(title)).txt")
     }
 }

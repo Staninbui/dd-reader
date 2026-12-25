@@ -11,11 +11,11 @@ final class ReaderHUD: FloatingSurface {
     let totalLabel = NSTextField(labelWithString: "")
     let printedLabel = NSTextField(labelWithString: "")
     let scaleLabel = NSTextField(labelWithString: "")
-    let smallerButton = IconButton(symbol: "minus", label: "缩小")
-    let largerButton = IconButton(symbol: "plus", label: "放大")
-    let fitButton = PillButton(title: "适合宽度", target: nil, action: nil)
+    let smallerButton = IconButton(symbol: "minus", label: tr("缩小"))
+    let largerButton = IconButton(symbol: "plus", label: tr("放大"))
+    let fitButton = PillButton(title: tr("适合宽度"), target: nil, action: nil)
 
-    private let fileLabel = NSTextField(labelWithString: "文件页")
+    private let fileLabel = NSTextField(labelWithString: tr("文件页"))
     private let divider = SurfaceView(fill: Theme.divider)
     private let stack = NSStackView()
 
@@ -28,7 +28,7 @@ final class ReaderHUD: FloatingSurface {
         scaleLabel.textColor = .labelColor
         scaleLabel.alignment = .center
         printedLabel.lineBreakMode = .byTruncatingTail
-        printedLabel.toolTip = "PDF 提供的印刷页标签，可能与文件页序号不同"
+        printedLabel.toolTip = tr("PDF 提供的印刷页标签，可能与文件页序号不同")
         printedLabel.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
 
         pageField.isBordered = false
@@ -37,8 +37,8 @@ final class ReaderHUD: FloatingSurface {
         pageField.usesSingleLineMode = true
         pageField.alignment = .center
         pageField.font = .monospacedDigitSystemFont(ofSize: 12, weight: .semibold)
-        pageField.toolTip = "输入文件页序号并按回车跳转 ⌘G"
-        pageField.setAccessibilityLabel("页码")
+        pageField.toolTip = tr("输入文件页序号并按回车跳转 ⌘G")
+        pageField.setAccessibilityLabel(tr("页码"))
         let pageWell = SurfaceView(fill: Theme.insetSurface, radius: 6)
         pageWell.embed(pageField, insets: NSEdgeInsets(top: 2, left: 2, bottom: 2, right: 2))
 
@@ -46,8 +46,8 @@ final class ReaderHUD: FloatingSurface {
         fitButton.controlSize = .small
         fitButton.restyle()
         fitButton.contentTintColor = .labelColor
-        fitButton.toolTip = "适合宽度"
-        fitButton.setAccessibilityLabel("适合宽度")
+        fitButton.toolTip = tr("适合宽度")
+        fitButton.setAccessibilityLabel(tr("适合宽度"))
 
         stack.setViews([fileLabel, pageWell, totalLabel, printedLabel, divider,
                         smallerButton, scaleLabel, largerButton, fitButton], in: .leading)
@@ -77,7 +77,7 @@ final class ReaderHUD: FloatingSurface {
             fileLabel.isHidden = level >= 1
             printedLabel.isHidden = level >= 1 || printedLabel.stringValue.isEmpty
             fitButton.imagePosition = level >= 2 ? .imageOnly : .noImage
-            if level >= 2 { fitButton.image = Theme.symbol("arrow.left.and.right", "适合宽度", size: 11) }
+            if level >= 2 { fitButton.image = Theme.symbol("arrow.left.and.right", tr("适合宽度"), size: 11) }
             stack.layoutSubtreeIfNeeded()
             width = ceil(stack.fittingSize.width) + 24
             if width <= available { break }

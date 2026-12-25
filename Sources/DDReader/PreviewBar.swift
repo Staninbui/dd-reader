@@ -5,12 +5,12 @@ final class PreviewBar: NSStackView, NSTextFieldDelegate {
     private let original = NSTextField(labelWithString: "")
     private let query = NSTextField()
     private let location = NSTextField(labelWithString: "")
-    private let preview = NSButton(title: "预览选区", target: nil, action: nil)
-    private let expand = NSButton(title: "整句", target: nil, action: nil)
-    let highlightButton = PillButton(title: "高亮", target: nil, action: nil)
-    let noteButton = PillButton(title: "记一笔", target: nil, action: nil)
-    let askButton = PillButton(title: "问精灵", target: nil, action: nil)
-    let assistantButton = PillButton(title: "问DD助手", target: nil, action: nil)
+    private let preview = NSButton(title: tr("预览选区"), target: nil, action: nil)
+    private let expand = NSButton(title: tr("整句"), target: nil, action: nil)
+    let highlightButton = PillButton(title: tr("高亮"), target: nil, action: nil)
+    let noteButton = PillButton(title: tr("记一笔", "按钮"), target: nil, action: nil)
+    let askButton = PillButton(title: tr("问精灵", "按钮"), target: nil, action: nil)
+    let assistantButton = PillButton(title: tr("问DD助手", "按钮"), target: nil, action: nil)
     /// Opens DD助手 with the selection. Set by the app.
     var onAskAssistant: (() -> Void)?
     /// Opens the companion's box about the selected text. Set by the app.
@@ -18,8 +18,8 @@ final class PreviewBar: NSStackView, NSTextFieldDelegate {
     private let queryRow = NSStackView()
     private let noteActionRow = NSStackView()
     private let rangeRow = NSStackView()
-    private let pin = IconButton(symbol: "sidebar.right", label: "固定到右侧栏")
-    private let close = IconButton(symbol: "xmark", label: "关闭查询")
+    private let pin = IconButton(symbol: "sidebar.right", label: tr("固定到右侧栏"))
+    private let close = IconButton(symbol: "xmark", label: tr("关闭查询"))
     private let hint = NSTextField(wrappingLabelWithString: "")
     private let translationRow: TranslationBar
     private let dictionaryRow: DictionaryBar
@@ -47,7 +47,7 @@ final class PreviewBar: NSStackView, NSTextFieldDelegate {
             + (hint.isHidden ? 0 : 34)
             + noteComposer.extraHeight
     }
-    private let edges = NSSegmentedControl(labels: ["起点 ←", "起点 →", "终点 ←", "终点 →"],
+    private let edges = NSSegmentedControl(labels: [tr("起点 ←"), tr("起点 →"), tr("终点 ←"), tr("终点 →")],
                                           trackingMode: .momentary, target: nil, action: nil)
     private weak var reader: Reader?
     private var locationPill: NSView?
@@ -88,35 +88,35 @@ final class PreviewBar: NSStackView, NSTextFieldDelegate {
         original.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
         location.font = .monospacedDigitSystemFont(ofSize: 12, weight: .medium)
         location.textColor = Theme.textSecondary
-        query.setAccessibilityLabel("查询文本")
-        query.placeholderString = "修正后按回车查词"
+        query.setAccessibilityLabel(tr("查询文本"))
+        query.placeholderString = tr("修正后按回车查词")
         query.delegate = self
         query.target = self
         query.action = #selector(finishEditing)
         query.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
         expand.target = self
         expand.action = #selector(toggleSentence)
-        expand.toolTip = "扩展到同栏整句，或恢复最初的选区"
+        expand.toolTip = tr("扩展到同栏整句，或恢复最初的选区")
         highlightButton.target = self
         highlightButton.action = #selector(highlightClicked)
-        highlightButton.toolTip = "按上次的样式标记选区 ⇧⌘H，右键可换颜色、下划线或删除线"
+        highlightButton.toolTip = tr("按上次的样式标记选区 ⇧⌘H，右键可换颜色、下划线或删除线")
         highlightButton.menu = Self.markKindMenu()
-        highlightButton.setAccessibilityLabel("高亮")
+        highlightButton.setAccessibilityLabel(tr("高亮"))
         noteButton.target = self
         noteButton.action = #selector(noteClicked)
-        noteButton.toolTip = "摘录或写下想法 ⇧⌘N"
-        noteButton.setAccessibilityLabel("记一笔")
+        noteButton.toolTip = tr("摘录或写下想法 ⇧⌘N")
+        noteButton.setAccessibilityLabel(tr("记一笔"))
         askButton.target = self
         askButton.action = #selector(askClicked)
-        askButton.toolTip = "把选中的文字带去问读书精灵"
-        askButton.setAccessibilityLabel("问精灵")
+        askButton.toolTip = tr("把选中的文字带去问读书精灵")
+        askButton.setAccessibilityLabel(tr("问精灵"))
         assistantButton.target = self
         assistantButton.action = #selector(askAssistantClicked)
-        assistantButton.toolTip = "带着选中的文字打开DD助手"
-        assistantButton.setAccessibilityLabel("问DD助手")
+        assistantButton.toolTip = tr("带着选中的文字打开DD助手")
+        assistantButton.setAccessibilityLabel(tr("问DD助手"))
         edges.target = self
         edges.action = #selector(moveBoundary)
-        edges.setAccessibilityLabel("逐词调整范围")
+        edges.setAccessibilityLabel(tr("逐词调整范围"))
         edges.isHidden = true
         let locationPill = SurfaceView(fill: Theme.insetSurface, radius: 8)
         locationPill.embed(location, insets: NSEdgeInsets(top: 1, left: 6, bottom: 1, right: 6))
@@ -127,7 +127,7 @@ final class PreviewBar: NSStackView, NSTextFieldDelegate {
         for item in [highlightButton, noteButton, askButton, assistantButton, NSView()] { noteActionRow.addArrangedSubview(item) }
         noteActionRow.spacing = 6
         noteActionRow.isHidden = true
-        // In a narrow sidebar the last button gives way instead of being cut in half.
+        // In a very narrow sidebar the last button gives way instead of being cut in half.
         noteActionRow.setVisibilityPriority(.detachOnlyIfNecessary, for: assistantButton)
         noteActionRow.setClippingResistancePriority(.defaultLow, for: .horizontal)
         for item in [edges, preview] { rangeRow.addArrangedSubview(item) }
@@ -140,7 +140,8 @@ final class PreviewBar: NSStackView, NSTextFieldDelegate {
         askButton.tint = Theme.statusGreen
         askButton.restyle(symbol: "bubble.left.and.text.bubble.right")
         assistantButton.tint = Theme.statusBlue
-        assistantButton.restyle()
+        assistantButton.restyle(symbol: "text.bubble")
+        assistantButton.imagePosition = .noImage
         // The note editor opens right under 记一笔, above the reference rows, and takes the
         // spare height while it is open; the dictionary, translation and AI rows stay below.
         for row in [sourceRow, hint, queryRow, noteActionRow, noteComposer, rangeRow, dictionaryRow, translationRow, aiRow] {
@@ -163,7 +164,7 @@ final class PreviewBar: NSStackView, NSTextFieldDelegate {
             guard let self, let reader = self.reader else { return }
             if reader.saveNote(from: snapshot, thought: thought,
                                translation: translation, translationSource: source) != nil {
-                reader.view.showNotice("已保存笔记")
+                reader.view.showNotice(tr("已保存笔记"), success: true)
             }
             self.refreshNoteButtonTitle(for: snapshot)
             self.window?.makeFirstResponder(reader.view)
@@ -183,6 +184,28 @@ final class PreviewBar: NSStackView, NSTextFieldDelegate {
 
     required init?(coder: NSCoder) { fatalError("Programmatic view") }
 
+    override func layout() {
+        shortenActions()
+        super.layout()
+    }
+
+    /// Where the row is too narrow for its words, the two 问 buttons go down to their pictures.
+    /// English and Japanese need that sooner than Chinese.
+    private func shortenActions() {
+        let buttons = [highlightButton, noteButton, askButton, assistantButton].filter { !$0.isHidden }
+        let titles = buttons.reduce(0) { width, button in
+            width + ceil((button.title as NSString).size(withAttributes: [.font: button.font ?? .systemFont(ofSize: 11)]).width)
+        }
+        // 18 is the padding of a pill, 17 its picture; the last button has no picture beside its words.
+        let wanted = titles + CGFloat(buttons.count) * 35 - (assistantButton.isHidden ? 0 : 17)
+            + noteActionRow.spacing * CGFloat(buttons.count)
+        let short = bounds.width > 0 && wanted > bounds.width
+        guard short != (askButton.imagePosition == .imageOnly) else { return }
+        askButton.imagePosition = short ? .imageOnly : .imageLeading
+        assistantButton.imagePosition = short ? .imageOnly : .noImage
+        for button in [askButton, assistantButton] { button.invalidateIntrinsicContentSize() }
+    }
+
     /// The dictionary may fill the sidebar only while no note is being written.
     private func relayout() {
         dictionaryRow.fillsSpace = pinned && noteComposer.isHidden
@@ -190,7 +213,7 @@ final class PreviewBar: NSStackView, NSTextFieldDelegate {
     }
 
     private func updatePin() {
-        let label = pinned ? "切换为浮窗" : "固定到右侧栏"
+        let label = pinned ? tr("切换为浮窗") : tr("固定到右侧栏")
         pin.title = label
         pin.toolTip = label
         pin.setAccessibilityLabel(label)
@@ -199,7 +222,7 @@ final class PreviewBar: NSStackView, NSTextFieldDelegate {
 
     /// Right-click menu of the 高亮 button; items go up the responder chain to ReadingWindow.
     static func markKindMenu() -> NSMenu {
-        let menu = NSMenu(title: "标记选区为")
+        let menu = NSMenu(title: tr("标记选区为"))
         for kind in MarkKind.menuChoices {
             let item = menu.addItem(withTitle: kind.title, action: #selector(ReadingWindow.markSelectionAs(_:)), keyEquivalent: "")
             item.representedObject = kind.token
@@ -254,10 +277,10 @@ final class PreviewBar: NSStackView, NSTextFieldDelegate {
 
     private func refreshNoteButtonTitle(for snapshot: SelectionSnapshot?) {
         guard let snapshot, let reader, reader.draft(for: snapshot) != nil else {
-            noteButton.title = "记一笔"
+            noteButton.title = tr("记一笔", "按钮")
             return
         }
-        noteButton.title = "继续草稿"
+        noteButton.title = tr("继续草稿", "按钮")
     }
 
     @objc func togglePin() {
@@ -333,7 +356,7 @@ final class PreviewBar: NSStackView, NSTextFieldDelegate {
             sentence = VocabularyContext.sentence(in: page.string ?? "", around: first.range)
         }
         let name = reader.notes?.documents[fingerprint]?.displayName
-            ?? reader.currentURL?.lastPathComponent ?? "未命名文档"
+            ?? reader.currentURL?.lastPathComponent ?? tr("未命名文档")
         return WordContext(documentFingerprint: fingerprint,
                            bookTitle: NotionNoteSendPayload.strippedBookName(from: name),
                            pageIndex: first.pageIndex, pageLabel: page.label, sentence: sentence,
@@ -365,7 +388,7 @@ final class PreviewBar: NSStackView, NSTextFieldDelegate {
             relayout()
         }
         hint.isHidden = result != nil && message.isEmpty && result?.needsReview != true
-        hint.stringValue = message + (result?.needsReview == true ? " 请核对断词" : "")
+        hint.stringValue = message + (result?.needsReview == true ? tr(" 请核对断词") : "")
         queryRow.isHidden = result == nil
         // 问精灵 needs no notes store, so the row shows whenever something is selected.
         noteActionRow.isHidden = result == nil || (reader?.notes == nil && onAskCompanion == nil && onAskAssistant == nil)
@@ -390,8 +413,8 @@ final class PreviewBar: NSStackView, NSTextFieldDelegate {
             }
             refreshNoteButtonTitle(for: snap)
         }
-        expand.title = scope == nil ? "整句" : "恢复选区"
-        preview.title = scope == nil ? "预览选区" : "确认范围"
+        expand.title = scope == nil ? tr("整句") : tr("恢复选区")
+        preview.title = scope == nil ? tr("预览选区") : tr("确认范围")
         preview.isHidden = scope == nil || !pending
         if let scope {
             for index in 0..<4 {
@@ -425,27 +448,27 @@ final class PreviewBar: NSStackView, NSTextFieldDelegate {
         original.toolTip = result?.raw
         location.toolTip = result?.lines.map { line in
             let r = line.bounds
-            return "第 \(line.pageIndex + 1) 页  \(NSStringFromRange(line.range))  " +
+            return tr("第 \(line.pageIndex + 1) 页  \(NSStringFromRange(line.range))  ") +
                 String(format: "x %.1f  y %.1f  w %.1f  h %.1f", r.minX, r.minY, r.width, r.height)
         }.joined(separator: "\n")
         guard let result, let first = result.lines.first else {
             let help: String = switch reader?.mode {
-            case .column: "拖选同栏正文，松开预览。跨栏请切换到「自由选区」"
-            case .free: "允许跨栏拖选，切回「同栏查询」恢复锁栏"
-            default: "双击或长按左键查词，拖选松手即查询，Esc 取消。按住 ⌥ 悬停取词，⌥ 拖选锁定同栏"
+            case .column: tr("拖选同栏正文，松开预览。跨栏请切换到「自由选区」")
+            case .free: tr("允许跨栏拖选，切回「同栏查询」恢复锁栏")
+            default: tr("双击或长按左键查词，拖选松手即查询，Esc 取消。按住 ⌥ 悬停取词，⌥ 拖选锁定同栏")
             }
-            original.stringValue = "查询"
+            original.stringValue = tr("查询")
             hint.stringValue = message.isEmpty ? help : message
             location.stringValue = ""
             return
         }
-        original.stringValue = "原文  " + result.lines.map(\.source).joined(separator: " ↵ ")
+        original.stringValue = tr("原文  ") + result.lines.map(\.source).joined(separator: " ↵ ")
         if let last = result.lines.last, last.pageIndex != first.pageIndex {
             let low = min(first.pageIndex, last.pageIndex) + 1
             let high = max(first.pageIndex, last.pageIndex) + 1
-            location.stringValue = "第 \(low)–\(high) 页  ·  \(result.lines.count) 行"
+            location.stringValue = tr("第 \(low)–\(high) 页  ·  \(result.lines.count) 行")
         } else {
-            location.stringValue = "第 \(first.pageIndex + 1) 页  ·  \(result.lines.count) 行"
+            location.stringValue = tr("第 \(first.pageIndex + 1) 页  ·  \(result.lines.count) 行")
         }
     }
 }

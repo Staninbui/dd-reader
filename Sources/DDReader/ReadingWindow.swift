@@ -116,7 +116,7 @@ final class ReadingWindow: NSWindow {
             finish(.cancelled)
             // Same answer as a click: say why nothing was picked, e.g. on punctuation.
             reader.dismissPreview()
-            reader.onPreview?(nil, "此处没有可提取的词")
+            reader.onPreview?(nil, tr("此处没有可提取的词"))
             return
         }
         column.prepareSlide()
@@ -221,9 +221,9 @@ final class ReadingWindow: NSWindow {
             if word.selectionsByLine().contains(where: { $0.bounds(for: column.page).contains(local) }) {
                 highlight(word, message: "", finished: up)
             } else if case let .selected(selection, limited) = column.select(to: local) {
-                highlight(selection, message: limited ? "已限制在起始栏正文" : "", finished: up)
+                highlight(selection, message: limited ? tr("已限制在起始栏正文") : "", finished: up)
             } else {
-                highlight(word, message: "栏位不明确，请确认选区", finished: up)
+                highlight(word, message: tr("栏位不明确，请确认选区"), finished: up)
             }
         }
         return true
@@ -305,7 +305,7 @@ final class ReadingWindow: NSWindow {
     @objc func highlightSelection() {
         guard let reader, reader.view.document != nil else { return }
         if let mark = reader.highlightCurrentSelection(undoManager: undoManager) {
-            reader.view.showNotice(mark.kind.style == .highlight ? "已高亮选区" : "已给选区加\(mark.kind.title)")
+            reader.view.showNotice(mark.kind.style == .highlight ? tr("已高亮选区") : tr("已给选区加\(mark.kind.title)"), success: true)
         }
     }
 
@@ -370,7 +370,7 @@ final class ReadingWindow: NSWindow {
         guard let editor = firstResponder as? NSTextView else { return false }
         if workspace?.searchBar.isEditing(editor) == true { return false }
         if let delegate = editor.delegate as? NSView,
-           delegate.accessibilityLabel() == "页码" { return false }
+           delegate === workspace?.hud?.pageField { return false }
         return true
     }
 

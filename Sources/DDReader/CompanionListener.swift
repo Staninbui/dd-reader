@@ -38,17 +38,17 @@ final class CompanionListener {
     nonisolated static func message(for failure: Failure) -> String {
         switch failure {
         case .notBundled:
-            "要用麦克风，请用 Scripts/run.sh 启动 DD Reader，这样系统才会问你要不要给麦克风权限。"
+            tr("要用麦克风，请用 Scripts/run.sh 启动 DD Reader，这样系统才会问你要不要给麦克风权限。")
         case .speechDenied:
-            "没有语音识别权限。可以在「系统设置 › 隐私与安全性 › 语音识别」里允许 DD Reader。"
+            tr("没有语音识别权限。可以在「系统设置 › 隐私与安全性 › 语音识别」里允许 DD Reader。")
         case .microphoneDenied:
-            "没有麦克风权限。可以在「系统设置 › 隐私与安全性 › 麦克风」里允许 DD Reader。"
+            tr("没有麦克风权限。可以在「系统设置 › 隐私与安全性 › 麦克风」里允许 DD Reader。")
         case .unavailable:
-            "语音识别现在用不了，过一会儿再试试？"
+            tr("语音识别现在用不了，过一会儿再试试？")
         case let .notOnDevice(language):
-            "这台 Mac 还不能离线识别\(language)。在「系统设置 › 键盘 › 听写」里打开听写并加上这个语言，下载好再试。"
+            tr("这台 Mac 还不能离线识别\(language)。在「系统设置 › 键盘 › 听写」里打开听写并加上这个语言，下载好再试。")
         case .microphone:
-            "打不开麦克风，看看是不是被别的应用占用了。"
+            tr("打不开麦克风，看看是不是被别的应用占用了。")
         }
     }
 

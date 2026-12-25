@@ -3,9 +3,9 @@ import PDFKit
 final class OutlineSidebar: NSView, NSOutlineViewDataSource, NSOutlineViewDelegate {
     let tree = NSOutlineView()
     private let scroll = NSScrollView()
-    private let title = NSTextField(labelWithString: "目录")
-    private let empty = NSTextField(labelWithString: "此 PDF 没有目录")
-    private let emptyIcon = NSImageView(image: Theme.symbol("list.bullet.indent", "无目录", size: 22, weight: .regular))
+    private let title = NSTextField(labelWithString: tr("目录"))
+    private let empty = NSTextField(labelWithString: tr("此 PDF 没有目录"))
+    private let emptyIcon = NSImageView(image: Theme.symbol("list.bullet.indent", tr("无目录"), size: 22, weight: .regular))
     private let reader: Reader
     private weak var document: PDFDocument?
     private var root: PDFOutline?
@@ -35,7 +35,7 @@ final class OutlineSidebar: NSView, NSOutlineViewDataSource, NSOutlineViewDelega
         tree.target = self
         tree.action = #selector(choose)
         tree.backgroundColor = .clear
-        tree.setAccessibilityLabel("PDF 目录")
+        tree.setAccessibilityLabel(tr("PDF 目录"))
         scroll.drawsBackground = false
         scroll.hasVerticalScroller = true
         scroll.autohidesScrollers = true
@@ -124,7 +124,7 @@ final class OutlineSidebar: NSView, NSOutlineViewDataSource, NSOutlineViewDelega
     }
 
     func outlineView(_ outlineView: NSOutlineView, viewFor tableColumn: NSTableColumn?, item: Any) -> NSView? {
-        let text = (item as? PDFOutline)?.label ?? "未命名章节"
+        let text = (item as? PDFOutline)?.label ?? tr("未命名章节")
         let label = NSTextField(labelWithString: text)
         label.lineBreakMode = .byTruncatingTail
         label.font = .systemFont(ofSize: 12.5)

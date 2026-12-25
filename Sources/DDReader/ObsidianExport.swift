@@ -50,15 +50,15 @@ enum NoteExportError: Error, Equatable, LocalizedError {
     var errorDescription: String? {
         switch self {
         case .noFolderChosen:
-            return "还没选 Obsidian 库文件夹。"
+            return tr("还没选 Obsidian 库文件夹。")
         case let .folderMissing(path):
-            return "找不到 Obsidian 库文件夹：\(path)。可能被移动或改名了，请重新选择。"
+            return tr("找不到 Obsidian 库文件夹：\(path)。可能被移动或改名了，请重新选择。")
         case .nothingToExport:
-            return "这本书还没有笔记。"
+            return tr("这本书还没有笔记。")
         case let .noFreeFileName(name):
-            return "库里已经有很多叫「\(name)」的文件，没有找到可用的文件名。"
+            return tr("库里已经有很多叫「\(name)」的文件，没有找到可用的文件名。")
         case let .writeFailed(reason):
-            return "写入失败：\(reason)"
+            return tr("写入失败：\(reason)")
         }
     }
 }
@@ -191,7 +191,7 @@ enum ObsidianMarkdown {
     /// A file or folder name that is safe on macOS and in Obsidian links: no path
     /// separators, none of the characters Obsidian refuses in note names (# ^ [ ] |),
     /// no leading dot, at most 120 characters.
-    static func safeName(_ raw: String, fallback: String = "未命名文档") -> String {
+    static func safeName(_ raw: String, fallback: String = tr("未命名文档")) -> String {
         let banned: Set<Character> = ["/", "\\", ":", "*", "?", "\"", "<", ">", "|", "#", "^", "[", "]"]
         var name = String(raw.map { banned.contains($0) || $0.isNewline || $0 == "\t" ? " " : $0 })
         while name.contains("  ") { name = name.replacingOccurrences(of: "  ", with: " ") }
@@ -228,7 +228,7 @@ enum ObsidianMarkdown {
     /// The block DD Reader owns, markers included.
     static func notesBlock(for book: NoteExportBook, includeTranslation: Bool) -> String {
         var lines = [startMarker(fingerprint: book.fingerprint),
-                     "%% 这一段由 DD Reader 导出，再次导出时会整段替换。写在结束标记之外的内容会保留。 %%",
+                     tr("%% 这一段由 DD Reader 导出，再次导出时会整段替换。写在结束标记之外的内容会保留。 %%"),
                      ""]
         for note in book.notes {
             lines.append(contentsOf: noteLines(note, includeTranslation: includeTranslation))
@@ -236,12 +236,12 @@ enum ObsidianMarkdown {
         }
         let items = book.writtenPageItems
         if !items.isEmpty {
-            lines.append("### 便签和文本框")
+            lines.append(tr("### 便签和文本框"))
             lines.append("")
             for item in items {
                 let text = item.text.components(separatedBy: .newlines)
                     .map { $0.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty }.joined(separator: " ")
-                lines.append("- PDF 第 \(item.pageIndex + 1) 页 · \(item.kind.title)：\(text)")
+                lines.append(tr("- PDF 第 \(item.pageIndex + 1) 页 · \(item.kind.title)：\(text)"))
             }
             lines.append("")
         }
@@ -269,8 +269,8 @@ enum ObsidianMarkdown {
         }
         if includeTranslation,
            let translation = note.translation?.trimmingCharacters(in: .whitespacesAndNewlines), !translation.isEmpty {
-            let source = note.translationSource.map { oneLine($0) }.flatMap { $0.isEmpty ? nil : "（\($0)）" } ?? ""
-            lines.append("**译文**\(source)：\(oneLine(translation))")
+            let source = note.translationSource.map { oneLine($0) }.flatMap { $0.isEmpty ? nil : tr("（\(tr(stored: $0))）") } ?? ""
+            lines.append(tr("**译文**\(source)：\(oneLine(translation))"))
             lines.append("")
         }
         // On its own line after a blank line, Obsidian attaches the id to the block above.
@@ -392,7 +392,7 @@ extension NoteStore {
         let items = pageItems(for: fingerprint)
         guard !bookNotes.isEmpty || items.contains(where: { !$0.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }) else { return nil }
         let meta = documents[fingerprint]
-        let rawTitle = meta?.displayName ?? bookNotes.first?.documentTitle ?? "未命名文档"
+        let rawTitle = meta?.displayName ?? bookNotes.first?.documentTitle ?? tr("未命名文档")
         return NoteExportBook(fingerprint: fingerprint,
                               title: NotionNoteSendPayload.strippedBookName(from: rawTitle),
                               pageCount: meta?.pageCount ?? bookNotes.first?.pageCount ?? 1,

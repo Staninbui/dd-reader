@@ -4,32 +4,58 @@ import Foundation
 enum CompanionLanguage: String, CaseIterable, Sendable {
     case chinese = "zh"
     case japanese = "ja"
+    case english = "en"
 
     var title: String {
         switch self {
-        case .chinese: "中文"
-        case .japanese: "日本語"
+        case .chinese: "中文" // kept: each language is named in itself
+        case .japanese: "日本語" // kept
+        case .english: "English"
         }
     }
+
+    /// Until the reader picks one, she speaks the language of the menus.
+    static var firstChoice: CompanionLanguage {
+        switch AppLanguage.current {
+        case .simplified, .traditional: .chinese
+        case .japanese: .japanese
+        case .english: .english
+        }
+    }
+
+    /// What a line in Latin letters is read as while she speaks this language: English when she
+    /// speaks it or the app's own messages are in it.
+    var latin: CompanionLanguage { self == .english || AppLanguage.current == .english ? .english : .chinese }
 
     /// The macOS voice used when no engine of her own is running.
     var systemVoice: String {
         switch self {
         case .chinese: "zh-CN"
         case .japanese: "ja-JP"
+        case .english: "en-US"
         }
     }
 
     /// The line in her instructions that sets the language of her replies.
     var promptRule: String {
         switch self {
-        case .chinese: "用简体中文。原文是英文时，术语保留英文。"
+        // kept: begin, for the model
+        case .chinese:
+            AppLanguage.current == .traditional ? "用繁体中文，用词照台湾的习惯。原文是英文时，术语保留英文。" : "用简体中文。原文是英文时，术语保留英文。"
         case .japanese: "用自然的日语口语回答，适合朗读，不要用罗马字。原文是英文时，术语保留英文。"
+        case .english: "用自然的英语口语回答，适合朗读，不要夹中文。"
+        // kept: end
         }
     }
 
-    /// What a line is written in: any kana makes it Japanese.
-    static func detect(_ text: String) -> CompanionLanguage {
+    /// What a line is written in: any kana makes it Japanese. `latin` is what a line without
+    /// Chinese or Japanese is; an English line may quote a few characters of the book.
+    static func detect(_ text: String, latin: CompanionLanguage = .chinese) -> CompanionLanguage {
+        if latin == .english {
+            let wide = text.unicodeScalars.filter { LanguageDetector.isCJK($0) }.count
+            let letters = text.unicodeScalars.filter { $0.properties.isAlphabetic }.count - wide
+            if letters > wide * 3 { return .english }
+        }
         let kana = text.unicodeScalars.contains { (0x3040...0x30FF).contains($0.value) || (0x31F0...0x31FF).contains($0.value) }
         return kana ? .japanese : .chinese
     }
@@ -43,9 +69,18 @@ enum CompanionHearing: String, CaseIterable, Sendable {
 
     var title: String {
         switch self {
-        case .chinese: "中文"
-        case .japanese: "日本語"
+        case .chinese: "中文" // kept: each language is named in itself
+        case .japanese: "日本語" // kept
         case .english: "English"
+        }
+    }
+
+    /// Until the reader picks one, she listens for the language of the menus.
+    static var firstChoice: CompanionHearing {
+        switch AppLanguage.current {
+        case .simplified, .traditional: .chinese
+        case .japanese: .japanese
+        case .english: .english
         }
     }
 }
@@ -58,9 +93,9 @@ enum CompanionVoiceMode: String, CaseIterable, Sendable {
 
     var title: String {
         switch self {
-        case .off: "不出声"
-        case .system: "系统语音"
-        case .character: "角色声线（在本机生成，没装就用系统语音）"
+        case .off: tr("不出声")
+        case .system: tr("系统语音")
+        case .character: tr("角色声线（在本机生成，没装就用系统语音）")
         }
     }
 }
@@ -75,6 +110,7 @@ struct CompanionVoiceProfile: Equatable, Sendable {
     let rate: Float
 
     static func forModel(_ model: String) -> CompanionVoiceProfile {
+        // kept: begin, VOICEVOX's own names
         switch model.lowercased() {
         case "hiyori": CompanionVoiceProfile(voicevoxSpeaker: "春日部つむぎ", voicevoxStyle: "ノーマル", pitch: 1.35, rate: 0.53)
         case "mao": CompanionVoiceProfile(voicevoxSpeaker: "四国めたん", voicevoxStyle: "ツンツン", pitch: 1.25, rate: 0.5)
@@ -88,6 +124,7 @@ struct CompanionVoiceProfile: Equatable, Sendable {
         case "doctor": CompanionVoiceProfile(voicevoxSpeaker: "ちび式じい", voicevoxStyle: "ノーマル", pitch: 0.75, rate: 0.45)
         default: CompanionVoiceProfile(voicevoxSpeaker: "ずんだもん", voicevoxStyle: "ノーマル", pitch: 1.2, rate: 0.5)
         }
+        // kept: end
     }
 }
 
@@ -463,6 +500,8 @@ final class CompanionVoice {
             switch language {
             case .chinese: return first + sovits + [.system]
             case .japanese: return first + [.voicevox] + sovits + [.system]
+            // Her own voices were made for Chinese and Japanese only.
+            case .english: return sovits + [.system]
             }
         }
     }
@@ -480,18 +519,18 @@ final class CompanionVoice {
     func stop(_ parts: CompanionVoiceParts) { own.cancel(parts.id) }
 
     /// True when the first engine has to make the sound first, so the line takes a moment to arrive.
-    func waits(mode: CompanionVoiceMode, line: String, model: String) -> Bool {
+    func waits(mode: CompanionVoiceMode, line: String, model: String, latin: CompanionLanguage = .chinese) -> Bool {
         let settings = CompanionVoiceSettings.load(from: settingsURL)
-        let language = CompanionLanguage.detect(line)
+        let language = CompanionLanguage.detect(line, latin: latin)
         let plan = Self.plan(mode: mode, language: language, character: settings.character(model),
                              own: own.folder.speaks(model, language))
         return plan.first.map { $0 != .system && !isResting($0) } ?? false
     }
 
-    func render(_ line: String, model: String, mode: CompanionVoiceMode) async -> Rendition {
+    func render(_ line: String, model: String, mode: CompanionVoiceMode, latin: CompanionLanguage = .chinese) async -> Rendition {
         let settings = CompanionVoiceSettings.load(from: settingsURL)
         let character = settings.character(model)
-        let language = CompanionLanguage.detect(line)
+        let language = CompanionLanguage.detect(line, latin: latin)
         let profile = CompanionVoiceProfile.forModel(model)
         let plan = Self.plan(mode: mode, language: language, character: character,
                              own: own.folder.speaks(model, language))
@@ -501,7 +540,7 @@ final class CompanionVoice {
             case .own:
                 if let parts = await ownVoice(line, model: model, language: language) { return parts }
             case .system:
-                lastCredit = "系统语音"
+                lastCredit = tr("系统语音")
                 return .system(language: language.systemVoice, pitch: profile.pitch, rate: profile.rate)
             case .voicevox:
                 guard let base = settings.voicevoxEndpoint else { continue }
@@ -525,14 +564,15 @@ final class CompanionVoice {
     }
 
     private func ownVoice(_ line: String, model: String, language: CompanionLanguage) async -> Rendition? {
-        let (id, sound) = own.say(line, voice: model, language: language)
+        // Her voice learned from Simplified text, and the lines kept ready are in it.
+        let (id, sound) = own.say(language == .chinese ? Script.simplified(line) : line, voice: model, language: language)
         do {
             guard let first = try await Self.first(of: sound) else {
                 // No sound and no error: the line was called off.
                 if Task.isCancelled { own.cancel(id) } else { failed(.own, CompanionVoiceError.badAudio) }
                 return nil
             }
-            lastCredit = "角色自己的声音（本机生成）"
+            lastCredit = tr("角色自己的声音（本机生成）")
             let expected = max(first.duration, Double(line.count) / (language == .japanese ? 7 : 4.5))
             return .parts(CompanionVoiceParts(id: id, first: first, rest: sound, expected: expected), credit: lastCredit)
         } catch {

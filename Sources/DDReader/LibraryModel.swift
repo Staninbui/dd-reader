@@ -6,9 +6,9 @@ enum LibraryKind: String, Codable, CaseIterable, Sendable {
 
     var title: String {
         switch self {
-        case .book: "书籍"
-        case .paper: "论文"
-        case .other: "资料"
+        case .book: tr("书籍")
+        case .paper: tr("论文")
+        case .other: tr("资料")
         }
     }
 
@@ -92,7 +92,7 @@ struct LibraryItem: Codable, Equatable, Identifiable, Sendable {
     var authorLine: String {
         let names = shownAuthors
         guard names.count > 3 else { return names.joined(separator: ", ") }
-        return names.prefix(3).joined(separator: ", ") + " 等"
+        return tr("\(names.prefix(3).joined(separator: ", ")) 等")
     }
 
     var progress: LibraryProgress {
@@ -174,7 +174,7 @@ enum LibraryShelf: Hashable, Sendable {
 
     var title: String {
         switch self {
-        case .all: "全部"
+        case .all: tr("全部")
         case let .kind(kind): kind.title
         case let .collection(name): name
         }
@@ -187,10 +187,10 @@ enum LibraryFilter: String, CaseIterable, Sendable {
 
     var title: String {
         switch self {
-        case .reading: "在读"
-        case .unread: "未读"
-        case .finished: "读完了"
-        case .noted: "有笔记"
+        case .reading: tr("在读")
+        case .unread: tr("未读")
+        case .finished: tr("读完了")
+        case .noted: tr("有笔记")
         }
     }
 
@@ -218,11 +218,11 @@ enum LibrarySort: String, CaseIterable, Sendable {
 
     var label: String {
         switch self {
-        case .recent: "最近阅读"
-        case .added: "最近添加"
-        case .title: "标题"
-        case .author: "作者"
-        case .year: "年份（新的在前）"
+        case .recent: tr("最近阅读")
+        case .added: tr("最近添加")
+        case .title: tr("标题")
+        case .author: tr("作者")
+        case .year: tr("年份（新的在前）")
         }
     }
 }
@@ -230,7 +230,16 @@ enum LibrarySort: String, CaseIterable, Sendable {
 /// Why a file was found, when its title and authors don't already show it.
 struct LibraryHit: Equatable, Sendable {
     enum Source: String, Sendable {
-        case notes = "你的笔记", text = "前几页", fileName = "文件名", collection = "合集"
+        case notes, text, fileName, collection
+
+        var title: String {
+            switch self {
+            case .notes: tr("你的笔记")
+            case .text: tr("前几页")
+            case .fileName: tr("文件名")
+            case .collection: tr("合集")
+            }
+        }
     }
     let source: Source
     let snippet: String

@@ -57,25 +57,25 @@ final class LibrarySidebar: NSView {
             row.onClick = { [weak self] in self?.onShelf?(shelf) }
             return row
         }
-        rows.append(Row(header: "书库"))
+        rows.append(Row(header: tr("书库")))
         rows.append(shelf(.all, "square.grid.2x2"))
         for kind in LibraryKind.allCases { rows.append(shelf(.kind(kind), kind.symbol)) }
-        rows.append(Row(header: "进度"))
+        rows.append(Row(header: tr("进度")))
         for filter in LibraryFilter.allCases {
             let chosen = query.filter == filter
             let row = Row(title: filter.title, symbol: filter.symbol, count: result.filterCounts[filter] ?? 0, chosen: chosen)
-            row.toolTip = chosen ? "再点一次取消" : nil
+            row.toolTip = chosen ? tr("再点一次取消") : nil
             row.onClick = { [weak self] in self?.onFilter?(chosen ? nil : filter) }
             rows.append(row)
         }
-        rows.append(Row(header: "合集"))
+        rows.append(Row(header: tr("合集")))
         for name in collections {
             let row = shelf(.collection(name), "folder")
             row.menuProvider = { [weak self] in self?.collectionMenu?(name) }
             row.toolTip = name
             rows.append(row)
         }
-        let add = Row(title: "新建合集…", symbol: "plus", count: nil, chosen: false)
+        let add = Row(title: tr("新建合集…"), symbol: "plus", count: nil, chosen: false)
         add.onClick = { [weak self] in self?.onNewCollection?() }
         rows.append(add)
 
@@ -126,7 +126,7 @@ final class LibrarySidebar: NSView {
             super.init(frame: .zero)
             setAccessibilityElement(true)
             setAccessibilityRole(isHeader ? .staticText : .button)
-            setAccessibilityLabel(count.map { "\(title)，\($0) 个" } ?? title)
+            setAccessibilityLabel(count.map { tr("\(title)，\($0) 个") } ?? title)
             setAccessibilitySelected(chosen)
         }
 

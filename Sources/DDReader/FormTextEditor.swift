@@ -76,7 +76,7 @@ final class FormTextEditor: NSObject, NSTextViewDelegate {
         textView.textContainer?.heightTracksTextView = false
         textView.alignment = field.alignment
         textView.takesNewlines = field.isMultiline && field.bounds.height >= 20
-        textView.setAccessibilityLabel("表单填写格")
+        textView.setAccessibilityLabel(tr("表单填写格"))
         textView.delegate = self
         textView.onMove = { [weak self] backwards in self?.move(backwards) }
         textView.onSubmit = { [weak self] in self?.finish() }
@@ -108,7 +108,7 @@ final class FormTextEditor: NSObject, NSTextViewDelegate {
         let onScreen = view.convert(field.bounds, from: page)
         let scale = sqrt(onScreen.width * onScreen.height / (field.bounds.width * field.bounds.height))
         let text = textView.string
-        let sample = text.isEmpty ? (field.textStyle.japanese ? "あ" : "0") : text
+        let sample = text.isEmpty ? (field.textStyle.japanese ? "あ" : "0") : text // kept: measured
         let onPage = FormFieldText.fontSize(for: sample, style: field.textStyle, in: field.bounds)
         // Marked text belongs to the input method; changing its font would end the composition.
         if !textView.hasMarkedText() {
@@ -265,7 +265,7 @@ extension Reader {
             target.setFormText(old, key: key, undoManager: undoManager)
         }
         if undoManager?.isUndoing != true && undoManager?.isRedoing != true {
-            undoManager?.setActionName("填写表单")
+            undoManager?.setActionName(tr("填写表单"))
         }
     }
 }

@@ -37,7 +37,7 @@ final class FormDocumentDelegate: NSObject, PDFDocumentDelegate {
 /// PDFKit creates these itself, so the class must not have stored properties.
 final class FormFieldAnnotation: PDFAnnotation {
     /// Marks what a written copy keeps beside a field. See `FormFilling.keepValues`.
-    static let keptPrefix = "DD Reader："
+    static let keptPrefix = "DD Reader：" // kept: written into files
 
     private var characteristics: PDFAppearanceCharacteristics? {
         value(forAnnotationKey: .widgetAppearanceDictionary) as? PDFAppearanceCharacteristics
@@ -337,12 +337,17 @@ enum FormFilling {
     /// "Form（已填写）.pdf" next to the original, numbered when that is the open file itself.
     static func suggestedFileName(for url: URL) -> String {
         let base = url.deletingPathExtension().lastPathComponent
-        guard let range = base.range(of: "（已填写", options: .backwards), base.hasSuffix("）") else {
-            return "\(base)（已填写）.pdf"
+        let first = tr("\(base)（已填写）.pdf")
+        // Any of the languages may have named the file.
+        for language in AppLanguage.allCases {
+            let mark = AppLanguage.$forNow.withValue(language) { tr("（已填写）") }
+            guard let last = mark.last, base.last == last,
+                  let range = base.range(of: String(mark.dropLast()), options: .backwards) else { continue }
+            let number = base[range.upperBound...].dropLast().trimmingCharacters(in: .whitespaces)
+            guard number.isEmpty || Int(number) != nil else { continue }
+            return tr("\(String(base[..<range.lowerBound]))（已填写 \((Int(number) ?? 1) + 1)）.pdf")
         }
-        let number = base[range.upperBound...].dropLast().trimmingCharacters(in: .whitespaces)
-        guard number.isEmpty || Int(number) != nil else { return "\(base)（已填写）.pdf" }
-        return "\(base[..<range.lowerBound])（已填写 \((Int(number) ?? 1) + 1)）.pdf"
+        return first
     }
 
     /// Writes a copy of `source` with `values` filled in. The original is never written, and the
@@ -385,11 +390,11 @@ enum FormSaveError: LocalizedError, Equatable {
 
     var errorDescription: String? {
         switch self {
-        case .nothingToSave: "表单还没有填写或改动。"
-        case .wouldOverwriteOriginal: "不能存到打开的这个文件上，它会保持不变。请换一个文件名。"
-        case let .cannotOpen(name): "没能重新打开「\(name)」，文件可能已被移动或删除。填写的内容还在窗口里。"
-        case .valuesLost: "存下来的文件里有内容和你填的不一样，所以没有保留那个文件。填写的内容还在窗口里。"
-        case let .writeFailed(name): "没能写入「\(name)」，请确认文件夹可写、磁盘有空间。填写的内容还在窗口里。"
+        case .nothingToSave: tr("表单还没有填写或改动。")
+        case .wouldOverwriteOriginal: tr("不能存到打开的这个文件上，它会保持不变。请换一个文件名。")
+        case let .cannotOpen(name): tr("没能重新打开「\(name)」，文件可能已被移动或删除。填写的内容还在窗口里。")
+        case .valuesLost: tr("存下来的文件里有内容和你填的不一样，所以没有保留那个文件。填写的内容还在窗口里。")
+        case let .writeFailed(name): tr("没能写入「\(name)」，请确认文件夹可写、磁盘有空间。填写的内容还在窗口里。")
         }
     }
 }
@@ -473,8 +478,8 @@ final class FormSaveController: NSObject {
         panel.canCreateDirectories = true
         panel.directoryURL = url.deletingLastPathComponent()
         panel.nameFieldStringValue = FormFilling.suggestedFileName(for: url)
-        panel.prompt = "存储"
-        panel.message = "把填好的表单存成一份新的 PDF，空白的原文件不会改动。之后再按 ⌘S 会直接更新这一份。"
+        panel.prompt = tr("存储")
+        panel.message = tr("把填好的表单存成一份新的 PDF，空白的原文件不会改动。之后再按 ⌘S 会直接更新这一份。")
         panel.beginSheetModal(for: window) { [weak self] response in
             guard let self, response == .OK, let destination = panel.url else { return }
             // The save panel's sheet must be gone before the next sheet can show.
@@ -487,11 +492,11 @@ final class FormSaveController: NSObject {
     private func write(to destination: URL, then: (@MainActor () -> Void)?) {
         do {
             try reader.saveForm(to: destination)
-            reader.view.showNotice("已存到「\(destination.lastPathComponent)」")
+            reader.view.showNotice(tr("已存到「\(destination.lastPathComponent)」"), success: true)
             then?()
         } catch {
             let alert = NSAlert()
-            alert.messageText = "没能存储填好的表单"
+            alert.messageText = tr("没能存储填好的表单")
             alert.informativeText = error.localizedDescription
             alert.beginSheetModal(for: window)
         }
@@ -514,11 +519,11 @@ final class FormSaveController: NSObject {
 
     private func ask(_ proceed: @escaping @MainActor () -> Void) {
         let alert = NSAlert()
-        alert.messageText = "要存储填好的表单吗？"
-        alert.informativeText = "「\(reader.currentDisplayName)」里填写的内容还没有存储，不存就会丢掉。"
-        alert.addButton(withTitle: "存储…")
-        alert.addButton(withTitle: "取消")
-        alert.addButton(withTitle: "不存储")
+        alert.messageText = tr("要存储填好的表单吗？")
+        alert.informativeText = tr("「\(reader.currentDisplayName)」里填写的内容还没有存储，不存就会丢掉。")
+        alert.addButton(withTitle: tr("存储…"))
+        alert.addButton(withTitle: tr("取消"))
+        alert.addButton(withTitle: tr("不存储"))
         alert.beginSheetModal(for: window) { [weak self] response in
             let saves = response == .alertFirstButtonReturn, discards = response == .alertThirdButtonReturn
             guard saves || discards else { return }
