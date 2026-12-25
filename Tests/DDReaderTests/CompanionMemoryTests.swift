@@ -159,7 +159,7 @@ struct CompanionMemoryTests {
     @Test func aLongPreviewTakesMoreRows() {
         #expect(CompanionBubble.previewHeight("将发送：第 3 页 · 约 900 字 · 本机") == 14)
         #expect(CompanionBubble.previewHeight("将发送：第 123 页和选中的文字、前面的对话、6 条记忆 · 约 3100 字 · DeepSeek") > 24)
-        #expect(CompanionBubble.previewHeight("将发送：第 123 页和选中的文字、前面的对话、6 条记忆 · 约 3100 字 · dashscope.aliyuncs.com") > 36)
+        #expect(CompanionBubble.previewHeight("将发送：第 123 页和选中的文字、前面的对话、6 条记忆 · 约 3100 字 · my-company-resource.openai.azure.com") > 36)
     }
 
     @Test func theMemoriesGoWithTheMaterial() throws {
