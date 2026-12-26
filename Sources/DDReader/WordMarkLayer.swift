@@ -151,6 +151,12 @@ final class WordMarks: NSObject {
         readSoon()
     }
 
+    /// A page that had no text when it was read has some now.
+    func textArrived(onPage index: Int) {
+        pages[index] = nil
+        readSoon()
+    }
+
     func pageLightChanged() {
         for sheet in sheets.values { tint(sheet) }
     }
@@ -209,8 +215,7 @@ final class WordMarks: NSObject {
         reading = Task { [weak self] in
             for index in wanted {
                 guard let page = document.page(at: index) else { continue }
-                // Text recognized on a scan stands only roughly where its words are, so a page is marked
-                // only where the reader can look words up.
+                // Marked only where words can be looked up.
                 let text = self?.reader?.hasTextLayer(page) == true ? page.string ?? "" : ""
                 let matches = await Task.detached(priority: .userInitiated) { matcher.matches(in: text) }.value
                 var lines = Lines()
