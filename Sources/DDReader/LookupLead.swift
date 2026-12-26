@@ -5,6 +5,8 @@ import AppKit
 @MainActor
 final class LookupLead: NSStackView {
     struct Content: Equatable {
+        /// How the reader fixed the word for this book. It comes first.
+        var fixed = ""
         var translation = ""
         var gloss = ""
         /// What is going on, or why there is no answer.
@@ -18,6 +20,7 @@ final class LookupLead: NSStackView {
     static let foldedLines = 8
     static let glossLines = 2
 
+    private let fixed = LookupLead.label(size: 14, color: .labelColor)
     private let translation = LookupLead.label(size: 14, color: .labelColor)
     private let gloss = LookupLead.label(size: 13, color: .labelColor)
     private let note = LookupLead.label(size: 12, color: Theme.textSecondary)
@@ -43,11 +46,11 @@ final class LookupLead: NSStackView {
         action.controlSize = .small
         action.target = self
         action.action = #selector(act)
-        for view in [translation, gloss, note, action] as [NSView] {
+        for view in [fixed, translation, gloss, note, action] as [NSView] {
             view.isHidden = true
             addArrangedSubview(view)
         }
-        for label in [translation, gloss, note] {
+        for label in [fixed, translation, gloss, note] {
             label.widthAnchor.constraint(equalTo: widthAnchor).isActive = true
         }
     }
@@ -67,10 +70,12 @@ final class LookupLead: NSStackView {
     func show(_ new: Content) {
         guard new != content else { return }
         content = new
+        fixed.stringValue = new.fixed
         translation.stringValue = new.translation
         gloss.stringValue = new.gloss
         note.stringValue = new.note
         action.title = new.action
+        fixed.isHidden = new.fixed.isEmpty
         translation.isHidden = new.translation.isEmpty
         gloss.isHidden = new.gloss.isEmpty
         note.isHidden = new.note.isEmpty
@@ -85,7 +90,7 @@ final class LookupLead: NSStackView {
     }
 
     private func measure() {
-        for label in [translation, gloss, note] { label.preferredMaxLayoutWidth = width }
+        for label in [fixed, translation, gloss, note] { label.preferredMaxLayoutWidth = width }
         translation.maximumNumberOfLines = 0
         translation.invalidateIntrinsicContentSize()
         let whole = translation.intrinsicContentSize.height
@@ -96,7 +101,7 @@ final class LookupLead: NSStackView {
 
     /// What it takes at the width it was fitted to.
     var height: CGFloat {
-        let shown = ([translation, gloss, note, action] as [NSView]).filter { !$0.isHidden }
+        let shown = ([fixed, translation, gloss, note, action] as [NSView]).filter { !$0.isHidden }
         guard !shown.isEmpty else { return 0 }
         return shown.reduce(0) { $0 + ceil($1.intrinsicContentSize.height) } + spacing * CGFloat(shown.count - 1)
     }

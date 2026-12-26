@@ -57,6 +57,7 @@ final class Reader: NSObject {
     private var securityScopedURL: URL?
     lazy var navigation = Navigation(self)
     lazy var search = DocumentSearch(self)
+    lazy var wordMarks = WordMarks(self)
 
     enum Mode: Int { case normal, column, free }
     var mode: Mode = .normal {
@@ -154,6 +155,7 @@ final class Reader: NSObject {
         lastAssociationSummary = nil
         columnLayoutCache.removeAll()
         search.reset()
+        wordMarks.reset()
         navigation.reset()
         fitWidth()
         view.go(to: first)

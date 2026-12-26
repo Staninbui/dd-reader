@@ -168,8 +168,8 @@ enum VocabularyContext {
 
 // MARK: - Store
 
-/// The words the reader looked up, kept in `vocabulary.json` next to the notes. Nothing
-/// here leaves the Mac unless the reader exports it.
+/// The words the reader looked up, and the terms fixed for a book (`Glossary`), kept in
+/// `vocabulary.json` next to the notes. Nothing here leaves the Mac unless the reader exports it.
 @MainActor
 final class VocabularyStore {
     nonisolated static let currentVersion = 1
@@ -177,11 +177,15 @@ final class VocabularyStore {
     private struct Payload: Codable {
         var version: Int = VocabularyStore.currentVersion
         var entries: [VocabularyEntry]
+        /// Left out while there are none. Earlier versions have none and pass over them.
+        var terms: [GlossaryTerm]?
     }
 
     let storageURL: URL
     var debounceInterval: TimeInterval
     private(set) var entries: [VocabularyEntry] = []
+    /// The glossaries of all books together.
+    private(set) var terms: [GlossaryTerm] = []
     private(set) var loadFailed = false
     private(set) var writeCount = 0
     private var pendingSave: DispatchWorkItem?
@@ -211,18 +215,21 @@ final class VocabularyStore {
         loadFailed = false
         guard let data = try? Data(contentsOf: storageURL) else {
             entries = []
+            terms = []
             return
         }
         let decoder = JSONDecoder()
         decoder.dateDecodingStrategy = .iso8601
         if let payload = try? decoder.decode(Payload.self, from: data), payload.version == Self.currentVersion {
             entries = payload.entries
+            terms = payload.terms ?? []
         } else {
             // Keep the unreadable file aside rather than writing over it.
             let backup = storageURL.deletingPathExtension()
                 .appendingPathExtension("unreadable-\(Int(Date().timeIntervalSince1970)).json")
             try? FileManager.default.moveItem(at: storageURL, to: backup)
             entries = []
+            terms = []
             loadFailed = true
         }
     }
@@ -310,6 +317,55 @@ final class VocabularyStore {
         scheduleSave()
     }
 
+    // MARK: The glossary of a book
+
+    /// The terms of a book, in the order of the alphabet. `books` is the open file first and then the
+    /// earlier versions whose notes were taken over; what the open file says goes before them.
+    func terms(in books: [String]) -> [GlossaryTerm] {
+        var seen: Set<String> = []
+        var found: [GlossaryTerm] = []
+        for book in books {
+            for term in terms where term.documentFingerprint == book && seen.insert(term.target + "\n" + term.key).inserted {
+                found.append(term)
+            }
+        }
+        return found.sorted { $0.key != $1.key ? $0.key < $1.key : $0.target < $1.target }
+    }
+
+    /// Fixes how a term of a book is translated, in place of what was fixed for it before.
+    @discardableResult
+    func fixTerm(_ term: String, as translation: String, target: String, book: String, title: String,
+                 at date: Date = Date()) -> GlossaryTerm? {
+        let translation = Glossary.oneLine(translation)
+        guard let key = Glossary.key(term), !translation.isEmpty else { return nil }
+        if let index = terms.firstIndex(where: { $0.documentFingerprint == book && $0.key == key && $0.target == target }) {
+            guard terms[index].translation != translation else { return terms[index] }
+            terms[index].translation = translation
+            terms[index].updatedAt = date
+            scheduleSave()
+            return terms[index]
+        }
+        let new = GlossaryTerm(id: UUID(), documentFingerprint: book, bookTitle: title, key: key, term: Glossary.clean(term),
+                               translation: translation, target: target, createdAt: date, updatedAt: date)
+        terms.append(new)
+        scheduleSave()
+        return new
+    }
+
+    func removeTerm(id: UUID) {
+        guard terms.contains(where: { $0.id == id }) else { return }
+        terms.removeAll { $0.id == id }
+        scheduleSave()
+    }
+
+    /// Brings back a term that was just removed, unless it was fixed again meanwhile.
+    func restoreTerm(_ term: GlossaryTerm) {
+        guard !terms.contains(where: { $0.documentFingerprint == term.documentFingerprint && $0.key == term.key
+            && $0.target == term.target }) else { return }
+        terms.append(term)
+        scheduleSave()
+    }
+
     private func scheduleSave() {
         defer { observers.forEach { $0() } }
         pendingSave?.cancel()
@@ -339,7 +395,7 @@ final class VocabularyStore {
             let encoder = JSONEncoder()
             encoder.dateEncodingStrategy = .iso8601
             encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
-            try encoder.encode(Payload(entries: entries)).write(to: storageURL, options: .atomic)
+            try encoder.encode(Payload(entries: entries, terms: terms.isEmpty ? nil : terms)).write(to: storageURL, options: .atomic)
             writeCount += 1
             return true
         } catch {
