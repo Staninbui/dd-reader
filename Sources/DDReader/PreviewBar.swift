@@ -299,12 +299,20 @@ final class PreviewBar: NSStackView, NSTextFieldDelegate {
         var content = LookupLead.Content()
         guard reader?.previewResult != nil, reader?.needsConfirmation != true, !queryText.isEmpty else { return content }
         let asked = translationRow.automatic
-        if asked, let text = translationRow.currentTranslatedText { content.translation = text }
+        // A name, or a language taken for another one, can come back as it was: that says nothing.
+        var unchanged = false
+        if asked, let text = translationRow.currentTranslatedText {
+            unchanged = Self.sameText(text, queryText)
+            if !unchanged { content.translation = text }
+        }
         let entry = dictionary.found && !dictionary.isSentence
         // The whole entry is right below while the details are open.
         if entry, !showsDetails { content.gloss = Gloss.short(dictionary.definition).lines.joined(separator: "\n") }
         guard content.translation.isEmpty, !entry else { return content }
-        if asked {
+        if unchanged {
+            content.note = ReadingLanguage.isSentenceLike(queryText)
+                ? tr("译文和原文一样，可能认错了原文语言。可以在「查询 › 原文语言」里固定。") : dictionary.definition
+        } else if asked {
             let status = translationRow.status
             content.note = status.message
             if translationRow.isStuck { content.action = status.title }
@@ -316,6 +324,11 @@ final class PreviewBar: NSStackView, NSTextFieldDelegate {
             }
         }
         return content
+    }
+
+    private static func sameText(_ one: String, _ other: String) -> Bool {
+        func plain(_ text: String) -> String { text.lowercased().split(whereSeparator: \.isWhitespace).joined(separator: " ") }
+        return plain(one) == plain(other)
     }
 
     private func refreshLead() {

@@ -42,6 +42,8 @@ final class FixtureTranslator: DeviceTranslating {
     var availability = TranslationSupport.installed
     var downloads = 0
     var deny = false
+    /// Gives the text back as it was, as Apple's does with names and a wrongly detected language.
+    var echoes = false
     var waitForSheet = false
     var sheet: CheckedContinuation<Void, Never>?
     var inputs: [String] = []
@@ -61,7 +63,7 @@ final class FixtureTranslator: DeviceTranslating {
         inputs.append(source)
         pairs.append(pair)
         if source == "First." { return await withCheckedContinuation { held = $0; started.continuation.yield(()) } }
-        return "译：" + source
+        return echoes ? source : "译：" + source
     }
 }
 
