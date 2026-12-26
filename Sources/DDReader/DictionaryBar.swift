@@ -20,6 +20,9 @@ final class DictionaryBar: NSStackView {
     /// so an expanded entry may take the sidebar's spare height.
     var fillsSpace = false { didSet { if fillsSpace != oldValue { updateHeight() } } }
     var onLayout: (() -> Void)?
+    /// Told after every change of the entry, for the short answer on top of the card.
+    var onRender: (() -> Void)?
+    private let attribution = NSStackView()
     /// The text's height: fixed while folded or in the floating card, a minimum while it fills.
     private lazy var fixedHeight = scroll.heightAnchor.constraint(equalToConstant: Self.baseHeight)
     private lazy var minimumHeight = scroll.heightAnchor.constraint(greaterThanOrEqualToConstant: Self.baseHeight)
@@ -85,7 +88,7 @@ final class DictionaryBar: NSStackView {
         for control in [terms, languages, tabs] as [NSControl] { control.controlSize = .small }
         let row = NSStackView(views: [terms, languages, play, stop])
         // The tab switch sits on the footer row so the top row keeps its width in narrow panels.
-        let attribution = NSStackView(views: [tabs, source, NSView(), fold, openEntry, copyTerm])
+        for item in [tabs, source, NSView(), fold, openEntry, copyTerm] { attribution.addArrangedSubview(item) }
 
         row.spacing = 6
         scroll.borderType = .noBorder
@@ -127,11 +130,16 @@ final class DictionaryBar: NSStackView {
     /// Height the panel adds for this row beyond `baseHeight`, at the smallest the text takes.
     var extraHeight: CGFloat {
         guard !isHidden else { return 0 }
+        // Only the row of menus is left while no word of a sentence is picked.
+        if session.isIdleSentence { return -Self.baseHeight - 26 }
         return (fixedHeight.isActive ? fixedHeight.constant : minimumHeight.constant) - Self.baseHeight
     }
 
+    /// The whole row, with its insets, menus and footer.
+    var cardHeight: CGFloat { isHidden ? 0 : 62 + Self.baseHeight + extraHeight }
+
     /// True when the expanded entry should take the pinned sidebar's spare height.
-    var fills: Bool { !isHidden && expanded && fillsSpace }
+    var fills: Bool { !isHidden && expanded && fillsSpace && !session.isIdleSentence }
 
     /// True when the entry is longer than the folded height and shows only its first lines.
     var isFolded: Bool { !expanded && !fold.isHidden }
@@ -230,12 +238,17 @@ final class DictionaryBar: NSStackView {
     private func render() {
         let enabled = !session.term.isEmpty
         listVoices()
-        let titles = enabled ? session.choices : [tr("本地词典")]
+        var titles = enabled ? session.choices : [tr("本地词典")]
+        // The sentence is in the box above; the menu offers its words.
+        if session.isSentence, !titles.isEmpty { titles[0] = tr("选一个词查释义") }
         if terms.itemTitles != titles {
             terms.removeAllItems()
             terms.addItems(withTitles: titles)
         }
-        if enabled { terms.selectItem(withTitle: session.term) }
+        if enabled { terms.selectItem(at: session.choices.firstIndex(of: session.term) ?? -1) }
+        let idle = session.isIdleSentence
+        scroll.isHidden = idle
+        attribution.isHidden = idle
         terms.isEnabled = enabled && titles.count > 1
         source.stringValue = session.source
         copyTerm.isEnabled = enabled
@@ -255,11 +268,6 @@ final class DictionaryBar: NSStackView {
             if etymology {
                 setPlain(text, etymologyText())
                 source.stringValue = session.etymologyEntries.map(\.source).joined(separator: " ＋ ")
-            } else if let reader, reader.sentence != nil, let sentence = reader.previewResult?.query,
-               sentence.contains(" "), session.source.isEmpty,
-               reader.needsConfirmation || session.term == sentence {
-                setPlain(text, sentence)
-                source.stringValue = reader.needsConfirmation ? tr("候选范围") : tr("范围预览")
             } else if session.source.isEmpty {
                 setPlain(text, session.definition)
             } else {
@@ -268,6 +276,7 @@ final class DictionaryBar: NSStackView {
             text.scrollToBeginningOfDocument(nil)
         }
         updateHeight()
+        onRender?()
     }
 
     private func etymologyText() -> String {
@@ -295,12 +304,15 @@ final class DictionaryBar: NSStackView {
     }
 
     @objc private func chooseTerm() {
-        guard let term = terms.titleOfSelectedItem else { return }
+        let index = terms.indexOfSelectedItem
+        guard session.choices.indices.contains(index) else { return }
         window?.makeFirstResponder(reader?.view)
-        session.select(term)
+        session.select(session.choices[index])
     }
 
-    @objc private func speak() {
+    var canSpeak: Bool { !session.term.isEmpty && !session.voices.isEmpty }
+
+    @objc func speak() {
         guard let language = languages.selectedItem?.representedObject as? String else { return }
         session.play(language)
     }

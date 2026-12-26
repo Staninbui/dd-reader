@@ -81,8 +81,11 @@ enum LibraryFiles {
     }
 
     static func facts(of url: URL) -> DocumentFacts? {
-        guard let pdf = PDFDocument(url: url), !pdf.isLocked, pdf.pageCount > 0,
-              let first = pdf.page(at: 0) else { return nil }
+        guard let pdf = PDFDocument(url: url) else { return nil }
+        // A file with a password goes in under its own name. Nothing inside it is read or drawn for
+        // the library, not even later: its first page would lie open in the covers folder.
+        guard !pdf.isLocked else { return DocumentFacts(pageCount: 0) }
+        guard pdf.pageCount > 0, let first = pdf.page(at: 0) else { return nil }
         let attributes = pdf.documentAttributes ?? [:]
         var facts = DocumentFacts(pageCount: pdf.pageCount)
         facts.metaTitle = attributes[PDFDocumentAttribute.titleAttribute] as? String

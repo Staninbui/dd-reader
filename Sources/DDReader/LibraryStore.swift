@@ -203,15 +203,19 @@ final class LibraryStore {
     func entries(notes: NoteStore?) -> [LibraryEntry] {
         var grouped: [String: [ReadingNote]] = [:]
         for note in notes?.notes ?? [] { grouped[note.documentFingerprint, default: []].append(note) }
+        // Sticky notes and text boxes belong to one exact file, so they do not follow a link.
+        let stickies = Dictionary(grouping: notes?.writtenPageItems ?? [], by: \.documentFingerprint)
         let linked = notes?.documentLinks.isEmpty == false
         return items.map { item in
             var own = grouped[item.fingerprint] ?? []
             if linked, let notes {
                 for source in notes.linkedSourceFingerprints(for: item.fingerprint) { own += grouped[source] ?? [] }
             }
-            let text = own.isEmpty ? "" : String(own.map { note in
+            let items = stickies[item.fingerprint] ?? []
+            let lines = own.map { note in
                 [note.thought, note.source.normalizedQuote, note.translation ?? ""].filter { !$0.isEmpty }.joined(separator: " ")
-            }.joined(separator: "\n").prefix(40_000))
+            } + items.map(\.text)
+            let text = String(lines.joined(separator: "\n").prefix(40_000))
             let fields: LibrarySearchFields
             if let cached = searchFields[item.id], cached.notes == text, Self.searchesAlike(cached.item, item) {
                 fields = cached.fields
@@ -219,7 +223,7 @@ final class LibraryStore {
                 fields = LibrarySearchFields(item: item, noteText: text)
                 searchFields[item.id] = (item, text, fields)
             }
-            return LibraryEntry(item: item, noteCount: own.count, noteText: text,
+            return LibraryEntry(item: item, noteCount: own.count + items.count, noteText: text,
                                 missing: missing.contains(item.id), search: fields)
         }
     }
@@ -455,7 +459,8 @@ final class LibraryStore {
         items[index].year = identity.year
         items[index].kind = identity.kind
         items[index].text = identity.text
-        items[index].pageCount = facts.pageCount
+        // Unknown for a file with a password until the reader opens it.
+        if facts.pageCount > 0 { items[index].pageCount = facts.pageCount }
         items[index].indexVersion = Self.indexVersion
     }
 

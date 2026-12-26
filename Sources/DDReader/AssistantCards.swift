@@ -249,7 +249,7 @@ final class AssistantCardView: SurfaceView {
         case .anki:
             lines.append(tr("这本书查过的 \(plan.count) 个词"))
         case .pdf:
-            lines.append(tr("\(plan.count) 处高亮、划线、笔记和便签。原文件不会改动"))
+            lines.append(tr("\(plan.count) 处高亮、划线、笔记、便签和文本框。原文件不会改动"))
         }
         if plan.needsFolder {
             lines.append(tr("还没有选过文件夹，点「导出」后先选一个"))

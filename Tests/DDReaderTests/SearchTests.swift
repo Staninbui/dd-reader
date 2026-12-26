@@ -441,6 +441,7 @@ struct SearchTests {
         let wordRect = try #require(page1.selection(for: (page1.string! as NSString).range(of: "Throughput"))).bounds(for: page1)
         r.preview(at: r.view.convert(CGPoint(x: wordRect.midX, y: wordRect.midY), from: page1))
         try #require(r.previewResult?.query == "Throughput")
+        space.panel.showDetails(true)
         space.layoutSubtreeIfNeeded()
         // Focus PreviewBar's editable query field.
         let candidateField = space.panel.arrangedSubviews.compactMap { $0 as? NSStackView }

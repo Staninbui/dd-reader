@@ -76,10 +76,15 @@ final class CompanionDragSurface: NSView {
     var onHoldBegan: (() -> Void)?
     var onHoldEnded: (() -> Void)?
     var onScroll: ((CGFloat) -> Void)?
+    /// The reader carries her to this origin, on the screen.
+    var onCarry: ((CGPoint) -> Void)?
+    var onSetDown: (() -> Void)?
     var makeMenu: (() -> NSMenu?)?
     private var downAt: CGPoint?
     private var origin = CGPoint.zero
-    private var dragging = false
+    private(set) var dragging = false
+    /// The mouse button is down on her.
+    var pressed: Bool { downAt != nil }
     private var pendingClick: DispatchWorkItem?
     private var pendingHold: DispatchWorkItem?
     private var holding = false
@@ -114,7 +119,7 @@ final class CompanionDragSurface: NSView {
     }
 
     override func mouseDragged(with event: NSEvent) {
-        guard let downAt, let window, !holding else { return }
+        guard let downAt, !holding else { return }
         let now = NSEvent.mouseLocation
         let dx = now.x - downAt.x
         let dy = now.y - downAt.y
@@ -123,16 +128,18 @@ final class CompanionDragSurface: NSView {
         pendingHold = nil
         dragging = true
         NSCursor.closedHand.set()
-        window.setFrameOrigin(CGPoint(x: origin.x + dx, y: origin.y + dy))
+        onCarry?(CGPoint(x: origin.x + dx, y: origin.y + dy))
     }
 
     override func mouseUp(with event: NSEvent) {
         pendingHold?.cancel()
         pendingHold = nil
+        let carried = dragging
         defer {
             downAt = nil
             dragging = false
             holding = false
+            if carried { onSetDown?() }
         }
         if holding {
             onHoldEnded?()
@@ -204,6 +211,8 @@ final class Live2DPanelController: NSWindowController, NSWindowDelegate {
     private var lastExchange: CompanionExchange?
     /// Takes the reader's question and her answer to DD助手. Set by the app.
     var onAskAssistant: ((CompanionExchange) -> Void)?
+    /// Asks the reader to allow a cloud service. True when it is allowed now. Set by the app.
+    var onAskConsent: (() -> Bool)?
     /// The book and its notes, for saving what she said. Set by the app.
     weak var reader: Reader? {
         didSet { reader?.noteSaved = { [weak self] in self?.noteSaved() } }
@@ -310,6 +319,8 @@ final class Live2DPanelController: NSWindowController, NSWindowDelegate {
         }
         initiative.frequency = CompanionInitiative.Frequency(rawValue: defaults.string(forKey: Self.frequencyKey) ?? "") ?? .sometimes
         bubble.anchor = { [weak self] in self?.headTip() }
+        bubble.avoiding = { [weak self] in self?.balloonStaysOff ?? [] }
+        bubble.onPlaced = { [weak self] in self?.clearSoon() }
         bubble.onSubmit = { [weak self] text in self?.send(text) }
         bubble.onStop = { [weak self] in self?.stopReply() }
         bubble.onUndoNote = { [weak self] row in self?.undoNote(row) }
@@ -349,6 +360,12 @@ final class Live2DPanelController: NSWindowController, NSWindowDelegate {
 
     var isShown: Bool { window?.isVisible == true }
 
+    /// The screen the character and her balloon take, for the lookup card to keep out of.
+    var occupied: [CGRect] {
+        guard isShown, let window else { return [] }
+        return [window.frame] + (bubble.shownFrame.map { [$0] } ?? [])
+    }
+
     /// Shows the character on the reading window without taking focus from the page.
     override func showWindow(_ sender: Any?) {
         guard let panel = window else { return }
@@ -369,6 +386,12 @@ final class Live2DPanelController: NSWindowController, NSWindowDelegate {
         voiceTask = nil
         stopListening()
         bubble.hide()
+        comingBack?.cancel()
+        comingBack = nil
+        glideTarget = nil
+        aside = .zero
+        asideFor = 0
+        balloonAfresh = false
         initiativeTimer?.invalidate()
         initiativeTimer = nil
         speaker.stop()
@@ -430,7 +453,10 @@ final class Live2DPanelController: NSWindowController, NSWindowDelegate {
         arrangeStage()
         let height = max(savedHeight, controls.isHidden ? 0 : Self.controlsHeight)
         if let host {
-            fit(panel, to: Self.frame(host: standing(in: host.frame), dock: dock, height: height))
+            glideTarget = nil
+            let own = Self.frame(host: standing(in: host.frame), dock: dock, height: height)
+            fit(panel, to: own.offsetBy(dx: aside.dx, dy: aside.dy))
+            clearSoon(settling: true)
         } else {
             panel.setContentSize(NSSize(width: (height * 2 / 3).rounded(), height: height))
             panel.center()
@@ -472,9 +498,157 @@ final class Live2DPanelController: NSWindowController, NSWindowDelegate {
     func windowDidMove(_ notification: Notification) {
         let x = window?.frame.minX
         defer { lastX = x }
-        guard !placing, let host, let panel = window else { return }
-        dock = Self.dock(host: standing(in: host.frame), panel: panel.frame)
+        guard !placing else { return }
         if pixelActive, let x, let lastX { pixelStage.carried(by: x - lastX) }
+    }
+
+    // MARK: Stepping aside
+
+    /// What must stay free, on the screen, the most important first. Set by the app.
+    var obstacles: () -> [CGRect] = { [] }
+    /// She walks to where she stands instead of being there at once.
+    var glides = true
+    /// How far she stands from her own place. Only the reader's hand changes that place itself.
+    private var aside = CGVector.zero
+    /// How many things were in the way when she took the place where she stands.
+    private var asideFor = 0
+    /// Going back, once a better place has been free for a moment.
+    private var comingBack: DispatchWorkItem?
+    private var glideTarget: CGPoint?
+    /// Set while a look at what is in the way is on its way; true when it decides afresh.
+    private var clearing: Bool?
+    static let backAfter: TimeInterval = 0.6
+
+    /// The part of the panel she fills, on the screen. The rest of it is clear, so it covers nothing.
+    var body: CGRect {
+        guard let window else { return .zero }
+        guard pixelActive, controls.isHidden, !setupBoxVisible else { return window.frame }
+        return window.convertToScreen(pixelStage.convert(pixelStage.drawnRect, to: nil))
+    }
+
+    /// Her balloon keeps off DD助手 as well.
+    private var balloonStaysOff: [CGRect] {
+        guard let host, hostInset > 0 else { return obstacles() }
+        return obstacles() + [CGRect(x: host.frame.maxX - hostInset, y: host.frame.minY, width: hostInset, height: host.frame.height)]
+    }
+
+    /// Looks at what is in the way once the current work is done: a sidebar that opens moves the
+    /// bar, the card and her in one go.
+    func clearSoon(settling: Bool = false) {
+        let waiting = clearing != nil
+        clearing = (clearing ?? false) || settling
+        guard !waiting else { return }
+        DispatchQueue.main.async { [weak self] in
+            MainActor.assumeIsolated {
+                guard let self, let settling = self.clearing else { return }
+                self.clearing = nil
+                self.keepClear(settling: settling)
+            }
+        }
+    }
+
+    /// Steps aside from what must stay free, and back, to her own place or as near to it as is free.
+    ///
+    /// While the page scrolls, the card moves with every line. So she stays where she stands as
+    /// long as that is free, and waits a moment before she goes back. `settling` skips both.
+    func keepClear(settling: Bool = false) {
+        guard isShown, let host, let window, !dragSurface.dragging else { return }
+        let area = standing(in: host.frame)
+        let asked = Self.frame(host: area, dock: dock, height: window.frame.height)
+        let own = Self.origin(for: window.frame.size, asked: asked)
+        let away = CGVector(dx: own.x - window.frame.minX, dy: own.y - window.frame.minY)
+        let parts = ([body] + (bubble.shownFrame.map { [$0] } ?? [])).map { $0.offsetBy(dx: away.dx, dy: away.dy) }
+        let blocks = obstacles()
+        // The system pushes a panel down that reaches over the top of the screen, and her panel is
+        // taller than she is. So the room for her ends that much lower.
+        var room = area, screen = CGRect.infinite
+        if let visible = (host.screen ?? NSScreen.main)?.visibleFrame {
+            let top = visible.maxY - max(0, window.frame.maxY - body.maxY)
+            screen = CGRect(x: visible.minX, y: visible.minY, width: visible.width, height: max(1, top - visible.minY))
+            room.size.height = max(1, min(area.maxY, top) - area.minY)
+        }
+        let freer = blocks.count < asideFor
+        comingBack?.cancel()
+        comingBack = nil
+        if settling {
+            aside = CompanionPlacement.offset(parts: parts, obstacles: blocks, area: room, screen: screen)
+        } else {
+            switch CompanionPlacement.move(parts: parts, obstacles: blocks, area: room, screen: screen, now: aside, freer: freer) {
+            case .stay: break
+            case .now(let next): aside = next
+            case .later:
+                let work = DispatchWorkItem { [weak self] in
+                    MainActor.assumeIsolated { self?.keepClear(settling: true) }
+                }
+                comingBack = work
+                DispatchQueue.main.asyncAfter(deadline: .now() + Self.backAfter, execute: work)
+                return
+            }
+        }
+        asideFor = blocks.count
+        // The balloon can go back to its usual side as well, also when it had to change sides alone.
+        if freer || (settling && aside == .zero) { balloonAfresh = true }
+        stand(at: CGPoint(x: own.x + aside.dx, y: own.y + aside.dy))
+    }
+
+    /// Set until she has arrived: her balloon then forgets the side it is on.
+    private var balloonAfresh = false
+
+    private func stand(at origin: CGPoint) {
+        guard let window else { return }
+        if window.frame.origin == origin {
+            glideTarget = nil
+            placeBalloon()
+        } else if glides, followTimer != nil, !pixelStage.reducesMotion() {
+            glideTarget = origin
+        } else {
+            glideTarget = nil
+            arrive(window, at: origin)
+        }
+    }
+
+    /// Moves the panel without taking that for the reader's hand.
+    private func shift(_ panel: NSWindow, to origin: CGPoint) {
+        placing = true
+        panel.setFrameOrigin(origin)
+        placing = false
+    }
+
+    /// One step of the way, thirty times a second: about a third of a second in all.
+    private func glide() {
+        guard let target = glideTarget, let window, !dragSurface.pressed else { return }
+        let from = window.frame.origin
+        if let next = CompanionPlacement.step(from: from, to: target) {
+            shift(window, to: next)
+            if window.frame.origin != from { return }
+        }
+        glideTarget = nil
+        arrive(window, at: target)
+    }
+
+    /// The end of the way: from here her balloon can have another place.
+    private func arrive(_ panel: NSWindow, at origin: CGPoint) {
+        shift(panel, to: origin)
+        placeBalloon()
+    }
+
+    private func placeBalloon() {
+        let afresh = balloonAfresh
+        balloonAfresh = false
+        bubble.follow(afresh: afresh)
+    }
+
+    /// The reader's hand puts her somewhere: that is her own place from now on.
+    func carry(to origin: CGPoint) {
+        guard let window else { return }
+        glideTarget = nil
+        comingBack?.cancel()
+        comingBack = nil
+        aside = .zero
+        asideFor = 0
+        balloonAfresh = false
+        window.setFrameOrigin(origin)
+        if let host { dock = Self.dock(host: standing(in: host.frame), panel: window.frame) }
     }
 
     private func resize(by delta: CGFloat) {
@@ -492,6 +666,7 @@ final class Live2DPanelController: NSWindowController, NSWindowDelegate {
         fit(panel, to: CGRect(x: panel.frame.maxX - size.width, y: panel.frame.minY, width: size.width, height: size.height))
         placing = false
         bubbleFollows()
+        clearSoon()
     }
 
     /// The height after the wheel moved by `delta`. It stops at the top of the screen: the
@@ -521,6 +696,8 @@ final class Live2DPanelController: NSWindowController, NSWindowDelegate {
         dragSurface.onHoldEnded = { [weak self] in self?.endListening() }
         dragSurface.onDoubleClick = { [weak self] in self?.playTapMotion() }
         dragSurface.onScroll = { [weak self] delta in self?.resize(by: delta) }
+        dragSurface.onCarry = { [weak self] origin in self?.carry(to: origin) }
+        dragSurface.onSetDown = { [weak self] in self?.clearSoon(settling: true) }
         dragSurface.makeMenu = { [weak self] in self?.companionMenu() }
         for box in [setupBox, controls] {
             box.material = .hudWindow
@@ -1057,10 +1234,10 @@ final class Live2DPanelController: NSWindowController, NSWindowDelegate {
                    emptyQuestion: aboutSelection && hasSelection ? Self.selectionQuestion : nil)
     }
 
-    /// What 问精灵 asks when the reader just presses Enter.
+    /// What 带去问读书精灵 asks when the reader just presses Enter.
     static var selectionQuestion: String { tr("选中的这段在讲什么？") }
 
-    /// From 问精灵 in the lookup bar: talk about the selected text.
+    /// From the menu of 问 AI in the lookup card: talk about the selected text.
     func askAboutSelection() {
         talk(aboutSelection: true)
     }
@@ -1358,6 +1535,8 @@ final class Live2DPanelController: NSWindowController, NSWindowDelegate {
         }
         noted = CompanionLearning.fact(in: text).flatMap { memory.learn($0) }.map { [$0] } ?? []
         if CompanionLearning.isQuestion(text) { topic = CompanionLearning.topic(of: text) }
+        // Asked once for all of the AI, and never when she speaks up by herself.
+        if waitsForConsent { _ = onAskConsent?() }
         respond(userLine: text, nudge: nil)
     }
 
@@ -1371,18 +1550,24 @@ final class Live2DPanelController: NSWindowController, NSWindowDelegate {
         case unavailable(String)
     }
 
-    /// The same AI service as AI explanations. A cloud service also needs its own
-    /// online switch, because chatting sends the page.
+    /// A cloud service and its key are there, and only the reader's yes is missing.
+    private var waitsForConsent: Bool {
+        guard let endpoint = aiSettings.endpoint, !AIEndpoint.isLocal(endpoint), !online.allows(.companion) else { return false }
+        return keys.hasKey(account: AIEndpoint.keyAccount(for: endpoint))
+    }
+
+    /// The same AI service as 问 AI. A cloud service also needs the reader's yes, because
+    /// chatting sends the page.
     private func brain() -> Brain {
         guard let endpoint = aiSettings.endpoint, let model = aiSettings.settings?.model else {
-            return .unavailable(tr("我还不能聊天哦。在「DD Reader › AI 解释设置」里配一个模型就好，本机的 Ollama 也可以。"))
+            return .unavailable(tr("我还不能聊天哦。在「DD Reader › AI 设置」里配一个模型就好，本机的 Ollama 也可以。"))
         }
         if AIEndpoint.isLocal(endpoint) { return .ready(endpoint: endpoint, model: model, key: nil) }
-        guard online.isEnabled(.readingCompanion) else {
-            return .unavailable(tr("要用云端模型和我聊天，先在「DD Reader › 联网功能」里打开「\(OnlineFeature.readingCompanion.title)」。"))
+        guard online.allows(.companion) else {
+            return .unavailable(tr("要用云端模型和我聊天，先在「DD Reader › 联网功能」里打开「\(OnlineFeature.ai.title)」。"))
         }
         guard let key = try? keys.loadKey(account: AIEndpoint.keyAccount(for: endpoint)), !key.isEmpty else {
-            return .unavailable(tr("云端服务还没有 API key，在「AI 解释设置」里填一下吧。"))
+            return .unavailable(tr("云端服务还没有 API key，在「AI 设置」里填一下吧。"))
         }
         return .ready(endpoint: endpoint, model: model, key: key)
     }
@@ -1598,6 +1783,7 @@ final class Live2DPanelController: NSWindowController, NSWindowDelegate {
             MainActor.assumeIsolated {
                 self?.updateMood()
                 self?.followMouse()
+                self?.glide()
             }
         }
         statsTimer?.invalidate()

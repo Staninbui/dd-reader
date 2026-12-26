@@ -4,7 +4,13 @@ final class TranslationBar: NSStackView {
     let model: TranslationModel
     private let languages: TranslationLanguages
     private var source = ""
-    private var automatic = false
+    /// The card asked for this translation by itself, so it stands at the top of the card.
+    private(set) var automatic = false
+    /// The row's text is already at the top of the card: only the heading and the button are left here.
+    var leads: Bool { automatic }
+    /// Put away with the rest of the details.
+    var folded = false { didSet { if folded != oldValue { syncHidden() } } }
+    var hasSource: Bool { !source.isEmpty }
     /// From which language into which the current selection goes.
     private(set) var pair = TranslationPair.englishToChinese
     /// The open book's language, for selections too short to tell on their own.
@@ -14,6 +20,11 @@ final class TranslationBar: NSStackView {
     private let scroll = NSTextView.scrollableTextView()
     var onLayout: (() -> Void)?
     var onTranslationChange: ((String?) -> Void)?
+    var onStateChange: (() -> Void)?
+    /// A view that stays in the window while this row is put away: the system's own download
+    /// sheet, and translating on macOS 15, need one.
+    weak var host: NSView? { didSet { service?.container = host ?? self } }
+    private var service: AppleTranslator?
     var currentTranslatedText: String? {
         if case let .result(value) = model.state { return value }
         return nil
@@ -24,6 +35,7 @@ final class TranslationBar: NSStackView {
         let service = AppleTranslator()
         self.model = model ?? TranslationModel(service: service)
         self.languages = languages
+        self.service = service
         super.init(frame: .zero)
         service.container = self
         orientation = .vertical
@@ -56,7 +68,7 @@ final class TranslationBar: NSStackView {
         self.model.onChange = { [weak self] in self?.render() }
         // A new target or fixed source applies to the selection on screen straight away.
         languages.addObserver { [weak self] in
-            guard let self, !self.isHidden else { return }
+            guard let self, self.hasSource else { return }
             self.show(self.source, automatic: self.automatic)
         }
         isHidden = true
@@ -69,10 +81,10 @@ final class TranslationBar: NSStackView {
     func show(_ text: String?, automatic: Bool = false) {
         source = text?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
         self.automatic = automatic
-        isHidden = source.isEmpty
-        if !isHidden { pair = languages.pair(for: source, hint: languageHint?()) }
+        syncHidden()
+        if hasSource { pair = languages.pair(for: source, hint: languageHint?()) }
         // 简中→简中 reads oddly: name only the language when there is nothing to translate.
-        let names = pair.isIdentity ? pair.sourceLanguage.name : pair.label
+        let names = self.names
         labels = [tr("Apple 翻译 · 设备端 · \(names)"), tr("Apple 翻译 · \(names)"), names]
         label.toolTip = labels[0]
         fitLabel()
@@ -80,9 +92,21 @@ final class TranslationBar: NSStackView {
             text.setAccessibilityLabel(tr("\(pair.targetLanguage.name)译文"))
         }
         // Text already in the reader's language needs no translation.
-        if automatic && !isHidden && !pair.isIdentity { model.request(source, pair: pair) }
+        if automatic && hasSource && !pair.isIdentity { model.request(source, pair: pair) }
         else { model.clear() }
     }
+
+    private func syncHidden() { isHidden = folded || !hasSource }
+
+    /// Translates for the top of the card: what the button of the same name does down here.
+    func lead() {
+        guard hasSource, !pair.isIdentity else { return }
+        automatic = true
+        performAction()
+    }
+
+    /// 英→简中, or just the language when there is nothing to translate.
+    var names: String { pair.isIdentity ? pair.sourceLanguage.name : pair.label }
 
     /// What the label says, shorter and shorter, for a narrow sidebar.
     private var labels: [String] = []
@@ -109,8 +133,16 @@ final class TranslationBar: NSStackView {
         }
     }
 
-    private func render() {
-        let oldHeight = extraHeight
+    /// The reader has to do something before there can be a translation.
+    var isStuck: Bool {
+        switch model.state {
+        case .missing, .declined, .failed, .unsupported: true
+        default: false
+        }
+    }
+
+    /// The button's title and the text for the state it is in.
+    var status: (title: String, message: String) {
         let title: String
         let message: String
         let from = pair.sourceLanguage.name, to = pair.targetLanguage.name
@@ -128,15 +160,22 @@ final class TranslationBar: NSStackView {
         case .failed: (title, message) = (tr("重试"), tr("设备端翻译未完成，请检查语言包或调整选区。"))
         case .result(let value): (title, message) = (tr("重新翻译"), value)
         }
+        return (title, message)
+    }
+
+    private func render() {
+        let oldHeight = extraHeight
+        let (title, message) = status
         action.title = title
         action.isHidden = title.isEmpty
         needsLayout = true
-        scroll.isHidden = message.isEmpty
+        scroll.isHidden = message.isEmpty || leads
         if let text = scroll.documentView as? NSTextView {
             text.string = message
             text.scrollToBeginningOfDocument(nil)
         }
         if oldHeight != extraHeight { onLayout?() }
         onTranslationChange?(currentTranslatedText)
+        onStateChange?()
     }
 }

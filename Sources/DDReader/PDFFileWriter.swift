@@ -3,14 +3,16 @@ import PDFKit
 /// Writes a PDF next to its destination first and then swaps it in, so a failed write never
 /// leaves half a file behind.
 enum PDFFileWriter {
-    enum Failure: Error { case notWritten, checkFailed }
+    enum Failure: Error { case notWritten, checkFailed, passwordLost }
 
     /// `finish` may still change the written file; `check` sees it before it takes its place.
-    static func write(_ document: PDFDocument, to destination: URL, finish: ((URL) throws -> Void)? = nil,
-                      check: ((URL) -> Bool)? = nil) throws {
+    /// With `protection` the file asks for the same password as the one it was made from, or it is not kept.
+    static func write(_ document: PDFDocument, to destination: URL, protection: PDFProtection? = nil,
+                      finish: ((URL) throws -> Void)? = nil, check: ((URL) -> Bool)? = nil) throws {
         let staging = destination.deletingLastPathComponent()
             .appendingPathComponent(".\(destination.lastPathComponent).ddreader-\(UUID().uuidString)")
-        guard document.write(to: staging) else {
+        let written = protection.map { document.write(to: staging, withOptions: $0.writeOptions) } ?? document.write(to: staging)
+        guard written else {
             try? FileManager.default.removeItem(at: staging)
             throw Failure.notWritten
         }
@@ -19,6 +21,10 @@ enum PDFFileWriter {
         } catch {
             try? FileManager.default.removeItem(at: staging)
             throw Failure.notWritten
+        }
+        if let protection, !protection.isKept(in: staging) {
+            try? FileManager.default.removeItem(at: staging)
+            throw Failure.passwordLost
         }
         if let check, !check(staging) {
             try? FileManager.default.removeItem(at: staging)

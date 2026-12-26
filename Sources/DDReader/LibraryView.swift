@@ -21,6 +21,9 @@ final class LibraryView: NSView, NSCollectionViewDataSource, NSCollectionViewDel
     var onAdd: (([URL]) -> Void)?
     var onChooseFiles: (() -> Void)?
     var onRemove: ((Set<UUID>) -> Void)?
+    var onWordBook: (() -> Void)?
+    /// How many looked-up words there are, for the count in the left column.
+    var wordCount: (() -> Int)?
 
     let store: LibraryStore
     private let notes: NoteStore?
@@ -156,6 +159,7 @@ final class LibraryView: NSView, NSCollectionViewDataSource, NSCollectionViewDel
 
         sidebar.onShelf = { [weak self] in self?.choose(shelf: $0) }
         sidebar.onFilter = { [weak self] in self?.choose(filter: $0) }
+        sidebar.onWordBook = { [weak self] in self?.onWordBook?() }
         sidebar.onNewCollection = { [weak self] in self?.askForCollection(adding: []) }
         sidebar.collectionMenu = { [weak self] in self?.menu(forCollection: $0) }
 
@@ -199,7 +203,7 @@ final class LibraryView: NSView, NSCollectionViewDataSource, NSCollectionViewDel
         let isEmpty = entries.isEmpty && store.remaining == 0
         welcome.isHidden = !isEmpty
         for view in [scroll, searchField, sortMenu, modeControl, addButton] as [NSView] { view.isHidden = isEmpty }
-        sidebar.show(result, query: query, collections: store.collections)
+        sidebar.show(result, query: query, collections: store.collections, words: wordCount?() ?? 0)
         sidebar.status = statusText
         refreshControls()
         refreshEmptyState(isEmpty: isEmpty)

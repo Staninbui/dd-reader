@@ -106,11 +106,6 @@ extension LanguageTable {
         en “{0}” couldn't be opened. It may have been moved or deleted.
         ja 「{0}」を開けませんでした。移動または削除された可能性があります。
 
-        这个 PDF 设了密码，没法写入批注。
-        繁 這個 PDF 設了密碼，沒法寫入註解。
-        en This PDF has a password, so annotations can't be written into it.
-        ja このPDFにはパスワードが設定されているため、注釈を書き込めません。
-
         没能写入「{0}」，请确认文件夹可写、磁盘有空间。
         繁 沒能寫入「{0}」，請確認檔案夾可寫、磁碟有空間。
         en “{0}” couldn't be written. Check that the folder can be written to and the disk has space.

@@ -220,6 +220,47 @@ struct PageItemTests {
         #expect(onScreen(saved.id, on: page).count == 1)
     }
 
+    /// The typing must not stay in the window's list: its text view is gone with the editor, and
+    /// undoing it then crashed the app.
+    @Test func undoingPastANewItemNeverReachesItsClosedEditor() throws {
+        for kind in PageItemKind.allCases {
+            let dir = try makeTempDir()
+            defer { try? FileManager.default.removeItem(at: dir) }
+            let (r, w, store, _) = try openBook(dir)
+            // The editor only opens over a window that is on screen.
+            w.orderFront(nil)
+            defer { w.orderOut(nil) }
+            let undo = try #require(w.undoManager)
+            try autoreleasepool {
+                _ = try #require(r.beginNewPageItem(kind, pageIndex: 0, at: CGPoint(x: 300, y: 600)))
+                let editor = try #require(r.pageItemEditor)
+                #expect(editor.isShown)
+                let text = editor.textView
+                #expect(text.undoManager != nil && text.undoManager !== undo)
+                // As the keyboard does it, so that the typing is a step to take back.
+                for word in ["灯塔", "报告"] {
+                    text.insertText(word, replacementRange: NSRange(location: NSNotFound, length: 0))
+                    text.breakUndoCoalescing()
+                    // One event ends here. Else all of it is a single step, and the second undo
+                    // never comes to the typing.
+                    nextEventTick()
+                }
+                #expect(text.undoManager?.canUndo == true)
+                editor.finish()
+            }
+            nextEventTick()
+            #expect(store.pageItems.first?.text == "灯塔报告")
+            undo.undo()
+            #expect(store.pageItems.isEmpty)
+            // Where the typing is in this list, this is what crashed.
+            if undo.canUndo { undo.undo() }
+            #expect(!undo.canUndo, "writing it was one step, and the typing is not another")
+            #expect(store.pageItems.isEmpty)
+            undo.redo()
+            #expect(store.pageItems.first?.text == "灯塔报告")
+        }
+    }
+
     @Test func anEmptyNewTextBoxGoesAwayAndAWrittenOneFitsItsText() throws {
         let dir = try makeTempDir()
         defer { try? FileManager.default.removeItem(at: dir) }

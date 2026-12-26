@@ -133,6 +133,15 @@ struct WordPreview {
         needsReview = review
     }
 
+    /// The text read straight on. In a whole sentence an uncertain break matters little: between
+    /// small letters the hyphen most likely only marks the line's end, elsewhere (ResNet-50) it stays.
+    var flowing: String {
+        guard needsReview else { return query }
+        return query
+            .replacingOccurrences(of: "(?<=\\p{Ll})[-‐‑\u{AD}]\n(?=\\p{Ll})", with: "", options: .regularExpression)
+            .replacingOccurrences(of: "\n", with: "")
+    }
+
     /// Han, kana and full-width punctuation. Korean is left out: it puts spaces between words.
     static func joinsWithoutSpace(_ scalar: Unicode.Scalar) -> Bool {
         if scalar.properties.isIdeographic || LanguageDetector.isKana(scalar) { return true }

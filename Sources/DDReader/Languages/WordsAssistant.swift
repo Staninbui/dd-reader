@@ -276,10 +276,10 @@ extension LanguageTable {
         en My Notes
         ja メモ
 
-        让DD助手翻你的笔记
-        繁 讓DD助手翻你的筆記
-        en Let DD Assistant look through your notes
-        ja DDアシスタントがメモを参照できるようにします
+        让DD助手翻你的笔记、便签和文本框
+        繁 讓DD助手翻你的筆記、便利貼和文字框
+        en Let DD Assistant look through your notes, sticky notes and text boxes
+        ja DDアシスタントがメモ、付箋、テキストボックスを参照できるようにします
 
         把选中的文字一起给模型
         繁 把選取的文字一起給模型
@@ -405,11 +405,6 @@ extension LanguageTable {
         繁 換 {0} 的 key…
         en Change {0} Key…
         ja {0}のキーを変更…
-
-        和「AI 解释」用同一个模型
-        繁 和「AI 解釋」用同一個模型
-        en Use the Same Model as AI Explanation
-        ja AI解説と同じモデルを使う
 
         正在找…
         繁 正在找…
@@ -841,10 +836,10 @@ extension LanguageTable {
         en {0} {0|word|words} looked up in this book
         ja この本で調べた単語{0}語
 
-        {0} 处高亮、划线、笔记和便签。原文件不会改动
-        繁 {0} 處醒目標示、畫線、筆記和便利貼。原檔案不會改動
-        en {0} {0|highlight, line, note or sticky note|highlights, lines, notes and sticky notes}. The original file won't be changed.
-        ja ハイライト、線、メモ、付箋を合わせて{0}件。元のファイルは変更しません
+        {0} 处高亮、划线、笔记、便签和文本框。原文件不会改动
+        繁 {0} 處醒目標示、畫線、筆記、便利貼和文字框。原檔案不會改動
+        en {0} {0|highlight, line, note, sticky note or text box|highlights, lines, notes, sticky notes and text boxes}. The original file won't be changed.
+        ja ハイライト、線、メモ、付箋、テキストボックスを合わせて{0}件。元のファイルは変更しません
 
         还没有选过文件夹，点「导出」后先选一个
         繁 還沒有選過檔案夾，點「匯出」後先選一個
@@ -1160,11 +1155,6 @@ extension LanguageTable {
         繁 key 沒能存進鑰匙圈，請再試一次。
         en The key couldn't be saved to the keychain. Please try again.
         ja キーをキーチェーンに保存できませんでした。もう一度お試しください。
-
-        key 存好了，但没拿到模型列表。在「AI 解释设置」里填上模型名称就能用。
-        繁 key 存好了，但沒拿到模型列表。在「AI 解釋設定」裡填上模型名稱就能用。
-        en The key is saved, but the list of models couldn't be fetched. Enter the model name in AI Explanation Settings to use it.
-        ja キーは保存しましたが、モデルの一覧を取得できませんでした。「AI解説の設定」でモデル名を入力すると使えます。
 
         （第 {0} 页，书里没有这一页）
         繁 （第 {0} 頁，書裡沒有這一頁）

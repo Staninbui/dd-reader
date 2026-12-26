@@ -1,8 +1,9 @@
 import Foundation
 
-/// The services and models DD助手 can use, and the one it uses now. It follows the model of
-/// AI 解释 until the reader picks one for it here, so a choice in the panel never moves the
-/// other features to another service.
+/// The services and models the AI can use, and the one it uses now. There is one choice, for
+/// 问 AI, DD助手 and the companion alike. Before, DD助手 could have a model of its own; where one
+/// is left from then it goes on using it until the reader picks again, so an update never moves
+/// anything to another service by itself.
 @MainActor
 final class AssistantModels {
     struct Service: Equatable, Sendable {
@@ -30,7 +31,7 @@ final class AssistantModels {
         case failed(String)
     }
 
-    /// The reader's own choice for DD助手, next to the settings of AI 解释.
+    /// A model picked for DD助手 alone in an earlier version. Nothing is written here any more.
     static let ownChoice = AISettingsStore(storageURL: ownChoiceURL())
 
     static func ownChoiceURL(environment: [String: String] = ProcessInfo.processInfo.environment) -> URL {
@@ -93,8 +94,12 @@ final class AssistantModels {
     var endpoint: URL? { active.endpoint }
     var model: String? { active.settings?.model }
     var baseURL: String? { active.settings?.baseURL }
-    /// The reader picked a model for DD助手 alone.
-    var hasOwnChoice: Bool { own.settings != nil }
+    /// 问 AI and the companion use this model too. Not so where an earlier version kept one for DD助手 alone.
+    var servesAll: Bool {
+        guard let mine = own.settings else { return true }
+        guard let other = shared.settings else { return false }
+        return mine.model == other.model && Self.same(mine.baseURL, other.baseURL)
+    }
 
     var service: Service? {
         guard let base = baseURL else { return nil }
@@ -123,10 +128,10 @@ final class AssistantModels {
     }
 
     /// The five on offer, then whatever else the reader set up before: a service with a saved key,
-    /// or one whose address was typed by hand. Nothing that works is taken away.
+    /// or one whose address was typed by hand, also after another one was picked. Nothing that works is taken away.
     var services: [Service] {
         var out = Self.cloud + [Self.ollama] + Self.earlier.filter { hasKey($0.baseURL) }
-        for settings in [own.settings, shared.settings].compactMap({ $0 })
+        for settings in [own.settings, shared.settings].compactMap({ $0 }) + shared.used
         where !settings.baseURL.isEmpty && !out.contains(where: { Self.same($0.baseURL, settings.baseURL) }) {
             if let known = Self.earlier.first(where: { Self.same($0.baseURL, settings.baseURL) }) {
                 out.append(known)
@@ -172,24 +177,15 @@ final class AssistantModels {
     // MARK: Choosing
 
     func choose(_ base: String, _ model: String) {
-        let value = AIServiceSettings(baseURL: base, model: model)
-        // With nothing set up yet the first choice serves the whole app.
-        if shared.settings == nil, own.settings == nil {
-            shared.save(value)
-        } else if let known = shared.settings, Self.same(known.baseURL, base), known.model == model {
-            own.clear()
-        } else {
-            own.save(value)
-        }
+        if let mine = own.settings { shared.remember(mine) }
+        shared.save(AIServiceSettings(baseURL: base, model: model))
+        if own.settings != nil { own.clear() }
     }
-
-    /// Back to the model of AI 解释.
-    func follow() { own.clear() }
 
     // MARK: Looking
 
     /// Finds the models of this Mac and of every service that is set up. A cloud service is asked
-    /// only when the reader has allowed DD助手 to use one and gave a key for it.
+    /// only when the reader has allowed it and gave a key for it.
     func refresh() {
         guard refreshing == nil else { return }
         refreshing = Task { [weak self] in
@@ -214,7 +210,7 @@ final class AssistantModels {
     func list(_ service: Service) async {
         if case .ready = listing(service) { return }
         if listings[service.baseURL] == .loading { return }
-        guard service.isLocal || (online.isEnabled(.assistant) && hasKey(service.baseURL)) else { return }
+        guard service.isLocal || (online.allows(.assistant) && hasKey(service.baseURL)) else { return }
         listings[service.baseURL] = .loading
         onChange?()
         do {
@@ -264,7 +260,7 @@ final class AssistantModels {
         if let names { listings[service.baseURL] = .ready(names) }
         guard let model = Self.firstChoice(service, among: names ?? []) else {
             onChange?()
-            return names?.isEmpty == false ? .pickModel : .failed(tr("key 存好了，但没拿到模型列表。在「AI 解释设置」里填上模型名称就能用。"))
+            return names?.isEmpty == false ? .pickModel : .failed(tr("key 存好了，但没拿到模型列表。在「AI 设置」里填上模型名称就能用。"))
         }
         choose(service.baseURL, model)
         onChange?()

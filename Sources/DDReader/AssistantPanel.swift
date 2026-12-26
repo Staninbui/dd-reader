@@ -370,7 +370,7 @@ final class AssistantPanel: NSView {
         if session.busy {
             let row = liveRow ?? AssistantLiveRow()
             liveRow = row
-            row.show(text: session.draft, activity: session.activity, pageCount: pageCount)
+            row.show(text: session.draft, activity: session.activity, pageCount: pageCount) { [session] in session.noteTitle($0) }
             insert(row, at: stack.arrangedSubviews.count)
         } else {
             liveRow = nil
@@ -385,7 +385,9 @@ final class AssistantPanel: NSView {
 
     private func showStreaming() {
         let follow = isAtBottom
-        liveRow?.show(text: session.draft, activity: session.activity, pageCount: session.host?.book?.pageCount ?? 0)
+        liveRow?.show(text: session.draft, activity: session.activity, pageCount: session.host?.book?.pageCount ?? 0) { [session] in
+            session.noteTitle($0)
+        }
         if follow { scrollToBottom() }
     }
 
@@ -460,7 +462,7 @@ final class AssistantPanel: NSView {
         if !message.steps.isEmpty { rows.append(AssistantStyle.label(message.steps.joined(separator: " · "))) }
         if !message.text.isEmpty {
             let text = FlowTextView.make(label: tr("DD助手说"))
-            text.show(AssistantStyle.reply(message.text, pageCount: pageCount))
+            text.show(AssistantStyle.reply(message.text, pageCount: pageCount) { [session] in session.noteTitle($0) })
             text.onMark = { [weak self] mark in self?.follow(mark, from: id) }
             rows.append(text)
         }
@@ -624,7 +626,7 @@ final class AssistantPanel: NSView {
         if book == nil || session.usesLibrary {
             views.append(AssistantChip.make(tr("书库"), on: session.usesLibrary, tip: tr("让DD助手看书名、作者和进度，也能按这些找书")) { session.usesLibrary = $0 })
         }
-        views.append(AssistantChip.make(tr("我的笔记"), on: session.usesNotes, tip: tr("让DD助手翻你的笔记")) { session.usesNotes = $0 })
+        views.append(AssistantChip.make(tr("我的笔记"), on: session.usesNotes, tip: tr("让DD助手翻你的笔记、便签和文本框")) { session.usesNotes = $0 })
         if let quote = selected?.rawQuote {
             let chip = AssistantChip.make(tr("选中：\(AssistantCardView.short(quote, 8))"), on: session.usesSelection,
                                           tip: tr("把选中的文字一起给模型")) { session.usesSelection = $0 }
@@ -794,6 +796,7 @@ final class AssistantPanel: NSView {
         let current = models.service
         if let current, let model = models.model {
             menu.addItem(.sectionHeader(title: current.title))
+            if models.servesAll { menu.addItem(words(tr("问 AI、DD助手和精灵都用它"))) }
             let listing = models.listing(current)
             var names = [model]
             if case let .ready(all) = listing { names = all.contains(model) ? all : [model] + all }
@@ -837,10 +840,10 @@ final class AssistantPanel: NSView {
         if let current, !current.isLocal {
             menu.addItem(LibraryMenuItem(tr("换 \(current.title) 的 key…")) { [weak self] in self?.openKeyCard(current) })
         }
-        if models.hasOwnChoice {
-            menu.addItem(LibraryMenuItem(tr("和「AI 解释」用同一个模型")) { models.follow() })
+        if let base = models.baseURL, let model = models.model, !models.servesAll {
+            menu.addItem(LibraryMenuItem(tr("问 AI 和精灵也用 \(model)")) { models.choose(base, model) })
         }
-        menu.addItem(LibraryMenuItem(tr("AI 解释设置…")) { Self.openAISettings() })
+        menu.addItem(LibraryMenuItem(tr("AI 设置…")) { Self.openAISettings() })
         return menu
     }
 
@@ -1122,7 +1125,7 @@ final class AssistantPanel: NSView {
         let menu = NSMenu()
         menu.addItem(LibraryMenuItem(tr("填 API key…")) { [weak self] in self?.openKeyCard(self?.session.models.service) })
         menu.addItem(LibraryMenuItem(tr("用本机的 Ollama")) { [weak self] in self?.useOllama() })
-        menu.addItem(LibraryMenuItem(tr("AI 解释设置…")) { Self.openAISettings() })
+        menu.addItem(LibraryMenuItem(tr("AI 设置…")) { Self.openAISettings() })
         menu.addItem(.separator())
         menu.addItem(LibraryMenuItem(tr("关于你的记忆…")) { [weak self] in self?.onOpenMemory?() })
         pop(menu, from: settingsButton)
@@ -1152,9 +1155,9 @@ private final class AssistantLiveRow: NSStackView {
 
     required init?(coder: NSCoder) { fatalError("Programmatic view") }
 
-    func show(text words: String, activity: String, pageCount: Int) {
+    func show(text words: String, activity: String, pageCount: Int, noteTitle: (String) -> String?) {
         text.isHidden = words.isEmpty
-        text.show(AssistantStyle.reply(words, pageCount: pageCount))
+        text.show(AssistantStyle.reply(words, pageCount: pageCount, noteTitle: noteTitle))
         status.stringValue = words.isEmpty ? activity : ""
         status.isHidden = !words.isEmpty
     }

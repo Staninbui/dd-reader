@@ -69,7 +69,7 @@ struct PanelLayoutTests {
         let r = Reader(notes: NoteStore(storageURL: dir.appendingPathComponent("notes.json")))
         let session = DictionarySession(service: TestDictionary(["throughput": peopleEntry, "levels": peopleEntry]),
                                         speaker: Speaker())
-        let workspace = ReadingWorkspace(reader: r, dictionary: session)
+        let workspace = ReadingWorkspace(reader: r, dictionary: session, translation: TranslationModel(service: FixtureTranslator()))
         workspace.frame.size = CGSize(width: 1100, height: 900)
         workspace.layoutSubtreeIfNeeded()
         r.view.document = PDFDocument(data: ColumnSample.rows.pdf())
@@ -129,7 +129,7 @@ struct PanelLayoutTests {
         defer { try? FileManager.default.removeItem(at: dir) }
         let r = Reader(notes: NoteStore(storageURL: dir.appendingPathComponent("notes.json")))
         let session = DictionarySession(service: TestDictionary(["throughput": peopleEntry]), speaker: Speaker())
-        let workspace = ReadingWorkspace(reader: r, dictionary: session)
+        let workspace = ReadingWorkspace(reader: r, dictionary: session, translation: TranslationModel(service: FixtureTranslator()))
         workspace.frame.size = CGSize(width: 1100, height: 800)
         workspace.layoutSubtreeIfNeeded()
         r.view.document = PDFDocument(data: ColumnSample.rows.pdf())

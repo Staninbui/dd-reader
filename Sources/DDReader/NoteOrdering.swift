@@ -57,13 +57,18 @@ enum NoteOrdering {
     }
 
     static func sortNotes(_ notes: [ReadingNote], pageLayouts: [Int: PageColumnLayout]) -> [ReadingNote] {
-        notes.sorted { a, b in
-            if a.source.pageIndex != b.source.pageIndex {
-                return a.source.pageIndex < b.source.pageIndex
+        sortEntries(notes.map(NotebookEntry.note), pageLayouts: pageLayouts).compactMap(\.readingNote)
+    }
+
+    /// Notes, sticky notes and text boxes in the order they are met while reading.
+    static func sortEntries(_ entries: [NotebookEntry], pageLayouts: [Int: PageColumnLayout]) -> [NotebookEntry] {
+        entries.sorted { a, b in
+            if a.pageIndex != b.pageIndex {
+                return a.pageIndex < b.pageIndex
             }
-            let layout = pageLayouts[a.source.pageIndex] ?? .single()
-            let rectA = a.source.allPageRegions.first?.lineRects.first?.cgRect ?? .zero
-            let rectB = b.source.allPageRegions.first?.lineRects.first?.cgRect ?? .zero
+            let layout = pageLayouts[a.pageIndex] ?? .single()
+            let rectA = a.firstLine
+            let rectB = b.firstLine
 
             if layout.isTwoColumn {
                 let colA = readingColumn(for: rectA, layout: layout)
@@ -94,8 +99,6 @@ enum NoteOrdering {
     }
 
     static func matchesQuery(_ note: ReadingNote, query: String) -> Bool {
-        let needle = query.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !needle.isEmpty else { return true }
         let pageNumberText = tr("第 \(note.source.pageIndex + 1) 页")
         let fields: [String?] = [
             note.thought,
@@ -107,6 +110,12 @@ enum NoteOrdering {
             pageNumberText,
             String(note.source.pageIndex + 1)
         ]
+        return matches(fields, query: query)
+    }
+
+    static func matches(_ fields: [String?], query: String) -> Bool {
+        let needle = query.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !needle.isEmpty else { return true }
         return fields.contains { value in
             guard let value, !value.isEmpty else { return false }
             return value.range(of: needle, options: [.caseInsensitive, .diacriticInsensitive]) != nil

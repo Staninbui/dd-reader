@@ -27,5 +27,8 @@ notion-send-queue.json
 # The sample document shipped with the app
 !Resources/Sample/welcome.pdf
 
+# Made by Scripts/build-dictionary.py; its licence stays in git
+Resources/Dictionary/ecdict.tsv
+
 # Python caches from Scripts/
 __pycache__/

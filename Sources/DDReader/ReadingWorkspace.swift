@@ -49,13 +49,28 @@ final class ReadingWorkspace: NSView {
     private weak var clip: NSClipView?
     var onPin: ((Bool) -> Void)?
     var onNotesCount: ((Int) -> Void)?
+    /// What stands over the page and would cover the card: the companion and her box.
+    /// In the reader view's coordinates. Set by the app.
+    var obstacles: (() -> [CGRect])?
     private(set) weak var hud: ReaderHUD?
+    /// The card or the bar came, went or moved.
+    var onFloating: (() -> Void)?
+
+    /// What stands over the page and is needed for reading, the most important first: the lookup
+    /// card, unless it is in the sidebar, then the page bar. In the window's coordinates.
+    var floating: [CGRect] {
+        guard !isHiddenOrHasHiddenAncestor else { return [] }
+        var frames: [CGRect] = []
+        if !panel.pinned, !card.isHidden { frames.append(card.frame) }
+        if let hud, !hud.isHidden { frames.append(hud.frame) }
+        return frames.map { convert($0, to: nil) }
+    }
 
     init(reader: Reader, dictionary: DictionarySession = DictionarySession(),
-         translation: TranslationModel? = nil) {
+         translation: TranslationModel? = nil, ai: AIExplainModel? = nil) {
         self.reader = reader
         outline = OutlineSidebar(reader: reader)
-        panel = PreviewBar(reader: reader, dictionary: dictionary, translation: translation)
+        panel = PreviewBar(reader: reader, dictionary: dictionary, translation: translation, ai: ai)
         searchBar = SearchBar(reader: reader)
         notesSidebar = NotesSidebarView(reader: reader)
         super.init(frame: reader.view.frame)
@@ -212,6 +227,7 @@ final class ReadingWorkspace: NSView {
     }
 
     func layoutHUD() {
+        defer { onFloating?() }
         guard let hud, !hud.isHidden else {
             reader.view.noticeBottom = 18
             return
@@ -383,6 +399,37 @@ final class ReadingWorkspace: NSView {
         return rect.isNull ? nil : rect
     }
 
+    /// How far the next one and two lines reach below the selection, in view points. A card that
+    /// has to open below the selection leaves them free, so that reading can go on.
+    private func nextLines(below selected: CGRect) -> [CGFloat] {
+        let view = reader.view
+        guard let last = reader.previewResult?.lines.last,
+              let page = view.document?.page(at: last.pageIndex), page.rotation % 360 == 0 else { return [] }
+        let tall = max(last.bounds.height, 4)
+        var floor = last.bounds.minY
+        var found: [CGFloat] = []
+        // The rest of this line and two more; a longer way off is another part of the page.
+        let start = NSMaxRange(last.range), end = min(page.numberOfCharacters, start + 500)
+        guard start < end else { return [] }
+        for index in start..<end {
+            let glyph = page.characterBounds(at: index)
+            guard !glyph.isNull, glyph.width > 0, glyph.height > 0, glyph.midY < floor else { continue }
+            guard floor - glyph.maxY < tall * 3 else { break }
+            floor = glyph.minY
+            // Descenders reach a little lower than the first letter.
+            let bottom = view.convert(CGPoint(x: glyph.midX, y: floor - tall * 0.15), from: page).y
+            if selected.minY > bottom { found.append(selected.minY - bottom) }
+            if found.count == 2 { break }
+        }
+        return found
+    }
+
+    /// The companion's box has opened: the card moves out from under it.
+    func keepCardClear() {
+        guard !panel.pinned, !panel.isHidden else { return }
+        repositionCard()
+    }
+
     private func arrange() {
         guard !layingOut, bounds.width > 0, bounds.height > 0 else { return }
         layingOut = true
@@ -470,7 +517,10 @@ final class ReadingWorkspace: NSView {
     }
 
     private func repositionCard() {
-        defer { syncCardBackdrop() }
+        defer {
+            syncCardBackdrop()
+            onFloating?()
+        }
         let selected = anchor()
         let hideFloatingForSearch = !panel.pinned && suppressFloatingCardForSearch &&
             searchBar.isOpen && !reader.search.matches.isEmpty
@@ -518,9 +568,17 @@ final class ReadingWorkspace: NSView {
             let area = CGRect(x: 0, y: 0, width: reader.view.bounds.width,
                               height: max(120, reader.view.bounds.height - topInset))
             let fallback = CGRect(x: area.midX, y: area.maxY - 10, width: 0, height: 0)
-            frame = Self.placement(in: area, anchor: selected ?? fallback, height: panel.preferredHeight)
+            panel.fit(width: Self.cardWidth(in: area) - 24)
+            let height = panel.preferredHeight
+            let place = selected ?? fallback
+            // Only a card with no room above the selection needs to know what comes next.
+            let below = Self.fitsAbove(place, height: height, in: area) ? [] : nextLines(below: place)
+            frame = Self.placement(in: area, anchor: place, height: height, nextLines: below, avoiding: obstacles?() ?? [],
+                                   least: panel.detailed ? 280 : 106)
                 .offsetBy(dx: reader.view.frame.minX, dy: 0)
         }
+        // A card in a side column can be narrower.
+        panel.fit(width: frame.width - 24)
         body.radius = panel.pinned ? 0 : 12
         card.layer?.cornerRadius = body.radius
         card.frame = frame
@@ -534,17 +592,43 @@ final class ReadingWorkspace: NSView {
         }
     }
 
+    static func cardWidth(in bounds: CGRect) -> CGFloat { min(360, bounds.width - 16) }
+
+    private static func fitsAbove(_ anchor: CGRect, height: CGFloat, in bounds: CGRect) -> Bool {
+        bounds.maxY - 8 - anchor.maxY - 9 >= height
+    }
+
+    /// The card where it is, or moved sideways as little as needed to clear everything.
+    private static func clear(_ card: CGRect, of obstacles: [CGRect], in safe: CGRect) -> CGRect? {
+        let near = obstacles.filter { $0.maxY > card.minY && $0.minY < card.maxY }
+        let places = [card.minX] + near.flatMap { [$0.minX - 6 - card.width, $0.maxX + 6] }
+        return places.sorted { abs($0 - card.minX) < abs($1 - card.minX) }
+            .map { CGRect(x: $0, y: card.minY, width: card.width, height: card.height) }
+            .first { card in card.minX >= safe.minX && card.maxX <= safe.maxX && !near.contains { $0.intersects(card) } }
+    }
+
     // PDFView and the workspace use bottom-left origins. Prefer the space above
     // a line, leaving the next line readable. Clamp horizontally at both edges.
-    static func placement(in bounds: CGRect, anchor: CGRect, height: CGFloat) -> CGRect {
+    // Below, it leaves the lines that are read next free as long as it still fits. It moves
+    // sideways, or to the other side of the line, when something stands over the page there.
+    // Beside a selection that fills the window it is as tall as the room left, and at least
+    // `least`: opened by the reader, it may cover some of what is selected rather than stay a slit.
+    static func placement(in bounds: CGRect, anchor: CGRect, height: CGFloat,
+                          nextLines: [CGFloat] = [], avoiding: [CGRect] = [],
+                          least: CGFloat = 106) -> CGRect {
         let safe = bounds.insetBy(dx: 8, dy: 8)
-        let width = min(360, safe.width)
+        let width = cardWidth(in: bounds)
         let x = min(max(safe.minX, anchor.midX - width / 2), safe.maxX - width)
         let above = safe.maxY - anchor.maxY - 9
         let below = anchor.minY - safe.minY - 9
-        if above >= height || below >= height {
-            return CGRect(x: x, y: above >= height ? anchor.maxY + 9 : anchor.minY - height - 9,
-                          width: width, height: height)
+        var heights: [CGFloat] = []
+        if above >= height { heights.append(anchor.maxY + 9) }
+        heights += (nextLines.sorted(by: >) + [0]).filter { below - $0 >= height }.map { anchor.minY - $0 - height - 9 }
+        if let first = heights.first {
+            for y in heights {
+                if let free = clear(CGRect(x: x, y: y, width: width, height: height), of: avoiding, in: safe) { return free }
+            }
+            return CGRect(x: x, y: first, width: width, height: height)
         }
         // For tall selections try the opposite column before compacting.
         let side = max(anchor.minX - safe.minX, safe.maxX - anchor.maxX) - 9
@@ -553,7 +637,7 @@ final class ReadingWorkspace: NSView {
             let y = min(max(safe.minY, anchor.midY - h / 2), safe.maxY - h)
             return CGRect(x: anchor.midX < safe.midX ? safe.maxX - w : safe.minX, y: y, width: w, height: h)
         }
-        let h = min(safe.height, max(106, above, below))
+        let h = min(safe.height, max(above, below, min(height, least)))
         return CGRect(x: x, y: above > below ? safe.maxY - h : safe.minY, width: width, height: h)
     }
 }

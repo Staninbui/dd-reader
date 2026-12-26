@@ -14,6 +14,9 @@ BUILD="$(git rev-list --count HEAD 2>/dev/null || echo 1)"
 OUT=".build/release-dist"
 APP="$OUT/DD Reader.app"
 
+# A release always has the offline dictionary (ECDICT, downloaded once and checked).
+python3 Scripts/build-dictionary.py --if-missing
+
 if swift build -c release --arch arm64 --arch x86_64 >/dev/null 2>&1; then
   BIN="$(swift build -c release --arch arm64 --arch x86_64 --show-bin-path)/DDReader"
   ARCHS="Apple 芯片和 Intel"
@@ -25,10 +28,12 @@ else
 fi
 
 rm -rf "$OUT"
-mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources/Sample"
+mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources/Sample" "$APP/Contents/Resources/Dictionary"
 cp "$BIN" "$APP/Contents/MacOS/DDReader"
 cp Resources/AppIcon.icns "$APP/Contents/Resources/AppIcon.icns"
 cp Resources/Sample/welcome.pdf "$APP/Contents/Resources/Sample/welcome.pdf"
+cp Resources/Dictionary/ecdict.tsv Resources/Dictionary/ECDICT-LICENSE.txt "$APP/Contents/Resources/Dictionary/"
+cp Resources/Credits.rtf "$APP/Contents/Resources/Credits.rtf"
 sh Scripts/write-info-plist.sh "$APP/Contents/Info.plist" "$VERSION" "$BUILD"
 codesign --force --deep --sign - "$APP"
 codesign --verify --strict "$APP"

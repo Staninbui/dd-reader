@@ -121,7 +121,7 @@ private struct Fixture {
         settings = AISettingsStore(storageURL: temporaryURL("ai-service.json"))
         keys = MemoryKeyStore()
         self.explainer = explainer
-        if enabled { online.setEnabled(.aiExplanation, true) }
+        if enabled { online.setEnabled(.ai, true) }
         if let service { settings.save(service) }
         if let key, let endpoint = settings.endpoint {
             try? keys.saveKey(key, account: AIEndpoint.keyAccount(for: endpoint))
@@ -347,9 +347,10 @@ struct AIExplanationTests {
 
     @Test func onlineFeatureForAIIsOffByDefault() {
         let access = OnlineAccess(storageURL: temporaryURL("online-access.json"))
-        #expect(!access.isEnabled(.aiExplanation))
-        #expect(OnlineFeature.aiExplanation.consent.contains("只有你点「AI 解释」时"))
-        #expect(OnlineFeature.aiExplanation.consent.contains("本机模型不需要"))
+        #expect(!access.isEnabled(.ai) && !access.allowsPartOfAI)
+        #expect(AIUse.allCases.allSatisfy { !access.allows($0) })
+        #expect(OnlineFeature.ai.consent.contains("问 AI：你点它时"))
+        #expect(OnlineFeature.ai.consent.contains("本机模型不需要"))
     }
 
     // MARK: Model
@@ -357,7 +358,7 @@ struct AIExplanationTests {
     @Test func nothingIsSentWhileTheFeatureIsOff() async throws {
         let fixture = Fixture(enabled: false)
         fixture.model.prepare(sample)
-        #expect(fixture.model.state == .off)
+        #expect(fixture.model.state == .needsConsent)
         #expect(fixture.model.explain() == nil)
         #expect(await fixture.explainer.calls.isEmpty)
         #expect(fixture.keys.reads == 0)
@@ -400,7 +401,7 @@ struct AIExplanationTests {
         let keyless = Fixture(key: nil)
         keyless.model.prepare(sample)
         #expect(keyless.model.explain() == nil)
-        #expect(keyless.model.state == .failed(AIError.missingKey.message))
+        #expect(keyless.model.state == .needsSetup(AIError.missingKey.message))
         for fixture in [unset, insecure, keyless] {
             #expect(await fixture.explainer.calls.isEmpty)
         }
@@ -423,7 +424,7 @@ struct AIExplanationTests {
         fixture.settings.save(AIServiceSettings(baseURL: "https://other.example/v1", model: "m"))
         fixture.model.prepare(sample)
         #expect(fixture.model.explain() == nil)
-        #expect(fixture.model.state == .failed(AIError.missingKey.message))
+        #expect(fixture.model.state == .needsSetup(AIError.missingKey.message))
         #expect(await fixture.explainer.calls.isEmpty)
     }
 
@@ -454,23 +455,31 @@ struct AIExplanationTests {
         let fixture = Fixture(explainer: StubExplainer(delay: .seconds(5)))
         fixture.model.prepare(sample)
         let task = fixture.model.explain()
-        fixture.online.setEnabled(.aiExplanation, false)
-        #expect(fixture.model.state == .off)
+        fixture.online.setEnabled(.ai, false)
+        #expect(fixture.model.state == .needsConsent)
         await task?.value
-        #expect(fixture.model.state == .off)
+        #expect(fixture.model.state == .needsConsent)
     }
 
-    @Test func barStaysHiddenUntilEnabledAndPreviewsWhatWouldBeSent() throws {
-        let off = Fixture(enabled: false)
-        let hiddenBar = AIExplainBar(model: off.model)
-        hiddenBar.show(sample)
-        #expect(hiddenBar.isHidden)
-        #expect(hiddenBar.extraHeight == 0)
-
-        let on = Fixture()
-        let bar = AIExplainBar(model: on.model)
+    @Test func theRowComesOnlyWhenAskedAndTheTipSaysWhatWouldBeSent() async throws {
+        let fixture = Fixture()
+        let bar = AIExplainBar(model: fixture.model)
+        var tip = ""
+        bar.onTip = { tip = $0 }
         bar.show(sample)
-        #expect(!bar.isHidden)
+        #expect(bar.isHidden && bar.extraHeight == 0)
+        #expect(tip.contains("api.deepseek.com") && tip.contains("选中：throughput levels off"))
+        #expect(await fixture.explainer.calls.isEmpty)
+        bar.ask()
+        #expect(!bar.isHidden && bar.extraHeight > 0)
+        await fixture.model.pending?.value
+        #expect(fixture.model.state == .result("这里是解释。 throughput levels off"))
+        // Pressing again shows the same answer and is not paid for.
+        bar.ask()
+        #expect(await fixture.explainer.calls.count == 1)
+        // The next selection starts closed.
+        bar.show(ExplainRequest(selection: "saturated", before: "", after: ""))
+        #expect(bar.isHidden)
         let preview = AIExplainBar.preview(sample)
         #expect(preview.contains("选中：throughput levels off"))
         #expect(preview.contains("上文：…As the batch size grows,"))
@@ -581,9 +590,9 @@ struct AIExplanationTests {
     @Test func cloudServiceStaysOffUntilTheSwitchIsOn() async throws {
         let fixture = Fixture(enabled: false)
         fixture.model.prepare(sample)
-        #expect(fixture.model.state == .off)
+        #expect(fixture.model.state == .needsConsent)
         #expect(fixture.model.serviceLabel == "deepseek-chat · api.deepseek.com")
-        fixture.online.setEnabled(.aiExplanation, true)
+        fixture.online.setEnabled(.ai, true)
         #expect(fixture.model.state == .ready)
     }
 

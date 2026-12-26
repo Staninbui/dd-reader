@@ -41,6 +41,7 @@ final class Application: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
                                                        obsidian: obsidianExport, anki: ankiExport, annotatedPDF: annotatedPDFExport)
     private lazy var assistantPanel = AssistantPanel(session: assistantSession)
     private var memoryWindow: UserMemoryWindowController?
+    private var wordBookWindow: WordBookWindowController?
     private lazy var welcome = WelcomeView(openTarget: self, openAction: #selector(choose), sampleAction: #selector(openSample))
     private lazy var libraryView = LibraryView(store: library, notes: notes, welcome: welcome)
     /// Holds DD助手 while the library is on screen.
@@ -79,7 +80,7 @@ final class Application: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         appMenu.addItem(.separator())
         appMenu.addItem(withTitle: tr("设置…"), action: #selector(openSettings), keyEquivalent: ",").target = self
         appMenu.addItem(withTitle: tr("Notion 发送队列…"), action: #selector(openNotionSendQueueMenu), keyEquivalent: "").target = self
-        appMenu.addItem(withTitle: tr("AI 解释设置…"), action: #selector(openAISettings(_:)), keyEquivalent: "").target = self
+        appMenu.addItem(withTitle: tr("AI 设置…"), action: #selector(openAISettings(_:)), keyEquivalent: "").target = self
         appMenu.addItem(withTitle: tr("Obsidian 导出设置…"), action: #selector(chooseObsidianVault), keyEquivalent: "").target = self
         appMenu.addItem(withTitle: tr("Anki 生词卡设置…"), action: #selector(chooseAnkiFolder), keyEquivalent: "").target = self
         let onlineItem = appMenu.addItem(withTitle: tr("联网功能"), action: nil, keyEquivalent: "")
@@ -89,10 +90,8 @@ final class Application: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
             let item = onlineMenu.addItem(withTitle: feature.title, action: #selector(toggleOnlineFeature(_:)), keyEquivalent: "")
             item.target = self
             item.representedObject = feature.rawValue
-            item.state = OnlineAccess.shared.isEnabled(feature) ? .on : .off
-            OnlineAccess.shared.addObserver { [weak item] in
-                item?.state = OnlineAccess.shared.isEnabled(feature) ? .on : .off
-            }
+            item.state = OnlineConsent.mark(feature)
+            OnlineAccess.shared.addObserver { [weak item] in item?.state = OnlineConsent.mark(feature) }
         }
         languageMenu.install(in: appMenu)
         languageMenu.onReopen = { [weak self] in
@@ -149,6 +148,10 @@ final class Application: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
             let item = navigation.addItem(withTitle: title, action: command, keyEquivalent: key)
             item.target = self
         }
+        navigation.addItem(.separator())
+        let night = navigation.addItem(withTitle: tr("页面变暗"), action: #selector(toggleNightPages), keyEquivalent: "m")
+        night.keyEquivalentModifierMask = [.command, .shift]
+        night.target = self
         let lookup = submenu(tr("查询"))
         func action(_ title: String, _ selector: Selector, _ key: String, shift: Bool = false) {
             let item = lookup.addItem(withTitle: title, action: selector, keyEquivalent: key)
@@ -179,6 +182,9 @@ final class Application: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
             item.keyEquivalentModifierMask = [.command, .option]
         }
         action(tr("返回正文"), #selector(ReadingWindow.returnToText), "\r", shift: true)
+        let wordBook = lookup.addItem(withTitle: tr("生词本…"), action: #selector(openWordBook), keyEquivalent: "b")
+        wordBook.keyEquivalentModifierMask = [.command, .shift]
+        wordBook.target = self
         lookupGestureMenu.install(in: lookup)
         translationLanguageMenu.install(in: lookup)
         let assistantMenu = submenu(tr("DD助手"))
@@ -208,7 +214,7 @@ final class Application: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         window.contentMinSize = NSSize(width: 520, height: 320)
         let content = window.contentView!
         window.reader = reader
-        let dictionary = DictionarySession()
+        let dictionary = DictionarySession(offline: OfflineDictionary.shared)
         dictionary.vocabulary = vocabulary
         let workspace = ReadingWorkspace(reader: reader, dictionary: dictionary)
         self.workspace = workspace
@@ -238,11 +244,14 @@ final class Application: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         libraryView.onAdd = { [weak self] urls in self?.library.add(urls) }
         libraryView.onChooseFiles = { [weak self] in self?.chooseForLibrary() }
         libraryView.onRemove = { [weak self] ids in self?.removeFromLibrary(ids) }
+        libraryView.onWordBook = { [weak self] in self?.openWordBook() }
+        libraryView.wordCount = { [weak self] in self?.vocabulary.entries.count ?? 0 }
         library.onChange = { [weak self] in self?.libraryView.setNeedsReload() }
         notes.addObserver { [weak self] in
             guard let self, self.window.showsLibrary else { return }
             self.libraryView.setNeedsReload()
         }
+        vocabulary.addObserver { [weak self] in self?.libraryView.setNeedsReload() }
         reader.navigation.onChange = { [weak self] in self?.refresh() }
         history.onChange = { [weak self] in
             guard let self else { return }
@@ -265,11 +274,14 @@ final class Application: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         hud.pageField.target = self
         hud.pageField.action = #selector(jump)
         for (button, action) in [(hud.smallerButton as NSButton, #selector(smaller)),
-                                 (hud.largerButton, #selector(larger)), (hud.fitButton, #selector(fit))] {
+                                 (hud.largerButton, #selector(larger)), (hud.fitButton, #selector(fit)),
+                                 (hud.nightButton, #selector(toggleNightPages))] {
             button.target = self
             button.action = action
         }
         workspace.installHUD(hud)
+        workspace.onFloating = { [weak self] in self?.live2DPanel?.clearSoon() }
+        view.onPageLight = { [weak self] in self?.refresh() }
         workspace.onNotesCount = { [weak self] count in
             self?.notesCount = count
             self?.updateNotesButton()
@@ -277,6 +289,10 @@ final class Application: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         workspace.onPin = { [weak self] _ in self?.updateNotesButton() }
         workspace.notesSidebar.reload()
         workspace.panel.onAskCompanion = { [weak self] in self?.askCompanionAboutSelection() }
+        workspace.obstacles = { [weak self] in
+            guard let self, let panel = self.live2DPanel else { return [] }
+            return panel.occupied.map { self.reader.view.convert(self.window.convertFromScreen($0), from: nil) }
+        }
         installAssistant(in: workspace)
 
         window.library = libraryView
@@ -377,7 +393,9 @@ final class Application: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
     func validateMenuItem(_ menuItem: NSMenuItem) -> Bool {
         if menuItem.action == #selector(saveForm) { return formSave.canSave }
         // These work on the page, which the library covers.
-        let onPage = [#selector(previousLocation), #selector(nextLocation), #selector(toggleOutline), #selector(editPage)]
+        let onPage = [#selector(previousLocation), #selector(nextLocation), #selector(toggleOutline), #selector(editPage),
+                      #selector(toggleNightPages)]
+        if menuItem.action == #selector(toggleNightPages) { menuItem.state = reader.view.isDimmed ? .on : .off }
         if window.showsLibrary, let action = menuItem.action, onPage.contains(action) { return false }
         return true
     }
@@ -526,7 +544,7 @@ final class Application: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
             return self.reader.currentFingerprint == item.fingerprint && !self.window.showsLibrary
         }
         assistantBridge.onShowLibrary = { [weak self] in self?.showLibrary() }
-        panel.onAskConsent = { [weak self] in self?.askToTurnOn(.assistant) ?? false }
+        panel.onAskConsent = { OnlineConsent.ask(.ai) }
         panel.onOpenMemory = { [weak self] in self?.openMemoryWindow() }
         panel.onReveal = { [weak self] action in self?.assistantBridge.reveal(action) }
         panel.onLeave = { [weak self] in
@@ -553,6 +571,8 @@ final class Application: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
             NotificationCenter.default.addObserver(self, selector: #selector(assistantViewChanged), name: name, object: reader.view)
         }
         workspace.panel.onAskAssistant = { [weak self] in self?.showAssistant() }
+        workspace.panel.onAskConsent = { OnlineConsent.ask(.ai) }
+        workspace.panel.onSetUpAI = { [weak self] in self?.setUpAI() }
         workspace.panel.onContinueInAssistant = { [weak self] request, answer in
             self?.continueInAssistant(question: tr("这段是什么意思？"), source: self?.reader.currentSelectionSnapshot(),
                                       quote: request.selection, answer: answer)
@@ -619,6 +639,21 @@ final class Application: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         assistantPanel.focus()
     }
 
+    /// 去设置… under 问 AI: the panel of DD助手 has the services to pick from and the card for a key.
+    /// When nothing is missing there, it is the settings that need a look.
+    private func setUpAI() {
+        switch assistantSession.availability {
+        case .needsSetup:
+            showAssistant()
+            assistantPanel.show(page: .talk)
+        case .needsKey:
+            showAssistant()
+            assistantPanel.openKeyCard(assistantSession.models.service)
+        case .ready, .needsConsent:
+            openAISettings(nil)
+        }
+    }
+
     @objc private func newAssistantChat() {
         assistantSession.startNew()
         showAssistant()
@@ -639,6 +674,60 @@ final class Application: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         memoryWindow?.showWindow(self)
     }
 
+    // MARK: - 生词本
+
+    @objc private func openWordBook() {
+        if wordBookWindow == nil {
+            let controller = WordBookWindowController(store: vocabulary)
+            controller.openBook = { [weak self] in self?.reader.currentFingerprint }
+            controller.onShow = { [weak self] context in self?.show(context) ?? true }
+            controller.onExport = { [weak self] book in
+                guard let self else { return }
+                // The questions of the export belong to the main window.
+                self.window.makeKeyAndOrderFront(nil)
+                if let book {
+                    self.ankiExport.exportBook(fingerprint: book.fingerprint, title: book.title)
+                } else {
+                    self.ankiExport.exportAll()
+                }
+            }
+            wordBookWindow = controller
+        }
+        wordBookWindow?.showWindow(self)
+    }
+
+    /// Turns to the page a word was read on and marks it there. False when the library does not have the book.
+    private func show(_ context: WordContext) -> Bool {
+        let fingerprint = context.documentFingerprint
+        if reader.view.document == nil || reader.currentFingerprint != fingerprint {
+            guard let item = library.item(fingerprint: fingerprint) else { return false }
+            window.makeKeyAndOrderFront(nil)
+            // An unsaved form or a password is asked about first, and then the word is still shown.
+            open(item) { [weak self] in self?.point(at: context) }
+        } else {
+            window.makeKeyAndOrderFront(nil)
+            if window.showsLibrary { hideLibrary() }
+            point(at: context)
+        }
+        return true
+    }
+
+    /// Turns the open book to the word. After a missing file was asked about, the page stays where it is.
+    private func point(at context: WordContext) {
+        guard reader.currentFingerprint == context.documentFingerprint, !window.showsLibrary,
+              let page = reader.view.document?.page(at: context.pageIndex) else { return }
+        if let range = WordBook.place(of: context, in: page.string ?? ""), let word = page.selection(for: range) {
+            let lines = word.selectionsByLine().map { $0.bounds(for: page) }.filter { !$0.isEmpty }
+            let box = lines.reduce(CGRect.null) { $0.union($1) }
+            if !box.isNull {
+                reader.navigation.visitRegion(page: page, rect: box,
+                                              emphasisRegions: [NoteEmphasisRegion(pageIndex: context.pageIndex, lineRects: lines)])
+                return
+            }
+        }
+        reader.jump("\(context.pageIndex + 1)")
+    }
+
     /// `swift run` has no bundle, so load the checked-in icon from the source tree.
     private func applyFallbackIcon() {
         // Only in debug builds: #filePath would write this folder's path into a released app.
@@ -652,6 +741,10 @@ final class Application: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
 
     @objc private func previousLocation() { reader.view.goBack(nil) }
     @objc private func nextLocation() { reader.view.goForward(nil) }
+    @objc private func toggleNightPages() {
+        guard reader.view.document != nil, !window.showsLibrary else { return }
+        reader.view.toggleNightPages()
+    }
     @objc private func editPage() {
         guard reader.view.document != nil else { return }
         window.makeFirstResponder(hud.pageField)
@@ -717,14 +810,16 @@ final class Application: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         refresh()
     }
 
-    private func open(_ item: LibraryItem) {
+    /// `then` runs once the book is open, which can be after its password was typed.
+    private func open(_ item: LibraryItem, then: (@MainActor () -> Void)? = nil) {
         // Still open under the library: nothing to load.
         if reader.view.document != nil, reader.currentFingerprint == item.fingerprint {
             hideLibrary()
+            then?()
             return
         }
         if let record = history.records.first(where: { $0.fingerprint == item.fingerprint }) {
-            openRecent(record)
+            openRecent(record, then: then)
             return
         }
         // Never opened, or gone from the recent list: the library knows the file and the page.
@@ -737,7 +832,7 @@ final class Application: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         if item.path.isEmpty {
             promptRelink(for: record, reason: .missingFile)
         } else {
-            openRecent(record)
+            openRecent(record, then: then)
         }
     }
 
@@ -795,12 +890,13 @@ final class Application: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         panel.beginSheetModal(for: window) { [weak self] response in
             guard let self, response == .OK, let url = panel.url else { return }
             self.formSave.beforeLosingForm { [weak self] in
-                guard let self else { return }
-                self.openNow(url)
-                self.workspace?.notesSidebar.exitOfflineMode()
-                if self.reader.currentFingerprint != expectedFingerprint {
-                    self.reader.setPendingOldVersionHint(expectedFingerprint)
-                    self.workspace?.showNotesSidebar()
+                self?.openNow(url) { [weak self] in
+                    guard let self else { return }
+                    self.workspace?.notesSidebar.exitOfflineMode()
+                    if self.reader.currentFingerprint != expectedFingerprint {
+                        self.reader.setPendingOldVersionHint(expectedFingerprint)
+                        self.workspace?.showNotesSidebar()
+                    }
                 }
             }
         }
@@ -810,19 +906,35 @@ final class Application: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         formSave.beforeLosingForm { [weak self] in self?.openNow(url, relinking: recordID) }
     }
 
-    private func openNow(_ url: URL, relinking recordID: UUID? = nil) {
+    /// A file with a password is no error: ask for it and try again. False for every other error.
+    private func askForPassword(after error: Error, fileName: String, _ retry: @escaping @MainActor (String) -> Void) -> Bool {
+        switch error as? Reader.OpenError {
+        case .locked: PasswordPrompt.ask(in: window, fileName: fileName, again: false, then: retry)
+        case .wrongPassword: PasswordPrompt.ask(in: window, fileName: fileName, again: true, then: retry)
+        default: return false
+        }
+        return true
+    }
+
+    /// `then` runs once the file is open, which can be after its password was typed.
+    private func openNow(_ url: URL, relinking recordID: UUID? = nil, password: String? = nil,
+                         then: (@MainActor () -> Void)? = nil) {
         workspace?.notesSidebar.flushPendingEdits()
         let relinked = recordID.flatMap { libraryItem(forRecord: $0)?.id }
         do {
             try whileShowingPage {
-                try reader.open(url, relinking: recordID)
+                try reader.open(url, relinking: recordID, password: password)
                 hideLibrary()
             }
             if let relinked, let fingerprint = reader.currentFingerprint {
                 library.relink(relinked, to: url, fingerprint: fingerprint)
             }
             rebuildRecentUI()
+            then?()
         } catch {
+            if askForPassword(after: error, fileName: url.lastPathComponent, { [weak self] typed in
+                self?.openNow(url, relinking: recordID, password: typed, then: then)
+            }) { return }
             let alert = NSAlert()
             alert.messageText = tr("无法打开「\(url.lastPathComponent)」")
             alert.informativeText = error.localizedDescription
@@ -830,16 +942,18 @@ final class Application: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         }
     }
 
-    private func openRecent(_ record: ReadingRecord) {
-        formSave.beforeLosingForm { [weak self] in self?.openRecentNow(record) }
+    private func openRecent(_ record: ReadingRecord, then: (@MainActor () -> Void)? = nil) {
+        formSave.beforeLosingForm { [weak self] in self?.openRecentNow(record, then: then) }
     }
 
-    private func openRecentNow(_ record: ReadingRecord) {
+    private func openRecentNow(_ record: ReadingRecord, password: String? = nil, then: (@MainActor () -> Void)? = nil) {
+        var opened = false
         let known = history.records.contains { $0.id == record.id }
         do {
             try whileShowingPage {
-                switch try reader.openRecent(record) {
+                switch try reader.openRecent(record, password: password) {
                 case let .opened(outcome):
+                    opened = true
                     hideLibrary()
                     if !known, outcome == .fresh, record.location.pageIndex > 0 {
                         reader.jump("\(record.location.pageIndex + 1)")
@@ -849,7 +963,11 @@ final class Application: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
                     promptRelink(for: staleRecord, reason: reason)
                 }
             }
+            if opened { then?() }
         } catch {
+            if askForPassword(after: error, fileName: record.displayName, { [weak self] typed in
+                self?.openRecentNow(record, password: typed, then: then)
+            }) { return }
             let alert = NSAlert()
             alert.messageText = tr("无法打开「\(record.displayName)」")
             alert.informativeText = error.localizedDescription
@@ -868,6 +986,7 @@ final class Application: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
             alert.informativeText = tr("请重新选择该 PDF 文件以恢复访问授权与上次阅读进度；取消将保留此记录。")
         }
         let hasNotes = !notes.notes(for: record.fingerprint).isEmpty
+            || notes.pageItems(for: record.fingerprint).contains(where: \.isWritten)
         alert.addButton(withTitle: tr("重新选择文件…"))
         alert.addButton(withTitle: tr("取消"))
         if hasNotes {
@@ -912,6 +1031,7 @@ final class Application: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         if hud.pageField.currentEditor() == nil { hud.pageField.integerValue = reader.pageNumber }
         hud.totalLabel.stringValue = "/ \(reader.view.document?.pageCount ?? 0)"
         hud.scaleLabel.stringValue = "\(Int((reader.view.scaleFactor * 100).rounded()))%"
+        hud.showDimmed(reader.view.isDimmed)
         workspace?.layoutHUD()
     }
 
@@ -986,9 +1106,10 @@ final class Application: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         companionPanel().talk()
     }
 
-    /// 问精灵 in the lookup bar: her box opens, and an empty Enter asks about the selection.
+    /// 带去问读书精灵 in the menu of 问 AI: her box opens, and an empty Enter asks about the selection.
     private func askCompanionAboutSelection() {
         companionPanel().askAboutSelection()
+        workspace?.keepCardClear()
     }
 
     private func companionPanel() -> Live2DPanelController {
@@ -1003,6 +1124,11 @@ final class Application: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
             }
             self.continueInAssistant(question: exchange.question ?? tr("说说这一页"), source: exchange.source, quote: nil,
                                      answer: exchange.answer)
+        }
+        panel.onAskConsent = { OnlineConsent.ask(.ai) }
+        panel.obstacles = { [weak self] in
+            guard let self, let workspace = self.workspace else { return [] }
+            return workspace.floating.map { self.window.convertToScreen($0) }
         }
         panel.progressLines = { [weak self] in self?.assistantBridge.progressLines() ?? [] }
         panel.earlierVisit = { [weak self] in self?.history.earlierVisit }
@@ -1019,26 +1145,7 @@ final class Application: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
             access.setEnabled(feature, false)
             return
         }
-        _ = askToTurnOn(feature)
-    }
-
-    /// Shows what a feature sends and turns it on when the reader agrees.
-    private func askToTurnOn(_ feature: OnlineFeature) -> Bool {
-        let access = OnlineAccess.shared
-        let alert = NSAlert()
-        alert.messageText = tr("打开「\(feature.title)」？")
-        alert.informativeText = feature.consent + tr("\n\n可以随时在「DD Reader › 联网功能」里关掉。")
-        alert.addButton(withTitle: tr("打开", "开关"))
-        alert.addButton(withTitle: tr("取消"))
-        guard alert.runModal() == .alertFirstButtonReturn else { return false }
-        access.setEnabled(feature, true)
-        if access.lastSaveFailed {
-            let warning = NSAlert()
-            warning.messageText = tr("设置没能保存")
-            warning.informativeText = tr("这次打开仍然有效，但重启后会恢复为关闭。")
-            warning.runModal()
-        }
-        return true
+        _ = OnlineConsent.ask(feature, offersOff: true)
     }
 
     @objc private func openNotionSendQueueMenu() {

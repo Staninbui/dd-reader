@@ -10,6 +10,7 @@ final class LibrarySidebar: NSView {
     var onShelf: ((LibraryShelf) -> Void)?
     var onFilter: ((LibraryFilter?) -> Void)?
     var onNewCollection: (() -> Void)?
+    var onWordBook: (() -> Void)?
     var collectionMenu: ((String) -> NSMenu?)?
 
     private let backdrop = TintedBackdrop(material: .sidebar)
@@ -50,7 +51,7 @@ final class LibrarySidebar: NSView {
         }
     }
 
-    func show(_ result: LibraryResult, query: LibraryQuery, collections: [String]) {
+    func show(_ result: LibraryResult, query: LibraryQuery, collections: [String], words: Int = 0) {
         var rows: [Row] = []
         func shelf(_ shelf: LibraryShelf, _ symbol: String) -> Row {
             let row = Row(title: shelf.title, symbol: symbol, count: result.shelfCounts[shelf] ?? 0, chosen: query.shelf == shelf)
@@ -78,6 +79,11 @@ final class LibrarySidebar: NSView {
         let add = Row(title: tr("新建合集…"), symbol: "plus", count: nil, chosen: false)
         add.onClick = { [weak self] in self?.onNewCollection?() }
         rows.append(add)
+        rows.append(Row(header: tr("查词")))
+        let wordBook = Row(title: tr("生词本"), symbol: "character.book.closed", count: words, chosen: false)
+        wordBook.toolTip = tr("查过的词都在这里（⇧⌘B）")
+        wordBook.onClick = { [weak self] in self?.onWordBook?() }
+        rows.append(wordBook)
 
         self.rows.forEach { $0.removeFromSuperview() }
         self.rows = rows

@@ -189,7 +189,7 @@ enum PageItemRenderer {
         case .sticky:
             annotation = PDFAnnotation(bounds: bounds, forType: .text, withProperties: nil)
             annotation.iconType = .note
-            annotation.color = Theme.stickyInk(item.color)
+            annotation.color = Theme.stickyInk(item.color, dimmed: date == nil && PageLight.marksAreDimmed)
         case .textBox:
             annotation = TextBoxAnnotation(bounds: bounds, forType: .freeText, withProperties: nil)
             // Viewers that rebuild the box from its font setting get a standard font; the drawn
@@ -264,6 +264,16 @@ extension Reader {
 
     func pageItem(id: UUID) -> PageItem? {
         visiblePageItems.first { $0.id == id }
+    }
+
+    /// Goes to an item and points at it. False when its file is not the open one.
+    @discardableResult
+    func jumpToPageItem(id: UUID) -> Bool {
+        guard let item = pageItem(id: id), let page = view.document?.page(at: item.pageIndex) else { return false }
+        let rect = item.frame.cgRect
+        navigation.visitRegion(page: page, rect: rect,
+                               emphasisRegions: [NoteEmphasisRegion(pageIndex: item.pageIndex, lineRects: [rect])])
+        return true
     }
 
     /// The topmost item under a point on a page.
@@ -472,7 +482,10 @@ extension Reader {
                              undoManager: UndoManager?) {
         guard let notes else { return }
         let before = notes.pageItem(id: id)
-        if let value {
+        if let value, value.documentFingerprint != currentFingerprint {
+            // Read from the sidebar without its file: what is known about that file stays as it is.
+            notes.upsertPageItem(value, at: index)
+        } else if let value {
             notes.upsertPageItem(value, at: index, displayName: currentDisplayName,
                                  pageCount: view.document?.pageCount ?? 0,
                                  lastPath: currentURL?.standardizedFileURL.path ?? "")
@@ -499,13 +512,16 @@ extension Reader {
 
 /// A small popover beside the item with a plain text field. ⌘↩, Esc or a click elsewhere saves.
 @MainActor
-final class PageItemEditor: NSObject, NSPopoverDelegate {
+final class PageItemEditor: NSObject, NSPopoverDelegate, NSTextViewDelegate {
     let itemID: UUID
     let kind: PageItemKind
     let textView = NoteTextView()
     private let popover = NSPopover()
     private weak var reader: Reader?
     private var finished = false
+    /// Typing is taken back in here alone. The window's own list would keep the steps after the text
+    /// view is gone, and undoing one of them then crashes. What was written is one step there.
+    private let typing = UndoManager()
 
     init(item: PageItem, reader: Reader) {
         itemID = item.id
@@ -515,6 +531,7 @@ final class PageItemEditor: NSObject, NSPopoverDelegate {
         textView.string = item.text
         textView.isRichText = false
         textView.allowsUndo = true
+        textView.delegate = self
         textView.font = NSFont.systemFont(ofSize: 13)
         textView.textContainerInset = NSSize(width: 2, height: 4)
         textView.frame = NSRect(x: 0, y: 0, width: 260, height: 110)
@@ -582,6 +599,8 @@ final class PageItemEditor: NSObject, NSPopoverDelegate {
     func popoverDidClose(_ notification: Notification) {
         finish()
     }
+
+    func undoManager(for view: NSTextView) -> UndoManager? { typing }
 }
 
 // MARK: - Menus

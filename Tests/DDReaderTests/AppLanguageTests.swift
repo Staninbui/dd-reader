@@ -344,7 +344,7 @@ struct AppLanguageTests {
         for language in AppLanguage.allCases {
             inLanguage(language) {
                 let bar = PreviewBar(reader: Reader())
-                let buttons = [bar.highlightButton, bar.noteButton, bar.askButton, bar.assistantButton]
+                let buttons = [bar.highlightButton, bar.noteButton, bar.askButton]
                 // What a selection in an open book shows.
                 bar.noteActionRow.isHidden = false
                 for button in buttons { button.isHidden = false }
@@ -376,8 +376,7 @@ struct AppLanguageTests {
                         #expect(button.frame.maxX <= bar.noteActionRow.bounds.width + 1, "\(language) \(wide) \(button.title)")
                     }
                 }
-                #expect(bar.askButton.imagePosition == .imageLeading, "\(language)")
-                #expect(bar.assistantButton.imagePosition == .noImage, "\(language)")
+                #expect(buttons.allSatisfy { $0.imagePosition == .imageLeading }, "\(language)")
             }
         }
     }

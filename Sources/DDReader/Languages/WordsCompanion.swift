@@ -261,20 +261,10 @@ extension LanguageTable {
         en Saved as a note
         ja メモに保存しました
 
-        我还不能聊天哦。在「DD Reader › AI 解释设置」里配一个模型就好，本机的 Ollama 也可以。
-        繁 我還不能聊天哦。在「DD Reader › AI 解釋設定」裡設定一個模型就好，這部 Mac的 Ollama 也可以。
-        en I can't chat yet. Set up a model in DD Reader › AI Explanation Settings. Ollama on this Mac works too.
-        ja まだおしゃべりできないの。「DD Reader › AI解説の設定」でモデルを設定してね。このMacのOllamaでも大丈夫。
-
         要用云端模型和我聊天，先在「DD Reader › 联网功能」里打开「{0}」。
         繁 要用雲端模型和我聊天，先在「DD Reader › 連網功能」裡開啟「{0}」。
         en To chat with me through a cloud model, first turn on “{0}” in DD Reader › Online Features.
         ja クラウドのモデルで話すには、先に「DD Reader › オンライン機能」で「{0}」をオンにしてね。
-
-        云端服务还没有 API key，在「AI 解释设置」里填一下吧。
-        繁 雲端服務還沒有 API key，在「AI 解釋設定」裡填一下吧。
-        en The cloud service has no API key yet. Enter one in AI Explanation Settings.
-        ja クラウドサービスのAPIキーがまだないよ。「AI解説の設定」で入力してね。
 
         呜，我这边出错了：{0}
         繁 嗚，我這邊出錯了：{0}
