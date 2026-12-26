@@ -113,8 +113,8 @@ extension LanguageTable {
 
         选一个词查释义
         繁 選一個詞查釋義
-        en Pick a word to look up
-        ja 単語を選んで調べる
+        en Words…
+        ja 単語…
 
         详情
         繁 詳情
