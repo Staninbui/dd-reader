@@ -62,6 +62,7 @@ final class Application: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         applyFallbackIcon()
+        ScanReadiness().repairIfAsked()
         history.load()
         notes.load()
         library.load()

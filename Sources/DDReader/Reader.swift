@@ -400,7 +400,7 @@ final class Reader: NSObject {
             return
         }
         guard let selection = WordPreview.word(at: point, in: view) else {
-            miss(at: point, tr("此处没有可提取的词"))
+            miss(at: point, view.page(for: point, nearest: false).map(scans.messageWithoutWord) ?? tr("此处没有可提取的词"))
             return
         }
         view.currentSelection = selection

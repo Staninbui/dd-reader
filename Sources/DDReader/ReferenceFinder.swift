@@ -266,7 +266,8 @@ final class ReferenceFinder {
         case .table: return tr("表 \(number)", "引用")
         case .algorithm: return tr("算法 \(number)", "引用")
         case .equation: return tr("公式 (\(number))", "引用")
-        case .citation: return number.count > 12 ? tr("参考文献", "引用") : tr("参考文献 [\(number)]", "引用")
+        // “Devlin et al., 2018”: the year is no number in the list.
+        case .citation: return number.count > 12 || number.range(of: #"^(1[6-9]|20)\d\d[a-z]?$"#, options: .regularExpression) != nil ? tr("参考文献", "引用") : tr("参考文献 [\(number)]", "引用")
         case .footnote: return tr("脚注 \(number)", "引用")
         case .passage: return target.words.isEmpty ? tr("引用的段落") : target.words
         }
@@ -306,25 +307,39 @@ final class ReferenceDrawing: @unchecked Sendable {
         }
     }
 
-    /// Where the page is dark, one dot for each point.
+    /// The page in shades of gray, one dot for each point.
+    private static func gray(_ index: Int, of document: CGPDFDocument) -> (box: CGRect, width: Int, height: Int, dots: [UInt8])? {
+        guard let page = document.page(at: index + 1) else { return nil }
+        let box = page.getBoxRect(.cropBox)
+        let width = Int(box.width.rounded(.up)), height = Int(box.height.rounded(.up))
+        guard width > 0, height > 0, width <= 6000, height <= 6000 else { return nil }
+        var dots = [UInt8](repeating: 255, count: width * height)
+        let drawn = dots.withUnsafeMutableBytes { bytes in
+            guard let context = CGContext(data: bytes.baseAddress, width: width, height: height, bitsPerComponent: 8,
+                                          bytesPerRow: width, space: CGColorSpaceCreateDeviceGray(),
+                                          bitmapInfo: CGImageAlphaInfo.none.rawValue) else { return false }
+            context.interpolationQuality = .low
+            context.scaleBy(x: CGFloat(width) / box.width, y: CGFloat(height) / box.height)
+            context.translateBy(x: -box.minX, y: -box.minY)
+            context.drawPDFPage(page)
+            return true
+        }
+        return drawn ? (box, width, height, dots) : nil
+    }
+
+    /// Where the page is dark.
     func ink(ofPage index: Int) async -> InkMap? {
         await work { document in
-            guard let page = document.page(at: index + 1) else { return nil }
-            let box = page.getBoxRect(.cropBox)
-            let width = Int(box.width.rounded(.up)), height = Int(box.height.rounded(.up))
-            guard width > 0, height > 0, width <= 6000, height <= 6000 else { return nil }
-            var gray = [UInt8](repeating: 255, count: width * height)
-            let drawn = gray.withUnsafeMutableBytes { bytes in
-                guard let context = CGContext(data: bytes.baseAddress, width: width, height: height, bitsPerComponent: 8,
-                                              bytesPerRow: width, space: CGColorSpaceCreateDeviceGray(),
-                                              bitmapInfo: CGImageAlphaInfo.none.rawValue) else { return false }
-                context.interpolationQuality = .low
-                context.scaleBy(x: CGFloat(width) / box.width, y: CGFloat(height) / box.height)
-                context.translateBy(x: -box.minX, y: -box.minY)
-                context.drawPDFPage(page)
-                return true
-            }
-            return drawn ? InkMap(box: box, width: width, height: height, gray: gray) : nil
+            Self.gray(index, of: document).map { InkMap(box: $0.box, width: $0.width, height: $0.height, gray: $0.dots) }
+        }
+    }
+
+    /// Lines of print on a scan that `read`, the boxes of its recognized lines, leaves out.
+    func unreadLines(ofPage index: Int, read: [CGRect]) async -> Int? {
+        await work { document in
+            Self.gray(index, of: document)
+                .flatMap { ScanCoverage(box: $0.box, width: $0.width, height: $0.height, gray: $0.dots) }?
+                .missed(lines: read)
         }
     }
 

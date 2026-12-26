@@ -70,15 +70,23 @@ struct ScannedPagesTests {
         var recognizes = false
         var now = Date(timeIntervalSinceReferenceDate: 0)
         var planned: [(delay: TimeInterval, work: DispatchWorkItem)] = []
+        /// What the comparison with the picture says.
+        var isPartial: Bool? = false
+        private let defaultsName = "DDReader-scan-\(UUID().uuidString)"
 
-        init(_ file: URL, shown: URL? = nil) throws {
+        init(_ file: URL, shown: URL? = nil, isFirstTime: Bool = false) throws {
             _ = NSApplication.shared
             scans.textCount = { [unowned self] page in recognizes ? page.numberOfCharacters : 0 }
             scans.clock = { [unowned self] in now }
             scans.schedule = { [unowned self] delay, work in planned.append((delay, work)) }
+            scans.compare = { [unowned self] _, _, done in done(isPartial) }
+            scans.readiness = ScanReadiness(defaults: try #require(UserDefaults(suiteName: defaultsName)), build: "1")
+            if !isFirstTime { scans.readiness.markReady() }
             try reader.open(shown ?? file)
             if shown != nil { scans.reset(to: try #require(PDFDocument(url: file))) }
         }
+
+        deinit { UserDefaults.standard.removePersistentDomain(forName: defaultsName) }
 
         func page(_ index: Int) throws -> PDFPage { try #require(reader.view.document?.page(at: index)) }
 
@@ -229,12 +237,72 @@ struct ScannedPagesTests {
         bench.pass(ScannedPages.patience + 1)
         #expect(bench.scans.status(of: page) == .nothingFound)
         #expect(bench.scans.notice == "这页没认出文字")
+        #expect(bench.planned.map(\.delay) == [ScannedPages.latePause], "the text may only be late")
+        bench.planned.removeAll()
+        bench.pass(ScannedPages.lateFor + 1)
         #expect(bench.planned.isEmpty, "nobody keeps looking")
         #expect(bench.scans.message(for: page) == "这页没认出文字")
 
         _ = bench.scans.ask(for: Self.word, on: page)
         #expect(bench.scans.status(of: page) == .waiting)
         #expect(bench.planned.count == 1)
+    }
+
+    /// The first time macOS prepares for half a minute, and a page must not be given up meanwhile.
+    @Test func theFirstTimeIsWaitedForLonger() throws {
+        let file = try make([.scan]), shown = try make([.text(Self.line)])
+        defer { for url in [file, shown] { try? FileManager.default.removeItem(at: url) } }
+        let bench = try Bench(file, shown: shown, isFirstTime: true)
+        bench.pass(0)
+        #expect(bench.scans.notice == "第一次识别要准备一会儿，通常不到一分钟…")
+        bench.pass(ScannedPages.patience + 20)
+        #expect(bench.scans.status(of: try bench.page(0)) == .waiting)
+        bench.arrive()
+        bench.pass(1)
+        #expect(bench.scans.notice == "文字认出来了，可以查词，可能有错字")
+        #expect(bench.scans.readiness.isReady)
+    }
+
+    @Test func textThatComesLateTakesBackThatThereIsNone() throws {
+        try withScan { bench in
+            bench.pass(0)
+            bench.pass(ScannedPages.patience + 1)
+            #expect(bench.scans.notice == "这页没认出文字")
+            bench.arrive()
+            bench.pass(3)
+            #expect(bench.scans.notice == "文字认出来了，可以查词，可能有错字")
+            #expect(bench.scans.status(of: try bench.page(0)) == .recognized)
+        }
+    }
+
+    @Test func aPageReadInPartSaysSo() throws {
+        try withScan { bench in
+            var said: [String] = []
+            bench.reader.onPreview = { _, message in said.append(message) }
+            bench.isPartial = true
+            bench.arrive()
+            bench.pass(1)
+            #expect(bench.scans.notice == "这页有几行没认出来，下次打开 DD Reader 时会重新准备再认")
+            #expect(bench.scans.isPartial(try bench.page(0)))
+            // A line that was not read.
+            bench.reader.preview(at: bench.reader.view.convert(CGPoint(x: 108, y: 500), from: try bench.page(0)))
+            #expect(said.last == "这里没有认出文字")
+        }
+    }
+
+    /// What the page looks like, held against boxes of the lines that were read.
+    @Test func thePictureTellsWhichLinesAreMissing() async throws {
+        let rows = (0..<9).map { "Line number \($0) of this page has quite a few words in it" }
+        let url = try make([.text(rows.joined(separator: "\n"))])
+        defer { try? FileManager.default.removeItem(at: url) }
+        let document = try #require(PDFDocument(url: url)), page = try #require(document.page(at: 0))
+        let lines = try #require(page.selection(for: NSRange(location: 0, length: page.numberOfCharacters))).selectionsByLine()
+            .map { $0.bounds(for: page) }
+        try #require(lines.count == 9)
+        let drawing = ReferenceDrawing(try #require(document.documentRef))
+        #expect(await drawing.unreadLines(ofPage: 0, read: lines) == 0)
+        #expect(await drawing.unreadLines(ofPage: 0, read: Array(lines.dropFirst(4))) == 4)
+        #expect(ScanCoverage.isPartial(missed: 4, read: 5) && !ScanCoverage.isPartial(missed: 1, read: 5))
     }
 
     @Test func pagesWithTextAreNeverWaitedFor() throws {

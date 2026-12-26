@@ -6,6 +6,31 @@ extension LanguageTable {
         en Reading the text on this page…
         ja このページの文字を読み取っています…
 
+        第一次识别要准备一会儿，通常不到一分钟…
+        繁 第一次辨識要準備一會兒，通常不到一分鐘…
+        en Getting ready to read scans for the first time. This usually takes less than a minute…
+        ja 初めての読み取りなので準備しています。たいてい1分もかかりません…
+
+        这里没有认出文字
+        繁 這裡沒有辨識出文字
+        en No text was recognized here
+        ja ここでは文字を読み取れていません
+
+        这页有几行没认出来
+        繁 這頁有幾行沒辨識出來
+        en Some lines on this page could not be read
+        ja このページには読み取れなかった行があります
+
+        这页有几行没认出来，下次打开 DD Reader 时会重新准备再认
+        繁 這頁有幾行沒辨識出來，下次打開 DD Reader 時會重新準備再辨識
+        en Some lines on this page could not be read. DD Reader will prepare again and retry the next time it opens
+        ja このページには読み取れなかった行があります。次に DD Reader を開いたときに準備し直して、もう一度読み取ります
+
+        还有 {0} 页扫描页没认出文字，这次没查到那里。翻到那一页，等认出来再问
+        繁 還有 {0} 頁掃描頁沒辨識出文字，這次沒查到那裡。翻到那一頁，等辨識好再問
+        en {0} scanned {0|page has|pages have} no recognized text yet and {0|was|were} not searched. Turn to a page, wait until it is read, then ask again
+        ja スキャンページ{0}ページ分は、まだ文字を読み取っていないため調べていません。そのページを開いて読み取りが終わってから、もう一度聞いてください
+
         正在识别这页的文字，好了就查你点的这个词
         繁 正在辨識這頁的文字，好了就查你點的這個詞
         en Reading the text on this page. The word you clicked is looked up as soon as it is ready

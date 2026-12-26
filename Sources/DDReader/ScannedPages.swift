@@ -79,6 +79,11 @@ final class ScannedPages: NSObject {
     static let settle: TimeInterval = 0.35
     static let pause: TimeInterval = 0.5
     static let patience: TimeInterval = 20
+    /// The very first time macOS prepares for about half a minute, and longer on a slower Mac.
+    static let firstPatience: TimeInterval = 90
+    /// A page that was given up is still looked at now and then: its text may only be late.
+    static let latePause: TimeInterval = 3
+    static let lateFor: TimeInterval = 300
 
     private weak var reader: Reader?
     /// The same file opened once more and never drawn, so it only has the text that is in the file.
@@ -87,6 +92,14 @@ final class ScannedPages: NSObject {
     private var pictures: [Int: Bool] = [:]
     private var recognized: Set<Int> = []
     private var missed: Set<Int> = []
+    /// When a page on screen was given up.
+    private var late: [Int: Date] = [:]
+    /// Pages whose text was held against the picture, and those where that is being done.
+    private var checked: Set<Int> = []
+    private var comparing: Set<Int> = []
+    /// Pages where lines of print have no recognized text.
+    private var partial: Set<Int> = []
+    private var drawing: ReferenceDrawing?
     /// Since when a page on screen has been waited for.
     private var since: [Int: Date] = [:]
     /// The place the reader last pressed on a page whose text was not there yet.
@@ -102,6 +115,11 @@ final class ScannedPages: NSObject {
     var clock: @MainActor () -> Date = { Date() }
     var schedule: @MainActor (TimeInterval, DispatchWorkItem) -> Void = { delay, work in
         DispatchQueue.main.asyncAfter(deadline: .now() + delay, execute: work)
+    }
+    var readiness = ScanReadiness()
+    /// Calls back with whether lines are missing on a page that was just recognized, or nil when that cannot be told.
+    lazy var compare: @MainActor (PDFPage, Int, @escaping @MainActor (Bool?) -> Void) -> Void = { [weak self] page, index, done in
+        self?.compareWithPicture(page, index, done)
     }
 
     /// What the notice at the top of the page says now.
@@ -122,6 +140,11 @@ final class ScannedPages: NSObject {
         pictures.removeAll()
         recognized.removeAll()
         missed.removeAll()
+        late.removeAll()
+        checked.removeAll()
+        comparing.removeAll()
+        partial.removeAll()
+        drawing = nil
         since.removeAll()
         asked = nil
         told = false
@@ -167,6 +190,7 @@ final class ScannedPages: NSObject {
         guard mayRecognize, textCount(page) > 0 else { return false }
         if recognized.insert(place.index).inserted {
             missed.remove(place.index)
+            readiness.markReady()
             revision += 1
             reader?.textArrived(on: page, at: place.index)
         }
@@ -211,10 +235,58 @@ final class ScannedPages: NSObject {
     /// Why no word can be picked on the page.
     func message(for page: PDFPage) -> String {
         switch status(of: page) {
-        case .waiting: tr("正在识别这页的文字…")
+        case .waiting: waitingText
         case .nothingFound: tr("这页没认出文字")
         case .notAllowed: tr("这个文件不允许复制文字，所以扫描页不识别")
         default: tr("本页无文字层，无法取词")
+        }
+    }
+
+    private var waitingText: String {
+        readiness.isReady ? tr("正在识别这页的文字…") : tr("第一次识别要准备一会儿，通常不到一分钟…")
+    }
+
+    /// Why a press on a page with text found no word.
+    func messageWithoutWord(on page: PDFPage) -> String {
+        isRecognized(page) ? tr("这里没有认出文字") : tr("此处没有可提取的词")
+    }
+
+    /// The page was recognized only in part.
+    func isPartial(_ page: PDFPage) -> Bool {
+        guard let index = reader?.view.document?.index(for: page) else { return false }
+        return partial.contains(index)
+    }
+
+    // MARK: Is it all there
+
+    private func check(_ page: PDFPage, _ index: Int, then: @escaping @MainActor () -> Void) {
+        guard !checked.contains(index) else { return then() }
+        guard comparing.insert(index).inserted else { return }
+        let document = reader?.view.document, count = textCount(page)
+        compare(page, index) { [weak self, weak document] isPartial in
+            guard let self, let document, self.reader?.view.document === document else { return }
+            self.comparing.remove(index)
+            guard self.textCount(page) == count else {
+                // More text came meanwhile: that is what has to be held against the picture.
+                self.look(in: Self.settle)
+                return
+            }
+            self.checked.insert(index)
+            if isPartial == true { self.partial.insert(index) }
+            then()
+        }
+    }
+
+    private func compareWithPicture(_ page: PDFPage, _ index: Int, _ done: @escaping @MainActor (Bool?) -> Void) {
+        if drawing == nil, let url = reader?.currentURL {
+            let copy = PDFProtection.document(at: url, reader?.protection)
+            drawing = copy?.documentRef.flatMap { $0.isUnlocked ? ReferenceDrawing($0) : nil }
+        }
+        guard let drawing, let all = page.selection(for: NSRange(location: 0, length: page.numberOfCharacters)) else { return done(nil) }
+        let lines = all.selectionsByLine().map { $0.bounds(for: page) }
+        Task { @MainActor in
+            let missing = await drawing.unreadLines(ofPage: index, read: lines)
+            done(missing.map { ScanCoverage.isPartial(missed: $0, read: lines.count) })
         }
     }
 
@@ -225,6 +297,7 @@ final class ScannedPages: NSObject {
     func ask(for point: CGPoint, on page: PDFPage) -> String {
         guard let place = locate(page), isUnread(page) else { return message(for: page) }
         missed.remove(place.index)
+        late[place.index] = nil
         since[place.index] = clock()
         asked = (place.index, point)
         look(in: Self.settle)
@@ -262,7 +335,8 @@ final class ScannedPages: NSObject {
         var here: Set<Int> = []
         var arrived: [(page: PDFPage, index: Int)] = []
         var gaveUp: [(page: PDFPage, index: Int)] = []
-        var goesOn = false
+        var goesOn = false, goesOnSlowly = false
+        let patience = readiness.isReady ? Self.patience : Self.firstPatience
         for page in pages {
             // Asked first, because it is quick: reading a page's text on every stop would not be.
             guard let place = locate(page), isPicture(place) else { continue }
@@ -271,15 +345,25 @@ final class ScannedPages: NSObject {
             case .waiting:
                 let start = since[place.index] ?? clock()
                 since[place.index] = start
-                if clock().timeIntervalSince(start) < Self.patience {
+                if clock().timeIntervalSince(start) < patience {
                     goesOn = true
                 } else {
                     since[place.index] = nil
                     missed.insert(place.index)
+                    late[place.index] = clock()
+                    goesOnSlowly = true
                     gaveUp.append((page, place.index))
                 }
+            case .nothingFound:
+                since[place.index] = nil
+                if let start = late[place.index], clock().timeIntervalSince(start) < Self.lateFor { goesOnSlowly = true }
             case .recognized:
-                if since.removeValue(forKey: place.index) != nil || !told { arrived.append((page, place.index)) }
+                let wasLate = late.removeValue(forKey: place.index) != nil
+                if since.removeValue(forKey: place.index) != nil || wasLate || !told || !checked.contains(place.index) {
+                    arrived.append((page, place.index))
+                    // It was said that nothing was found, so it is also said that something was.
+                    if wasLate { told = false }
+                }
             default:
                 since[place.index] = nil
             }
@@ -287,11 +371,11 @@ final class ScannedPages: NSObject {
         // Off screen nobody waits, and PDFKit may not be at it either.
         since = since.filter { here.contains($0.key) }
         if let asked, !here.contains(asked.page) { self.asked = nil }
-        if goesOn { look(in: Self.pause) }
+        if goesOn { look(in: Self.pause) } else if goesOnSlowly { look(in: Self.latePause) }
 
         let shown = current.map { document.index(for: $0) }
         if let shown, since[shown] != nil {
-            if pill?.busy != true { show(tr("正在识别这页的文字…"), busy: true, in: view) }
+            if pill?.busy != true { show(waitingText, busy: true, in: view) }
         } else if pill?.busy == true {
             pill?.removeFromSuperview()
         }
@@ -302,15 +386,23 @@ final class ScannedPages: NSObject {
                 reader?.onPreview?(nil, message(for: page))
             }
         }
-        for (page, index) in arrived { finish(page, index, isShown: index == shown, in: view) }
+        for (page, index) in arrived { finish(page, index, in: view) }
     }
 
-    private func finish(_ page: PDFPage, _ index: Int, isShown: Bool, in view: ReadingView) {
+    private func finish(_ page: PDFPage, _ index: Int, in view: ReadingView) {
         guard let reader else { return }
-        if isShown, !told {
-            // Once a book: after that the reader knows, and the lookup card says it for every word.
-            told = true
-            show(tr("文字认出来了，可以查词，可能有错字"), busy: false, in: view)
+        check(page, index) { [weak self, weak view] in
+            guard let self, let view, let shown = view.currentPage, view.document?.index(for: shown) == index else { return }
+            if self.partial.contains(index) {
+                self.told = true
+                let again = self.readiness.askForRepair()
+                self.show(again ? tr("这页有几行没认出来，下次打开 DD Reader 时会重新准备再认") : tr("这页有几行没认出来"),
+                          busy: false, for: 6, in: view)
+            } else if !self.told {
+                // Once a book: after that the reader knows, and the lookup card says it for every word.
+                self.told = true
+                self.show(tr("文字认出来了，可以查词，可能有错字"), busy: false, in: view)
+            }
         }
         if let asked, asked.page == index {
             self.asked = nil
@@ -322,7 +414,7 @@ final class ScannedPages: NSObject {
         if search.isActive, search.matches.isEmpty, !search.query.isEmpty { search.search(search.query) }
     }
 
-    private func show(_ text: String, busy: Bool, in view: ReadingView) {
+    private func show(_ text: String, busy: Bool, for seconds: TimeInterval = 2.6, in view: ReadingView) {
         pill?.removeFromSuperview()
         let next = ScanPill(text, busy: busy)
         next.place(in: view, below: reader?.search.safeTopInset ?? 0)
@@ -330,7 +422,7 @@ final class ScannedPages: NSObject {
         next.fadeIn()
         pill = next
         guard !busy else { return }
-        DispatchQueue.main.asyncAfter(deadline: .now() + 2.6) { [weak next] in next?.fadeOutAndRemove() }
+        DispatchQueue.main.asyncAfter(deadline: .now() + seconds) { [weak next] in next?.fadeOutAndRemove() }
     }
 }
 
