@@ -19,7 +19,7 @@ struct ExclusiveTrait: SuiteTrait, TestTrait, TestScoping {
         _ = temporaryStoreDirectory
         await ExclusiveGate.shared.acquire()
         do {
-            try await function()
+            try await WordPreview.$dictionary.withValue(nil) { try await function() }
         } catch {
             await ExclusiveGate.shared.release()
             throw error

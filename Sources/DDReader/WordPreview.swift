@@ -15,6 +15,9 @@ struct WordPreview {
     let lines: [Line]
     let needsReview: Bool
 
+    /// Settles a break at a line's end when the page itself says nothing. Tests put in their own, or none.
+    @TaskLocal static var dictionary: OfflineDictionary? = OfflineDictionary.shared
+
     private static let token = try! NSRegularExpression(
         pattern: #"[A-Za-z]+(?:[-'’_‐‑\x{AD}][A-Za-z]+|[-‐‑\x{AD}]\h*\R\h*[A-Za-z]+)*"#
     )
