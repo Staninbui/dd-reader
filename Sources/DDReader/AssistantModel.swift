@@ -214,6 +214,8 @@ struct AssistantMessage: Codable, Equatable, Identifiable, Sendable {
     var unverified: [String] = []
     /// The answer rests on text recognized on scanned pages. Nil in files from before that was read.
     var recognized: Bool?
+    /// Scanned pages whose text was not there when the book was searched in vain.
+    var unread: Int?
     var problem: String?
     var stopped = false
 

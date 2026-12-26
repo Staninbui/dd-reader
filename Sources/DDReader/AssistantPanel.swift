@@ -474,6 +474,9 @@ final class AssistantPanel: NSView {
         if message.recognized == true {
             rows.append(AssistantStyle.label(tr("用到了从扫描页认出来的文字，可能有错字，引用前请看一眼原页")))
         }
+        if let unread = message.unread {
+            rows.append(AssistantStyle.label(tr("还有 \(unread) 页扫描页没认出文字，这次没查到那里。翻到那一页，等认出来再问"), color: Theme.statusOrange))
+        }
         if let problem = message.problem { rows.append(AssistantStyle.label(problem, color: Theme.statusOrange, font: .systemFont(ofSize: 12))) }
         if !message.memories.isEmpty {
             rows.append(AssistantStyle.label(tr("带上了你的记忆：\(listed(message.memories.map { AssistantCardView.short($0, 24) }))")))

@@ -507,6 +507,8 @@ final class AssistantSession {
         var memories: [String] = []
         /// Something recognized on a scan went to the model.
         var recognized = false
+        /// Scanned pages without text when the last search of the book found nothing.
+        var unread = 0
     }
     private var working = Working()
 
@@ -543,6 +545,7 @@ final class AssistantSession {
         reply.actions = working.actions
         reply.memories = working.memories
         reply.recognized = working.recognized ? true : nil
+        reply.unread = working.unread > 0 && reply.problem == nil ? working.unread : nil
         working = Working()
         pending = nil
         busy = false
@@ -580,7 +583,9 @@ final class AssistantSession {
         }
         if !useTools, usesBook, let book = ask.book {
             // The model cannot search by itself, so the app looks once with the question's own words.
-            let found = try await searchBook(ask.text, limit: 3).filter { $0.page != book.currentPage || !usesPage }
+            let hits = try await searchBook(ask.text, limit: 3)
+            if hits.isEmpty { working.unread = host.unreadScans }
+            let found = hits.filter { $0.page != book.currentPage || !usesPage }
             if !found.isEmpty {
                 question = pieces(found) + "\n" + question
             }
@@ -627,6 +632,11 @@ final class AssistantSession {
                 changed()
                 continue
             }
+            if reply.calls.isEmpty, sentToSearch, working.steps.isEmpty, Self.saysNotThere(said), ask.book != nil {
+                // It would not look. What it cannot have seen is then said below its answer.
+                _ = try await bookIndex()
+                working.unread = host.unreadScans
+            }
             guard !reply.calls.isEmpty else { return last }
             turns.append(AssistantTurn(role: .assistant, content: said, calls: reply.calls, native: reply.native))
             for call in reply.calls {
@@ -645,10 +655,10 @@ final class AssistantSession {
     nonisolated static func saysNotThere(_ text: String) -> Bool {
         // kept: begin, what models say
         let patterns = [
-            #"(?:没有?|未|沒有?|並未|并未)(?:明确|明確|具体|具體|直接)?(?:提到|提及|提供|说明|說明|写|寫|给出|給出|包含|找到|出现|出現|讨论|討論|介绍|介紹)"#,
-            #"(?:does|do|did|is|are|was|were)(?: not|n[’']t) (?:\w+ )?(?:state|mention|provide|specif|say|contain|include|give|discuss|explain|describe|found|stated|mentioned|provided)"#,
-            #"no (?:mention|information|reference)|not (?:mentioned|stated|provided|specified|found)"#,
-            #"(?:記載|言及|記述|説明|情報|書かれて)(?:は|が|も)?(?:あり|い)ませ|見つかりませ|触れられていませ"#
+            #"(?:没有?|未|沒有?|並未|并未)(?:明确|明確|具体|具體|直接)?(?:提到|提及|提供|说明|說明|写|寫|给出|給出|包含|找到|出现|出現|讨论|討論|介绍|介紹|讲|講|谈|談|说|說|涉及|说到|說到|描述|记载|記載|论述|論述|相关|相關|关于|關於)"#,
+            #"(?:does|do|did|is|are|was|were)(?: not|n[’']t) (?:\w+ )?(?:state|mention|provide|specif|say|contain|include|give|discuss|explain|describe|cover|talk|refer|address|touch|found|stated|mentioned|provided)"#,
+            #"no (?:mention|information|reference|discussion)|nothing (?:about|on) |not (?:mentioned|stated|provided|specified|found|covered|discussed)"#,
+            #"(?:記載|言及|記述|説明|情報|書かれて)(?:は|が|も)?(?:あり|い)ませ|見つかりませ|(?:触れ|述べ|扱っ?)(?:て|られて|われて)(?:は)?(?:い|お)(?:ませ|らず)|出てきませ"#
         ]
         // kept: end
         return patterns.contains { text.range(of: $0, options: [.regularExpression, .caseInsensitive]) != nil }
@@ -784,9 +794,11 @@ final class AssistantSession {
             guard !hits.isEmpty else {
                 // On a scan “not found” may only mean “not read yet”, and the model is told to go by its search.
                 let unread = host.unreadScans
+                working.unread = unread
                 return "没有找到。可以换书里的语言或同义词再搜一次。" + (unread == 0 ? ""
                     : "这本书有 \(unread) 页是扫描页，还没认出文字，搜不到那里。回答时要说明这一点，不要说书里没有。")
             }
+            working.unread = 0
             return pieces(hits)
 
         case .readPages:

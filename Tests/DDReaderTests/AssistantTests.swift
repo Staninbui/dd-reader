@@ -293,7 +293,8 @@ struct AssistantTextTests {
 
     @Test func sayingThatSomethingIsMissingIsNoticed() {
         for reply in ["原文没有提到训练时使用的优化器。", "原文没有提供具体数值。", "The provided text does not state what limits it.",
-                      "The text doesn’t explicitly mention it.", "本文には記載がありません。", "原文沒有說明。"] {
+                      "The text doesn’t explicitly mention it.", "本文には記載がありません。", "原文沒有說明。",
+                      "这本书没有讲到火星探测器。", "书里没有关于火星的内容。", "There is nothing about Mars in it.", "この本では触れられていません。"] {
             #expect(AssistantSession.saysNotThere(reply), "\(reply)")
         }
         for reply in ["信噪比是 24 [[p1]]。", "中子星没有足够的质量 [[p3]]。", "The loss is not uniform [[p4]]."] {
@@ -453,10 +454,18 @@ struct AssistantSessionTests {
         bench.host.unreadScans = 7
         try await bench.ask("有斑马吗？")
         #expect(json(bench.lines.bodies[2]).contains("有 7 页是扫描页"))
+        #expect(bench.reply?.unread == 7, "said below the answer, whatever the model makes of it")
 
         let read = Bench([calls("search_book", ["query": "zebra"]), says("没有")])
         try await read.ask("有斑马吗？")
         #expect(!json(read.lines.bodies[1]).contains("扫描页"))
+        #expect(read.reply?.unread == nil)
+
+        // It would not look, and speaks for the whole book all the same.
+        let stubborn = Bench([says("书里没有讲到。"), says("书里没有讲到。")])
+        stubborn.host.unreadScans = 199
+        try await stubborn.ask("讲到火星了吗？")
+        #expect(stubborn.reply?.unread == 199)
     }
 
     @Test func itSearchesBeforeItSaysTheBookIsSilent() async throws {
