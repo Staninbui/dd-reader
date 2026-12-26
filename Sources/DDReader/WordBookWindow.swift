@@ -11,6 +11,7 @@ final class WordBookWindowController: NSWindowController, NSSearchFieldDelegate 
     private let dictionary: OfflineDictionary?
     private let languages: TranslationLanguages
     private let speaker: any Pronouncing
+    private let marks: WordMarkChoice
     /// Turns to the page the word was read on. False when the book is gone.
     var onShow: ((WordContext) -> Bool)?
     /// Exports the words of a book, or all of them, as Anki cards.
@@ -21,6 +22,7 @@ final class WordBookWindowController: NSWindowController, NSSearchFieldDelegate 
     let searchField = NSSearchField()
     let bookMenu = NSPopUpButton()
     let orderMenu = NSPopUpButton()
+    let marksBox = NSButton(checkboxWithTitle: tr("在书里用淡淡的点线标出这些词"), target: nil, action: nil)
     let list = NSStackView()
     private let scroll = NSScrollView()
     private let status = NSTextField(labelWithString: "")
@@ -34,11 +36,12 @@ final class WordBookWindowController: NSWindowController, NSSearchFieldDelegate 
     private var removed: VocabularyEntry?
 
     init(store: VocabularyStore, dictionary: OfflineDictionary? = OfflineDictionary.shared, languages: TranslationLanguages = .shared,
-         speaker: any Pronouncing = Pronunciation()) {
+         speaker: any Pronouncing = Pronunciation(), marks: WordMarkChoice = .shared) {
         self.store = store
         self.dictionary = dictionary
         self.languages = languages
         self.speaker = speaker
+        self.marks = marks
         let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 520, height: 640),
                               styleMask: [.titled, .closable, .miniaturizable, .resizable], backing: .buffered, defer: false)
         window.title = tr("生词本")
@@ -52,6 +55,7 @@ final class WordBookWindowController: NSWindowController, NSSearchFieldDelegate 
             guard let self, self.window?.isVisible == true else { return }
             self.reload()
         }
+        marks.addObserver { [weak self] in self?.showMarks() }
         window.center()
     }
 
@@ -71,6 +75,10 @@ final class WordBookWindowController: NSWindowController, NSSearchFieldDelegate 
         guard let content = window?.contentView else { return }
         let caption = AssistantStyle.label(tr("查到释义的单词和短语自动记在这里，连同所在的句子，只存在这台 Mac 上。想背下来，可以导出到 Anki。"),
                                            font: .systemFont(ofSize: 11.5))
+        marksBox.font = .systemFont(ofSize: 12)
+        marksBox.target = self
+        marksBox.action = #selector(switchMarks)
+        showMarks()
         searchField.placeholderString = tr("搜索单词、释义或例句")
         searchField.setAccessibilityLabel(tr("搜索单词、释义或例句"))
         searchField.delegate = self
@@ -114,7 +122,7 @@ final class WordBookWindowController: NSWindowController, NSSearchFieldDelegate 
         bottom.orientation = .horizontal
         bottom.distribution = .fill
 
-        let column = fullWidthStack([caption, searchField, choices, well, bottom], spacing: 10)
+        let column = fullWidthStack([caption, marksBox, searchField, choices, well, bottom], spacing: 10)
         column.distribution = .fill
         column.translatesAutoresizingMaskIntoConstraints = false
         content.addSubview(column)
@@ -259,6 +267,10 @@ final class WordBookWindowController: NSWindowController, NSSearchFieldDelegate 
     }
 
     // MARK: Doing things
+
+    private func showMarks() { marksBox.state = marks.isOn ? .on : .off }
+
+    @objc private func switchMarks() { marks.setOn(marksBox.state == .on) }
 
     func controlTextDidChange(_ notification: Notification) {
         guard notification.object as? NSSearchField === searchField else { return }

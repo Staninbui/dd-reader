@@ -419,12 +419,21 @@ final class ReadingHistory: NSObject {
         }
     }
 
-    nonisolated static func fingerprint(of url: URL) throws -> String {
+    /// Reads the whole file, which takes a while for a long scan: the app goes through
+    /// `FileFingerprints`, which remembers it. Throws when `stop` says so between two pieces.
+    nonisolated static func fingerprint(of url: URL, stop: () -> Bool = { false }) throws -> String {
         let handle = try FileHandle(forReadingFrom: url)
         defer { try? handle.close() }
         var hasher = SHA256()
-        while let chunk = try handle.read(upToCount: 65_536), !chunk.isEmpty {
-            hasher.update(data: chunk)
+        var more = true
+        while more {
+            if stop() { throw CancellationError() }
+            // Each piece is let go before the next, or all of the file would pile up in memory.
+            more = try autoreleasepool {
+                guard let chunk = try handle.read(upToCount: 1 << 20), !chunk.isEmpty else { return false }
+                hasher.update(data: chunk)
+                return true
+            }
         }
         return hasher.finalize().map { String(format: "%02x", $0) }.joined()
     }

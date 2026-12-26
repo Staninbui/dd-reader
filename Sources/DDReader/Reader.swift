@@ -39,8 +39,8 @@ final class Reader: NSObject {
     }
 
     let view = ReadingView(frame: NSRect(x: 0, y: 0, width: 900, height: 650))
-    // PDFView may add recognized text to a scan. Keep the file's text layer unrendered.
-    private var sourceDocument: PDFDocument?
+    /// Text that PDFKit recognized on scanned pages, told apart from the text in the file.
+    private(set) lazy var scans = ScannedPages(self)
     /// Set while the open file is one that asked for a password.
     private(set) var protection: PDFProtection?
     var fitsWidth = false
@@ -57,6 +57,7 @@ final class Reader: NSObject {
     private var securityScopedURL: URL?
     lazy var navigation = Navigation(self)
     lazy var search = DocumentSearch(self)
+    lazy var wordMarks = WordMarks(self)
 
     enum Mode: Int { case normal, column, free }
     var mode: Mode = .normal {
@@ -71,6 +72,9 @@ final class Reader: NSObject {
     var onPreview: ((WordPreview?, String) -> Void)?
     private weak var previewedSelection: PDFSelection?
     weak var querySelection: PDFSelection?
+
+    /// The app has files read here before they open; see `BookOpening`.
+    let fingerprints = FileFingerprints()
 
     init(history: ReadingHistory? = nil, notes: NoteStore? = nil) {
         self.history = history
@@ -122,7 +126,7 @@ final class Reader: NSObject {
         // Before the first page is handed out: PDFKit asks it which class each field gets.
         let formDelegate = FormDocumentDelegate.attach(to: pdf)
         guard pdf.pageCount > 0, let first = pdf.page(at: 0) else { throw OpenError.unreadable }
-        let fingerprint = try ReadingHistory.fingerprint(of: url)
+        let fingerprint = try fingerprints.fingerprint(of: url)
 
         history?.flushCurrent()
         notes?.flushDrafts()
@@ -138,7 +142,7 @@ final class Reader: NSObject {
 
         (view.window as? ReadingWindow)?.cancelLookup()
         self.protection = protection
-        sourceDocument = PDFProtection.document(at: url, protection)
+        scans.reset(to: PDFProtection.document(at: url, protection))
         formSession = formDelegate.map {
             let values = FormFilling.values(of: pdf)
             return FormSession(delegate: $0, original: values, saved: values)
@@ -154,6 +158,7 @@ final class Reader: NSObject {
         lastAssociationSummary = nil
         columnLayoutCache.removeAll()
         search.reset()
+        wordMarks.reset()
         navigation.reset()
         fitWidth()
         view.go(to: first)
@@ -220,6 +225,13 @@ final class Reader: NSObject {
         return out
     }
 
+    /// A scanned page got its text: what was worked out while it had none is worked out again.
+    func textArrived(on page: PDFPage, at index: Int) {
+        columnLayoutCache[index] = nil
+        DocumentLanguageCache.shared.learned(from: page)
+        wordMarks.textArrived(onPage: index)
+    }
+
     func openRecent(_ record: ReadingRecord, password: String? = nil) throws -> OpenRecordOutcome {
         guard let history else { return .needsRelink(record: record, reason: .missingFile) }
         switch history.resolve(record) {
@@ -262,6 +274,7 @@ final class Reader: NSObject {
         if let result = previewResult, let page = view.currentPage,
            let index = view.document?.index(for: page),
            result.lines.contains(where: { $0.pageIndex == index }) { return }
+        if let page = view.currentPage, scans.owesWord(on: page) { return }
         resetPreview()
     }
 
@@ -289,6 +302,15 @@ final class Reader: NSObject {
         dismissPreview()
     }
 
+    /// Where a press found no word, so that the card saying so opens there.
+    private(set) var missed: (page: PDFPage, point: CGPoint)?
+
+    /// Says why nothing was picked up at a point of the view, after `dismissPreview`.
+    func miss(at point: CGPoint, _ message: String) {
+        missed = view.page(for: point, nearest: true).map { ($0, view.convert(point, to: $0)) }
+        onPreview?(nil, message)
+    }
+
     var hasQuery: Bool {
         previewResult != nil || (querySelection != nil && querySelection === view.currentSelection)
     }
@@ -302,10 +324,12 @@ final class Reader: NSObject {
     }
 
     func dismissPreview() {
+        scans.forgetAsked()
         sentence = nil
         needsConfirmation = false
         previewedSelection = nil
         previewResult = nil
+        missed = nil
         onPreview?(nil, "")
     }
 
@@ -359,22 +383,24 @@ final class Reader: NSObject {
         previewSelection(message: scope?.warning ?? "")
     }
 
-    func hasTextLayer(_ page: PDFPage) -> Bool {
-        guard let sourceDocument, let document = view.document else { return page.numberOfCharacters > 0 }
-        let index = document.index(for: page)
-        guard index != NSNotFound, let source = sourceDocument.page(at: index) else { return false }
-        return source.numberOfCharacters > 0
+    /// Text can be picked on the page: the file's own, or recognized on a scan (`scans.isRecognized`).
+    func hasTextLayer(_ page: PDFPage) -> Bool { scans.hasText(page) }
+
+    /// What is looked up now was recognized on a scan, so it can be misread.
+    var previewIsRecognized: Bool {
+        guard let document = view.document, let lines = previewResult?.lines else { return false }
+        return Set(lines.map(\.pageIndex)).contains { document.page(at: $0).map(scans.isRecognized) == true }
     }
 
     func preview(at point: CGPoint) {
         dismissPreview()
         view.clearSelection()
         if let page = view.page(for: point, nearest: false), !hasTextLayer(page) {
-            onPreview?(nil, tr("本页无文字层，无法取词"))
+            miss(at: point, scans.ask(for: view.convert(point, to: page), on: page))
             return
         }
         guard let selection = WordPreview.word(at: point, in: view) else {
-            onPreview?(nil, tr("此处没有可提取的词"))
+            miss(at: point, view.page(for: point, nearest: false).map(scans.messageWithoutWord) ?? tr("此处没有可提取的词"))
             return
         }
         view.currentSelection = selection
@@ -403,20 +429,20 @@ final class Reader: NSObject {
     /// Opens the preview for a plain drag that PDFKit has just finished selecting.
     /// The selection stays native, so copying and closing the preview keep it.
     @discardableResult
-    func lookUpNativeSelection() -> Bool {
+    func lookUpNativeSelection(message: String? = nil) -> Bool {
         guard view.document != nil, let selection = view.currentSelection,
               LookupGestures.worthLookingUp(selection.string) else { return false }
         querySelection = nil
-        previewSelection()
+        previewSelection(message: message)
         return true
     }
 
     func previewSelection(message: String? = nil) {
         let selection = view.currentSelection
         let pages = selection?.pages ?? [view.currentPage].compactMap { $0 }
-        if pages.contains(where: { !hasTextLayer($0) }) {
+        if let bare = pages.first(where: { !hasTextLayer($0) }) {
             dismissPreview()
-            onPreview?(nil, tr("本页无文字层，无法取词"))
+            onPreview?(nil, scans.message(for: bare))
             return
         }
         guard let document = view.document, let selection,
@@ -427,6 +453,7 @@ final class Reader: NSObject {
         }
         previewedSelection = selection
         previewResult = result
+        missed = nil
         if let message {
             onPreview?(result, message)
             return
@@ -546,8 +573,12 @@ final class Reader: NSObject {
     /// as one of the companion's replies.
     func pageOpeningSnapshot(pageIndex: Int) -> SelectionSnapshot? {
         guard let doc = view.document, pageIndex >= 0, pageIndex < doc.pageCount,
-              let page = doc.page(at: pageIndex), let text = page.string,
-              let range = CompanionPageAnchor.openingRange(of: text),
+              let page = doc.page(at: pageIndex), let text = page.string else { return nil }
+        if let recognized = PageReading.of(page) {
+            return CompanionPageAnchor.openingRange(of: recognized.text)
+                .flatMap { recognized.selection($0, on: page) }.flatMap { snapshot(of: $0) }
+        }
+        guard let range = CompanionPageAnchor.openingRange(of: text),
               let selection = page.selection(for: range) else { return nil }
         return snapshot(of: selection)
     }
@@ -652,20 +683,23 @@ final class Reader: NSObject {
         }
 
         let chapter = ChapterMatcher.chapterTitle(in: doc, pageIndex: firstBucket.pageIndex, y: firstBucket.unionRect.maxY)
+        // A quote from a scan is found again by its place, so it can be kept the way it reads.
+        let recognized = orderedBuckets.contains { scans.isRecognized($0.page) }
 
         return SelectionSnapshot(
             pageIndex: firstBucket.pageIndex,
             printedPageLabel: regions[0].printedPageLabel,
             chapterTitle: chapter,
-            rawQuote: rawQuote,
-            normalizedQuote: normalizedQuote,
-            prefix: prefix,
-            suffix: suffix,
+            rawQuote: recognized ? PageReading.text(of: selection) ?? ScanText.cleaned(rawQuote) : rawQuote,
+            normalizedQuote: recognized ? ScanText.cleaned(normalizedQuote) : normalizedQuote,
+            prefix: recognized ? ScanText.cleaned(prefix) : prefix,
+            suffix: recognized ? ScanText.cleaned(suffix) : suffix,
             lineRects: firstBucket.lineRects,
             lineRanges: firstBucket.lineRanges,
             columnFractionX: colFrac,
             columnSide: columnSide,
-            pageRegions: regions
+            pageRegions: regions,
+            recognized: recognized ? true : nil
         )
     }
 
@@ -1210,6 +1244,16 @@ final class ReadingView: PDFView {
     }
     override var canGoBack: Bool { reader?.navigation.canGoBack ?? false }
     override var canGoForward: Bool { reader?.navigation.canGoForward ?? false }
+    /// Text from a scan is copied the way it reads, without a blank after every character.
+    override func copy(_ sender: Any?) {
+        super.copy(sender)
+        guard document?.allowsCopying == true, let selection = currentSelection, let text = selection.string, !text.isEmpty else { return }
+        let clean = PageReading.text(of: selection) ?? ScanText.cleaned(text)
+        guard clean != text else { return }
+        NSPasteboard.general.clearContents()
+        NSPasteboard.general.setString(clean, forType: .string)
+    }
+
     override func goBack(_ sender: Any?) { reader?.navigation.travel(back: true) }
     override func goForward(_ sender: Any?) { reader?.navigation.travel(back: false) }
 

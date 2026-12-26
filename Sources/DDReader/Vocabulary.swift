@@ -110,7 +110,7 @@ enum VocabularyContext {
                 // Keep a closing quote or bracket with its sentence.
                 var after = end
                 while after < source.length, isCloser(source.character(at: after)) { after += 1 }
-                if after >= source.length || isSpace(source.character(at: after)) {
+                if after >= source.length || isWideStop(character) || isSpace(source.character(at: after)) {
                     end = after
                     break
                 }
@@ -142,15 +142,18 @@ enum VocabularyContext {
         return (lower > 0 ? "…" : "") + slice + (upper < characters.count ? "…" : "")
     }
 
-    private static func isTerminator(_ c: unichar) -> Bool { c == 0x2E || c == 0x21 || c == 0x3F }
+    private static func isTerminator(_ c: unichar) -> Bool { c == 0x2E || c == 0x21 || c == 0x3F || isWideStop(c) }
+    /// 。｡！？, after which Chinese and Japanese put no space.
+    private static func isWideStop(_ c: unichar) -> Bool { [0x3002, 0xFF61, 0xFF01, 0xFF1F].contains(c) }
     private static func isSpace(_ c: unichar) -> Bool {
         c == 0x20 || c == 0x0A || c == 0x0D || c == 0x09 || c == 0xA0
     }
     private static func isCloser(_ c: unichar) -> Bool {
-        [0x22, 0x27, 0x29, 0x5D, 0x201D, 0x2019].contains(c)
+        [0x22, 0x27, 0x29, 0x5D, 0x201D, 0x2019, 0x300D, 0x300F, 0xFF63, 0xFF09].contains(c)
     }
 
     private static func isParagraphBreak(_ s: NSString, at index: Int) -> Bool {
+        if s.character(at: index) == 0x2029 { return true }
         guard index + 1 < s.length else { return false }
         return s.character(at: index) == 0x0A && s.character(at: index + 1) == 0x0A
     }
@@ -158,7 +161,12 @@ enum VocabularyContext {
     /// True when the character at `index` ends the sentence before the word.
     private static func isBoundary(_ s: NSString, endingAt index: Int) -> Bool {
         let c = s.character(at: index)
+        // The end of a block on a recognized page (`ReadingOrder`).
+        if c == 0x2029 { return true }
         if c == 0x0A, index > 0, s.character(at: index - 1) == 0x0A { return true }
+        var stop = index
+        while stop > 0, isCloser(s.character(at: stop)) { stop -= 1 }
+        if isWideStop(s.character(at: stop)) { return index + 1 >= s.length || !isCloser(s.character(at: index + 1)) }
         guard isSpace(c), index > 0 else { return false }
         var back = index - 1
         while back > 0, isCloser(s.character(at: back)) { back -= 1 }
@@ -168,23 +176,41 @@ enum VocabularyContext {
 
 // MARK: - Store
 
-/// The words the reader looked up, kept in `vocabulary.json` next to the notes. Nothing
-/// here leaves the Mac unless the reader exports it.
+/// The words the reader looked up, and the terms fixed for a book (`Glossary`), kept in
+/// `vocabulary.json` next to the notes. Nothing here leaves the Mac unless the reader exports it.
+///
+/// Every change goes into the journal beside it at once, one line that is quick to write, so no word
+/// is lost when the app crashes. The whole file, slow to write once there are thousands of words, is
+/// written away from the main thread after a quiet while, and when the app quits.
 @MainActor
 final class VocabularyStore {
     nonisolated static let currentVersion = 1
 
-    private struct Payload: Codable {
+    private struct Payload: Codable, Sendable {
         var version: Int = VocabularyStore.currentVersion
         var entries: [VocabularyEntry]
+        /// Left out while there are none. Earlier versions have none and pass over them.
+        var terms: [GlossaryTerm]?
     }
 
     let storageURL: URL
+    /// How long after the last change the whole file is written. With 0 each change writes it at once.
     var debounceInterval: TimeInterval
     private(set) var entries: [VocabularyEntry] = []
+    /// The glossaries of all books together.
+    private(set) var terms: [GlossaryTerm] = []
     private(set) var loadFailed = false
+    /// How often the whole file was written.
     private(set) var writeCount = 0
+    private let journal: VocabularyJournal
+    /// Writes the whole file, one at a time, so that an older one never lands on a newer one.
+    private let writer = DispatchQueue(label: "DDReader.vocabulary", qos: .utility)
     private var pendingSave: DispatchWorkItem?
+    /// True while something is not in the whole file yet.
+    private var isDirty = false
+    /// Counts the changes and the whole files written, to tell whether one still holds everything.
+    private var changeCount = 0
+    private var saveCount = 0
     private var observers: [@MainActor () -> Void] = []
 
     /// Told after a word was added, changed or removed.
@@ -200,8 +226,9 @@ final class VocabularyStore {
         return base.appendingPathComponent("DDReader/vocabulary.json")
     }
 
-    init(storageURL: URL, debounceInterval: TimeInterval = 0.8) {
+    init(storageURL: URL, debounceInterval: TimeInterval = 20) {
         self.storageURL = storageURL
+        journal = VocabularyJournal(beside: storageURL)
         self.debounceInterval = debounceInterval
     }
 
@@ -209,20 +236,35 @@ final class VocabularyStore {
         pendingSave?.cancel()
         pendingSave = nil
         loadFailed = false
+        isDirty = false
+        saveCount += 1
+        loadWholeFile()
+        // What the last run did not get to write whole, because it crashed.
+        journal.mend()
+        guard journal.length > 0 else { return }
+        VocabularyChange.replay(journal.changes(), entries: &entries, terms: &terms)
+        isDirty = true
+        planWholeSave()
+    }
+
+    private func loadWholeFile() {
         guard let data = try? Data(contentsOf: storageURL) else {
             entries = []
+            terms = []
             return
         }
         let decoder = JSONDecoder()
         decoder.dateDecodingStrategy = .iso8601
         if let payload = try? decoder.decode(Payload.self, from: data), payload.version == Self.currentVersion {
             entries = payload.entries
+            terms = payload.terms ?? []
         } else {
             // Keep the unreadable file aside rather than writing over it.
             let backup = storageURL.deletingPathExtension()
                 .appendingPathExtension("unreadable-\(Int(Date().timeIntervalSince1970)).json")
             try? FileManager.default.moveItem(at: storageURL, to: backup)
             entries = []
+            terms = []
             loadFailed = true
         }
     }
@@ -265,8 +307,9 @@ final class VocabularyStore {
                                            lookupCount: 1, firstLookedUpAt: context.lookedUpAt,
                                            lastLookedUpAt: context.lookedUpAt, wiktionaryCheckedAt: nil))
         }
-        scheduleSave()
-        return entry(forKey: key)
+        let kept = entry(forKey: key)
+        keep(VocabularyChange(word: kept))
+        return kept
     }
 
     /// Adds or replaces an etymology on a word that was already recorded; one per source.
@@ -283,49 +326,136 @@ final class VocabularyStore {
             }
             if stored.isWiktionary { entries[index].wiktionaryCheckedAt = Date() }
         }
-        scheduleSave()
+        keep(VocabularyChange(word: entries[index]))
     }
 
     /// Notes that Wiktionary was asked and had nothing, so later exports skip the word.
     func markWiktionaryChecked(key: String, at date: Date = Date()) {
         guard let index = entries.firstIndex(where: { $0.key == key }) else { return }
         entries[index].wiktionaryCheckedAt = date
-        scheduleSave()
+        keep(VocabularyChange(word: entries[index]))
     }
 
     func remove(key: String) {
         entries.removeAll { $0.key == key }
-        scheduleSave()
+        keep(VocabularyChange(removedWord: key))
     }
 
     /// Brings back a word that was just removed, unless it was looked up again meanwhile.
     func restore(_ entry: VocabularyEntry) {
         guard self.entry(forKey: entry.key) == nil else { return }
         entries.append(entry)
-        scheduleSave()
+        keep(VocabularyChange(word: entry))
     }
 
     func removeAll() {
         entries = []
-        scheduleSave()
+        keep(VocabularyChange(removedAllWords: true))
+        // The words are not to stay behind in either file.
+        flush()
     }
 
-    private func scheduleSave() {
+    // MARK: The glossary of a book
+
+    /// The terms of a book, in the order of the alphabet. `books` is the open file first and then the
+    /// earlier versions whose notes were taken over; what the open file says goes before them.
+    func terms(in books: [String]) -> [GlossaryTerm] {
+        var seen: Set<String> = []
+        var found: [GlossaryTerm] = []
+        for book in books {
+            for term in terms where term.documentFingerprint == book && seen.insert(term.target + "\n" + term.key).inserted {
+                found.append(term)
+            }
+        }
+        return found.sorted { $0.key != $1.key ? $0.key < $1.key : $0.target < $1.target }
+    }
+
+    /// Fixes how a term of a book is translated, in place of what was fixed for it before.
+    @discardableResult
+    func fixTerm(_ term: String, as translation: String, target: String, book: String, title: String,
+                 at date: Date = Date()) -> GlossaryTerm? {
+        let translation = Glossary.oneLine(translation)
+        guard let key = Glossary.key(term), !translation.isEmpty else { return nil }
+        if let index = terms.firstIndex(where: { $0.documentFingerprint == book && $0.key == key && $0.target == target }) {
+            guard terms[index].translation != translation else { return terms[index] }
+            terms[index].translation = translation
+            terms[index].updatedAt = date
+            keep(VocabularyChange(term: terms[index]))
+            return terms[index]
+        }
+        let new = GlossaryTerm(id: UUID(), documentFingerprint: book, bookTitle: title, key: key, term: Glossary.clean(term),
+                               translation: translation, target: target, createdAt: date, updatedAt: date)
+        terms.append(new)
+        keep(VocabularyChange(term: new))
+        return new
+    }
+
+    func removeTerm(id: UUID) {
+        guard terms.contains(where: { $0.id == id }) else { return }
+        terms.removeAll { $0.id == id }
+        keep(VocabularyChange(removedTerm: id))
+    }
+
+    /// Brings back a term that was just removed, unless it was fixed again meanwhile.
+    func restoreTerm(_ term: GlossaryTerm) {
+        guard !terms.contains(where: { $0.documentFingerprint == term.documentFingerprint && $0.key == term.key
+            && $0.target == term.target }) else { return }
+        terms.append(term)
+        keep(VocabularyChange(term: term))
+    }
+
+    /// Keeps a change: in the journal now, in the whole file later.
+    private func keep(_ change: VocabularyChange) {
         defer { observers.forEach { $0() } }
-        pendingSave?.cancel()
+        isDirty = true
+        changeCount += 1
         guard debounceInterval > 0 else {
             saveNow()
             return
         }
+        do {
+            try journal.append(change)
+            planWholeSave()
+        } catch {
+            // No journal to rely on, so the whole file does not wait.
+            saveInBackground()
+        }
+    }
+
+    private func planWholeSave() {
+        pendingSave?.cancel()
         let work = DispatchWorkItem { [weak self] in
-            MainActor.assumeIsolated { _ = self?.saveNow() }
+            MainActor.assumeIsolated { self?.saveInBackground() }
         }
         pendingSave = work
         DispatchQueue.main.asyncAfter(deadline: .now() + debounceInterval, execute: work)
     }
 
+    private var payload: Payload { Payload(entries: entries, terms: terms.isEmpty ? nil : terms) }
+
+    private func saveInBackground() {
+        pendingSave?.cancel()
+        pendingSave = nil
+        saveCount += 1
+        let save = saveCount, changes = changeCount, covered = journal.length
+        let payload = payload, url = storageURL
+        writer.async { [weak self] in
+            let written = Self.write(payload, to: url)
+            DispatchQueue.main.async { [weak self] in
+                MainActor.assumeIsolated {
+                    // A later save, or loading again, took care of the journal already.
+                    guard let self, written, save == self.saveCount else { return }
+                    self.writeCount += 1
+                    self.journal.drop(first: covered)
+                    if changes == self.changeCount { self.isDirty = false }
+                }
+            }
+        }
+    }
+
+    /// Writes the whole file now when something is not in it yet: before quitting, for one.
     func flush() {
-        guard pendingSave != nil else { return }
+        guard isDirty else { return }
         saveNow()
     }
 
@@ -333,14 +463,23 @@ final class VocabularyStore {
     func saveNow() -> Bool {
         pendingSave?.cancel()
         pendingSave = nil
+        saveCount += 1
+        let payload = payload, url = storageURL
+        // After one that is being written in the background, which is older.
+        guard writer.sync(execute: { Self.write(payload, to: url) }) else { return false }
+        writeCount += 1
+        journal.drop(first: journal.length)
+        isDirty = false
+        return true
+    }
+
+    private nonisolated static func write(_ payload: Payload, to url: URL) -> Bool {
         do {
-            try FileManager.default.createDirectory(at: storageURL.deletingLastPathComponent(),
-                                                    withIntermediateDirectories: true)
+            try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
             let encoder = JSONEncoder()
             encoder.dateEncodingStrategy = .iso8601
             encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
-            try encoder.encode(Payload(entries: entries)).write(to: storageURL, options: .atomic)
-            writeCount += 1
+            try encoder.encode(payload).write(to: url, options: .atomic)
             return true
         } catch {
             return false

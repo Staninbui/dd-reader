@@ -76,7 +76,13 @@ struct NotionNoteSendPayload: Codable, Equatable, Sendable {
         )
     }
 
+    /// The page as every export names it, and whether the quote was recognized on a scan.
     static func formatPageDisplay(for source: SelectionSnapshot) -> String {
+        let page = pageName(for: source)
+        return source.isRecognized ? tr("\(page)（识别自扫描页，可能有错字）") : page
+    }
+
+    private static func pageName(for source: SelectionSnapshot) -> String {
         let regions = source.allPageRegions
         let startIdx = regions.first?.pageIndex ?? source.pageIndex
         let endIdx = regions.last?.pageIndex ?? source.pageIndex

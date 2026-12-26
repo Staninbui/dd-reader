@@ -223,6 +223,13 @@ final class DocumentLanguageCache {
         }
         return language
     }
+
+    /// A page of a scan got its text. If the first pages told nothing, this one may.
+    func learned(from page: PDFPage) {
+        guard language(for: page.document) == nil, let text = page.string,
+              text.unicodeScalars.filter({ $0.properties.isAlphabetic }).count >= 40 else { return }
+        language = LanguageDetector.detect(String(text.prefix(4000)))
+    }
 }
 
 extension Reader {

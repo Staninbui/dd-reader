@@ -388,6 +388,18 @@ private final class PassiveNoticePill: NoticePill {
     override func hitTest(_ point: NSPoint) -> NSView? { nil }
 }
 
+extension NSView {
+    /// A notice that stays until the caller takes it away.
+    func addNotice(_ text: String, bottom: CGFloat) -> NSView {
+        let notice = PassiveNoticePill(message: text, success: false)
+        notice.setAccessibilityLabel(text)
+        notice.place(in: self, bottom: bottom)
+        addSubview(notice)
+        notice.fadeIn()
+        return notice
+    }
+}
+
 private final class ActionToastView: NoticePill {
     private let onAction: () -> Void
 

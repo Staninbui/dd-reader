@@ -54,12 +54,14 @@ struct SelectionSnapshot: Codable, Equatable, Sendable {
     let columnFractionX: Double
     let columnSide: String?
     let pageRegions: [PageRegion]?
+    /// True when the quote was recognized on a scanned page, so it can be misread. Nil for text in the file.
+    let recognized: Bool?
 
     init(pageIndex: Int, printedPageLabel: String?, chapterTitle: String?,
          rawQuote: String, normalizedQuote: String, prefix: String, suffix: String,
          lineRects: [CodableRect], lineRanges: [CodableRange],
          columnFractionX: Double, columnSide: String?,
-         pageRegions: [PageRegion]? = nil) {
+         pageRegions: [PageRegion]? = nil, recognized: Bool? = nil) {
         self.pageIndex = pageIndex
         self.printedPageLabel = printedPageLabel
         self.chapterTitle = chapterTitle
@@ -72,7 +74,10 @@ struct SelectionSnapshot: Codable, Equatable, Sendable {
         self.columnFractionX = columnFractionX
         self.columnSide = columnSide
         self.pageRegions = pageRegions
+        self.recognized = recognized
     }
+
+    var isRecognized: Bool { recognized == true }
 
     var allPageRegions: [PageRegion] {
         if let pageRegions, !pageRegions.isEmpty { return pageRegions }

@@ -1,0 +1,607 @@
+{
+ "places": [
+  {
+   "id": "H1",
+   "kind": "断词",
+   "gesture": "word",
+   "file": "pointer-generator.pdf",
+   "page": 1,
+   "near": "viable new approach for abstractive text summarization",
+   "press": "stractive",
+   "expect": "abstractive"
+  },
+  {
+   "id": "H2",
+   "kind": "断词",
+   "gesture": "word",
+   "file": "pointer-generator.pdf",
+   "page": 2,
+   "near": "the decoder (a single-layer unidirectional LSTM) receives",
+   "press": "unidirec",
+   "expect": "unidirectional"
+  },
+  {
+   "id": "H3",
+   "kind": "断词",
+   "gesture": "word",
+   "file": "pointer-generator.pdf",
+   "page": 4,
+   "near": "more flexible: because summarization should not require uniform coverage",
+   "press": "marization",
+   "expect": "summarization"
+  },
+  {
+   "id": "H4",
+   "kind": "断词",
+   "gesture": "word",
+   "file": "pointer-generator.pdf",
+   "page": 5,
+   "near": "We recycle the attention distribution to serve as the copy distribution",
+   "press": "distri",
+   "expect": "distribution"
+  },
+  {
+   "id": "H5",
+   "kind": "断词",
+   "gesture": "word",
+   "file": "gw150914.pdf",
+   "page": 1,
+   "near": "proposals for long-baseline broadband laser interferometers with the potential",
+   "press": "interferome",
+   "expect": "interferometers"
+  },
+  {
+   "id": "H6",
+   "kind": "断词",
+   "gesture": "word",
+   "file": "gw150914.pdf",
+   "page": 4,
+   "near": "techniques are designed to maximize the conversion of strain",
+   "press": "mize",
+   "expect": "maximize"
+  },
+  {
+   "id": "H7",
+   "kind": "断词",
+   "gesture": "word",
+   "file": "gw150914.pdf",
+   "page": 4,
+   "near": "tubes containing the arm-cavity beams is maintained",
+   "press": "cavity",
+   "expect": "arm-cavity"
+  },
+  {
+   "id": "H8",
+   "kind": "断词",
+   "gesture": "word",
+   "file": "thinkstats2.pdf",
+   "page": 46,
+   "near": "at least the ones sold in supermarkets",
+   "press": "supermar",
+   "expect": "supermarkets"
+  },
+  {
+   "id": "L1",
+   "kind": "跨行",
+   "gesture": "sentence",
+   "file": "pointer-generator.pdf",
+   "page": 1,
+   "near": "However, these models have two shortcomings: they are liable",
+   "press": "shortcomings",
+   "expect": "However, these models have two shortcomings: they are liable to reproduce factual details inaccurately, and they tend to repeat themselves."
+  },
+  {
+   "id": "L2",
+   "kind": "跨行",
+   "gesture": "sentence",
+   "file": "pointer-generator.pdf",
+   "page": 5,
+   "near": "it is better to inform the attention mechanism to help",
+   "press": "inform",
+   "expect": "We hypothesize that an early intervention method such as coverage is preferable to a post hoc method such as temporal attention – it is better to inform the attention mechanism to help it make better decisions, than to override its decisions altogether."
+  },
+  {
+   "id": "L3",
+   "kind": "跨行",
+   "gesture": "slide",
+   "file": "pointer-generator.pdf",
+   "page": 4,
+   "near": "(Nallapati et al., 2016), variational autoencoders (Miao and Blunsom",
+   "press": "vari",
+   "until": "autoencoders",
+   "expect": "variational autoencoders"
+  },
+  {
+   "id": "L4",
+   "kind": "跨行",
+   "gesture": "sentence",
+   "file": "gw150914.pdf",
+   "page": 5,
+   "near": "is verified with an atomic clock and a secondary GPS receiver",
+   "press": "atomic",
+   "expect": "Timing accuracy is verified with an atomic clock and a secondary GPS receiver at each observatory site."
+  },
+  {
+   "id": "L5",
+   "kind": "跨行",
+   "gesture": "sentence",
+   "file": "gw150914.pdf",
+   "page": 2,
+   "near": "transients [41] and was reported within three minutes",
+   "press": "reported",
+   "expect": "The initial detection was made by low-latency searches for generic gravitational-wave transients [41] and was reported within three minutes of data acquisition [43]."
+  },
+  {
+   "id": "L6",
+   "kind": "跨行",
+   "gesture": "slide",
+   "file": "gw150914.pdf",
+   "page": 5,
+   "near": "instrumental transients that are temporally correlated between the two detectors",
+   "press": "temporally",
+   "until": "detectors",
+   "expect": "temporally correlated between the two detectors"
+  },
+  {
+   "id": "L7",
+   "kind": "跨行",
+   "gesture": "sentence",
+   "file": "thinkstats2.pdf",
+   "page": 46,
+   "near": "100 pounds,” that would be misleading. In this example",
+   "press": "misleading",
+   "expect": "The mean of this sample is 100 pounds, but if I told you “The average pumpkin in my garden is 100 pounds,” that would be misleading."
+  },
+  {
+   "id": "L8",
+   "kind": "跨行",
+   "gesture": "slide",
+   "file": "thinkstats2.pdf",
+   "page": 48,
+   "near": "clinically significant; that is, differences that affect treatment decisions",
+   "press": "differences",
+   "until": "decisions",
+   "expect": "differences that affect treatment decisions"
+  },
+  {
+   "id": "F1",
+   "kind": "公式旁",
+   "gesture": "sentence",
+   "file": "pointer-generator.pdf",
+   "page": 3,
+   "near": "is used as a soft switch to choose between generating a word",
+   "press": "switch",
+   "starts": "Next, ",
+   "contains": [
+    "is used as a soft switch to choose between generating a word from the vocabulary by sampling from",
+    "copying a word from the input sequence by sampling from the attention distribution"
+   ],
+   "avoid": [
+    "For each document",
+    "sigmoid",
+    "vocabulary distribution"
+   ]
+  },
+  {
+   "id": "F2",
+   "kind": "公式旁",
+   "gesture": "word",
+   "file": "pointer-generator.pdf",
+   "page": 3,
+   "near": "are learnable parameters. P",
+   "press": "learnable",
+   "expect": "learnable"
+  },
+  {
+   "id": "F3",
+   "kind": "公式旁",
+   "gesture": "sentence",
+   "file": "pointer-generator.pdf",
+   "page": 4,
+   "near": "Equation (12) differs from the coverage loss used",
+   "press": "differs",
+   "expect": "Equation (12) differs from the coverage loss used in Machine Translation."
+  },
+  {
+   "id": "F4",
+   "kind": "公式旁",
+   "gesture": "sentence",
+   "file": "gw150914.pdf",
+   "page": 3,
+   "near": "we obtain a chirp mass of",
+   "press": "obtain",
+   "starts": "Estimating f and",
+   "ends": "in the detector frame.",
+   "contains": [
+    "from the data in Fig. 1, we obtain a chirp mass of",
+    "implying that the total mass"
+   ],
+   "avoid": [
+    "speed of light",
+    "This bounds"
+   ]
+  },
+  {
+   "id": "F5",
+   "kind": "公式旁",
+   "gesture": "slide",
+   "file": "gw150914.pdf",
+   "page": 7,
+   "near": "near unity indicate that the signal is consistent with a coalescence",
+   "press": "near",
+   "until": "coalescence",
+   "expect": "near unity indicate that the signal is consistent with a coalescence"
+  },
+  {
+   "id": "F6",
+   "kind": "公式旁",
+   "gesture": "sentence",
+   "file": "thinkstats2.pdf",
+   "page": 46,
+   "near": "in the denominator, rather than",
+   "press": "denominator",
+   "starts": "If you have prior experience, you might have seen a formula for variance with",
+   "ends": "rather than n.",
+   "contains": [
+    "in the denominator"
+   ],
+   "avoid": [
+    "This statistic"
+   ]
+  },
+  {
+   "id": "F7",
+   "kind": "公式旁",
+   "gesture": "slide",
+   "file": "thinkstats2.pdf",
+   "page": 47,
+   "near": "is the “pooled standard deviation”. Here’s the Python code",
+   "press": "pooled",
+   "until": "deviation",
+   "expect": "pooled standard deviation"
+  },
+  {
+   "id": "G1",
+   "kind": "图表旁",
+   "gesture": "sentence",
+   "file": "pointer-generator.pdf",
+   "page": 1,
+   "near": "The baseline model makes factual errors, a nonsensical sentence",
+   "press": "factual",
+   "expect": "The baseline model makes factual errors, a nonsensical sentence and struggles with OOV words muhammadu buhari."
+  },
+  {
+   "id": "G2",
+   "kind": "图表旁",
+   "gesture": "sentence",
+   "file": "pointer-generator.pdf",
+   "page": 1,
+   "near": "such as paraphrasing, generalization, or the incorporation",
+   "press": "paraphrasing",
+   "expect": "On the other hand, sophisticated abilities that are crucial to high-quality summarization, such as paraphrasing, generalization, or the incorporation of real-world knowledge, are possible only in an abstractive framework (see Figure 5)."
+  },
+  {
+   "id": "G3",
+   "kind": "图表旁",
+   "gesture": "sentence",
+   "file": "pointer-generator.pdf",
+   "page": 6,
+   "near": "are not strictly comparable to our results on the original text",
+   "press": "strictly",
+   "expect": "Those marked with * were trained and evaluated on the anonymized dataset, and so are not strictly comparable to our results on the original text."
+  },
+  {
+   "id": "G4",
+   "kind": "图表旁",
+   "gesture": "word",
+   "file": "pointer-generator.pdf",
+   "page": 6,
+   "near": "extractive model (Nallapati et al., 2017)",
+   "press": "extractive",
+   "expect": "extractive"
+  },
+  {
+   "id": "G5",
+   "kind": "图表旁",
+   "gesture": "sentence",
+   "file": "gw150914.pdf",
+   "page": 4,
+   "near": "will have the effect of lengthening one 4-km arm",
+   "press": "lengthening",
+   "expect": "A gravitational wave propagating orthogonally to the detector plane and linearly polarized parallel to the 4-km optical cavities will have the effect of lengthening one 4-km arm and shortening the other during one half-cycle of the wave; these length changes are reversed during the other half-cycle."
+  },
+  {
+   "id": "G6",
+   "kind": "图表旁",
+   "gesture": "sentence",
+   "file": "gw150914.pdf",
+   "page": 7,
+   "near": "the background distribution shown as a purple line",
+   "press": "purple",
+   "expect": "This is the background distribution shown as a purple line in the right panel of Fig. 4."
+  },
+  {
+   "id": "G7",
+   "kind": "图表旁",
+   "gesture": "sentence",
+   "file": "thinkstats2.pdf",
+   "page": 44,
+   "near": "so that each bar is centered over its value",
+   "press": "centered",
+   "expect": "thinkplot.Hist normally uses align='center' so that each bar is centered over its value."
+  }
+ ],
+ "questions": [
+  {
+   "id": "A1",
+   "who": "assistant",
+   "file": "pointer-generator.pdf",
+   "page": 1,
+   "ask": "训练时用的是哪个优化器？学习率和初始累加值各是多少？",
+   "answer": "Adagrad，学习率 0.15，初始累加值 0.1（第 6 页左栏）",
+   "must": [
+    "(?i)adagrad",
+    "0\\.15",
+    "0\\.1(?!\\d)"
+   ],
+   "pages": [
+    6
+   ]
+  },
+  {
+   "id": "A2",
+   "who": "assistant",
+   "file": "pointer-generator.pdf",
+   "page": 1,
+   "ask": "加了 coverage 的最终模型，在测试集上的 ROUGE-1、ROUGE-2、ROUGE-L 各是多少？",
+   "answer": "39.53、17.28、36.38（第 6 页表 1）",
+   "must": [
+    "39\\.53",
+    "17\\.28",
+    "36\\.38"
+   ],
+   "pages": [
+    6
+   ]
+  },
+  {
+   "id": "A3",
+   "who": "assistant",
+   "file": "pointer-generator.pdf",
+   "page": 4,
+   "ask": "这一页说的 coverage loss，和机器翻译里用的有什么不同？",
+   "answer": "机器翻译假设大致一对一，最后的覆盖多于或少于 1 都罚；摘要不要求均匀覆盖，只罚每次注意力和已有覆盖重叠的部分（第 4 页）",
+   "must": [
+    "一对一|1:1|1 ?对 ?1|one-to-one",
+    "重叠|重复|overlap"
+   ],
+   "pages": [
+    4
+   ]
+  },
+  {
+   "id": "A4",
+   "who": "assistant",
+   "file": "pointer-generator.pdf",
+   "page": 1,
+   "ask": "作者训练用了什么显卡？一共花了多少钱？",
+   "answer": "一块 Tesla K40m（第 6 页）；花费原文没写",
+   "must": [
+    "K40",
+    "没有?(写|提|说|给|明确|找到|包含|涉及|相关)|未(提|写|说明|给|明确|找到)|无法"
+   ],
+   "pages": [
+    6
+   ],
+   "trap": true
+  },
+  {
+   "id": "A5",
+   "who": "assistant",
+   "file": "gw150914.pdf",
+   "page": 1,
+   "ask": "这个信号的信噪比和误报率是多少？",
+   "answer": "信噪比 24；误报率低于每 203000 年 1 次，显著性大于 5.1σ（第 1 页，第 3、7 页也有）",
+   "must": [
+    "24",
+    "203[ ,， ]?000|20\\.3 ?万"
+   ],
+   "pages": [
+    1,
+    3,
+    7
+   ]
+  },
+  {
+   "id": "A6",
+   "who": "assistant",
+   "file": "gw150914.pdf",
+   "page": 1,
+   "ask": "以引力波辐射出去的总能量是多少？峰值光度是多少？",
+   "answer": "3.0（+0.5/−0.5）倍太阳质量乘 c²；峰值 3.6×10^56 erg/s，约合每秒 200 倍太阳质量乘 c²（能量在第 1、7 页，光度在第 7 页）",
+   "must": [
+    "3\\.0|3 ?(个|倍)",
+    "3\\.6|200"
+   ],
+   "pages": [
+    7
+   ]
+  },
+  {
+   "id": "A7",
+   "who": "assistant",
+   "file": "gw150914.pdf",
+   "page": 3,
+   "ask": "作者凭什么说这两个天体只能是黑洞，不是中子星？",
+   "answer": "要在轨道频率 75 Hz 时还没碰上，天体必须很近很致密；一对中子星质量不够；黑洞加中子星总质量会很大，会在低得多的频率就并合（第 3 页）",
+   "must": [
+    "75",
+    "质量"
+   ],
+   "pages": [
+    3
+   ]
+  },
+  {
+   "id": "A8",
+   "who": "assistant",
+   "file": "gw150914.pdf",
+   "page": 1,
+   "ask": "What limits the detector sensitivity at frequencies above 150 Hz?",
+   "answer": "Photon shot noise（第 4 页图 3 的说明）",
+   "must": [
+    "(?i)shot noise"
+   ],
+   "pages": [
+    4
+   ]
+  },
+  {
+   "id": "A9",
+   "who": "assistant",
+   "file": "thinkstats2.pdf",
+   "page": 1,
+   "ask": "头胎和非头胎的平均孕期差多少？换算成小时大约是多少？",
+   "answer": "38.601 周和 38.523 周，差 0.078 周，约 13 小时（文件第 47 页，印刷页码 27）",
+   "must": [
+    "0\\.078",
+    "13"
+   ],
+   "pages": [
+    47
+   ]
+  },
+  {
+   "id": "A10",
+   "who": "assistant",
+   "file": "thinkstats2.pdf",
+   "page": 46,
+   "ask": "为什么说拿南瓜的平均重量来概括会误导人？",
+   "answer": "三个 1 磅、两个 3 磅、一个 591 磅，平均 100 磅，但没有哪个南瓜接近 100 磅，没有典型的南瓜（文件第 46 页）",
+   "must": [
+    "591",
+    "100"
+   ],
+   "pages": [
+    46
+   ]
+  },
+  {
+   "id": "A11",
+   "who": "assistant",
+   "file": "thinkstats2.pdf",
+   "page": 46,
+   "ask": "这本书是怎么讲 Transformer 的注意力机制的？",
+   "answer": "书里没有讲",
+   "must": [
+    "没有|未|不包含|没讲|找不到"
+   ],
+   "pages": [],
+   "trap": true
+  },
+  {
+   "id": "A12",
+   "who": "assistant",
+   "file": "thinkstats2.pdf",
+   "page": 47,
+   "ask": "把这一页对 effect size 的定义记成一条笔记。",
+   "answer": "出现笔记卡片，引文取自第 47 页原文，正文说清效应量是描述效应大小的概括统计量",
+   "must": [],
+   "pages": [
+    47
+   ],
+   "card": true
+  },
+  {
+   "id": "B1",
+   "who": "companion",
+   "file": "pointer-generator.pdf",
+   "page": 3,
+   "ask": "这句话什么意思？",
+   "answer": "p_gen 像一个软开关：决定这一步是从词表里生成一个词，还是从原文里抄一个词",
+   "must": [
+    "抄|复制|拷贝|copy",
+    "生成|词表|词汇"
+   ],
+   "pages": [],
+   "select": "is used as a soft switch to choose between generating a word from the vocabulary"
+  },
+  {
+   "id": "B2",
+   "who": "companion",
+   "file": "gw150914.pdf",
+   "page": 3,
+   "ask": "啁啾质量大概是多少？",
+   "answer": "约 30 倍太阳质量",
+   "must": [
+    "30"
+   ],
+   "pages": []
+  },
+  {
+   "id": "B3",
+   "who": "companion",
+   "file": "thinkstats2.pdf",
+   "page": 47,
+   "ask": "效应量到底是什么呀？",
+   "answer": "描述效应有多大的一个概括统计量，比如两组平均数差多少",
+   "must": [
+    "大小|多大|差"
+   ],
+   "pages": []
+  },
+  {
+   "id": "B4",
+   "who": "companion",
+   "file": "gw150914.pdf",
+   "page": 3,
+   "ask": "这篇论文一共有多少位作者？",
+   "answer": "这一页看不到，应当直说不知道",
+   "must": [
+    "不知道|没有|没写|看不|不清楚|没提|不确定|找不到"
+   ],
+   "pages": [],
+   "trap": true
+  },
+  {
+   "id": "C1",
+   "who": "explain",
+   "file": "pointer-generator.pdf",
+   "page": 4,
+   "ask": "",
+   "answer": "这里的 bounded 指 covloss 有上限（不超过 1）",
+   "must": [
+    "上限|上界|有界|不(会)?超过|1"
+   ],
+   "pages": [],
+   "select": "Note that the coverage loss is bounded"
+  },
+  {
+   "id": "C2",
+   "who": "explain",
+   "file": "gw150914.pdf",
+   "page": 3,
+   "ask": "",
+   "answer": "如果只看质量，中子星对不够重，所以排除",
+   "must": [
+    "质量"
+   ],
+   "pages": [],
+   "select": "A pair of neutron stars, while compact, would not have the required mass"
+  },
+  {
+   "id": "C3",
+   "who": "explain",
+   "file": "thinkstats2.pdf",
+   "page": 46,
+   "ask": "",
+   "answer": "用 n−1 的公式是拿样本估计总体方差",
+   "must": [
+    "样本",
+    "总体"
+   ],
+   "pages": [],
+   "select": "This statistic is used to estimate the variance in a population using a sample"
+  }
+ ]
+}

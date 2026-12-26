@@ -232,6 +232,7 @@ final class NoteComposerView: NSStackView, NSTextViewDelegate {
             }
         }
         parts.append(pagePart)
+        if snapshot.isRecognized { parts.append(tr("识别自扫描页")) }
         provenanceLabel.stringValue = parts.joined(separator: "  ·  ")
 
         textView.string = draft?.thought ?? ""

@@ -15,6 +15,11 @@ final class TranslationBar: NSStackView {
     private(set) var pair = TranslationPair.englishToChinese
     /// The open book's language, for selections too short to tell on their own.
     var languageHint: (@MainActor () -> String?)?
+    /// The terms the reader fixed for the open book, with any language they are translated into.
+    var glossary: (@MainActor () -> [GlossaryTerm])?
+    /// The language translations go into.
+    var target: String { languages.target }
+    private var terms: [GlossaryTerm] { (glossary?() ?? []).filter { $0.target == pair.target } }
     private let action = NSButton(title: tr("翻译选区"), target: nil, action: nil)
     private let label = NSTextField(labelWithString: tr("Apple 翻译 · 设备端"))
     private let scroll = NSTextView.scrollableTextView()
@@ -92,7 +97,7 @@ final class TranslationBar: NSStackView {
             text.setAccessibilityLabel(tr("\(pair.targetLanguage.name)译文"))
         }
         // Text already in the reader's language needs no translation.
-        if automatic && hasSource && !pair.isIdentity { model.request(source, pair: pair) }
+        if automatic && hasSource && !pair.isIdentity { model.request(source, pair: pair, terms: terms) }
         else { model.clear() }
     }
 
@@ -128,8 +133,8 @@ final class TranslationBar: NSStackView {
         guard !pair.isIdentity else { return }
         switch model.state {
         case .checking, .preparing, .translating: model.clear()
-        case .missing, .declined: model.request(source, pair: pair, download: true)
-        default: model.request(source, pair: pair)
+        case .missing, .declined: model.request(source, pair: pair, download: true, terms: terms)
+        default: model.request(source, pair: pair, terms: terms)
         }
     }
 

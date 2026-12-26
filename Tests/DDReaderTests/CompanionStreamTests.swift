@@ -81,8 +81,9 @@ struct CompanionStreamTests {
     }
 
     @Test func anErrorInTheStreamOrBrokenJSONIsAnError() {
-        for line in ["data: {\"error\":{\"message\":\"no\"}}", "data: {not json"] {
-            #expect(throws: AIError.malformed) {
+        for (line, problem) in [("data: {\"error\":{\"message\":\"no\"}}", AIError.interrupted), ("data: {not json", .malformed),
+                                ("data: {\"error\":{\"message\":\"error parsing tool call: raw='{'\"}}", .brokenCall)] {
+            #expect(throws: problem) {
                 var reader = AIReplyReader(.chat)
                 _ = try reader.take(line)
             }
