@@ -241,6 +241,9 @@ struct PageItemTests {
                 for word in ["灯塔", "报告"] {
                     text.insertText(word, replacementRange: NSRange(location: NSNotFound, length: 0))
                     text.breakUndoCoalescing()
+                    // One event ends here. Else all of it is a single step, and the second undo
+                    // never comes to the typing.
+                    nextEventTick()
                 }
                 #expect(text.undoManager?.canUndo == true)
                 editor.finish()
@@ -249,8 +252,9 @@ struct PageItemTests {
             #expect(store.pageItems.first?.text == "灯塔报告")
             undo.undo()
             #expect(store.pageItems.isEmpty)
-            #expect(!undo.canUndo, "writing it was one step, and the typing is not another")
+            // Where the typing is in this list, this is what crashed.
             if undo.canUndo { undo.undo() }
+            #expect(!undo.canUndo, "writing it was one step, and the typing is not another")
             #expect(store.pageItems.isEmpty)
             undo.redo()
             #expect(store.pageItems.first?.text == "灯塔报告")

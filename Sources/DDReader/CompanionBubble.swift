@@ -483,17 +483,18 @@ final class CompanionBubble: NSObject, NSTextFieldDelegate {
     /// Where the balloon is on screen.
     var frame: CGRect { panel.frame }
 
-    /// Puts the balloon back at her head after she changed size.
-    func follow() {
+    /// Puts the balloon back at her head after she moved or changed size. `afresh` forgets the
+    /// side it is on now.
+    func follow(afresh: Bool = false) {
         guard mode != .hidden, let parent = panel.parent else { return }
-        place(size: panel.frame.size, parent: parent)
+        place(size: panel.frame.size, parent: parent, afresh: afresh)
     }
 
-    private func place(size: CGSize, parent: NSWindow) {
+    private func place(size: CGSize, parent: NSWindow, afresh: Bool = false) {
         let screen = (parent.screen ?? NSScreen.main)?.visibleFrame ?? .infinite
         let tip = anchor() ?? CGPoint(x: parent.frame.minX, y: parent.frame.maxY)
         let place = Self.placed(size, tip: tip, screen: screen, avoiding: avoiding(),
-                                keeping: panel.parent == nil ? nil : balloon.tail)
+                                keeping: afresh || panel.parent == nil ? nil : balloon.tail)
         balloon.tail = place.tail
         // She looks around after each move of the balloon, and the balloon after each of hers. They
         // stop once nothing moves.

@@ -836,10 +836,10 @@ extension LanguageTable {
         en {0} {0|word|words} looked up in this book
         ja この本で調べた単語{0}語
 
-        {0} 处高亮、划线、笔记和便签。原文件不会改动
-        繁 {0} 處醒目標示、畫線、筆記和便利貼。原檔案不會改動
-        en {0} {0|highlight, line, note or sticky note|highlights, lines, notes and sticky notes}. The original file won't be changed.
-        ja ハイライト、線、メモ、付箋を合わせて{0}件。元のファイルは変更しません
+        {0} 处高亮、划线、笔记、便签和文本框。原文件不会改动
+        繁 {0} 處醒目標示、畫線、筆記、便利貼和文字框。原檔案不會改動
+        en {0} {0|highlight, line, note, sticky note or text box|highlights, lines, notes, sticky notes and text boxes}. The original file won't be changed.
+        ja ハイライト、線、メモ、付箋、テキストボックスを合わせて{0}件。元のファイルは変更しません
 
         还没有选过文件夹，点「导出」后先选一个
         繁 還沒有選過檔案夾，點「匯出」後先選一個

@@ -581,8 +581,7 @@ final class Live2DPanelController: NSWindowController, NSWindowDelegate {
             glideTarget = origin
         } else {
             glideTarget = nil
-            shift(window, to: origin)
-            bubble.follow()
+            arrive(window, at: origin)
         }
     }
 
@@ -597,15 +596,19 @@ final class Live2DPanelController: NSWindowController, NSWindowDelegate {
     private func glide() {
         guard let target = glideTarget, let window, !dragSurface.pressed else { return }
         let from = window.frame.origin
-        let dx = target.x - from.x, dy = target.y - from.y
-        guard hypot(dx, dy) > 2 else {
-            glideTarget = nil
-            shift(window, to: target)
-            // From here its place can be another one.
-            bubble.follow()
-            return
+        if let next = CompanionPlacement.step(from: from, to: target) {
+            shift(window, to: next)
+            if window.frame.origin != from { return }
         }
-        shift(window, to: CGPoint(x: from.x + dx * 0.35, y: from.y + dy * 0.35))
+        glideTarget = nil
+        arrive(window, at: target)
+    }
+
+    /// The end of the way: from here her balloon can have another place. Back at her own place it
+    /// goes to its usual side again, also when it had to change sides on the way out.
+    private func arrive(_ panel: NSWindow, at origin: CGPoint) {
+        shift(panel, to: origin)
+        bubble.follow(afresh: aside == .zero)
     }
 
     /// The reader's hand puts her somewhere: that is her own place from now on.

@@ -99,6 +99,27 @@ struct CompanionPlacementTests {
         #expect(CompanionPlacement.offset(parts: [her], obstacles: [small, wide], area: window, screen: screen, current: step) == .zero)
     }
 
+    /// She walked up to two points short of her place in both directions and stood there for good.
+    @Test func herWalkAlwaysArrives() {
+        let rounding: [FloatingPointRoundingRule] = [.down, .up, .toNearestOrAwayFromZero]
+        for rule in rounding {
+            for x in stride(from: -40, through: 40, by: 1) {
+                for y in stride(from: -40, through: 40, by: 1) {
+                    let to = CGPoint(x: CGFloat(x), y: CGFloat(y))
+                    var at = CGPoint.zero, steps = 0
+                    while let next = CompanionPlacement.step(from: at, to: to), steps < 100 {
+                        // What the window makes of it.
+                        at = CGPoint(x: next.x.rounded(rule), y: next.y.rounded(rule))
+                        steps += 1
+                    }
+                    #expect(steps < 20 && abs(at.x - to.x) < 3 && abs(at.y - to.y) < 3)
+                }
+            }
+        }
+        #expect(CompanionPlacement.step(from: .zero, to: CGPoint(x: 2, y: 2)) == nil)
+        #expect(CompanionPlacement.step(from: .zero, to: CGPoint(x: -300, y: 3)) == CGPoint(x: -105, y: 2))
+    }
+
     @Test func theBalloonTakesTheFreeSide() {
         let screen = CGRect(x: 0, y: 0, width: 1400, height: 900)
         let tip = CGPoint(x: 700, y: 300)

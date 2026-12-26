@@ -6,6 +6,16 @@ enum CompanionPlacement {
     /// Kept between her and what she steps aside for.
     static let gap: CGFloat = 8
 
+    /// One step of her walk from `from` to `to`, or nil when she is as good as there.
+    ///
+    /// A window stands on whole points, so a part of a point is no step: with two points left in both
+    /// directions she once stood still for good, and her balloon stayed where it was.
+    static func step(from: CGPoint, to: CGPoint) -> CGPoint? {
+        let dx = to.x - from.x, dy = to.y - from.y
+        guard max(abs(dx), abs(dy)) >= 3 else { return nil }
+        return CGPoint(x: from.x + (dx * 0.35).rounded(.awayFromZero), y: from.y + (dy * 0.35).rounded(.awayFromZero))
+    }
+
     /// How far from her own place she has to stand.
     ///
     /// `parts` are she and, when it is up, her balloon, as they are at her own place. `obstacles`
