@@ -299,6 +299,7 @@ final class ReferencePreview: NSObject {
     private func move(_ card: ReferenceCard, to origin: CGPoint) {
         guard pinned.contains(where: { $0 === card }) else { return }
         card.frame = ReferencePlacement.kept(CGRect(origin: origin, size: card.frame.size), in: reader.view.frame)
+        card.settle()
         workspace.onFloating?()
     }
 
@@ -317,9 +318,8 @@ final class ReferencePreview: NSObject {
 
     /// The window or a side panel changed the room for the page.
     func arrange() {
-        for card in pinned {
-            let frame = ReferencePlacement.kept(card.frame, in: reader.view.frame)
-            if frame != card.frame { card.frame = frame }
+        for (card, place) in zip(pinned, ReferencePlacement.arranged(pinned.map(\.home), in: reader.view.frame)) {
+            card.stand(at: place.frame, factor: place.scale)
         }
         pageMoved()
     }

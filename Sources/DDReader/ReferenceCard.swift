@@ -20,6 +20,8 @@ final class ReferenceCard: FloatingSurface {
     let well = NSScrollView()
     private let paper: ReferencePaper
     private var held: (pointer: CGPoint, origin: CGPoint)?
+    /// Where the reader left a pinned card, at its full size. A narrower window makes it smaller for as long as it is narrow.
+    private(set) var home = CGRect.zero
 
     init(reading: ReferenceReading, pictures: [ReferencePicture], scale: CGFloat, link: CGRect, dimmed: Bool) {
         self.reading = reading
@@ -83,7 +85,9 @@ final class ReferenceCard: FloatingSurface {
             right -= 24
         }
         let room = max(0, right - 6 - 12)
-        let wanted = ceil(title.intrinsicContentSize.width), page = ceil(place.intrinsicContentSize.width)
+        // A label asks for the width of its letters; drawn at just that width it cuts them off, because its
+        // cell keeps two points free on each side.
+        let wanted = ceil(title.intrinsicContentSize.width) + 4, page = ceil(place.intrinsicContentSize.width) + 4
         // The name matters more than the page.
         let named = min(wanted, room)
         let height = ceil(title.intrinsicContentSize.height), low = ceil(place.intrinsicContentSize.height)
@@ -95,8 +99,20 @@ final class ReferenceCard: FloatingSurface {
         paper.fit(in: well.contentSize)
     }
 
+    /// `factor` is for the paper: 1 is the size it opened with.
+    func stand(at frame: CGRect, factor: CGFloat) {
+        if paper.zoom(factor) { needsLayout = true }
+        if self.frame != frame { self.frame = frame }
+    }
+
+    /// Dragged to where it is now. It gets its full size back when there is room again.
+    func settle() {
+        home = CGRect(x: frame.minX, y: frame.maxY - home.height, width: home.width, height: home.height)
+    }
+
     func markPinned() {
         isPinned = true
+        home = frame
         pinButton.image = Theme.symbol("pin.fill", tr("取下预览"))
         pinButton.toolTip = tr("取下预览")
         pinButton.setAccessibilityLabel(tr("取下预览"))
@@ -136,15 +152,30 @@ final class ReferenceCard: FloatingSurface {
 /// The pieces of the page, one above the other on white paper.
 private final class ReferencePaper: NSView {
     private let images: [NSImage]
-    private let sizes: [CGSize]
+    private let full: [CGSize]
+    private let scale: CGFloat
+    private var factor: CGFloat = 0
+    private var sizes: [CGSize] = []
 
     init(pictures: [ReferencePicture], scale: CGFloat) {
-        sizes = pictures.map { CGSize(width: $0.size.width * scale, height: $0.size.height * scale) }
-        images = zip(pictures, sizes).map { NSImage(cgImage: $0.image, size: $1) }
+        self.scale = scale
+        full = pictures.map { CGSize(width: $0.size.width * scale, height: $0.size.height * scale) }
+        images = zip(pictures, full).map { NSImage(cgImage: $0.image, size: $1) }
         super.init(frame: .zero)
-        let gaps = CGFloat(max(0, sizes.count - 1)) * ReferenceReading.gap * scale
-        content = CGSize(width: sizes.map(\.width).max() ?? 0, height: sizes.reduce(0) { $0 + $1.height } + gaps)
-        gap = ReferenceReading.gap * scale
+        zoom(1)
+    }
+
+    /// True when that changed its size.
+    @discardableResult
+    func zoom(_ factor: CGFloat) -> Bool {
+        guard factor != self.factor else { return false }
+        self.factor = factor
+        sizes = full.map { CGSize(width: $0.width * factor, height: $0.height * factor) }
+        gap = ReferenceReading.gap * scale * factor
+        content = CGSize(width: sizes.map(\.width).max() ?? 0,
+                         height: sizes.reduce(0) { $0 + $1.height } + CGFloat(max(0, sizes.count - 1)) * gap)
+        needsDisplay = true
+        return true
     }
 
     required init?(coder: NSCoder) { fatalError("Programmatic view") }

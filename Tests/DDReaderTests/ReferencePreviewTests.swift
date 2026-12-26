@@ -268,6 +268,45 @@ struct ReferencePreviewTests {
         #expect(previews.pinned.isEmpty && card.superview == nil)
     }
 
+    /// In every language: the name of the card and its page are there in full.
+    @Test func theHeaderIsNotCutOff() async throws {
+        for language in AppLanguage.allCases {
+            try await AppLanguage.$forNow.withValue(language) {
+                let stage = try stage(), previews = stage.previews
+                try stage.move(to: stage.point(0))
+                await previews.opening?.value
+                let card = try #require(previews.current)
+                card.layoutSubtreeIfNeeded()
+                let labels = card.subviews.compactMap { $0 as? NSTextField }.filter { !$0.isHidden }
+                #expect(labels.count == 2)
+                for label in labels {
+                    let needed = try #require(label.cell).cellSize.width
+                    #expect(label.frame.width >= needed, "\(language) \(label.stringValue): \(label.frame.width) < \(needed)")
+                }
+            }
+        }
+    }
+
+    @Test func aPinnedPreviewFitsANarrowerWindow() async throws {
+        let stage = try stage(), previews = stage.previews
+        try stage.move(to: stage.point(0))
+        await previews.opening?.value
+        let card = try #require(previews.current)
+        previews.togglePin()
+        let home = card.frame
+        func resize(_ width: CGFloat) throws {
+            stage.window.setContentSize(CGSize(width: width, height: 800))
+            stage.workspace.layoutSubtreeIfNeeded()
+            card.layoutSubtreeIfNeeded()
+        }
+        try resize(320)
+        #expect(stage.reader.view.frame.contains(card.frame) && card.frame.width < home.width)
+        let paper = try #require(card.well.documentView)
+        #expect(paper.frame.width <= card.well.contentSize.width + 0.5, "nothing is cut off at the right")
+        try resize(900)
+        #expect(card.frame == home)
+    }
+
     @Test func aSecondPreviewKeepsOffThePinnedOne() async throws {
         let stage = try stage(), previews = stage.previews
         try stage.move(to: stage.point(1))

@@ -86,6 +86,57 @@ enum ReferencePlacement {
         return card
     }
 
+    /// Where pinned cards stand when the page has this much room, the oldest first. `homes` is where the
+    /// reader left them; `scale` is what is left of their size. A card that is too wide becomes smaller as a
+    /// whole, and once cards had to move, a newer one never covers the buttons of an older one.
+    static func arranged(_ homes: [CGRect], in bounds: CGRect) -> [Choice] {
+        let safe = bounds.insetBy(dx: 8, dy: 8)
+        var cards = homes.map { home -> Choice in
+            let inner = max(1, home.width - 2 * inset)
+            let scale = min(1, max(1, safe.width - 2 * inset) / inner)
+            guard scale < 1 else { return Choice(frame: kept(home, in: bounds), scale: 1) }
+            let height = ((home.height - header - inset) * scale + header + inset).rounded(.up)
+            // The header stays where it was.
+            let card = CGRect(x: home.minX, y: home.maxY - height, width: safe.width, height: height)
+            return Choice(frame: kept(card, in: bounds), scale: scale)
+        }
+        guard cards.map(\.frame) != homes else { return cards }
+        for index in cards.indices.dropLast().reversed() {
+            let card = cards[index].frame
+            let above = cards[(index + 1)...].map(\.frame)
+            func isClear(_ card: CGRect) -> Bool {
+                let top = CGRect(x: card.minX, y: card.maxY - header, width: card.width, height: header)
+                return safe.insetBy(dx: -1, dy: -1).contains(card) && !above.contains { $0.intersects(top) }
+            }
+            let places = [card] + above.flatMap { other in
+                [CGRect(x: card.minX, y: other.maxY + 4 + header - card.height, width: card.width, height: card.height),
+                 CGRect(x: card.minX, y: other.minY - 4 - card.height, width: card.width, height: card.height),
+                 CGRect(x: other.minX - 6 - card.width, y: card.minY, width: card.width, height: card.height),
+                 CGRect(x: other.maxX + 6, y: card.minY, width: card.width, height: card.height)]
+            }
+            guard let place = places.filter(isClear).min(by: {
+                hypot($0.minX - card.minX, $0.minY - card.minY) < hypot($1.minX - card.minX, $1.minY - card.minY)
+            }) else { return stepped(cards, in: safe) }
+            cards[index].frame = place
+        }
+        return cards
+    }
+
+    /// With no room beside each other: each newer card hangs below the header of the one before it.
+    private static func stepped(_ cards: [Choice], in safe: CGRect) -> [Choice] {
+        var cards = cards, limit = safe.maxY
+        for index in cards.indices {
+            let card = cards[index].frame
+            // Room for the headers still to come, and for something to see in the last one.
+            let lowest = min(limit, safe.minY + 120 + (header + 4) * CGFloat(cards.count - 1 - index))
+            let top = max(min(card.maxY, limit), lowest)
+            let height = min(card.height, max(header, top - safe.minY))
+            cards[index].frame = CGRect(x: card.minX, y: top - height, width: card.width, height: height)
+            limit = top - header - 4
+        }
+        return cards
+    }
+
     /// Whether the pointer is still with the link or its preview: on either, or on the way between them.
     static func holds(_ point: CGPoint, link: CGRect, card: CGRect) -> Bool {
         if link.insetBy(dx: -4, dy: -4).contains(point) || card.insetBy(dx: -6, dy: -6).contains(point) { return true }

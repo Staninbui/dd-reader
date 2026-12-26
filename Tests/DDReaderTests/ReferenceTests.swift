@@ -251,4 +251,34 @@ struct ReferencePlacementTests {
         let fine = CGRect(x: 100, y: 100, width: 300, height: 200)
         #expect(ReferencePlacement.kept(fine, in: window) == fine)
     }
+
+    @Test func pinnedCardsBecomeSmallerWithTheWindowAndGrowBack() {
+        let homes = [CGRect(x: 60, y: 420, width: 640, height: 240), CGRect(x: 240, y: 60, width: 600, height: 300)]
+        #expect(ReferencePlacement.arranged(homes, in: window).map(\.frame) == homes)
+        #expect(ReferencePlacement.arranged(homes, in: window).map(\.scale) == [1, 1])
+
+        let narrow = CGRect(x: 0, y: 0, width: 520, height: 700)
+        let cards = ReferencePlacement.arranged(homes, in: narrow)
+        for (card, home) in zip(cards, homes) {
+            #expect(narrow.contains(card.frame) && card.scale < 1)
+            // The paper still fits between the edges, and keeps its shape.
+            #expect((home.width - 16) * card.scale <= card.frame.width - 16 + 0.5)
+            #expect(abs((home.height - 40) * card.scale + 40 - card.frame.height) <= 1)
+        }
+        // Whatever the window did in between, the cards are where the reader left them.
+        #expect(ReferencePlacement.arranged(homes, in: window).map(\.frame) == homes)
+    }
+
+    @Test(arguments: [(520.0, 700.0), (420.0, 500.0), (700.0, 420.0), (520.0, 380.0)])
+    func theButtonsOfAPinnedCardAreNeverCovered(_ width: Double, _ height: Double) {
+        let homes = [CGRect(x: 40, y: 380, width: 420, height: 260), CGRect(x: 480, y: 360, width: 400, height: 290)]
+        let area = CGRect(x: 0, y: 0, width: width, height: height)
+        let cards = ReferencePlacement.arranged(homes, in: area).map(\.frame)
+        let top = CGRect(x: cards[0].minX, y: cards[0].maxY - 32, width: cards[0].width, height: 32)
+        #expect(!top.intersects(cards[1]), "\(cards)")
+        #expect(cards.allSatisfy(area.contains))
+        // Cards the reader laid over each other are left alone while there is room.
+        let stacked = [homes[0], homes[0].offsetBy(dx: 20, dy: 10)]
+        #expect(ReferencePlacement.arranged(stacked, in: window).map(\.frame) == stacked)
+    }
 }
