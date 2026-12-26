@@ -52,6 +52,8 @@ final class PreviewBar: NSStackView, NSTextFieldDelegate {
     var showsDetails: Bool { pinned || detailed }
     /// What is looked up now, as last selected or corrected.
     private(set) var queryText = ""
+    /// What the page says about the selection, such as 已限制在起始栏正文.
+    private var notice = ""
     private var contentWidth: CGFloat = 336
     /// The dictionary may still turn out to have nothing in the reader's language, and then the
     /// translation is asked for. Off for words only passed over with the button held.
@@ -107,6 +109,8 @@ final class PreviewBar: NSStackView, NSTextFieldDelegate {
         alignment = .leading
         spacing = 5
         query.usesSingleLineMode = true
+        // One line whatever is in it: the card's height counts on it.
+        query.heightAnchor.constraint(equalToConstant: 22).isActive = true
         query.font = .systemFont(ofSize: 14, weight: .medium)
         heading.lineBreakMode = .byTruncatingTail
         heading.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
@@ -277,8 +281,14 @@ final class PreviewBar: NSStackView, NSTextFieldDelegate {
         let scope = reader?.sentence
         rangeRow.isHidden = scope == nil || !(showsDetails || pending)
         edges.isHidden = scope == nil
-        // An uncertain word break is corrected in the box, so it is there right away.
-        queryRow.isHidden = result == nil || !(showsDetails || result?.needsReview == true)
+        // An uncertain break in a word is corrected in the box, so it is there right away.
+        // A sentence reads the same with it, and its translation comes first.
+        let doubtful = result.map { $0.needsReview && (showsDetails || !ReadingLanguage.isSentenceLike($0.flowing)) } == true
+        queryRow.isHidden = result == nil || !(showsDetails || doubtful)
+        if result != nil {
+            hint.stringValue = (notice + (doubtful ? tr(" 请核对断词") : "")).trimmingCharacters(in: .whitespaces)
+            hint.isHidden = hint.stringValue.isEmpty
+        }
         dictionaryRow.isHidden = result == nil || pending || !showsDetails
         translationRow.folded = !showsDetails
         aiRow.folded = !showsDetails
@@ -597,7 +607,9 @@ final class PreviewBar: NSStackView, NSTextFieldDelegate {
         hasContent = result != nil || !message.isEmpty
         isHidden = !hasContent && !pinned
         if result == nil { detailed = false }
-        queryText = result?.query ?? ""
+        let sentence = result.map { ReadingLanguage.isSentenceLike($0.flowing) } == true
+        queryText = (sentence ? result?.flowing : result?.query) ?? ""
+        notice = message
         mayTranslate = false
         updating = true
         defer {
@@ -608,8 +620,8 @@ final class PreviewBar: NSStackView, NSTextFieldDelegate {
             translateIfUnexplained()
             relayout()
         }
-        hint.isHidden = result != nil && message.isEmpty && result?.needsReview != true
-        hint.stringValue = message + (result?.needsReview == true ? tr(" 请核对断词") : "")
+        // With a selection, updateRows writes the hint.
+        hint.isHidden = result != nil
         // 问精灵 needs no notes store, so the row shows whenever something is selected.
         noteActionRow.isHidden = result == nil || (reader?.notes == nil && onAskCompanion == nil && onAskAssistant == nil)
         highlightButton.isHidden = reader?.notes == nil
@@ -646,23 +658,24 @@ final class PreviewBar: NSStackView, NSTextFieldDelegate {
             // hover key, and whole sentences.
             let keep = !tracking && scope == nil && reader?.previewingHover != true
             lookupContext = keep ? wordContext(for: result) : nil
-            dictionary.search(result.query, context: lookupContext)
+            dictionary.search(queryText, context: lookupContext)
         } else {
             lookupContext = nil
             dictionary.clear()
         }
         if let result, !pending, !tracking {
-            let automatic = !result.needsReview && (scope != nil ||
-                (message.isEmpty && ReadingLanguage.isSentenceLike(result.query)))
-            mayTranslate = !result.needsReview && message.isEmpty
-            translationRow.show(result.query, automatic: automatic)
+            let clear = sentence || !result.needsReview
+            let automatic = clear && (scope != nil || (message.isEmpty && sentence))
+            mayTranslate = clear && message.isEmpty
+            translationRow.show(queryText, automatic: automatic)
         } else {
             translationRow.show(nil)
         }
         // Prepared only; nothing is sent until the reader presses the AI button.
-        aiRow.show(result != nil && !pending ? aiRequest(result?.query ?? "") : nil)
+        aiRow.show(result != nil && !pending ? aiRequest(queryText) : nil)
         query.isEnabled = result != nil && !pending
-        query.stringValue = result?.query ?? ""
+        // A line break would hide what follows it in a box of one line.
+        query.stringValue = queryText.replacingOccurrences(of: "\n", with: " ")
         location.toolTip = result?.lines.map { line in
             let r = line.bounds
             return tr("第 \(line.pageIndex + 1) 页  \(NSStringFromRange(line.range))  ") +

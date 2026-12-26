@@ -145,6 +145,37 @@ struct LookupCardTests {
         #expect(session.isSentence)
     }
 
+    /// Real papers break words at line ends all the time, often with nothing on the page to
+    /// tell a hyphen from a break. That must not keep a sentence from being translated.
+    @Test func anUncertainBreakInASentenceStillShowsTheTranslationFirst() async throws {
+        let lines = ["We compare the blor-", "vex layers with VGG-", "16 on every image."]
+        let rig = try rig([:], document: try WordTests().sample(lines))
+        let page = try #require(rig.reader.view.currentPage)
+        rig.reader.view.currentSelection = page.selection(for: NSRange(location: 0, length: page.numberOfCharacters))
+        rig.reader.previewSelection()
+        try #require(rig.reader.previewResult?.needsReview == true)
+        try await settle(rig)
+        #expect(rig.panel.lead.translatedText == "译：We compare the blorvex layers with VGG-16 on every image.")
+        #expect(!texts(in: rig.panel).contains { $0.contains("请核对断词") })
+        #expect(rig.space.card.frame.height < 140, "\(rig.space.card.frame.height)")
+        // The words can still be checked and corrected in the details.
+        rig.panel.showDetails(true)
+        #expect(texts(in: rig.panel).contains("请核对断词"))
+    }
+
+    @Test func anUncertainBreakInAWordIsCorrectedFirst() async throws {
+        let rig = try rig([:], document: try WordTests().sample(["A blor-", "vex example"]))
+        try select("blor-\nvex", in: rig)
+        try #require(rig.reader.previewResult?.needsReview == true)
+        try await settle(rig)
+        #expect(rig.service.inputs.isEmpty)
+        let shown = texts(in: rig.panel)
+        // Both halves are there to be joined.
+        #expect(shown.contains("请核对断词") && shown.contains("blor- vex"), "\(shown)")
+        let box = try #require(views(NSTextField.self, in: rig.panel).first { $0.isEditable })
+        #expect(box.frame.height < 24, "one line: \(box.frame.height)")
+    }
+
     // MARK: 详情
 
     @Test func detailsHoldTheRestAndCloseWithTheNextWord() async throws {
@@ -247,6 +278,17 @@ struct LookupCardTests {
         // Lower on the page it stands above, over what has been read.
         let middle = line.offsetBy(dx: 0, dy: -300)
         #expect(ReadingWorkspace.placement(in: bounds, anchor: middle, height: 130, nextLines: [26, 52]).minY == middle.maxY + 9)
+    }
+
+    @Test func openedBesideALongSelectionItIsTallEnoughToRead() {
+        let bounds = CGRect(x: 0, y: 0, width: 800, height: 760)
+        let paragraph = CGRect(x: 100, y: 10, width: 600, height: 600)
+        let closed = ReadingWorkspace.placement(in: bounds, anchor: paragraph, height: 220)
+        #expect(!closed.intersects(paragraph) && closed.height < 140)
+        let opened = ReadingWorkspace.placement(in: bounds, anchor: paragraph, height: 420, least: 280)
+        #expect(opened.height == 280 && bounds.contains(opened))
+        // Never taller than what is in it.
+        #expect(ReadingWorkspace.placement(in: bounds, anchor: paragraph, height: 200, least: 280).height == 200)
     }
 
     @Test func itMovesOutFromUnderTheCompanion() {

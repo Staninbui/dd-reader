@@ -557,7 +557,8 @@ final class ReadingWorkspace: NSView {
             let place = selected ?? fallback
             // Only a card with no room above the selection needs to know what comes next.
             let below = Self.fitsAbove(place, height: height, in: area) ? [] : nextLines(below: place)
-            frame = Self.placement(in: area, anchor: place, height: height, nextLines: below, avoiding: obstacles?() ?? [])
+            frame = Self.placement(in: area, anchor: place, height: height, nextLines: below, avoiding: obstacles?() ?? [],
+                                   least: panel.detailed ? 280 : 106)
                 .offsetBy(dx: reader.view.frame.minX, dy: 0)
         }
         // A card in a side column can be narrower.
@@ -594,8 +595,11 @@ final class ReadingWorkspace: NSView {
     // a line, leaving the next line readable. Clamp horizontally at both edges.
     // Below, it leaves the lines that are read next free as long as it still fits. It moves
     // sideways, or to the other side of the line, when something stands over the page there.
+    // Beside a selection that fills the window it is as tall as the room left, and at least
+    // `least`: opened by the reader, it may cover some of what is selected rather than stay a slit.
     static func placement(in bounds: CGRect, anchor: CGRect, height: CGFloat,
-                          nextLines: [CGFloat] = [], avoiding: [CGRect] = []) -> CGRect {
+                          nextLines: [CGFloat] = [], avoiding: [CGRect] = [],
+                          least: CGFloat = 106) -> CGRect {
         let safe = bounds.insetBy(dx: 8, dy: 8)
         let width = cardWidth(in: bounds)
         let x = min(max(safe.minX, anchor.midX - width / 2), safe.maxX - width)
@@ -617,7 +621,7 @@ final class ReadingWorkspace: NSView {
             let y = min(max(safe.minY, anchor.midY - h / 2), safe.maxY - h)
             return CGRect(x: anchor.midX < safe.midX ? safe.maxX - w : safe.minX, y: y, width: w, height: h)
         }
-        let h = min(safe.height, max(106, above, below))
+        let h = min(safe.height, max(above, below, min(height, least)))
         return CGRect(x: x, y: above > below ? safe.maxY - h : safe.minY, width: width, height: h)
     }
 }
