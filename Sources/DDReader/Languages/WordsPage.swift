@@ -46,10 +46,10 @@ extension LanguageTable {
         en That password isn't right. Try again
         ja パスワードが違います。もう一度お試しください
 
-        输入密码就能读。密码只用来打开这个文件，不会保存。你做的高亮和笔记照常存在这台 Mac 上，它们没有密码保护。
-        繁 輸入密碼就能讀。密碼只用來開啟這個檔案，不會儲存。你做的醒目標示和筆記照常存在這台 Mac 上，它們沒有密碼保護。
-        en Enter the password to read it. It is only used to open this file and is never saved. Your highlights and notes are kept on this Mac as usual, without a password.
-        ja パスワードを入力すると読めます。このファイルを開くためだけに使い、保存しません。ハイライトやメモはいつもどおりこのMacに保存され、パスワードでは保護されません。
+        输入密码就能读。密码只用来打开这个文件，不会保存。你做的高亮、笔记和便签，还有查过的词和它所在的句子，照常存在这台 Mac 上，它们没有密码保护。
+        繁 輸入密碼就能讀。密碼只用來開啟這個檔案，不會儲存。你做的醒目標示、筆記和便利貼，還有查過的詞和它所在的句子，照常存在這台 Mac 上，它們沒有密碼保護。
+        en Enter the password to read it. It is only used to open this file and is never saved. Your highlights, notes and sticky notes, and the words you look up with their sentences, are kept on this Mac as usual, without a password.
+        ja パスワードを入力すると読めます。このファイルを開くためだけに使い、保存しません。ハイライト、メモ、付箋と、調べた単語とその文は、いつもどおりこのMacに保存され、パスワードでは保護されません。
 
         「{0}」还没有打开。看看大小写对不对，再输一次。
         繁 「{0}」還沒有開啟。看看大小寫對不對，再輸入一次。

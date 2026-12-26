@@ -57,7 +57,7 @@ final class PasswordPrompt: NSObject, NSTextFieldDelegate {
         alert.messageText = again ? tr("密码不对，再试一次") : tr("「\(fileName)」有密码")
         alert.informativeText = again
             ? tr("「\(fileName)」还没有打开。看看大小写对不对，再输一次。")
-            : tr("输入密码就能读。密码只用来打开这个文件，不会保存。你做的高亮和笔记照常存在这台 Mac 上，它们没有密码保护。")
+            : tr("输入密码就能读。密码只用来打开这个文件，不会保存。你做的高亮、笔记和便签，还有查过的词和它所在的句子，照常存在这台 Mac 上，它们没有密码保护。")
         alert.addButton(withTitle: tr("打开"))
         alert.addButton(withTitle: tr("取消"))
         field.placeholderString = tr("密码")

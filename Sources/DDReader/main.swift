@@ -702,25 +702,30 @@ final class Application: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         if reader.view.document == nil || reader.currentFingerprint != fingerprint {
             guard let item = library.item(fingerprint: fingerprint) else { return false }
             window.makeKeyAndOrderFront(nil)
-            open(item)
+            // An unsaved form or a password is asked about first, and then the word is still shown.
+            open(item) { [weak self] in self?.point(at: context) }
         } else {
             window.makeKeyAndOrderFront(nil)
             if window.showsLibrary { hideLibrary() }
+            point(at: context)
         }
-        // Asking about an unsaved form or a missing file comes first; then the page stays where it is.
-        guard reader.currentFingerprint == fingerprint, !window.showsLibrary,
-              let page = reader.view.document?.page(at: context.pageIndex) else { return true }
+        return true
+    }
+
+    /// Turns the open book to the word. After a missing file was asked about, the page stays where it is.
+    private func point(at context: WordContext) {
+        guard reader.currentFingerprint == context.documentFingerprint, !window.showsLibrary,
+              let page = reader.view.document?.page(at: context.pageIndex) else { return }
         if let range = WordBook.place(of: context, in: page.string ?? ""), let word = page.selection(for: range) {
             let lines = word.selectionsByLine().map { $0.bounds(for: page) }.filter { !$0.isEmpty }
             let box = lines.reduce(CGRect.null) { $0.union($1) }
             if !box.isNull {
                 reader.navigation.visitRegion(page: page, rect: box,
                                               emphasisRegions: [NoteEmphasisRegion(pageIndex: context.pageIndex, lineRects: lines)])
-                return true
+                return
             }
         }
         reader.jump("\(context.pageIndex + 1)")
-        return true
     }
 
     /// `swift run` has no bundle, so load the checked-in icon from the source tree.
@@ -805,14 +810,16 @@ final class Application: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         refresh()
     }
 
-    private func open(_ item: LibraryItem) {
+    /// `then` runs once the book is open, which can be after its password was typed.
+    private func open(_ item: LibraryItem, then: (@MainActor () -> Void)? = nil) {
         // Still open under the library: nothing to load.
         if reader.view.document != nil, reader.currentFingerprint == item.fingerprint {
             hideLibrary()
+            then?()
             return
         }
         if let record = history.records.first(where: { $0.fingerprint == item.fingerprint }) {
-            openRecent(record)
+            openRecent(record, then: then)
             return
         }
         // Never opened, or gone from the recent list: the library knows the file and the page.
@@ -825,7 +832,7 @@ final class Application: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         if item.path.isEmpty {
             promptRelink(for: record, reason: .missingFile)
         } else {
-            openRecent(record)
+            openRecent(record, then: then)
         }
     }
 
@@ -935,16 +942,18 @@ final class Application: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         }
     }
 
-    private func openRecent(_ record: ReadingRecord) {
-        formSave.beforeLosingForm { [weak self] in self?.openRecentNow(record) }
+    private func openRecent(_ record: ReadingRecord, then: (@MainActor () -> Void)? = nil) {
+        formSave.beforeLosingForm { [weak self] in self?.openRecentNow(record, then: then) }
     }
 
-    private func openRecentNow(_ record: ReadingRecord, password: String? = nil) {
+    private func openRecentNow(_ record: ReadingRecord, password: String? = nil, then: (@MainActor () -> Void)? = nil) {
+        var opened = false
         let known = history.records.contains { $0.id == record.id }
         do {
             try whileShowingPage {
                 switch try reader.openRecent(record, password: password) {
                 case let .opened(outcome):
+                    opened = true
                     hideLibrary()
                     if !known, outcome == .fresh, record.location.pageIndex > 0 {
                         reader.jump("\(record.location.pageIndex + 1)")
@@ -954,9 +963,10 @@ final class Application: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
                     promptRelink(for: staleRecord, reason: reason)
                 }
             }
+            if opened { then?() }
         } catch {
             if askForPassword(after: error, fileName: record.displayName, { [weak self] typed in
-                self?.openRecentNow(record, password: typed)
+                self?.openRecentNow(record, password: typed, then: then)
             }) { return }
             let alert = NSAlert()
             alert.messageText = tr("无法打开「\(record.displayName)」")
