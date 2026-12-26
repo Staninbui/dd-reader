@@ -134,7 +134,7 @@ private func found(_ text: String, seen: [String] = [], terms: [String] = [], di
 @MainActor
 @Suite(.exclusive)
 struct WordMarksTests {
-    private struct Rig {
+    @MainActor private struct Rig {
         let reader: Reader
         let store: VocabularyStore
         let choice: WordMarkChoice
