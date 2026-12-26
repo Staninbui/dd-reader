@@ -10,7 +10,7 @@ protocol AssistantHosting: AnyObject {
     var selection: SelectionSnapshot? { get }
     /// The text of a page counted from one; empty for a scan without text.
     func pageText(_ page: Int) -> String
-    /// Every note, this book's first, newest first.
+    /// Every note, sticky note and text box, this book's first, newest first.
     func noteRefs() -> [AssistantNoteRef]
     /// Recent books and how far the reader is in each.
     func progressLines() -> [String]
@@ -24,6 +24,8 @@ protocol AssistantHosting: AnyObject {
 
     /// Turns to a page and points at `quote` when it is there.
     @discardableResult func visit(page: Int, quote: String?) -> Bool
+    /// Goes to a note: to its quote, or to where a sticky note or text box stands.
+    @discardableResult func visitNote(_ note: AssistantNoteRef) -> Bool
     func goBack()
 
     /// The place of a quote on a page, or the page's opening when it is not there.
@@ -50,6 +52,10 @@ protocol AssistantHosting: AnyObject {
     func canUndoExport(for action: UUID) -> Bool
     /// Puts the file back. Returns why it could not, or nil.
     func undoExport(for action: UUID) -> String?
+}
+
+extension AssistantHosting {
+    func visitNote(_ note: AssistantNoteRef) -> Bool { visit(page: note.page, quote: note.quote) }
 }
 
 /// Something that did not work, in words for the reader.
@@ -645,7 +651,11 @@ final class AssistantSession {
         let all = host.noteRefs()
         let words = query.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !words.isEmpty else { return Array(all.prefix(limit)) }
-        let hits = AssistantIndex(all.map { $0.book + "\n" + $0.quote + "\n" + $0.thought }).search(words, limit: limit)
+        let hits = AssistantIndex(all.map { note in
+            // "我贴的便签" asks for them by what they are, a word that is not on them.
+            let kind = note.kind.map { [$0.nameForModel, $0.title] } ?? []
+            return ([note.book, note.quote, note.thought] + kind).joined(separator: "\n")
+        }).search(words, limit: limit)
         return hits.map { all[$0.index] }
     }
 
@@ -785,6 +795,7 @@ final class AssistantSession {
         case .changeNote:
             guard usesNotes else { return "用户没有让你看笔记。" }
             guard let found = note(values["note"] as? String ?? "") else { return "没有这条笔记，先用 search_notes 找编号。" }
+            guard found.kind == nil else { return Self.onlyOnThePage }
             guard !words.isEmpty, words != found.thought else { return "新的内容是空的，或者和原来一样。" }
             working.actions.append(AssistantAction(.change(AssistantNoteChange(
                 noteID: found.id, page: found.page, old: found.thought, new: words))))
@@ -792,10 +803,12 @@ final class AssistantSession {
 
         case .deleteNotes:
             guard usesNotes else { return "用户没有让你看笔记。" }
-            let found = (values["notes"] as? [Any] ?? []).compactMap { $0 as? String }.compactMap { self.note($0) }
-            guard !found.isEmpty else { return "没有这些笔记，先用 search_notes 找编号。" }
+            let named = (values["notes"] as? [Any] ?? []).compactMap { $0 as? String }.compactMap { self.note($0) }
+            guard !named.isEmpty else { return "没有这些笔记，先用 search_notes 找编号。" }
+            let found = named.filter { $0.kind == nil }
+            guard !found.isEmpty else { return Self.onlyOnThePage }
             working.actions.append(AssistantAction(.delete(found.map { Self.brief($0) })))
-            return "要删的 \(found.count) 条已经放在卡片上，等用户点头。"
+            return "要删的 \(found.count) 条已经放在卡片上，等用户点头。" + (found.count < named.count ? Self.onlyOnThePage : "")
 
         case .exportNotes:
             guard let target = AssistantExportTarget(rawValue: values["to"] as? String ?? "") else { return "只能导出 obsidian、anki 或 pdf。" }
@@ -820,6 +833,8 @@ final class AssistantSession {
     }
 
     // kept: end
+
+    private static let onlyOnThePage = "便签和文本框写在页面上，你只能看，不能改也不能删。请用户在页面上或笔记侧栏里自己动手。" // kept: for the model
 
     static func asksToMark(_ text: String) -> Bool {
         ["高亮", "标", "划", "涂", "highlight", "mark", "underline", "標", "劃", "畫線", "塗", "ハイライト", "マーク", "線"].contains { text.localizedCaseInsensitiveContains($0) } // kept
@@ -926,10 +941,15 @@ final class AssistantSession {
     func openNote(_ short: String) -> String? {
         guard let found = note(short) else { return tr("找不到这条笔记了") }
         guard found.sameBook else {
-            if inLibrary, host?.openBook(found.fingerprint, page: found.page, quote: found.quote) == true { return nil }
+            // A sticky note has no quote to look for, so its book opens first and then shows it.
+            let onPage = found.kind != nil
+            if inLibrary, host?.openBook(found.fingerprint, page: onPage ? nil : found.page, quote: onPage ? nil : found.quote) == true {
+                if onPage { host?.visitNote(found) }
+                return nil
+            }
             return tr("这条笔记在《\(found.book)》第 \(found.page) 页")
         }
-        host?.visit(page: found.page, quote: found.quote)
+        host?.visitNote(found)
         return nil
     }
 

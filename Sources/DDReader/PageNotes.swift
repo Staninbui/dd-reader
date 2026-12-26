@@ -266,6 +266,16 @@ extension Reader {
         visiblePageItems.first { $0.id == id }
     }
 
+    /// Goes to an item and points at it. False when its file is not the open one.
+    @discardableResult
+    func jumpToPageItem(id: UUID) -> Bool {
+        guard let item = pageItem(id: id), let page = view.document?.page(at: item.pageIndex) else { return false }
+        let rect = item.frame.cgRect
+        navigation.visitRegion(page: page, rect: rect,
+                               emphasisRegions: [NoteEmphasisRegion(pageIndex: item.pageIndex, lineRects: [rect])])
+        return true
+    }
+
     /// The topmost item under a point on a page.
     func pageItemHit(pageIndex: Int, pagePoint: CGPoint, tolerance: CGFloat = 2) -> PageItem? {
         visiblePageItems.reversed().first {
@@ -472,7 +482,10 @@ extension Reader {
                              undoManager: UndoManager?) {
         guard let notes else { return }
         let before = notes.pageItem(id: id)
-        if let value {
+        if let value, value.documentFingerprint != currentFingerprint {
+            // Read from the sidebar without its file: what is known about that file stays as it is.
+            notes.upsertPageItem(value, at: index)
+        } else if let value {
             notes.upsertPageItem(value, at: index, displayName: currentDisplayName,
                                  pageCount: view.document?.pageCount ?? 0,
                                  lastPath: currentURL?.standardizedFileURL.path ?? "")

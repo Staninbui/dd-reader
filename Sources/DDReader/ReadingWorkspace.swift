@@ -53,6 +53,18 @@ final class ReadingWorkspace: NSView {
     /// In the reader view's coordinates. Set by the app.
     var obstacles: (() -> [CGRect])?
     private(set) weak var hud: ReaderHUD?
+    /// The card or the bar came, went or moved.
+    var onFloating: (() -> Void)?
+
+    /// What stands over the page and is needed for reading, the most important first: the lookup
+    /// card, unless it is in the sidebar, then the page bar. In the window's coordinates.
+    var floating: [CGRect] {
+        guard !isHiddenOrHasHiddenAncestor else { return [] }
+        var frames: [CGRect] = []
+        if !panel.pinned, !card.isHidden { frames.append(card.frame) }
+        if let hud, !hud.isHidden { frames.append(hud.frame) }
+        return frames.map { convert($0, to: nil) }
+    }
 
     init(reader: Reader, dictionary: DictionarySession = DictionarySession(),
          translation: TranslationModel? = nil, ai: AIExplainModel? = nil) {
@@ -215,6 +227,7 @@ final class ReadingWorkspace: NSView {
     }
 
     func layoutHUD() {
+        defer { onFloating?() }
         guard let hud, !hud.isHidden else {
             reader.view.noticeBottom = 18
             return
@@ -504,7 +517,10 @@ final class ReadingWorkspace: NSView {
     }
 
     private func repositionCard() {
-        defer { syncCardBackdrop() }
+        defer {
+            syncCardBackdrop()
+            onFloating?()
+        }
         let selected = anchor()
         let hideFloatingForSearch = !panel.pinned && suppressFloatingCardForSearch &&
             searchBar.isOpen && !reader.search.matches.isEmpty

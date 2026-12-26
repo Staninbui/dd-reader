@@ -624,7 +624,7 @@ final class AssistantPanel: NSView {
         if book == nil || session.usesLibrary {
             views.append(AssistantChip.make(tr("书库"), on: session.usesLibrary, tip: tr("让DD助手看书名、作者和进度，也能按这些找书")) { session.usesLibrary = $0 })
         }
-        views.append(AssistantChip.make(tr("我的笔记"), on: session.usesNotes, tip: tr("让DD助手翻你的笔记")) { session.usesNotes = $0 })
+        views.append(AssistantChip.make(tr("我的笔记"), on: session.usesNotes, tip: tr("让DD助手翻你的笔记、便签和文本框")) { session.usesNotes = $0 })
         if let quote = selected?.rawQuote {
             let chip = AssistantChip.make(tr("选中：\(AssistantCardView.short(quote, 8))"), on: session.usesSelection,
                                           tip: tr("把选中的文字一起给模型")) { session.usesSelection = $0 }

@@ -59,6 +59,7 @@ private final class IsolatedUndoTextFieldCell: NSTextFieldCell {
 
 final class NotesSidebarView: NSView, NSTableViewDataSource, NSTableViewDelegate, NSTextFieldDelegate, NSTextViewDelegate {
     private static let rowID = NSUserInterfaceItemIdentifier("DDReaderNoteRow")
+    private static let itemRowID = NSUserInterfaceItemIdentifier("DDReaderPageItemRow")
 
     let reader: Reader
     let searchField = IsolatedUndoSearchField(frame: .zero)
@@ -102,7 +103,9 @@ final class NotesSidebarView: NSView, NSTableViewDataSource, NSTableViewDelegate
 
     private let mainStack = NSStackView()
     private(set) var offlineFingerprint: String?
-    private(set) var displayedNotes: [ReadingNote] = []
+    /// Notes, sticky notes and text boxes, in reading order.
+    private(set) var displayedEntries: [NotebookEntry] = []
+    var displayedNotes: [ReadingNote] { displayedEntries.compactMap(\.readingNote) }
     private(set) var editingNoteID: UUID?
     private var editingOriginalThought: String = ""
     private var currentCandidates: [AnchorCandidate] = []
@@ -337,6 +340,8 @@ final class NotesSidebarView: NSView, NSTableViewDataSource, NSTableViewDelegate
         tableView.intercellSpacing = NSSize(width: 0, height: 6)
         tableView.dataSource = self
         tableView.delegate = self
+        tableView.target = self
+        tableView.action = #selector(rowClicked)
         tableView.setAccessibilityLabel(tr("笔记列表"))
 
         scrollView.documentView = tableView
@@ -435,7 +440,7 @@ final class NotesSidebarView: NSView, NSTableViewDataSource, NSTableViewDelegate
     func reload() {
         guard let store = reader.notes else {
             exportButton.isEnabled = false
-            displayedNotes = []
+            displayedEntries = []
             tableView.reloadData()
             onNotesCountChange?(0)
             return
@@ -532,7 +537,7 @@ final class NotesSidebarView: NSView, NSTableViewDataSource, NSTableViewDelegate
 
         guard let fp = activeFingerprint else {
             exportButton.isEnabled = false
-            displayedNotes = []
+            displayedEntries = []
             emptyLabel.stringValue = tr("打开 PDF 后即可浏览和管理本书笔记")
             emptyLabel.isHidden = false
             tableView.reloadData()
@@ -540,21 +545,20 @@ final class NotesSidebarView: NSView, NSTableViewDataSource, NSTableViewDelegate
             return
         }
 
-        let allDocNotes = store.notes(for: fp)
-        onNotesCountChange?(allDocNotes.count)
-        exportButton.isEnabled = !allDocNotes.isEmpty
-        let pageIndices = Set(allDocNotes.map(\.source.pageIndex))
+        let everything = store.notes(for: fp).map(NotebookEntry.note)
+            + store.pageItems(for: fp).filter(\.isWritten).map(NotebookEntry.item)
+        onNotesCountChange?(everything.count)
+        exportButton.isEnabled = !everything.isEmpty
+        let pageIndices = Set(everything.map(\.pageIndex))
         let layouts = (offlineFingerprint == nil && reader.currentFingerprint == fp)
             ? reader.columnLayouts(forPageIndices: pageIndices)
             : [:]
-        let sorted = NoteOrdering.sortNotes(allDocNotes, pageLayouts: layouts)
+        let sorted = NoteOrdering.sortEntries(everything, pageLayouts: layouts)
 
         let query = activeQuery.trimmingCharacters(in: .whitespacesAndNewlines)
-        displayedNotes = query.isEmpty
-            ? sorted
-            : sorted.filter { NoteOrdering.matchesQuery($0, query: query) }
+        displayedEntries = query.isEmpty ? sorted : sorted.filter { $0.matches(query) }
 
-        if displayedNotes.isEmpty {
+        if displayedEntries.isEmpty {
             emptyLabel.stringValue = query.isEmpty ? tr("本书暂无笔记。选中正文后点「记一笔」即可保存摘录与想法。") : tr("未找到匹配「\(query)」的笔记")
             emptyLabel.isHidden = false
         } else {
@@ -652,27 +656,69 @@ final class NotesSidebarView: NSView, NSTableViewDataSource, NSTableViewDelegate
 
     // MARK: - Jump & Candidates (Constraints #1, #3, #5)
 
+    /// The book whose notes are listed is the one on screen.
+    private var canJump: Bool { offlineFingerprint == nil && reader.view.document != nil }
+
+    @objc private func rowClicked() {
+        // The second half of a double-click would only leave the same place in the history again.
+        guard (NSApp.currentEvent?.clickCount ?? 1) < 2 else { return }
+        open(row: tableView.clickedRow)
+    }
+
+    /// A click anywhere on a card goes to its place. Without the file there is nowhere to go; only
+    /// the button says so, a click for reading does not.
+    func open(row: Int) {
+        guard canJump, displayedEntries.indices.contains(row) else { return }
+        switch displayedEntries[row] {
+        case let .note(note): jumpTo(noteID: note.id)
+        case let .item(item): jumpTo(itemID: item.id)
+        }
+    }
+
+    func jumpTo(itemID: UUID) {
+        dismissCandidates()
+        guard canJump else {
+            offerToFindTheFile()
+            return
+        }
+        reader.jumpToPageItem(id: itemID)
+    }
+
+    /// Written where it stands: on the page, in its own editor.
+    func edit(itemID: UUID) {
+        flushPendingEdits()
+        guard canJump, reader.jumpToPageItem(id: itemID) else { return }
+        reader.editPageItem(id: itemID)
+    }
+
+    func delete(itemID: UUID) {
+        reader.deletePageItem(id: itemID, undoManager: window?.undoManager)
+    }
+
+    private func offerToFindTheFile() {
+        guard let fp = activeFingerprint else { return }
+        let alert = NSAlert()
+        alert.messageText = tr("无法跳转回原文")
+        alert.informativeText = tr("原 PDF 文件当前未打开或不可访问。您可以继续在此阅读笔记，或重新选择原 PDF 文件。")
+        alert.addButton(withTitle: tr("重新选择文件…"))
+        alert.addButton(withTitle: tr("取消"))
+        if let window {
+            alert.beginSheetModal(for: window) { [weak self] resp in
+                if resp == .alertFirstButtonReturn {
+                    self?.onRequestRelinkFile?(fp)
+                }
+            }
+        } else {
+            onRequestRelinkFile?(fp)
+        }
+    }
+
     func jumpTo(noteID: UUID) {
         guard let note = displayedNotes.first(where: { $0.id == noteID })
                 ?? reader.notes?.notes.first(where: { $0.id == noteID }) else { return }
         dismissCandidates()
-        if offlineFingerprint != nil || reader.view.document == nil {
-            if let fp = activeFingerprint {
-                let alert = NSAlert()
-                alert.messageText = tr("无法跳转回原文")
-                alert.informativeText = tr("原 PDF 文件当前未打开或不可访问。您可以继续在此阅读笔记，或重新选择原 PDF 文件。")
-                alert.addButton(withTitle: tr("重新选择文件…"))
-                alert.addButton(withTitle: tr("取消"))
-                if let window {
-                    alert.beginSheetModal(for: window) { [weak self] resp in
-                        if resp == .alertFirstButtonReturn {
-                            self?.onRequestRelinkFile?(fp)
-                        }
-                    }
-                } else {
-                    onRequestRelinkFile?(fp)
-                }
-            }
+        guard canJump else {
+            offerToFindTheFile()
             return
         }
         activeJumpTask?.cancel()
@@ -756,18 +802,31 @@ final class NotesSidebarView: NSView, NSTableViewDataSource, NSTableViewDelegate
     // MARK: - NSTableViewDataSource & Delegate (Reusable Rows)
 
     func numberOfRows(in tableView: NSTableView) -> Int {
-        displayedNotes.count
+        displayedEntries.count
     }
 
     func tableView(_ tableView: NSTableView, heightOfRow row: Int) -> CGFloat {
-        guard displayedNotes.indices.contains(row) else { return 86 }
-        let note = displayedNotes[row]
+        guard displayedEntries.indices.contains(row) else { return 86 }
+        let note: ReadingNote
+        switch displayedEntries[row] {
+        case let .item(item): return itemHeight(item)
+        case let .note(found): note = found
+        }
         let showNotion = notionSendCoordinator != nil || note.notionRecord != nil
         let width = columnWidth
         let key = "\(note.id.uuidString)|\(Int(width))|\(showNotion)|\(note.thought.hashValue)|" +
             "\(note.source.normalizedQuote.hashValue)|\(note.translation?.isEmpty == false)"
         if let cached = heightCache[key] { return cached }
         let height = NoteRowCellView.height(for: note, width: width, showNotionControls: showNotion)
+        heightCache[key] = height
+        return height
+    }
+
+    private func itemHeight(_ item: PageItem) -> CGFloat {
+        let width = columnWidth
+        let key = "\(item.id.uuidString)|\(Int(width))|\(item.text.hashValue)"
+        if let cached = heightCache[key] { return cached }
+        let height = PageItemRowView.height(for: item, width: width)
         heightCache[key] = height
         return height
     }
@@ -784,7 +843,7 @@ final class NotesSidebarView: NSView, NSTableViewDataSource, NSTableViewDelegate
         guard width != measuredWidth else { return }
         measuredWidth = width
         heightCache.removeAll()
-        if !displayedNotes.isEmpty { tableView.reloadData() }
+        if !displayedEntries.isEmpty { tableView.reloadData() }
     }
 
     static func localDeleteConfirmationText(for note: ReadingNote, activeTask: NotionSendTask? = nil) -> (title: String, message: String) {
@@ -867,8 +926,12 @@ final class NotesSidebarView: NSView, NSTableViewDataSource, NSTableViewDelegate
     }
 
     func tableView(_ tableView: NSTableView, viewFor tableColumn: NSTableColumn?, row: Int) -> NSView? {
-        guard displayedNotes.indices.contains(row) else { return nil }
-        let note = displayedNotes[row]
+        guard displayedEntries.indices.contains(row) else { return nil }
+        let note: ReadingNote
+        switch displayedEntries[row] {
+        case let .item(item): return itemRow(item)
+        case let .note(found): note = found
+        }
         let cell: NoteRowCellView
         // Text wraps to this width, matching what heightOfRow measured.
         let width = columnWidth
@@ -924,6 +987,16 @@ final class NotesSidebarView: NSView, NSTableViewDataSource, NSTableViewDelegate
             }
         )
         return cell
+    }
+
+    private func itemRow(_ item: PageItem) -> PageItemRowView {
+        let row = tableView.makeView(withIdentifier: Self.itemRowID, owner: self) as? PageItemRowView ?? PageItemRowView()
+        row.identifier = Self.itemRowID
+        row.onJump = { [weak self] id in self?.jumpTo(itemID: id) }
+        row.onEdit = { [weak self] id in self?.edit(itemID: id) }
+        row.onDelete = { [weak self] id in self?.delete(itemID: id) }
+        row.configure(item, width: columnWidth, canEdit: canJump)
+        return row
     }
 }
 

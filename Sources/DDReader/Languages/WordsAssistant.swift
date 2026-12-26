@@ -276,10 +276,10 @@ extension LanguageTable {
         en My Notes
         ja メモ
 
-        让DD助手翻你的笔记
-        繁 讓DD助手翻你的筆記
-        en Let DD Assistant look through your notes
-        ja DDアシスタントがメモを参照できるようにします
+        让DD助手翻你的笔记、便签和文本框
+        繁 讓DD助手翻你的筆記、便利貼和文字框
+        en Let DD Assistant look through your notes, sticky notes and text boxes
+        ja DDアシスタントがメモ、付箋、テキストボックスを参照できるようにします
 
         把选中的文字一起给模型
         繁 把選取的文字一起給模型

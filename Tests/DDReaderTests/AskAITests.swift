@@ -64,13 +64,17 @@ struct AskAITests {
     }
 
     @Test func aYesToEachOfTheThreeIsAYesToAll() throws {
-        let (access, _) = try stored(["aiExplanation", "readingCompanion", "assistantAndLibrary"])
+        let (access, _) = try stored(["aiExplanation", "readingCompanion", "assistantLibraryAndPageNotes"])
         #expect(access.isEnabled(.ai) && !access.allowsPartOfAI)
         #expect(AIUse.allCases.allSatisfy { access.allows($0) })
         #expect(OnlineConsent.mark(.ai, access) == .on)
         // From before the library was added: that one did not cover it.
         let (old, _) = try stored(["aiExplanation", "readingCompanion", "assistant"])
         #expect(!old.isEnabled(.ai) && !old.allows(.assistant))
+        // Nor from before sticky notes and text boxes went along: the one question is asked again.
+        let (before, _) = try stored(["aiExplanation", "readingCompanion", "assistantAndLibrary"])
+        #expect(!before.isEnabled(.ai) && !before.allows(.assistant) && before.allows(.companion))
+        for word in ["便签", "文本框"] { #expect(OnlineFeature.ai.consent.contains(word)) }
     }
 
     @Test func anEarlierPartialYesOutlivesOtherChanges() throws {
@@ -339,7 +343,7 @@ struct AskAITests {
     }
 
     @Test func anEarlierYesToTheCompanionDoesNotOpenIt() async throws {
-        let (partly, _) = try stored(["readingCompanion", "assistantAndLibrary"])
+        let (partly, _) = try stored(["readingCompanion", "assistantLibraryAndPageNotes"])
         let settings = AISettingsStore(storageURL: folder().appendingPathComponent("ai-service.json"))
         settings.save(cloud)
         let explainer = CountingExplainer()
