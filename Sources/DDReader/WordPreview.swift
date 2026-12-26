@@ -181,6 +181,31 @@ struct WordPreview {
         let after = right.lowercased().split { !$0.isLetter }
         if before.count > 1, let last = before.last, connectors.contains(last) { return .keep }
         if after.count > 1, let first = after.first, connectors.contains(first) { return .keep }
-        return .uncertain
+        return settle(left, right)
+    }
+
+    /// What the offline dictionary says when the page says nothing: “interferome-/ters” is one word,
+    /// “arm-/cavity” is two. Only the parts beside the break count, so “cross-plat-/form” asks for “platform”.
+    private static func settle(_ left: String, _ right: String) -> Join {
+        guard let dictionary, let before = left.split(whereSeparator: { !$0.isLetter }).last.map(String.init),
+              let after = right.split(whereSeparator: { !$0.isLetter }).first.map(String.init) else { return .uncertain }
+        // A capital or a digit after the break is part of a name, such as ResNet-50 or Navier-Stokes.
+        guard after.first?.isLowercase == true else { return .uncertain }
+        func listed(_ word: String) -> Bool { !dictionary.rows(for: word).isEmpty }
+        // Endings the dictionary does not list count too: interferometers, unidirectionally.
+        func known(_ word: String) -> Bool { listed(word) || OfflineDictionary.stems(word).contains(where: listed) }
+        let joined = before + after, compound = before + "-" + after
+        // “state-/space” is in no dictionary, but both halves stand on their own.
+        let twoWords = before.count > 2 && after.count > 2 && known(before) && known(after)
+        switch (known(joined), listed(compound)) {
+        case (true, false): return .remove
+        case (false, true): return .keep
+        case (false, false): return twoWords ? .keep : .uncertain
+        case (true, true):
+            // Both spellings are listed: “output” is the usual one, and so is “well-known”.
+            let one = dictionary.entry(for: joined)?.commonness ?? 0
+            let two = dictionary.entry(for: compound)?.commonness ?? 0
+            return one != two ? (one > two ? .remove : .keep) : twoWords ? .keep : .remove
+        }
     }
 }

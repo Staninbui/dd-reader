@@ -97,8 +97,7 @@ struct ColumnSelection {
                 func finish() {
                     guard let first = words.first else { return }
                     let box = words.reduce(CGRect.null) { $0.union($1.box) }
-                    let label = (text as NSString).substring(with: first.range).lowercased()
-                    let caption = ["figure", "fig.", "table", "footnote:"].contains(label)
+                    let caption = isCaption(words.prefix(2).map { source.substring(with: $0.range) })
                     result.append(Line(words: words, box: box, isCaption: caption))
                     words = []
                 }
@@ -121,6 +120,15 @@ struct ColumnSelection {
         return result.sorted { $0.box.midY > $1.box.midY }
     }
 
+    /// Whether a line that begins with these words opens a caption: “Figure 2: …”, “FIG. 3. …”, “Table I. …”.
+    /// Body text says “Fig. 4 shows …” at the start of a line too, and stays body text.
+    static func isCaption(_ start: [String]) -> Bool {
+        guard let label = start.first?.lowercased() else { return false }
+        if label == "footnote:" { return true }
+        guard ["figure", "fig.", "table"].contains(label), start.count > 1 else { return false }
+        return start[1].range(of: #"^(?:[A-Za-z]?\d+(?:[.\-]\d+)*[a-z]?|[IVXLC]+)[.:|]$"#, options: .regularExpression) != nil
+    }
+
     // Follow aligned neighbours, stopping at changes of text block or typography.
     private func block(around origin: Line, nativeWord: NSRange? = nil, sliding: Bool = false) -> [Line] {
         let box = origin.box
@@ -133,7 +141,7 @@ struct ColumnSelection {
         let candidates = lines.filter { line in
             let b = line.box
             let overlap = min(box.maxX, b.maxX) - max(box.minX, b.minX)
-            return b.maxX < rightEdge && !line.isCaption && abs(b.height - height) <= height * 0.16 &&
+            return b.maxX < rightEdge && abs(b.height - height) <= height * 0.16 &&
                 overlap > min(b.width, box.width) * 0.35 &&
                 abs(b.minX - box.minX) < max(3 * height, box.width * 0.15)
         }
@@ -141,6 +149,9 @@ struct ColumnSelection {
         func adjacent(at i: Int) -> Bool {
             let upper = candidates[i], lower = candidates[i + 1]
             let gap = upper.box.midY - lower.box.midY
+            // A caption begins a block of its own, unless it follows at once: that is a sentence ending
+            // in “… are shown in Table I.” It goes on only below a full first line.
+            if lower.isCaption && gap > height * 1.7 || upper.isCaption && upper.box.maxX < lower.box.maxX - 2 * height { return false }
             if gap <= height * 2.25 { return gap >= height * 0.6 }
             // Require consistent local pitch for wider leading. Ordinary F03
             // drags keep their stricter limit, F02 also requires a native split.
