@@ -28,7 +28,7 @@ struct ColumnReadingTests {
         }
     }
 
-    private func book(figure: Bool = false) throws -> URL {
+    private func book(figure: Bool = false, separateTables: Bool = false) throws -> URL {
         _ = NSApplication.shared
         let url = FileManager.default.temporaryDirectory.appendingPathComponent("\(UUID()).pdf")
         var media = box
@@ -37,6 +37,14 @@ struct ColumnReadingTests {
             c.beginPDFPage(nil)
             for i in 0..<36 where page < 4 {
                 if figure && (11...21).contains(i) { continue }
+                if separateTables && (11...21).contains(i) {
+                    for x in [50, 130, 195, 380, 445, 505] {
+                        c.textPosition = CGPoint(x: x, y: 750 - 20*i)
+                        CTLineDraw(CTLineCreateWithAttributedString(NSAttributedString(string: "12.34",
+                            attributes: [.font: NSFont(name: "Helvetica", size: 10)!])), c)
+                    }
+                    continue
+                }
                 for x in page == 3 ? [40] : [40, 320] {
                     let text = page == 3 ? String(repeating: "Single line of text. ", count: 5)
                         : "\(x == 40 ? "Left" : "Right") sentence number \(i) on page \(page) here."
@@ -352,6 +360,76 @@ extension ColumnReadingTests {
             for _ in 0..<4 { r.stepColumn(forward: forward) }
             for _ in 0..<4 { r.stepColumn(forward: !forward) }
             #expect(r.currentColumn() == origin)
+        }
+    }
+}
+
+extension ColumnReadingTests {
+    @Test func oneColumnTableBesideProse() {
+        for tableOnLeft in [true, false] {
+            let rows = [530, 515, 500].flatMap { y -> [CGRect] in
+                let x = tableOnLeft ? 72 : 308
+                let cells = [0, 95, 140, 185].map { CGRect(x: x + $0, y: y, width: 24, height: 10) }
+                return cells + [CGRect(x: tableOnLeft ? 308 : 72, y: y, width: 218, height: 11)]
+            }
+            let plan = ColumnPlan(page: box, lines: bodyRows + rows)
+            #expect(plan.regions.map(\.midX) == [181, 417])
+        }
+    }
+
+    @Test func separateTablesKeepTheirOwnColumns() {
+        let rows = [510, 495, 480].flatMap { y in
+            [82, 203, 245, 349, 442, 465].map { CGRect(x: $0, y: y, width: 20, height: 10) }
+        }
+        let plan = ColumnPlan(page: box, lines: bodyRows + rows)
+        #expect(plan.regions.map(\.midX) == [181, 417])
+    }
+
+    @Test func adjacentTablesAreNotAFullWidthPicture() throws {
+        let url = try book(separateTables: true)
+        defer { try? FileManager.default.removeItem(at: url) }
+        let r = Reader()
+        try r.open(url)
+        let page = try #require(r.view.currentPage)
+        let plan = r.columns.plan(for: page, reader: r)
+        #expect(plan.regions.count == 2)
+        #expect(plan.regions.allSatisfy { $0.height > 690 && $0.width < 300 })
+    }
+
+    @Test func manualScrollAtColumnEdgesSurvivesStepsAndReload() throws {
+        let url = try book(), store = url.appendingPathExtension("json")
+        defer { for file in [url, store] { try? FileManager.default.removeItem(at: file) } }
+        let r = Reader(history: ReadingHistory(storageURL: store))
+        r.view.frame.size.height = 780
+        r.view.noticeBottom = 58
+        try r.open(url)
+        r.toggleColumnReading()
+        let page = try #require(r.view.document?.page(at: 1))
+        let clip = try #require(r.view.documentView?.enclosingScrollView?.contentView)
+        for y: CGFloat in [130, 690] {
+            r.navigation.visit(PDFDestination(page: page, at: CGPoint(x: 400, y: 440)))
+            let point = clip.convert(r.view.convert(CGPoint(x: 400, y: y), from: page), from: r.view)
+            clip.scroll(to: clip.bounds.offsetBy(dx: 0, dy: point.y - clip.bounds.midY).origin)
+            clip.enclosingScrollView?.reflectScrolledClipView(clip)
+            let origin = try #require(r.currentColumn())
+            try #require(origin.region == 1 && abs(origin.y - y) < 1e-6)
+            r.history?.flushCurrent()
+            let history = ReadingHistory(storageURL: store)
+            history.load()
+            let next = Reader(history: history)
+            next.view.frame = r.view.frame
+            next.view.noticeBottom = 58
+            try next.open(url)
+            let restored = try #require(next.view.document?.page(at: 1))
+            #expect(next.currentColumn() == origin)
+            #expect(abs(next.view.convert(next.view.bounds, to: restored).midY - y) < 1e-6)
+            for forward in [true, false] {
+                r.stepColumn(forward: forward)
+                #expect(r.currentColumn() != origin)
+                r.stepColumn(forward: !forward)
+                #expect(r.currentColumn() == origin)
+                #expect(abs(r.view.convert(r.view.bounds, to: page).midY - y) < 1e-6)
+            }
         }
     }
 }

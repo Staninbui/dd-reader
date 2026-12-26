@@ -54,12 +54,18 @@ struct ColumnReading {
             let start = Int((box.maxY - top) / unit) + 2
             let end = Int((box.maxY - bottom) / unit) - 2
             guard end > start else { continue }
+            // A gap between long lines can contain two independent sets of table
+            // cells. Look for ink across the gutter or a shared caption below them.
+            let labels = lines.filter { $0.midY > bottom && $0.midY < top }
+            let separate = labels.contains { $0.maxX < box.midX } && labels.contains { $0.minX > box.midX }
+            var joined = !separate || (row.minX < box.midX && row.maxX > box.midX)
             var left = false, right = false
             for y in start..<end {
                 let line = UnsafeBufferPointer(start: pixels + y * size, count: size)
                 left = left || line[32..<240].contains { $0 < 235 }
                 right = right || line[272..<480].contains { $0 < 235 }
-                if left && right {
+                joined = joined || line[(size / 2 - 3)..<(size / 2 + 3)].contains { $0 < 235 }
+                if left && right && joined {
                     bands.append(CGRect(x: box.minX, y: bottom, width: box.width, height: top - bottom))
                     break
                 }
@@ -153,7 +159,12 @@ extension Reader {
         let rect = plan.regions[index]
         let zoom = scale(for: rect, in: plan, page: page)
         let range = limits(rect, scale: zoom)
-        let y = min(range.top, max(range.bottom, position.y))
+        // A manually scrolled center can be closer to an edge than the first or
+        // last fitted screen. Include it only in the region where the walk began.
+        let anchor = stepOrigin.flatMap { $0.page == position.page && $0.region == index ? $0.y : nil }
+        let top = max(range.top, anchor ?? range.top)
+        let bottom = min(range.bottom, anchor ?? range.bottom)
+        let y = min(top, max(bottom, position.y))
         fitsWidth = false
         if view.currentPage !== page { view.go(to: page) }
         view.scaleFactor = zoom

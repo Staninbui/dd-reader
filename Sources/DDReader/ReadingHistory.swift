@@ -537,7 +537,7 @@ final class ReadingHistory: NSObject {
             return .fresh
         }
         if let column = loc.column, column.page >= 0, column.page < doc.pageCount {
-            reader.showColumn(column)
+            reader.showColumn(column, stepOrigin: column)
             reader.navigation.syncLocation(page: page, chapterY: loc.chapterY.map { CGFloat($0) })
             return .restored
         }

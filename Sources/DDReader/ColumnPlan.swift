@@ -38,6 +38,16 @@ struct ColumnPlan {
             let row = extent(cells)
             guard row.minX < split, row.maxX > split else { return }
             cells.sort { $0.minX < $1.minX }
+            // A table beside a paragraph has cells on only one side. Two independent
+            // tables leave a wider break than the gaps between neighbouring cells.
+            let leftCells = cells.filter { $0.maxX <= split }
+            let rightCells = cells.filter { $0.minX >= split }
+            guard leftCells.count >= 2, rightCells.count >= 2 else { return }
+            let innerLeft = leftCells[leftCells.count - 1]
+            let innerRight = rightCells[0]
+            let spacing = min(innerLeft.minX - leftCells[leftCells.count - 2].maxX,
+                              rightCells[1].minX - innerRight.maxX)
+            guard innerRight.minX - innerLeft.maxX <= 1.5 * max(spacing, b.minX - a.maxX) else { return }
             let gaps = zip(cells, cells.dropFirst()).compactMap { left, right in
                 left.maxX < right.minX ? left.maxX...right.minX : nil
             }
