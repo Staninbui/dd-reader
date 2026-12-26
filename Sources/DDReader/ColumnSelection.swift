@@ -11,6 +11,9 @@ final class ColumnQuote: PDFSelection {
         for piece in pieces { add(piece) }
     }
 
+    /// In reading order, as they were put together. PDFKit goes by their place in the file, and joins neighbours.
+    override func selectionsByLine() -> [PDFSelection] { pieces.flatMap { $0.selectionsByLine() } }
+
     override var string: String? { pieces.compactMap(\.string).joined(separator: "\n") }
 
     override var attributedString: NSAttributedString? {
@@ -32,14 +35,43 @@ struct ColumnSelection {
     }
 
     struct Line {
+        /// From left to right. Beside a subscript or a symbol PDFKit breaks one line into several runs of text,
+        /// which need not follow each other in the file.
+        let runs: [[Word]]
         let words: [Word]
         let box: CGRect
         let isCaption: Bool
 
-        func nearest(_ x: CGFloat) -> Word {
-            words.min { a, b in
-                max(a.box.minX - x, x - a.box.maxX) < max(b.box.minX - x, x - b.box.maxX)
-            }!
+        init(words: [Word], box: CGRect, isCaption: Bool) {
+            runs = [words]
+            self.words = words
+            self.box = box
+            self.isCaption = isCaption
+        }
+
+        fileprivate init(_ pieces: [Line]) {
+            runs = pieces.flatMap(\.runs)
+            words = runs.flatMap { $0 }
+            box = pieces.reduce(CGRect.null) { $0.union($1.box) }
+            isCaption = pieces[0].isCaption
+        }
+
+        /// The place in `words` of the one nearest to `x`.
+        func nearest(_ x: CGFloat) -> Int {
+            func distance(_ index: Int) -> CGFloat { max(words[index].box.minX - x, x - words[index].box.maxX) }
+            return words.indices.min { distance($0) < distance($1) }!
+        }
+
+        /// The text from one word to another, one range for each run.
+        func ranges(from first: Int, through last: Int) -> [NSRange] {
+            var found: [NSRange] = []
+            var start = 0
+            for run in runs {
+                let low = max(first, start), high = min(last, start + run.count - 1)
+                if low <= high { found.append(NSUnionRange(words[low].range, words[high].range)) }
+                start += run.count
+            }
+            return found
         }
     }
 
@@ -63,13 +95,66 @@ struct ColumnSelection {
         self.start = start
         self.free = free
         self.manual = manual
-        lines = free ? [] : Self.readLines(page, splitCJK: true)
+        lines = free ? [] : Self.joined(Self.readLines(page, splitCJK: true))
+    }
+
+    /// The line at a point. Symbols make a line's box reach into its neighbours: the nearest middle wins.
+    private func line(at point: CGPoint, slack: CGSize = .zero) -> Line? {
+        lines.filter { $0.box.insetBy(dx: -slack.width, dy: -slack.height).contains(point) }
+            .min { abs($0.box.midY - point.y) < abs($1.box.midY - point.y) }
+    }
+
+    /// Puts the pieces of one line together again: “lar covloss ≤ ∑ a” and “i = 1. Equation (12) differs from”.
+    /// They touch and stand on nearly the same height. Columns and table cells lie further apart.
+    private static func joined(_ lines: [Line]) -> [Line] {
+        var rows: [[Line]] = []
+        for line in lines.sorted(by: { $0.box.minX < $1.box.minX }) {
+            let row = rows.firstIndex { row -> Bool in
+                let last = row[row.count - 1].box
+                let height = min(last.height, line.box.height)
+                let gap = line.box.minX - last.maxX
+                guard abs(last.midY - line.box.midY) < height * 0.35, line.box.maxX > last.maxX else { return false }
+                return gap < height * 0.6 && gap > height * -0.8
+            }
+            if let row { rows[row].append(line) } else { rows.append([line]) }
+        }
+        return rows.map { $0.count == 1 ? $0[0] : Line($0) }.sorted { $0.box.midY > $1.box.midY }
+    }
+
+    /// The size most of a text is set in, nil when the page does not say.
+    private static func typeSize(of line: Line, on page: PDFPage) -> CGFloat? {
+        let run = line.runs.max { $0.count < $1.count } ?? line.words
+        let range = NSUnionRange(run[0].range, run[run.count - 1].range)
+        guard let text = page.selection(for: range)?.attributedString else { return nil }
+        var sizes: [CGFloat: Int] = [:]
+        text.enumerateAttribute(.font, in: NSRange(location: 0, length: text.length)) { font, range, _ in
+            if let size = (font as? NSFont)?.pointSize { sizes[size, default: 0] += range.length }
+        }
+        return sizes.max { $0.value < $1.value }?.key
+    }
+
+    /// Whether two lines are set in the same type. Equal heights say so. A subscript or a symbol such as ≃
+    /// makes a line's box up to twice as tall, and then the type's own size and the width of its letters tell.
+    private func sameType(_ line: Line, as origin: Line, size: () -> CGFloat?) -> Bool {
+        let height = origin.box.height
+        if abs(line.box.height - height) <= height * 0.16 { return true }
+        func letters(_ line: Line) -> Int { line.words.reduce(0) { $0 + $1.range.length } }
+        func width(_ line: Line) -> CGFloat {
+            let whole: CGFloat = line.words.reduce(0) { $0 + $1.box.width }
+            return whole / CGFloat(letters(line))
+        }
+        let spread = abs(log(width(line) / width(origin)))
+        if let own = size(), let other = Self.typeSize(of: line, on: page) {
+            // A few letters say little about their usual width.
+            return abs(own - other) <= max(own, other) * 0.06 && (spread < 0.4 || min(letters(line), letters(origin)) < 12)
+        }
+        // Another type is wider as well as taller. The same type is only taller.
+        return min(letters(line), letters(origin)) >= 20 && spread < abs(log(line.box.height / height)) / 2
     }
 
     // Resolve the block and its split-word boundaries once per long press.
     mutating func prepareSlide() {
-        guard let origin = lines.first(where: { $0.box.contains(start) }),
-              let text = page.string as NSString? else { return }
+        guard let origin = line(at: start), let text = page.string as NSString? else { return }
         let body = block(around: origin, sliding: true)
         slideBody = body
         for (index, pair) in zip(body, body.dropFirst()).enumerated() {
@@ -97,8 +182,7 @@ struct ColumnSelection {
                 func finish() {
                     guard let first = words.first else { return }
                     let box = words.reduce(CGRect.null) { $0.union($1.box) }
-                    let label = (text as NSString).substring(with: first.range).lowercased()
-                    let caption = ["figure", "fig.", "table", "footnote:"].contains(label)
+                    let caption = isCaption(words.prefix(2).map { source.substring(with: $0.range) })
                     result.append(Line(words: words, box: box, isCaption: caption))
                     words = []
                 }
@@ -121,26 +205,58 @@ struct ColumnSelection {
         return result.sorted { $0.box.midY > $1.box.midY }
     }
 
+    /// Whether a line that begins with these words opens a caption: “Figure 2: …”, “FIG. 3. …”, “Table I. …”.
+    /// Body text says “Fig. 4 shows …” at the start of a line too, and stays body text.
+    static func isCaption(_ start: [String]) -> Bool {
+        guard let label = start.first?.lowercased() else { return false }
+        if label == "footnote:" { return true }
+        guard ["figure", "fig.", "table"].contains(label), start.count > 1 else { return false }
+        return start[1].range(of: #"^(?:(?:[A-Za-z]\.?)?\d+(?:[.\-]\d+)*[a-z]?|[IVXLC]+)[.:|]$"#, options: .regularExpression) != nil
+    }
+
     // Follow aligned neighbours, stopping at changes of text block or typography.
     private func block(around origin: Line, nativeWord: NSRange? = nil, sliding: Bool = false) -> [Line] {
         let box = origin.box
-        let height = box.height
+        // What stands above or below this line, set in the same type.
+        var asked = false
+        var size: CGFloat?
+        func ownSize() -> CGFloat? {
+            if !asked { size = Self.typeSize(of: origin, on: page) }
+            asked = true
+            return size
+        }
+        let kin = lines.filter { line -> Bool in
+            let b = line.box
+            if b == box { return true }
+            let overlap = min(box.maxX, b.maxX) - max(box.minX, b.minX)
+            return overlap > min(b.width, box.width) * 0.35 && sameType(line, as: origin, size: ownSize)
+        }
+        // The usual height of these lines: this one may be taller for a symbol in it.
+        let heights = kin.map(\.box.height).sorted()
+        let height = min(box.height, heights[(heights.count - 1) / 2])
         // A peer on the same baseline sets a local limit for spanning lines.
         var rightEdge = CGFloat.infinity
         for peer in lines where abs(peer.box.midY - box.midY) < height * 0.5 {
             if peer.box.minX > box.maxX + height { rightEdge = min(rightEdge, peer.box.minX) }
         }
-        let candidates = lines.filter { line in
+        let candidates = kin.filter { line -> Bool in
             let b = line.box
-            let overlap = min(box.maxX, b.maxX) - max(box.minX, b.minX)
-            return b.maxX < rightEdge && !line.isCaption && abs(b.height - height) <= height * 0.16 &&
-                overlap > min(b.width, box.width) * 0.35 &&
-                abs(b.minX - box.minX) < max(3 * height, box.width * 0.15)
+            if b == box { return true }
+            // A bar or an accent drawn over a line is not a line of its own.
+            let drawnOver = kin.contains { other -> Bool in
+                let o = other.box
+                guard abs(o.midY - b.midY) < height * 0.5, o.width > b.width else { return false }
+                return o.minX <= b.minX && o.maxX >= b.maxX
+            }
+            return !drawnOver && b.maxX < rightEdge && abs(b.minX - box.minX) < max(3 * height, box.width * 0.15)
         }
         guard let index = candidates.firstIndex(where: { $0.box == box }) else { return [] }
         func adjacent(at i: Int) -> Bool {
             let upper = candidates[i], lower = candidates[i + 1]
             let gap = upper.box.midY - lower.box.midY
+            // A caption begins a block of its own, unless it follows at once: that is a sentence ending
+            // in “… are shown in Table I.” It goes on only below a full first line.
+            if lower.isCaption && gap > height * 1.7 || upper.isCaption && upper.box.maxX < lower.box.maxX - 2 * height { return false }
             if gap <= height * 2.25 { return gap >= height * 0.6 }
             // Require consistent local pitch for wider leading. Ordinary F03
             // drags keep their stricter limit, F02 also requires a native split.
@@ -162,16 +278,13 @@ struct ColumnSelection {
 
     // Keep sentence context in visual order, even for interleaved PDF streams.
     func sentenceLines() -> [NSRange] {
-        guard let origin = lines.first(where: { $0.box.contains(start) }) else { return [] }
-        return block(around: origin, sliding: true).map { line in
-            NSUnionRange(line.words.first!.range, line.words.last!.range)
-        }
+        guard let origin = line(at: start) else { return [] }
+        return block(around: origin, sliding: true).flatMap { $0.ranges(from: 0, through: $0.words.count - 1) }
     }
 
     // PDFKit may put a space or a different column after a visual line end.
     func splitWord(in text: NSString, nativeWord: NSRange) -> PDFSelection? {
-        guard let origin = lines.first(where: { $0.box.contains(start) }),
-              let document = page.document else { return nil }
+        guard let origin = line(at: start), let document = page.document else { return nil }
         let body = block(around: origin, nativeWord: nativeWord)
         for (upper, lower) in zip(body, body.dropFirst()) {
             guard let left = upper.words.last, let right = lower.words.first,
@@ -196,7 +309,7 @@ struct ColumnSelection {
             guard let native = page.selection(from: start, to: end) else { return .blank }
             return .selected(native, limited: false)
         }
-        guard let origin = lines.first(where: { $0.box.insetBy(dx: -3, dy: -2).contains(start) }) else {
+        guard let origin = line(at: start, slack: CGSize(width: 3, height: 2)) else {
             return .blank
         }
         let block = slideBody ?? block(around: origin)
@@ -207,34 +320,33 @@ struct ColumnSelection {
         if block.count == 1 && !origin.box.insetBy(dx: -4, dy: -3).contains(end) { return .uncertain }
         let limited = !target.box.insetBy(dx: -4, dy: -origin.box.height * 0.6).contains(end)
         let a = origin.nearest(start.x)
-        let b: Word
+        let b: Int
         if end.y < target.box.minY - origin.box.height * 0.6 {
-            b = target.words[target.words.count - 1]
+            b = target.words.count - 1
         } else if end.y > target.box.maxY + origin.box.height * 0.6 {
-            b = target.words[0]
+            b = 0
         } else {
             b = target.nearest(end.x)
         }
-        let reverse = first > last || (first == last && a.range.location > b.range.location)
+        let reverse = first > last || (first == last && a > b)
         var lower = min(first, last), upper = max(first, last)
         var from = reverse ? b : a
         var to = reverse ? a : b
-        while splitAfter.contains(lower - 1), from.range == block[lower].words.first?.range {
+        while splitAfter.contains(lower - 1), from == 0 {
             lower -= 1
-            from = block[lower].words.last!
+            from = block[lower].words.count - 1
         }
-        while splitAfter.contains(upper), to.range == block[upper].words.last?.range {
+        while splitAfter.contains(upper), to == block[upper].words.count - 1 {
             upper += 1
-            to = block[upper].words[0]
+            to = 0
         }
         var pieces: [PDFSelection] = []
         for index in lower...upper {
             let line = block[index]
-            let left = index == lower ? from : line.words[0]
-            let right = index == upper ? to : line.words[line.words.count - 1]
-            guard left.range.location <= right.range.location,
-                  let piece = page.selection(for: NSUnionRange(left.range, right.range)) else { return .uncertain }
-            pieces.append(piece)
+            for range in line.ranges(from: index == lower ? from : 0, through: index == upper ? to : line.words.count - 1) {
+                guard let piece = page.selection(for: range) else { return .uncertain }
+                pieces.append(piece)
+            }
         }
         guard let document = page.document else { return .uncertain }
         // Prefer a single PDFKit selection when its text ranges follow the visual order.

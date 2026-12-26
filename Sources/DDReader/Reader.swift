@@ -299,6 +299,15 @@ final class Reader: NSObject {
         dismissPreview()
     }
 
+    /// Where a press found no word, so that the card saying so opens there.
+    private(set) var missed: (page: PDFPage, point: CGPoint)?
+
+    /// Says why nothing was picked up at a point of the view, after `dismissPreview`.
+    func miss(at point: CGPoint, _ message: String) {
+        missed = view.page(for: point, nearest: true).map { ($0, view.convert(point, to: $0)) }
+        onPreview?(nil, message)
+    }
+
     var hasQuery: Bool {
         previewResult != nil || (querySelection != nil && querySelection === view.currentSelection)
     }
@@ -317,6 +326,7 @@ final class Reader: NSObject {
         needsConfirmation = false
         previewedSelection = nil
         previewResult = nil
+        missed = nil
         onPreview?(nil, "")
     }
 
@@ -383,11 +393,11 @@ final class Reader: NSObject {
         dismissPreview()
         view.clearSelection()
         if let page = view.page(for: point, nearest: false), !hasTextLayer(page) {
-            onPreview?(nil, scans.ask(for: view.convert(point, to: page), on: page))
+            miss(at: point, scans.ask(for: view.convert(point, to: page), on: page))
             return
         }
         guard let selection = WordPreview.word(at: point, in: view) else {
-            onPreview?(nil, tr("此处没有可提取的词"))
+            miss(at: point, tr("此处没有可提取的词"))
             return
         }
         view.currentSelection = selection
@@ -440,6 +450,7 @@ final class Reader: NSObject {
         }
         previewedSelection = selection
         previewResult = result
+        missed = nil
         if let message {
             onPreview?(result, message)
             return

@@ -1,5 +1,6 @@
 import Foundation
 import Testing
+@testable import DDReader
 
 /// Runs one test at a time across all suites, so the default parallel `swift test` is stable.
 ///
@@ -19,7 +20,7 @@ struct ExclusiveTrait: SuiteTrait, TestTrait, TestScoping {
         _ = temporaryStoreDirectory
         await ExclusiveGate.shared.acquire()
         do {
-            try await function()
+            try await WordPreview.$dictionary.withValue(nil) { try await function() }
         } catch {
             await ExclusiveGate.shared.release()
             throw error

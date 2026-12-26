@@ -71,6 +71,11 @@ final class AssistantBridge: AssistantHosting {
         return document.page(at: page - 1).map(reader.scans.isRecognized) == true
     }
 
+    var unreadScans: Int {
+        guard let document = reader.view.document else { return 0 }
+        return (0..<document.pageCount).filter { document.page(at: $0).map(reader.scans.isUnread) == true }.count
+    }
+
     var textRevision: Int { reader.scans.revision }
 
     func noteRefs() -> [AssistantNoteRef] {

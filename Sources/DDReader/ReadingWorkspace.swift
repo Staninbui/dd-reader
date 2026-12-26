@@ -398,7 +398,12 @@ final class ReadingWorkspace: NSView {
 
     private func anchor() -> CGRect? {
         let view = reader.view
-        guard let result = reader.previewResult else { return nil }
+        guard let result = reader.previewResult else {
+            // A press that found no word: the card says so beside it.
+            guard let missed = reader.missed, missed.page.document === view.document else { return nil }
+            let point = view.convert(missed.point, from: missed.page)
+            return view.bounds.contains(point) ? CGRect(x: point.x, y: point.y - 8, width: 0, height: 16) : nil
+        }
         var rect = CGRect.null
         for line in result.lines {
             guard let page = view.document?.page(at: line.pageIndex) else { continue }
@@ -569,7 +574,7 @@ final class ReadingWorkspace: NSView {
         }
 
         card.isHidden = panel.isHidden || hideFloatingForSearch ||
-            (!panel.pinned && reader.previewResult != nil && selected == nil)
+            (!panel.pinned && (reader.previewResult != nil || reader.missed != nil) && selected == nil)
         guard !card.isHidden else { return }
         let frame: CGRect
         if panel.pinned {

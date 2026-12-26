@@ -408,12 +408,12 @@ enum AssistantMarkup {
         } else if text.hasSuffix("[") {
             text.removeLast()
         }
-        return text.trimmingCharacters(in: .whitespacesAndNewlines)
+        return PlainMath.plain(text.trimmingCharacters(in: .whitespacesAndNewlines))
     }
 
     /// The reply as plain words for the clipboard and for notes: marks go, page numbers stay readable.
     static func plain(_ text: String) -> String {
-        lines(text).map { line -> String in
+        lines(PlainMath.plain(text)).map { line -> String in
             let words = line.spans.map { span -> String in
                 switch span {
                 case let .text(value), let .bold(value), let .code(value): return value
