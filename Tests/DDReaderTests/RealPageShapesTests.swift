@@ -45,8 +45,10 @@ struct RealPageShapesTests {
 
     @Test func namesAndUnknownWordsStayOpen() throws {
         try WordPreview.$dictionary.withValue(words) {
-            #expect(try looked("blor-", in: ["A blor-", "vex example"]).needsReview)
-            #expect(try looked("Data-", in: ["By Data-", "Space here."]).needsReview, "a capital after the break belongs to a name")
+            let unknown = try looked("blor-", in: ["A blor-", "vex example"])
+            #expect(unknown.needsReview)
+            let name = try looked("Data-", in: ["By Data-", "Space here."])
+            #expect(name.needsReview, "a capital after the break belongs to a name")
         }
     }
 
