@@ -215,8 +215,8 @@ final class WordMarks: NSObject {
         reading = Task { [weak self] in
             for index in wanted {
                 guard let page = document.page(at: index) else { continue }
-                // Marked only where words can be looked up.
-                let text = self?.reader?.hasTextLayer(page) == true ? page.string ?? "" : ""
+                // Marked only where words can be looked up. A scan comes again once its text is there.
+                let text = self?.reader?.scans.hasKnownText(page) == true ? page.string ?? "" : ""
                 let matches = await Task.detached(priority: .userInitiated) { matcher.matches(in: text) }.value
                 var lines = Lines()
                 for (count, match) in matches.enumerated() {

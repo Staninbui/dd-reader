@@ -68,6 +68,8 @@ struct WordForms: Sendable {
         let turnsToI = last == "y" && !"aeiou".contains(word.dropLast().last ?? "a")
         let stem = turnsToI ? String(word.dropLast()) + "i" : word
         var forms = [turnsToI || hisses ? stem + "es" : word + "s"]
+        // “batches”, but “epochs”: nothing in the spelling tells them apart.
+        if word.hasSuffix("ch") { forms.append(word + "s") }
         // “embedding” and “embedded” are forms already.
         guard !word.hasSuffix("ing"), !word.hasSuffix("ed") else { return forms }
         if last == "e" {

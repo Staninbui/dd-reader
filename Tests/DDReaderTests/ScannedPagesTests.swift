@@ -161,6 +161,36 @@ struct ScannedPagesTests {
         }
     }
 
+    /// The marks go by on every page; they must neither set the recognizing off nor miss what it finds.
+    @Test func wordsAreMarkedOnceThePageHasItsText() async throws {
+        let file = try make([.scan]), shown = try make([.text(Self.line)])
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent("DD-scan-marks-\(UUID().uuidString)")
+        defer { for url in [file, shown, folder] { try? FileManager.default.removeItem(at: url) } }
+        let bench = try Bench(file, shown: shown)
+        let store = VocabularyStore(storageURL: folder.appendingPathComponent("vocabulary.json"), debounceInterval: 0)
+        store.record(term: "lantern", definition: "n. 灯笼", source: "s",
+                     context: WordContext(documentFingerprint: "elsewhere", bookTitle: "B", pageIndex: 0, pageLabel: nil,
+                                          sentence: "A lantern", surface: "lantern", lookedUpAt: Date()))
+        let name = "DDReader-scan-marks-\(UUID().uuidString)"
+        let defaults = try #require(UserDefaults(suiteName: name))
+        defer { defaults.removePersistentDomain(forName: name) }
+        let marks = bench.reader.wordMarks
+        marks.delay = 0
+        var asked = 0
+        bench.scans.textCount = { page in
+            asked += 1
+            return bench.recognizes ? page.numberOfCharacters : 0
+        }
+        marks.start(with: store, dictionary: nil, choice: WordMarkChoice(defaults: defaults))
+        bench.reader.view.layoutDocumentView()
+        try await waitUntil { marks.lines(onPage: 0) != nil }
+        #expect(marks.lines(onPage: 0)?.isEmpty == true && asked == 0)
+        bench.arrive()
+        bench.pass(1)
+        try await waitUntil { marks.lines(onPage: 0)?.isEmpty == false }
+        #expect(marks.lines(onPage: 0)?.seen.count == 1)
+    }
+
     @Test func anotherPressForgetsTheWordAskedFor() throws {
         try withScan { bench in
             bench.reader.preview(at: bench.reader.view.convert(Self.word, from: try bench.page(0)))

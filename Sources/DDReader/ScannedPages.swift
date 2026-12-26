@@ -180,6 +180,14 @@ final class ScannedPages: NSObject {
         return ownCount(place) > 0 || hasRecognizedText(page, place)
     }
 
+    /// The page's text is known to be there. Unlike `hasText` this never asks PDFKit about a scan: who only
+    /// goes by, like the marks under the words, waits for `Reader.textArrived` instead.
+    func hasKnownText(_ page: PDFPage) -> Bool {
+        guard source != nil else { return page.numberOfCharacters > 0 }
+        guard let place = locate(page) else { return false }
+        return ownCount(place) > 0 || recognized.contains(place.index)
+    }
+
     /// The page's text was recognized, all of it or nearly: some scans have a stamp or a page number in type.
     func isRecognized(_ page: PDFPage) -> Bool {
         guard let place = locate(page) else { return false }
