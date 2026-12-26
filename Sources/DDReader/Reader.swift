@@ -679,21 +679,23 @@ final class Reader: NSObject {
         }
 
         let chapter = ChapterMatcher.chapterTitle(in: doc, pageIndex: firstBucket.pageIndex, y: firstBucket.unionRect.maxY)
+        // A quote from a scan is found again by its place, so it can be kept the way it reads.
+        let recognized = orderedBuckets.contains { scans.isRecognized($0.page) }
 
         return SelectionSnapshot(
             pageIndex: firstBucket.pageIndex,
             printedPageLabel: regions[0].printedPageLabel,
             chapterTitle: chapter,
-            rawQuote: rawQuote,
-            normalizedQuote: normalizedQuote,
-            prefix: prefix,
-            suffix: suffix,
+            rawQuote: recognized ? ScanText.cleaned(rawQuote) : rawQuote,
+            normalizedQuote: recognized ? ScanText.cleaned(normalizedQuote) : normalizedQuote,
+            prefix: recognized ? ScanText.cleaned(prefix) : prefix,
+            suffix: recognized ? ScanText.cleaned(suffix) : suffix,
             lineRects: firstBucket.lineRects,
             lineRanges: firstBucket.lineRanges,
             columnFractionX: colFrac,
             columnSide: columnSide,
             pageRegions: regions,
-            recognized: orderedBuckets.contains { scans.isRecognized($0.page) } ? true : nil
+            recognized: recognized ? true : nil
         )
     }
 
@@ -1238,6 +1240,16 @@ final class ReadingView: PDFView {
     }
     override var canGoBack: Bool { reader?.navigation.canGoBack ?? false }
     override var canGoForward: Bool { reader?.navigation.canGoForward ?? false }
+    /// Text from a scan is copied the way it reads, without a blank after every character.
+    override func copy(_ sender: Any?) {
+        super.copy(sender)
+        guard document?.allowsCopying == true, let text = currentSelection?.string, !text.isEmpty else { return }
+        let clean = ScanText.cleaned(text)
+        guard clean != text else { return }
+        NSPasteboard.general.clearContents()
+        NSPasteboard.general.setString(clean, forType: .string)
+    }
+
     override func goBack(_ sender: Any?) { reader?.navigation.travel(back: true) }
     override func goForward(_ sender: Any?) { reader?.navigation.travel(back: false) }
 

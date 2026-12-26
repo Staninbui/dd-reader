@@ -293,6 +293,49 @@ struct ScannedPagesTests {
         }
     }
 
+    /// Its characters are right and their order is not: a wrong word is worse than none.
+    @Test func anUprightPageIsNotLookedUp() throws {
+        let file = try make([.scan]), shown = try make([.text(Self.line)])
+        defer { for url in [file, shown] { try? FileManager.default.removeItem(at: url) } }
+        let bench = try Bench(file, shown: shown)
+        bench.scans.isUprightText = { _ in true }
+        var said: [String] = []
+        bench.reader.onPreview = { _, message in said.append(message) }
+        let page = try bench.page(0), message = "竖排的扫描页，系统认不准字的顺序，还不能查词"
+        bench.reader.preview(at: bench.reader.view.convert(Self.word, from: page))
+        bench.arrive()
+        bench.pass(1)
+        #expect(said.last == message && bench.scans.notice == message)
+        #expect(bench.scans.status(of: page) == .upright && bench.scans.isUnread(page))
+        #expect(!bench.reader.hasTextLayer(page) && bench.reader.previewResult == nil)
+        bench.reader.preview(at: bench.reader.view.convert(Self.word, from: page))
+        #expect(said.last == message)
+    }
+
+    /// The way macOS writes recognized Chinese: a blank after each character, some as signs for radicals.
+    @Test func chineseReadFromAScanIsFoundAndLookedUpAsWords() async throws {
+        let written = "守 灯 塔 的 ⼈ 天 没 亮 就 下 ⼭ 去 了 港 ⼝ ｡\n再 把 天 ⽓ 写 进 账 簿 ｡"
+        let file = try make([.scan]), shown = try make([.text(written)])
+        defer { for url in [file, shown] { try? FileManager.default.removeItem(at: url) } }
+        let bench = try Bench(file, shown: shown)
+        bench.arrive()
+        bench.pass(1)
+        let page = try bench.page(0), reader = bench.reader
+        try #require(ScanText.isSpaced(page.string ?? ""), "\(page.string ?? "")")
+        for word in ["灯塔", "天气", "港口", "灯 塔"] {
+            reader.search.search(word)
+            try await waitUntil { !reader.search.isSearching }
+            #expect(reader.search.matches.count == 1, "\(word)")
+        }
+        #expect(reader.search.matches.first?.selection.string?.contains("塔") == true)
+        reader.search.close()
+        let place = try #require(page.string as NSString?).range(of: "港")
+        let box = try #require(page.selection(for: place)).bounds(for: page)
+        reader.preview(at: reader.view.convert(CGPoint(x: box.midX, y: box.midY), from: page))
+        #expect(reader.previewResult?.query == "港口")
+        #expect(reader.currentSelectionSnapshot()?.rawQuote == "港口")
+    }
+
     /// What the page looks like, held against boxes of the lines that were read.
     @Test func thePictureTellsWhichLinesAreMissing() async throws {
         let rows = (0..<9).map { "Line number \($0) of this page has quite a few words in it" }

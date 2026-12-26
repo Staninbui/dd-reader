@@ -65,7 +65,7 @@ final class AssistantBridge: AssistantHosting {
     func pageText(_ page: Int) -> String {
         guard let document = reader.view.document, page >= 1, page <= document.pageCount,
               let found = document.page(at: page - 1), reader.hasTextLayer(found) else { return "" }
-        return found.string ?? ""
+        return ScanText.cleaned(found.string ?? "")
     }
 
     func isRecognized(_ page: Int) -> Bool {
@@ -186,7 +186,7 @@ final class AssistantBridge: AssistantHosting {
     private func find(_ quote: String, near index: Int, in document: PDFDocument) -> (page: PDFPage, selection: PDFSelection)? {
         for candidate in [index, index + 1, index - 1] where candidate >= 0 && candidate < document.pageCount {
             guard let page = document.page(at: candidate), reader.hasTextLayer(page), let text = page.string,
-                  let range = AssistantQuote.range(of: quote, in: text),
+                  let range = AssistantQuote.range(of: quote, in: ScanText.unified(text)),
                   let selection = page.selection(for: range) else { continue }
             return (page, selection)
         }

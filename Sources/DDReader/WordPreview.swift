@@ -6,12 +6,15 @@ struct WordPreview {
         let pageIndex: Int
         let range: NSRange
         let bounds: CGRect
-        // UTF-16 offsets in the generated query, excluding line separators.
+        // UTF-16 offsets in `spacedQuery`, excluding line separators.
         let queryRange: NSRange
     }
 
     let raw: String
+    /// What is looked up.
     let query: String
+    /// `query` before the blanks that recognized text has between characters were taken out.
+    let spacedQuery: String
     let lines: [Line]
     let needsReview: Bool
 
@@ -170,8 +173,9 @@ struct WordPreview {
             query += part + separator
         }
         guard !lines.isEmpty else { return nil }
-        self.raw = raw
-        self.query = query
+        self.raw = ScanText.cleaned(raw)
+        self.query = ScanText.cleaned(query)
+        spacedQuery = query
         self.lines = lines
         needsReview = review
     }
@@ -189,7 +193,7 @@ struct WordPreview {
     static func joinsWithoutSpace(_ scalar: Unicode.Scalar) -> Bool {
         if scalar.properties.isIdeographic || LanguageDetector.isKana(scalar) { return true }
         switch scalar.value {
-        case 0x3000...0x303F, 0xFF01...0xFF0F, 0xFF1A...0xFF20: return true
+        case 0x2E80...0x2FD5, 0xFF61...0xFF65, 0x3000...0x303F, 0xFF01...0xFF0F, 0xFF1A...0xFF20: return true
         default: return false
         }
     }

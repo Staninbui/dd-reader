@@ -21,7 +21,7 @@ enum CJKWords {
     nonisolated static func isWordPart(_ scalar: Unicode.Scalar) -> Bool {
         if scalar.properties.isIdeographic || LanguageDetector.isKana(scalar) { return true }
         switch scalar.value {
-        case 0x3005...0x3007, 0x303B, 0xFF10...0xFF19, 0xFF21...0xFF3A, 0xFF41...0xFF5A: return true
+        case 0x2E80...0x2FD5, 0x3005...0x3007, 0x303B, 0xFF10...0xFF19, 0xFF21...0xFF3A, 0xFF41...0xFF5A: return true
         default: return false
         }
     }
@@ -83,14 +83,17 @@ enum CJKWords {
 
     /// The CJK text around `range`, which must hold CJK characters. A line break is crossed
     /// only where `joins` says the character after it carries on the line before it.
-    static func run(in source: NSString, around range: NSRange, limit: Int = 48,
+    /// - Parameter spaced: the page puts a blank after every character (`ScanText`), so one parts nothing.
+    static func run(in source: NSString, around range: NSRange, limit: Int = 48, spaced: Bool = false,
                     joins: (_ last: Int, _ next: Int) -> Bool) -> Run? {
         guard range.location != NSNotFound, range.length > 0, NSMaxRange(range) <= source.length else { return nil }
         var segments = [range]
         var steps = 0
         var start = range.location
         while start > 0, steps < limit {
-            let previous = character(in: source, at: start - 1)
+            let skips = spaced && start > 1 && source.character(at: start - 1) == 0x20
+                && character(in: source, at: start - 2).wordPart
+            let previous = character(in: source, at: start - (skips ? 2 : 1))
             if previous.wordPart {
                 segments[0] = NSUnionRange(previous.range, segments[0])
             } else {
@@ -105,7 +108,9 @@ enum CJKWords {
         steps = 0
         var end = NSMaxRange(range)
         while end < source.length, steps < limit {
-            let next = character(in: source, at: end)
+            let skips = spaced && end + 1 < source.length && source.character(at: end) == 0x20
+                && character(in: source, at: end + 1).wordPart
+            let next = character(in: source, at: end + (skips ? 1 : 0))
             if next.wordPart {
                 segments[segments.count - 1] = NSUnionRange(segments[segments.count - 1], next.range)
             } else {
@@ -120,10 +125,16 @@ enum CJKWords {
         var text = ""
         var offsets: [Int] = []
         for segment in segments {
-            text += source.substring(with: segment)
-            offsets += segment.location..<NSMaxRange(segment)
+            guard spaced else {
+                text += source.substring(with: segment)
+                offsets += segment.location..<NSMaxRange(segment)
+                continue
+            }
+            let clean = ScanText.joined(source.substring(with: segment), spaced: true)
+            text += clean.text
+            offsets += clean.offsets.map { segment.location + $0 }
         }
-        return Run(text: text, offsets: offsets)
+        return Run(text: ScanText.unified(text), offsets: offsets)
     }
 
     /// Page ranges of the words in `run`. A word may span a line break.
@@ -187,7 +198,8 @@ enum CJKWords {
         let end = min(NSMaxRange(line), source.length)
         var index = max(0, line.location)
         guard index < end else { return nil }
-        let context = source.substring(with: NSRange(location: index, length: end - index))
+        let spaced = ScanText.isSpaced(text)
+        let context = ScanText.joined(source.substring(with: NSRange(location: index, length: end - index)), spaced: spaced).text
         var near: NSRange?
         while index < end {
             let current = character(in: source, at: index)
@@ -197,12 +209,14 @@ enum CJKWords {
             }
             var segment = current.range
             while NSMaxRange(segment) < end {
-                let next = character(in: source, at: NSMaxRange(segment))
+                let stop = NSMaxRange(segment)
+                let skips = spaced && stop + 1 < end && source.character(at: stop) == 0x20
+                let next = character(in: source, at: stop + (skips ? 1 : 0))
                 guard next.wordPart else { break }
                 segment = NSUnionRange(segment, next.range)
             }
             index = NSMaxRange(segment)
-            guard let stretch = run(in: source, around: segment, joins: { continues(page, from: $0, to: $1) }) else {
+            guard let stretch = run(in: source, around: segment, spaced: spaced, joins: { continues(page, from: $0, to: $1) }) else {
                 continue
             }
             for word in words(in: stretch, context: context, hint: hint) {

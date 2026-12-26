@@ -67,6 +67,8 @@ final class ScannedPages: NSObject {
         /// A picture whose text is not there yet.
         case waiting
         case recognized
+        /// Recognized, but its lines run down the page, and PDFKit gives their characters in the wrong order.
+        case upright
         /// Waited long enough: a photo, handwriting or a blank sheet.
         case nothingFound
         /// The file does not let its text be taken, and recognizing it would get around that.
@@ -91,6 +93,8 @@ final class ScannedPages: NSObject {
     private var ownCounts: [Int: Int] = [:]
     private var pictures: [Int: Bool] = [:]
     private var recognized: Set<Int> = []
+    private var upright: Set<Int> = []
+    private var toldUpright = false
     private var missed: Set<Int> = []
     /// When a page on screen was given up.
     private var late: [Int: Date] = [:]
@@ -116,6 +120,10 @@ final class ScannedPages: NSObject {
     var schedule: @MainActor (TimeInterval, DispatchWorkItem) -> Void = { delay, work in
         DispatchQueue.main.asyncAfter(deadline: .now() + delay, execute: work)
     }
+    var isUprightText: @MainActor (PDFPage) -> Bool = { page in
+        guard let text = page.string, let all = page.selection(for: NSRange(location: 0, length: page.numberOfCharacters)) else { return false }
+        return ScanText.isUpright(lines: all.selectionsByLine().map { $0.bounds(for: page) }, text: text)
+    }
     var readiness = ScanReadiness()
     /// Calls back with whether lines are missing on a page that was just recognized, or nil when that cannot be told.
     lazy var compare: @MainActor (PDFPage, Int, @escaping @MainActor (Bool?) -> Void) -> Void = { [weak self] page, index, done in
@@ -139,6 +147,8 @@ final class ScannedPages: NSObject {
         ownCounts.removeAll()
         pictures.removeAll()
         recognized.removeAll()
+        upright.removeAll()
+        toldUpright = false
         missed.removeAll()
         late.removeAll()
         checked.removeAll()
@@ -190,6 +200,7 @@ final class ScannedPages: NSObject {
         guard mayRecognize, textCount(page) > 0 else { return false }
         if recognized.insert(place.index).inserted {
             missed.remove(place.index)
+            if isUprightText(page) { upright.insert(place.index) }
             readiness.markReady()
             revision += 1
             reader?.textArrived(on: page, at: place.index)
@@ -201,7 +212,7 @@ final class ScannedPages: NSObject {
     func hasText(_ page: PDFPage) -> Bool {
         guard source != nil else { return page.numberOfCharacters > 0 }
         guard let place = locate(page) else { return false }
-        return ownCount(place) > 0 || hasRecognizedText(page, place)
+        return ownCount(place) > 0 || hasRecognizedText(page, place) && !upright.contains(place.index)
     }
 
     /// The page's text is known to be there. Unlike `hasText` this never asks PDFKit about a scan: who only
@@ -209,7 +220,7 @@ final class ScannedPages: NSObject {
     func hasKnownText(_ page: PDFPage) -> Bool {
         guard source != nil else { return page.numberOfCharacters > 0 }
         guard let place = locate(page) else { return false }
-        return ownCount(place) > 0 || recognized.contains(place.index)
+        return ownCount(place) > 0 || recognized.contains(place.index) && !upright.contains(place.index)
     }
 
     /// The page's text was recognized, all of it or nearly: some scans have a stamp or a page number in type.
@@ -223,20 +234,21 @@ final class ScannedPages: NSObject {
     func status(of page: PDFPage) -> Status {
         guard let place = locate(page) else { return page.numberOfCharacters > 0 && source == nil ? .ownText : .empty }
         if ownCount(place) > 0 { return .ownText }
-        if hasRecognizedText(page, place) { return .recognized }
+        if hasRecognizedText(page, place) { return upright.contains(place.index) ? .upright : .recognized }
         guard isPicture(place) else { return .empty }
         guard mayRecognize else { return .notAllowed }
         return missed.contains(place.index) ? .nothingFound : .waiting
     }
 
-    /// A scan whose text is not there, so a search passes over it.
-    func isUnread(_ page: PDFPage) -> Bool { [.waiting, .nothingFound].contains(status(of: page)) }
+    /// A scan whose text is not there or no use, so a search passes over it.
+    func isUnread(_ page: PDFPage) -> Bool { [.waiting, .nothingFound, .upright].contains(status(of: page)) }
 
     /// Why no word can be picked on the page.
     func message(for page: PDFPage) -> String {
         switch status(of: page) {
         case .waiting: waitingText
         case .nothingFound: tr("这页没认出文字")
+        case .upright: tr("竖排的扫描页，系统认不准字的顺序，还不能查词")
         case .notAllowed: tr("这个文件不允许复制文字，所以扫描页不识别")
         default: tr("本页无文字层，无法取词")
         }
@@ -295,7 +307,7 @@ final class ScannedPages: NSObject {
     /// The reader pressed on `point` of a page without text. If the text is still to come, the word
     /// there is looked up once it is. Returns what to tell them now.
     func ask(for point: CGPoint, on page: PDFPage) -> String {
-        guard let place = locate(page), isUnread(page) else { return message(for: page) }
+        guard let place = locate(page), [.waiting, .nothingFound].contains(status(of: page)) else { return message(for: page) }
         missed.remove(place.index)
         late[place.index] = nil
         since[place.index] = clock()
@@ -335,6 +347,7 @@ final class ScannedPages: NSObject {
         var here: Set<Int> = []
         var arrived: [(page: PDFPage, index: Int)] = []
         var gaveUp: [(page: PDFPage, index: Int)] = []
+        var turned: [(page: PDFPage, index: Int)] = []
         var goesOn = false, goesOnSlowly = false
         let patience = readiness.isReady ? Self.patience : Self.firstPatience
         for page in pages {
@@ -364,6 +377,10 @@ final class ScannedPages: NSObject {
                     // It was said that nothing was found, so it is also said that something was.
                     if wasLate { told = false }
                 }
+            case .upright:
+                since[place.index] = nil
+                late[place.index] = nil
+                turned.append((page, place.index))
             default:
                 since[place.index] = nil
             }
@@ -381,6 +398,16 @@ final class ScannedPages: NSObject {
         }
         for (page, index) in gaveUp {
             if index == shown { show(tr("这页没认出文字"), busy: false, in: view) }
+            if asked?.page == index {
+                asked = nil
+                reader?.onPreview?(nil, message(for: page))
+            }
+        }
+        for (page, index) in turned {
+            if index == shown, !toldUpright {
+                toldUpright = true
+                show(message(for: page), busy: false, for: 6, in: view)
+            }
             if asked?.page == index {
                 asked = nil
                 reader?.onPreview?(nil, message(for: page))

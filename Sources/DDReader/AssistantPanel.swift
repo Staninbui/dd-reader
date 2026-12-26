@@ -156,7 +156,8 @@ final class AssistantPanel: NSView {
 
         sendLabel.font = .systemFont(ofSize: 10.5)
         sendLabel.textColor = Theme.textSecondary
-        sendLabel.lineBreakMode = .byTruncatingTail
+        // Where it goes stands at the end, and that must not be what is cut.
+        sendLabel.lineBreakMode = .byTruncatingMiddle
         sendLabel.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
         let all = AssistantPill.make(tr("全部对话 ›"), tint: Theme.textSecondary) { [weak self] in self?.show(page: .list) }
         center(all, in: allTalksHolder)
@@ -475,7 +476,7 @@ final class AssistantPanel: NSView {
             rows.append(AssistantStyle.label(tr("用到了从扫描页认出来的文字，可能有错字，引用前请看一眼原页")))
         }
         if let unread = message.unread {
-            rows.append(AssistantStyle.label(tr("还有 \(unread) 页扫描页没认出文字，这次没查到那里。翻到那一页，等认出来再问"), color: Theme.statusOrange))
+            rows.append(AssistantStyle.label(tr("还有 \(unread) 页扫描页没认出文字，这次没查到那里。横排的页翻到那里，等认出来再问"), color: Theme.statusOrange))
         }
         if let problem = message.problem { rows.append(AssistantStyle.label(problem, color: Theme.statusOrange, font: .systemFont(ofSize: 12))) }
         if !message.memories.isEmpty {

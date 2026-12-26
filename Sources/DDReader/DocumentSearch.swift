@@ -444,7 +444,12 @@ final class DocumentSearch: NSObject {
 
     private static func findMatches(of normalizedQuery: String, on page: PDFPage, pageIndex: Int) -> [Match] {
         guard let raw = page.string, !raw.isEmpty else { return [] }
-        let units = Array(raw.utf16)
+        // Recognized Chinese and Japanese text has a blank after every character, which nobody types.
+        let spaced = ScanText.isSpaced(raw)
+        let clean = ScanText.joined(raw, acrossLines: true, spaced: spaced)
+        let normalizedQuery = ScanText.joined(normalizedQuery, spaced: spaced).text
+        let end = raw.utf16.count
+        let units = Array(clean.text.utf16)
         var normUnits: [UInt16] = []
         var origMap: [Int] = []
         normUnits.reserveCapacity(units.count)
@@ -456,12 +461,12 @@ final class DocumentSearch: NSObject {
             if isWhitespace {
                 if !inSpace && !normUnits.isEmpty {
                     normUnits.append(32)
-                    origMap.append(idx)
+                    origMap.append(clean.offsets[idx])
                     inSpace = true
                 }
             } else {
                 normUnits.append(u)
-                origMap.append(idx)
+                origMap.append(clean.offsets[idx])
                 inSpace = false
             }
         }
@@ -480,7 +485,7 @@ final class DocumentSearch: NSObject {
             let endIdx = min(origMap.count - 1, found.location + found.length - 1)
             if found.location < origMap.count {
                 let origStart = origMap[found.location]
-                let origEnd = min(units.count, origMap[endIdx] + 1)
+                let origEnd = min(end, origMap[endIdx] + 1)
                 if origEnd > origStart,
                    let selection = page.selection(for: NSRange(location: origStart, length: origEnd - origStart)) {
                     selection.color = Self.otherColor

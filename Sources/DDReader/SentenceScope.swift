@@ -36,8 +36,8 @@ struct SentenceScope {
             anchor = anchor.location == NSNotFound ? position : NSUnionRange(anchor, position)
         }
 
-        let text = paragraph.query as NSString
-        let units = Self.readingUnits(paragraph.query)
+        let text = paragraph.spacedQuery as NSString
+        let units = Self.readingUnits(paragraph.spacedQuery)
         let overlaps = units.indices.filter { NSIntersectionRange(units[$0], anchor).length > 0 }
         guard let left = overlaps.first, let right = overlaps.last else { return nil }
         self.original = selection
@@ -56,7 +56,7 @@ struct SentenceScope {
         } else {
             start = stops.last(where: { $0 < left }).map { $0 + 1 } ?? 0
             end = stops.first(where: { $0 >= right }) ?? units.count - 1
-            let beginsMidSentence = start == 0 && paragraph.query.first?.isLowercase == true
+            let beginsMidSentence = start == 0 && paragraph.spacedQuery.first?.isLowercase == true
             let interval = NSUnionRange(units[start], units[end])
             if beginsMidSentence || !stops.contains(end) {
                 warning = tr("句界不明，可能跨栏或跨页，请确认")
@@ -102,6 +102,8 @@ struct SentenceScope {
         var word = unit.lowercased()
         while let last = word.last, "\"'”’)]}".contains(last) { word.removeLast() }
         if word.hasSuffix("!") || word.hasSuffix("?") { return .stop }
+        // Recognized Chinese and Japanese text has every mark by itself.
+        if ["。", "｡", "！", "？"].contains(word) { return .stop }
         guard word.hasSuffix(".") else { return .inside }
 
         let previous = index > 0 ? words[index - 1].lowercased() : ""

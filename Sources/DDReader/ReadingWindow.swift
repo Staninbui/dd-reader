@@ -118,7 +118,7 @@ final class ReadingWindow: NSWindow {
             finish(.cancelled)
             // Same answer as a click: say why nothing was picked, e.g. on punctuation.
             reader.dismissPreview()
-            reader.miss(at: start, tr("此处没有可提取的词"))
+            reader.miss(at: start, view.page(for: start, nearest: false).map(reader.scans.messageWithoutWord) ?? tr("此处没有可提取的词"))
             return
         }
         column.prepareSlide()

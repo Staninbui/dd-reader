@@ -41,6 +41,16 @@ struct CJKWordTests {
         #expect(mixed?.text == "の自己注意")
     }
 
+    @Test func blanksOfRecognizedTextPartNothing() throws {
+        let source = "気 圧 は 下 が り ､ 風" as NSString
+        let run = try #require(CJKWords.run(in: source, around: NSRange(location: 2, length: 1), spaced: true) { _, _ in false })
+        #expect(run.text == "気圧は下がり")
+        #expect(run.offsets == [0, 2, 4, 6, 8, 10])
+        let word = try #require(CJKWords.words(in: run, hint: "ja").first)
+        #expect(source.substring(with: word) == "気 圧")
+        #expect(CJKWords.run(in: source, around: NSRange(location: 2, length: 1)) { _, _ in false }?.text == "圧")
+    }
+
     @Test func wordsMapBackAcrossLineBreaks() throws {
         let source = "自然言語処理では注意機\n構が使われる。" as NSString
         let run = try #require(CJKWords.run(in: source, around: NSRange(location: 0, length: 1)) { _, _ in true })

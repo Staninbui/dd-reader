@@ -1609,7 +1609,8 @@ final class Live2DPanelController: NSWindowController, NSWindowDelegate {
         }
         let readable = reader?.hasTextLayer(page) != false
         return CompanionContext(pageNumber: document.index(for: page) + 1, pageCount: document.pageCount,
-                                pageText: readable ? page.string ?? "" : "", selection: pdfView.currentSelection?.string ?? "",
+                                pageText: readable ? ScanText.cleaned(page.string ?? "") : "",
+                                selection: ScanText.cleaned(pdfView.currentSelection?.string ?? ""),
                                 recognized: reader?.scans.isRecognized(page) == true)
     }
 
