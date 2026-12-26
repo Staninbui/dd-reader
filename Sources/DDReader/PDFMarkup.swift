@@ -62,7 +62,7 @@ enum AnnotatedPDFExportError: LocalizedError, Equatable {
     case nothingToExport
     case wouldOverwriteOriginal
     case cannotOpen(String)
-    case locked
+    case passwordLost
     case writeFailed(String)
 
     var errorDescription: String? {
@@ -70,7 +70,7 @@ enum AnnotatedPDFExportError: LocalizedError, Equatable {
         case .nothingToExport: tr("这本书还没有标记、笔记、便签或文本框。")
         case .wouldOverwriteOriginal: tr("不能存到原文件上，原 PDF 保持不变。请换一个文件名。")
         case let .cannotOpen(name): tr("没能打开「\(name)」，文件可能已被移动或删除。")
-        case .locked: tr("这个 PDF 设了密码，没法写入批注。")
+        case .passwordLost: tr("没能给这份副本加上原来的密码，所以没有留下它。原文件没有改动。")
         case let .writeFailed(name): tr("没能写入「\(name)」，请确认文件夹可写、磁盘有空间。")
         }
     }
@@ -84,6 +84,8 @@ struct AnnotatedPDFExportSummary: Equatable, Sendable {
     /// Notes that belong to an older version of the file and have no position in this one.
     let skippedNoteCount: Int
     let fileURL: URL
+    /// The copy opens with the password of the original.
+    var needsPassword = false
 
     /// "已导出 3 处标记、1 条笔记、2 个便签"; sticky notes and text boxes only when there are some.
     var title: String {
@@ -163,15 +165,14 @@ enum AnnotatedPDFExport {
     @MainActor
     @discardableResult
     static func write(source: URL, marks: [ExportMark], formValues: FormValues = [:], to destination: URL,
-                      skippedNoteCount: Int = 0) throws -> AnnotatedPDFExportSummary {
+                      skippedNoteCount: Int = 0, protection: PDFProtection? = nil) throws -> AnnotatedPDFExportSummary {
         guard !marks.isEmpty else { throw AnnotatedPDFExportError.nothingToExport }
         let src = source.standardizedFileURL.resolvingSymlinksInPath()
         let dst = destination.standardizedFileURL.resolvingSymlinksInPath()
         guard src.path != dst.path else { throw AnnotatedPDFExportError.wouldOverwriteOriginal }
-        guard let document = PDFDocument(url: source) else {
+        guard let document = PDFProtection.document(at: source, protection) else {
             throw AnnotatedPDFExportError.cannotOpen(source.lastPathComponent)
         }
-        guard !document.isLocked else { throw AnnotatedPDFExportError.locked }
         // What was typed into the form's fields belongs in the copy too.
         let formDelegate = FormDocumentDelegate.attach(to: document)
         defer { withExtendedLifetime(formDelegate) {} }
@@ -209,13 +210,17 @@ enum AnnotatedPDFExport {
 
         do {
             let buttons = formDelegate == nil ? [] : FormFilling.buttons(of: document)
-            try PDFFileWriter.write(document, to: dst, finish: { try FormButtonRepair.repair($0, buttons: buttons) })
+            try PDFFileWriter.write(document, to: dst, protection: protection,
+                                    finish: { try FormButtonRepair.repair($0, buttons: buttons) })
+        } catch PDFFileWriter.Failure.passwordLost {
+            throw AnnotatedPDFExportError.passwordLost
         } catch {
             throw AnnotatedPDFExportError.writeFailed(dst.lastPathComponent)
         }
         return AnnotatedPDFExportSummary(markCount: markCount, noteCount: noteCount,
                                          stickyCount: stickyCount, textBoxCount: textBoxCount,
-                                         skippedNoteCount: skippedNoteCount, fileURL: dst)
+                                         skippedNoteCount: skippedNoteCount, fileURL: dst,
+                                         needsPassword: protection != nil)
     }
 
     @MainActor
@@ -267,7 +272,7 @@ extension Reader {
         finishFormEditing()
         let plan = annotatedExportPlan()
         return try AnnotatedPDFExport.write(source: url, marks: plan.marks, formValues: filledFormValues, to: destination,
-                                            skippedNoteCount: plan.skippedNotes)
+                                            skippedNoteCount: plan.skippedNotes, protection: protection)
     }
 }
 
@@ -299,7 +304,9 @@ final class AnnotatedPDFExportController: NSObject {
         panel.directoryURL = url.deletingLastPathComponent()
         panel.nameFieldStringValue = AnnotatedPDFExport.suggestedFileName(for: url)
         panel.prompt = tr("导出")
-        panel.message = tr("另存一份带高亮、划线、笔记、便签和文本框的 PDF，预览、Acrobat 等都能看到。原文件不会改动。")
+        panel.message = reader.protection == nil
+            ? tr("另存一份带高亮、划线、笔记、便签和文本框的 PDF，预览、Acrobat 等都能看到。原文件不会改动。")
+            : tr("另存一份带高亮、划线、笔记、便签和文本框的 PDF。打开它要输入和原文件一样的密码，原文件不会改动。")
         panel.beginSheetModal(for: window) { [weak self] response in
             guard let self, response == .OK, let destination = panel.url else { return }
             // The save panel's sheet must be gone before the next sheet can show.
@@ -319,6 +326,7 @@ final class AnnotatedPDFExportController: NSObject {
             if summary.skippedNoteCount > 0 {
                 info += tr("\n\n另有 \(summary.skippedNoteCount) 条笔记来自这本书的旧版本，在新版里找不到准确位置，没有放进去。")
             }
+            if summary.needsPassword { info += tr("\n\n打开它要输入和原文件一样的密码。") }
             alert.informativeText = info
             alert.addButton(withTitle: tr("好"))
             alert.addButton(withTitle: tr("在访达中显示"))

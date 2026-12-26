@@ -108,6 +108,8 @@ final class DocumentSearch: NSObject {
         overlay?.needsDisplay = true
     }
 
+    func pageLightChanged() { overlay?.needsDisplay = true }
+
     @objc private func documentChanged() {
         observeScroll()
         guard let view else { return }
@@ -512,8 +514,10 @@ private final class SearchHighlightOverlay: NSView {
         let visiblePages = Set(pdfView.visiblePages.map { doc.index(for: $0) })
         guard !visiblePages.isEmpty else { return }
 
-        let otherFill = NSColor.systemYellow.withAlphaComponent(0.36)
-        let currentFill = NSColor.systemOrange.withAlphaComponent(0.46)
+        // On a dimmed page the matches' own color, under the text, is enough; more would wash it out.
+        let dimmed = pdfView.isDimmed
+        let otherFill = NSColor.systemYellow.withAlphaComponent(dimmed ? 0.08 : 0.36)
+        let currentFill = NSColor.systemOrange.withAlphaComponent(dimmed ? 0 : 0.46)
         let currentStroke = NSColor.systemOrange.withAlphaComponent(0.92)
 
         func drawMatch(_ match: DocumentSearch.Match, isCurrent: Bool) {

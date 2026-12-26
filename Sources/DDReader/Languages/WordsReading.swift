@@ -626,11 +626,6 @@ extension LanguageTable {
         en Can't read the PDF. Choose a valid PDF on this Mac.
         ja PDFを読み込めません。このMacにある有効なPDFを選んでください。
 
-        文档已锁定，请先解锁后再打开。
-        繁 文件已鎖定，請先解鎖後再開啟。
-        en The document is locked. Unlock it first, then open it again.
-        ja 書類がロックされています。ロックを解除してから開き直してください。
-
         请先选择单词或短语
         繁 請先選擇單字或片語
         en Select a word or phrase first

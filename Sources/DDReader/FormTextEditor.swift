@@ -50,7 +50,6 @@ final class FormTextEditor: NSObject, NSTextViewDelegate {
         self.reader = reader
         super.init()
         container.wantsLayer = true
-        container.layer?.backgroundColor = NSColor.white.cgColor
         container.layer?.borderColor = NSColor.controlAccentColor.cgColor
         container.layer?.borderWidth = Self.border
         container.layer?.cornerRadius = 2
@@ -60,10 +59,8 @@ final class FormTextEditor: NSObject, NSTextViewDelegate {
         textView.importsGraphics = false
         textView.allowsUndo = true
         textView.drawsBackground = false
-        // The page is white in dark mode too.
-        textView.textColor = .black
         textView.insertionPointColor = .controlAccentColor
-        textView.appearance = NSAppearance(named: .aqua)
+        matchPage()
         textView.isAutomaticQuoteSubstitutionEnabled = false
         textView.isAutomaticDashSubstitutionEnabled = false
         textView.isAutomaticTextReplacementEnabled = false
@@ -83,6 +80,14 @@ final class FormTextEditor: NSObject, NSTextViewDelegate {
         textView.onCancel = { [weak self] in self?.cancel() }
         textView.onResign = { [weak self] in self?.finish() }
         container.addSubview(textView)
+    }
+
+    /// The page is white in dark mode too, unless the reader dimmed it.
+    func matchPage() {
+        let dim = reader?.view.isDimmed == true
+        container.layer?.backgroundColor = (dim ? PageLight.color(PageLight.surround) : .white).cgColor
+        textView.textColor = dim ? PageLight.color(PageLight.ink) : .black
+        textView.appearance = NSAppearance(named: dim ? .darkAqua : .aqua)
     }
 
     func show(in view: PDFView) {
