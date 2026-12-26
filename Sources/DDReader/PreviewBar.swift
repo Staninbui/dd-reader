@@ -661,7 +661,11 @@ final class PreviewBar: NSStackView, NSTextFieldDelegate {
             sentence = VocabularyContext.clean(text, focus: result.query)
         }
         if sentence.isEmpty || sentence.count < result.query.count {
-            sentence = VocabularyContext.sentence(in: page.string ?? "", around: first.range)
+            if let recognized = PageReading.of(page), let place = recognized.reading.place(of: first.range.location) {
+                sentence = VocabularyContext.sentence(in: recognized.text, around: NSRange(location: place, length: 1))
+            } else {
+                sentence = VocabularyContext.sentence(in: page.string ?? "", around: first.range)
+            }
         }
         let name = reader.notes?.documents[fingerprint]?.displayName
             ?? reader.currentURL?.lastPathComponent ?? tr("未命名文档")
@@ -676,11 +680,16 @@ final class PreviewBar: NSStackView, NSTextFieldDelegate {
         guard let reader, let lines = reader.previewResult?.lines,
               let first = lines.first, let last = lines.last,
               let document = reader.view.document else { return nil }
-        return ExplainRequest.make(selection: selection,
-                                   beforeIn: document.page(at: first.pageIndex)?.string,
-                                   at: first.range.location,
-                                   afterIn: document.page(at: last.pageIndex)?.string,
-                                   at: NSMaxRange(last.range))
+        /// The page's text, in order if it was recognized, and a place in it.
+        func text(_ index: Int, _ offset: Int) -> (text: String?, place: Int) {
+            guard let page = document.page(at: index) else { return (nil, offset) }
+            guard let recognized = PageReading.of(page), let place = recognized.reading.place(of: offset) else { return (page.string, offset) }
+            return (recognized.plain, place)
+        }
+        let before = text(first.pageIndex, first.range.location)
+        let after = text(last.pageIndex, max(0, NSMaxRange(last.range) - 1))
+        return ExplainRequest.make(selection: selection, beforeIn: before.text, at: before.place,
+                                   afterIn: after.text, at: after.place + 1)
     }
 
     private func show(_ result: WordPreview?, _ message: String) {

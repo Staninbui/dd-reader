@@ -216,14 +216,16 @@ final class WordMarks: NSObject {
             for index in wanted {
                 guard let page = document.page(at: index) else { continue }
                 // Marked only where words can be looked up. A scan comes again once its text is there.
-                let text = self?.reader?.scans.hasKnownText(page) == true ? page.string ?? "" : ""
+                let isKnown = self?.reader?.scans.hasKnownText(page) == true
+                let recognized = isKnown ? PageReading.of(page) : nil
+                let text = isKnown ? recognized?.text ?? page.string ?? "" : ""
                 let matches = await Task.detached(priority: .userInitiated) { matcher.matches(in: text) }.value
                 var lines = Lines()
                 for (count, match) in matches.enumerated() {
                     // Where the words stand is asked of PDFKit, on the main thread, a few at a time.
                     if count % 24 == 23 { await Task.yield() }
                     guard !Task.isCancelled else { return }
-                    let boxes = Self.boxes(of: match, on: page)
+                    let boxes = Self.boxes(of: match, on: page, recognized)
                     if matcher.items[match.item].kind == .term { lines.terms += boxes } else { lines.seen += boxes }
                 }
                 guard !Task.isCancelled, let self, self.version == version, self.view?.document === document else { return }
@@ -233,7 +235,11 @@ final class WordMarks: NSObject {
         }
     }
 
-    private static func boxes(of match: WordMatcher.Match, on page: PDFPage) -> [CGRect] {
+    private static func boxes(of match: WordMatcher.Match, on page: PDFPage, _ recognized: PageReading?) -> [CGRect] {
+        if let recognized {
+            return (recognized.selection(match.range, on: page)?.selectionsByLine() ?? []).map { $0.bounds(for: page) }
+                .filter { !$0.isNull && !$0.isInfinite && !$0.isEmpty }
+        }
         guard let selection = page.selection(for: match.range) else { return [] }
         let boxes = match.isBroken ? selection.selectionsByLine().map { $0.bounds(for: page) }
             : [WordPreview.bounds(of: match.range, on: page, selection: selection)]

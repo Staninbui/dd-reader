@@ -767,7 +767,9 @@ final class Application: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
     private func point(at context: WordContext) {
         guard reader.currentFingerprint == context.documentFingerprint, !window.showsLibrary,
               let page = reader.view.document?.page(at: context.pageIndex) else { return }
-        if let range = WordBook.place(of: context, in: page.string ?? ""), let word = page.selection(for: range) {
+        let recognized = PageReading.of(page)
+        let range = WordBook.place(of: context, in: recognized?.text ?? page.string ?? "")
+        if let word = range.flatMap({ recognized == nil ? page.selection(for: $0) : recognized?.selection($0, on: page) }) {
             let lines = word.selectionsByLine().map { $0.bounds(for: page) }.filter { !$0.isEmpty }
             let box = lines.reduce(CGRect.null) { $0.union($1) }
             if !box.isNull {

@@ -86,6 +86,8 @@ struct ColumnSelection {
     let free: Bool
     let manual: PDFSelection?
     private let lines: [Line]
+    /// Recognized Chinese or Japanese: boxes hold the ink alone, and the text may come in any order.
+    private let spaced: Bool
     private var slideBody: [Line]?
     private var splitAfter = Set<Int>()
     private static let tokens = try! NSRegularExpression(pattern: #"\S+"#)
@@ -95,7 +97,14 @@ struct ColumnSelection {
         self.start = start
         self.free = free
         self.manual = manual
-        lines = free ? [] : Self.joined(Self.readLines(page, splitCJK: true))
+        spaced = !free && ScanText.isSpaced(page.string ?? "")
+        lines = free ? [] : Self.rows(of: page, splitCJK: true)
+    }
+
+    /// The lines of a page, each put together from its pieces.
+    static func rows(of page: PDFPage, splitCJK: Bool = false) -> [Line] {
+        let source = (page.string ?? "") as NSString
+        return joined(readLines(page, splitCJK: splitCJK), in: ScanText.isSpaced(source as String) ? source : nil)
     }
 
     /// The line at a point. Symbols make a line's box reach into its neighbours: the nearest middle wins.
@@ -106,18 +115,13 @@ struct ColumnSelection {
 
     /// Puts the pieces of one line together again: “lar covloss ≤ ∑ a” and “i = 1. Equation (12) differs from”.
     /// They touch and stand on nearly the same height. Columns and table cells lie further apart.
-    private static func joined(_ lines: [Line]) -> [Line] {
-        var rows: [[Line]] = []
-        for line in lines.sorted(by: { $0.box.minX < $1.box.minX }) {
-            let row = rows.firstIndex { row -> Bool in
-                let last = row[row.count - 1].box
-                let height = min(last.height, line.box.height)
-                let gap = line.box.minX - last.maxX
-                guard abs(last.midY - line.box.midY) < height * 0.35, line.box.maxX > last.maxX else { return false }
-                return gap < height * 0.6 && gap > height * -0.8
-            }
-            if let row { rows[row].append(line) } else { rows.append([line]) }
+    /// - Parameter recognized: the page's text if it was recognized, where punctuation leaves wider gaps.
+    private static func joined(_ lines: [Line], in recognized: NSString?) -> [Line] {
+        func reach(_ last: Line, _ next: Line) -> CGFloat {
+            guard let recognized, let end = last.words.last?.range, let start = next.words.first?.range else { return 0.6 }
+            return ReadingOrder.reach(from: recognized.character(at: NSMaxRange(end) - 1), to: recognized.character(at: start.location))
         }
+        let rows = ReadingOrder.lines(lines.map(\.box)) { reach(lines[$0], lines[$1]) }.map { $0.map { lines[$0] } }
         return rows.map { $0.count == 1 ? $0[0] : Line($0) }.sorted { $0.box.midY > $1.box.midY }
     }
 
@@ -138,6 +142,13 @@ struct ColumnSelection {
     private func sameType(_ line: Line, as origin: Line, size: () -> CGFloat?) -> Bool {
         let height = origin.box.height
         if abs(line.box.height - height) <= height * 0.16 { return true }
+        if spaced {
+            // A line of small kana has a lower box than one with characters of many strokes. Every character
+            // takes a square of its own, so how far apart they stand tells the size; two or three cannot tell.
+            let near = min(line.box.height, height) >= max(line.box.height, height) * 0.6
+            guard let own = Self.pitch(line), let other = Self.pitch(origin) else { return near }
+            return near && abs(own - other) <= max(own, other) * 0.15
+        }
         func letters(_ line: Line) -> Int { line.words.reduce(0) { $0 + $1.range.length } }
         func width(_ line: Line) -> CGFloat {
             let whole: CGFloat = line.words.reduce(0) { $0 + $1.box.width }
@@ -150,6 +161,13 @@ struct ColumnSelection {
         }
         // Another type is wider as well as taller. The same type is only taller.
         return min(letters(line), letters(origin)) >= 20 && spread < abs(log(line.box.height / height)) / 2
+    }
+
+    /// How far apart the characters of a recognized line stand, nil for a short one or one with other words in it.
+    private static func pitch(_ line: Line) -> CGFloat? {
+        let run = line.runs.max { $0.count < $1.count } ?? line.words
+        guard run.count >= 4, run.filter({ $0.range.length > 1 }).count * 8 <= run.count else { return nil }
+        return (run[run.count - 1].box.midX - run[0].box.midX) / CGFloat(run.count - 1)
     }
 
     // Resolve the block and its split-word boundaries once per long press.
@@ -173,6 +191,7 @@ struct ColumnSelection {
               let all = page.selection(for: NSRange(location: 0, length: text.utf16.count)) else { return [] }
         let source = text as NSString
         let hint = splitCJK ? DocumentLanguageCache.shared.language(for: page.document) : nil
+        let spaced = ScanText.isSpaced(text)
         var result: [Line] = []
         for line in all.selectionsByLine() {
             for i in 0..<line.numberOfTextRanges(on: page) {
@@ -191,6 +210,9 @@ struct ColumnSelection {
                           !box.isEmpty else { continue }
                     // Some PDFs expose both columns as one text line.
                     if let last = words.last, box.minX - last.box.maxX > 1.4 * box.height { finish() }
+                    // One line of recognized text may hold pieces of several lines on the page.
+                    if spaced, let last = words.last, abs(box.midY - last.box.midY) > 0.6 * max(box.height, last.box.height)
+                        || box.midX < last.box.minX { finish() }
                     if splitCJK {
                         for piece in CJKWords.pieces(of: token.range, in: source, box: box, hint: hint) {
                             words.append(Word(range: piece.range, box: piece.box))
@@ -233,7 +255,9 @@ struct ColumnSelection {
         }
         // The usual height of these lines: this one may be taller for a symbol in it.
         let heights = kin.map(\.box.height).sorted()
-        let height = min(box.height, heights[(heights.count - 1) / 2])
+        // A recognized one may be lower for its small kana.
+        let usual = heights[(heights.count - 1) / 2]
+        let height = spaced ? max(box.height, usual) : min(box.height, usual)
         // A peer on the same baseline sets a local limit for spanning lines.
         var rightEdge = CGFloat.infinity
         for peer in lines where abs(peer.box.midY - box.midY) < height * 0.5 {

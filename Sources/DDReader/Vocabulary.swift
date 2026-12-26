@@ -110,7 +110,7 @@ enum VocabularyContext {
                 // Keep a closing quote or bracket with its sentence.
                 var after = end
                 while after < source.length, isCloser(source.character(at: after)) { after += 1 }
-                if after >= source.length || isSpace(source.character(at: after)) {
+                if after >= source.length || isWideStop(character) || isSpace(source.character(at: after)) {
                     end = after
                     break
                 }
@@ -142,15 +142,18 @@ enum VocabularyContext {
         return (lower > 0 ? "…" : "") + slice + (upper < characters.count ? "…" : "")
     }
 
-    private static func isTerminator(_ c: unichar) -> Bool { c == 0x2E || c == 0x21 || c == 0x3F }
+    private static func isTerminator(_ c: unichar) -> Bool { c == 0x2E || c == 0x21 || c == 0x3F || isWideStop(c) }
+    /// 。｡！？, after which Chinese and Japanese put no space.
+    private static func isWideStop(_ c: unichar) -> Bool { [0x3002, 0xFF61, 0xFF01, 0xFF1F].contains(c) }
     private static func isSpace(_ c: unichar) -> Bool {
         c == 0x20 || c == 0x0A || c == 0x0D || c == 0x09 || c == 0xA0
     }
     private static func isCloser(_ c: unichar) -> Bool {
-        [0x22, 0x27, 0x29, 0x5D, 0x201D, 0x2019].contains(c)
+        [0x22, 0x27, 0x29, 0x5D, 0x201D, 0x2019, 0x300D, 0x300F, 0xFF63, 0xFF09].contains(c)
     }
 
     private static func isParagraphBreak(_ s: NSString, at index: Int) -> Bool {
+        if s.character(at: index) == 0x2029 { return true }
         guard index + 1 < s.length else { return false }
         return s.character(at: index) == 0x0A && s.character(at: index + 1) == 0x0A
     }
@@ -158,7 +161,12 @@ enum VocabularyContext {
     /// True when the character at `index` ends the sentence before the word.
     private static func isBoundary(_ s: NSString, endingAt index: Int) -> Bool {
         let c = s.character(at: index)
+        // The end of a block on a recognized page (`ReadingOrder`).
+        if c == 0x2029 { return true }
         if c == 0x0A, index > 0, s.character(at: index - 1) == 0x0A { return true }
+        var stop = index
+        while stop > 0, isCloser(s.character(at: stop)) { stop -= 1 }
+        if isWideStop(s.character(at: stop)) { return index + 1 >= s.length || !isCloser(s.character(at: index + 1)) }
         guard isSpace(c), index > 0 else { return false }
         var back = index - 1
         while back > 0, isCloser(s.character(at: back)) { back -= 1 }

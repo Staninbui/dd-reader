@@ -573,8 +573,12 @@ final class Reader: NSObject {
     /// as one of the companion's replies.
     func pageOpeningSnapshot(pageIndex: Int) -> SelectionSnapshot? {
         guard let doc = view.document, pageIndex >= 0, pageIndex < doc.pageCount,
-              let page = doc.page(at: pageIndex), let text = page.string,
-              let range = CompanionPageAnchor.openingRange(of: text),
+              let page = doc.page(at: pageIndex), let text = page.string else { return nil }
+        if let recognized = PageReading.of(page) {
+            return CompanionPageAnchor.openingRange(of: recognized.text)
+                .flatMap { recognized.selection($0, on: page) }.flatMap { snapshot(of: $0) }
+        }
+        guard let range = CompanionPageAnchor.openingRange(of: text),
               let selection = page.selection(for: range) else { return nil }
         return snapshot(of: selection)
     }

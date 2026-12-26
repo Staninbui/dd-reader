@@ -41,14 +41,28 @@ struct CJKWordTests {
         #expect(mixed?.text == "の自己注意")
     }
 
-    @Test func blanksOfRecognizedTextPartNothing() throws {
-        let source = "気 圧 は 下 が り ､ 風" as NSString
-        let run = try #require(CJKWords.run(in: source, around: NSRange(location: 2, length: 1), spaced: true) { _, _ in false })
-        #expect(run.text == "気圧は下がり")
-        #expect(run.offsets == [0, 2, 4, 6, 8, 10])
-        let word = try #require(CJKWords.words(in: run, hint: "ja").first)
-        #expect(source.substring(with: word) == "気 圧")
-        #expect(CJKWords.run(in: source, around: NSRange(location: 2, length: 1)) { _, _ in false }?.text == "圧")
+    /// Recognized text once it was put in order: words run over the ends of its lines.
+    @Test func wordsOfAPageInOrder() throws {
+        let source = "気圧は下がり、風は北東から。\u{2029}剪齐灯芯,再" as NSString
+        func word(_ place: Int, _ hint: String) -> String? {
+            CJKWords.word(at: place, in: source, hint: hint).map { source.substring(with: $0) }
+        }
+        #expect(word(0, "ja") == "気圧" && word(1, "ja") == "気圧")
+        #expect(word(6, "ja") == nil && word(source.length, "ja") == nil && word(-1, "ja") == nil)
+        #expect(word(source.range(of: "芯").location, "zh-Hans")?.contains("芯") == true)
+        #expect(word(source.range(of: "芯").location, "zh-Hans")?.contains(",") == false)
+    }
+
+    @Test func aSentenceEndsAtAWideFullStop() throws {
+        let reader = Reader()
+        let doc = try sample(["注意機構を使う。長い文でも精度が", "落ちにくい。次の節で述べる。"])
+        reader.view.document = doc
+        let page = try #require(doc.page(at: 0))
+        reader.preview(at: try point("精", on: page, in: reader.view))
+        try #require(reader.previewResult != nil)
+        reader.expandSentence()
+        #expect(reader.previewResult?.query == "長い文でも精度が落ちにくい。")
+        #expect(!reader.needsConfirmation)
     }
 
     @Test func wordsMapBackAcrossLineBreaks() throws {

@@ -11,7 +11,7 @@ struct ScannedPagesTests {
     private static let box = CGRect(x: 0, y: 0, width: 612, height: 792)
     private static let line = "The lantern keeps a small light through the long winter night."
 
-    private enum Sheet { case text(String), scan, blank, logo, strips, scanInForm, stampedScan }
+    private enum Sheet { case text(String), pieces([(words: String, x: CGFloat, y: CGFloat)]), scan, blank, logo, strips, scanInForm, stampedScan }
 
     private func picture(_ width: Int, _ height: Int) throws -> CGImage {
         let context = try #require(CGContext(data: nil, width: width, height: height, bitsPerComponent: 8, bytesPerRow: 0,
@@ -34,6 +34,12 @@ struct ScannedPagesTests {
                 for (row, line) in words.components(separatedBy: "\n").enumerated() {
                     context.textPosition = CGPoint(x: 60, y: 700 - CGFloat(row) * 24)
                     let text = NSAttributedString(string: line, attributes: [.font: NSFont.systemFont(ofSize: 14)])
+                    CTLineDraw(CTLineCreateWithAttributedString(text), context)
+                }
+            case let .pieces(pieces):
+                for piece in pieces {
+                    context.textPosition = CGPoint(x: piece.x, y: piece.y)
+                    let text = NSAttributedString(string: piece.words, attributes: [.font: NSFont.systemFont(ofSize: 14)])
                     CTLineDraw(CTLineCreateWithAttributedString(text), context)
                 }
             case .scan:
@@ -334,6 +340,43 @@ struct ScannedPagesTests {
         reader.preview(at: reader.view.convert(CGPoint(x: box.midX, y: box.midY), from: page))
         #expect(reader.previewResult?.query == "港口")
         #expect(reader.currentSelectionSnapshot()?.rawQuote == "港口")
+    }
+
+    /// The way macOS writes a recognized page down: the second half of a line can come after the line below it.
+    @Test func aPageWrittenDownOutOfOrderReadsLineByLine() async throws {
+        let first = "守 灯 塔 的 ⼈ 下 ⼭ ｡", second = "他 量 ⼀ 遍 灯 油 , 剪 ⻬ 灯", third = "芯 , 再 看 ⻛ 向 ｡", fourth = "今 晚 比 平 时 ⻓ ｡"
+        let font = [NSAttributedString.Key.font: NSFont.systemFont(ofSize: 14)]
+        func width(_ words: String) -> CGFloat { NSAttributedString(string: words, attributes: font).size().width }
+        let file = try make([.scan])
+        let shown = try make([.pieces([(first, 60, 700), (third, 60, 676), (second, 66 + width(first), 700), (fourth, 66 + width(third), 676)])])
+        defer { for url in [file, shown] { try? FileManager.default.removeItem(at: url) } }
+        let bench = try Bench(file, shown: shown)
+        bench.arrive()
+        bench.pass(1)
+        let page = try bench.page(0), reader = bench.reader
+        let recognized = try #require(PageReading.of(page))
+        #expect(recognized.plain == "守灯塔的人下山。他量一遍灯油,剪齐灯芯,再看风向。今晚比平时长。", "\(page.string ?? "")")
+        #expect(PageReading.of(page) === recognized)
+        for word in ["灯芯", "剪齐灯芯，再看风向", "长", "风向", "向。今晚"] {
+            reader.search.search(word)
+            try await waitUntil { !reader.search.isSearching }
+            #expect(reader.search.matches.count == 1, "\(word)")
+        }
+        reader.search.close()
+        func press(_ character: String) throws {
+            let place = try #require(page.string as NSString?).range(of: character)
+            let box = try #require(page.selection(for: place)).bounds(for: page)
+            reader.preview(at: reader.view.convert(CGPoint(x: box.midX, y: box.midY), from: page))
+            try #require(reader.previewResult != nil, "\(character)")
+        }
+        try press("芯")
+        #expect(reader.previewResult?.query == "灯芯")
+        reader.expandSentence()
+        #expect(reader.previewResult?.query == "他量一遍灯油,剪齐灯芯,再看风向。")
+        #expect(!reader.needsConfirmation)
+        try press("平")
+        reader.expandSentence()
+        #expect(reader.previewResult?.query == "今晚比平时长。")
     }
 
     /// What the page looks like, held against boxes of the lines that were read.

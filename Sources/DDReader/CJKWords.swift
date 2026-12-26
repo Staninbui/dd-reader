@@ -83,17 +83,14 @@ enum CJKWords {
 
     /// The CJK text around `range`, which must hold CJK characters. A line break is crossed
     /// only where `joins` says the character after it carries on the line before it.
-    /// - Parameter spaced: the page puts a blank after every character (`ScanText`), so one parts nothing.
-    static func run(in source: NSString, around range: NSRange, limit: Int = 48, spaced: Bool = false,
+    static func run(in source: NSString, around range: NSRange, limit: Int = 48,
                     joins: (_ last: Int, _ next: Int) -> Bool) -> Run? {
         guard range.location != NSNotFound, range.length > 0, NSMaxRange(range) <= source.length else { return nil }
         var segments = [range]
         var steps = 0
         var start = range.location
         while start > 0, steps < limit {
-            let skips = spaced && start > 1 && source.character(at: start - 1) == 0x20
-                && character(in: source, at: start - 2).wordPart
-            let previous = character(in: source, at: start - (skips ? 2 : 1))
+            let previous = character(in: source, at: start - 1)
             if previous.wordPart {
                 segments[0] = NSUnionRange(previous.range, segments[0])
             } else {
@@ -108,9 +105,7 @@ enum CJKWords {
         steps = 0
         var end = NSMaxRange(range)
         while end < source.length, steps < limit {
-            let skips = spaced && end + 1 < source.length && source.character(at: end) == 0x20
-                && character(in: source, at: end + 1).wordPart
-            let next = character(in: source, at: end + (skips ? 1 : 0))
+            let next = character(in: source, at: end)
             if next.wordPart {
                 segments[segments.count - 1] = NSUnionRange(segments[segments.count - 1], next.range)
             } else {
@@ -125,14 +120,8 @@ enum CJKWords {
         var text = ""
         var offsets: [Int] = []
         for segment in segments {
-            guard spaced else {
-                text += source.substring(with: segment)
-                offsets += segment.location..<NSMaxRange(segment)
-                continue
-            }
-            let clean = ScanText.joined(source.substring(with: segment), spaced: true)
-            text += clean.text
-            offsets += clean.offsets.map { segment.location + $0 }
+            text += source.substring(with: segment)
+            offsets += segment.location..<NSMaxRange(segment)
         }
         return Run(text: ScanText.unified(text), offsets: offsets)
     }
@@ -198,8 +187,8 @@ enum CJKWords {
         let end = min(NSMaxRange(line), source.length)
         var index = max(0, line.location)
         guard index < end else { return nil }
-        let spaced = ScanText.isSpaced(text)
-        let context = ScanText.joined(source.substring(with: NSRange(location: index, length: end - index)), spaced: spaced).text
+        if let recognized = PageReading.of(page) { return word(at: point, in: recognized, on: page, hint: hint) }
+        let context = source.substring(with: NSRange(location: index, length: end - index))
         var near: NSRange?
         while index < end {
             let current = character(in: source, at: index)
@@ -209,14 +198,12 @@ enum CJKWords {
             }
             var segment = current.range
             while NSMaxRange(segment) < end {
-                let stop = NSMaxRange(segment)
-                let skips = spaced && stop + 1 < end && source.character(at: stop) == 0x20
-                let next = character(in: source, at: stop + (skips ? 1 : 0))
+                let next = character(in: source, at: NSMaxRange(segment))
                 guard next.wordPart else { break }
                 segment = NSUnionRange(segment, next.range)
             }
             index = NSMaxRange(segment)
-            guard let stretch = run(in: source, around: segment, spaced: spaced, joins: { continues(page, from: $0, to: $1) }) else {
+            guard let stretch = run(in: source, around: segment, joins: { continues(page, from: $0, to: $1) }) else {
                 continue
             }
             for word in words(in: stretch, context: context, hint: hint) {
@@ -229,6 +216,32 @@ enum CJKWords {
             }
         }
         return near.flatMap { page.selection(for: $0) }
+    }
+
+    /// The same on a recognized page, whose text is put in order first. The word may go on in the next line.
+    static func word(at point: CGPoint, in page: PageReading, on pdfPage: PDFPage, hint: String?) -> PDFSelection? {
+        guard let place = page.place(at: point), let word = word(at: place, in: page.text as NSString, hint: hint) else { return nil }
+        return page.selection(word, on: pdfPage)
+    }
+
+    /// The word around one character of a text without blanks or line breaks inside its words.
+    nonisolated static func word(at place: Int, in source: NSString, hint: String?, limit: Int = 48) -> NSRange? {
+        guard place >= 0, place < source.length, character(in: source, at: place).wordPart else { return nil }
+        var stretch = character(in: source, at: place).range
+        for _ in 0..<limit where stretch.location > 0 {
+            let previous = character(in: source, at: stretch.location - 1)
+            guard previous.wordPart else { break }
+            stretch = NSUnionRange(previous.range, stretch)
+        }
+        for _ in 0..<limit where NSMaxRange(stretch) < source.length {
+            let next = character(in: source, at: NSMaxRange(stretch))
+            guard next.wordPart else { break }
+            stretch = NSUnionRange(stretch, next.range)
+        }
+        let around = NSIntersectionRange(NSRange(location: max(0, stretch.location - 24), length: stretch.length + 48),
+                                         NSRange(location: 0, length: source.length))
+        let run = Run(text: source.substring(with: stretch), offsets: Array(stretch.location..<NSMaxRange(stretch)))
+        return words(in: run, context: source.substring(with: around), hint: hint).first { NSLocationInRange(place, $0) }
     }
 
     /// A token without spaces split into its words, each with its share of the token's box,

@@ -39,7 +39,19 @@ struct ScanTextTests {
 
     @Test func aRadicalIsTheCharacterItLooksLike() {
         #expect(ScanText.unified("天⽓很好 ⼭⼝") == "天气很好 山口")
+        #expect(ScanText.unified("⻅⻓⻛⻬ ⻑い⻝い ⻋⻔⻢⻥⻦⻨⻩⻰⻳⻚⻜") == "见长风齐 長い食い 车门马鱼鸟麦黄龙龟页飞")
         #expect(ScanText.unified("plain") == "plain")
+    }
+
+    /// No sign for a radical may be left over, or the character cannot be found or looked up.
+    @Test func everyRadicalHasItsCharacter() {
+        // The ones without a counterpart, or with one that needs two units. Recognition never writes them.
+        let without: Set<UInt32> = [0x2E80, 0x2E87, 0x2E91, 0x2E95, 0x2E9A, 0x2EAA, 0x2EAE, 0x2EB5, 0x2EB7, 0x2EB8, 0x2EBD, 0x2EC7, 0x2ECA,
+                                    0x2ED5, 0x2EDE, 0x2EE1]
+        for value in Array(UInt32(0x2E80)...0x2EF3) + Array(0x2F00...0x2FD5) where !without.contains(value) {
+            let sign = String(Unicode.Scalar(value)!), read = ScanText.unified(sign)
+            #expect(read != sign && read.utf16.count == 1, "\(sign) \(String(value, radix: 16))")
+        }
     }
 
     /// The scraps an upright page comes back in, and boxes as tall as its columns.

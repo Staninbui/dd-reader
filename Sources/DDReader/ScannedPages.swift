@@ -120,10 +120,7 @@ final class ScannedPages: NSObject {
     var schedule: @MainActor (TimeInterval, DispatchWorkItem) -> Void = { delay, work in
         DispatchQueue.main.asyncAfter(deadline: .now() + delay, execute: work)
     }
-    var isUprightText: @MainActor (PDFPage) -> Bool = { page in
-        guard let text = page.string, let all = page.selection(for: NSRange(location: 0, length: page.numberOfCharacters)) else { return false }
-        return ScanText.isUpright(lines: all.selectionsByLine().map { $0.bounds(for: page) }, text: text)
-    }
+    var isUprightText: @MainActor (PDFPage) -> Bool = { PageReading.isUpright($0) }
     var readiness = ScanReadiness()
     /// Calls back with whether lines are missing on a page that was just recognized, or nil when that cannot be told.
     lazy var compare: @MainActor (PDFPage, Int, @escaping @MainActor (Bool?) -> Void) -> Void = { [weak self] page, index, done in

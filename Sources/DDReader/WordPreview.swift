@@ -94,6 +94,10 @@ struct WordPreview {
             return CJKWords.word(at: local, line: lineRange, on: page,
                                  hint: DocumentLanguageCache.shared.language(for: page.document))
         }
+        // PDFKit sees no line where the pieces of a recognized one lie far apart in the file.
+        if let recognized = PageReading.of(page) {
+            return CJKWords.word(at: local, in: recognized, on: page, hint: DocumentLanguageCache.shared.language(for: page.document))
+        }
         // Fallback only for words whose PDFSelection bounds were invalidated by PDFKit form detection.
         for match in token.matches(in: text, range: NSRange(location: 0, length: source.length)) {
             guard let part = page.selection(for: match.range) else { continue }
