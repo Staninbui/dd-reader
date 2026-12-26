@@ -27,10 +27,12 @@ enum SpeedSamples {
     // MARK: Kinds
 
     private static func book(_ url: URL, pages: Int, columns: Int, figureEvery: Int) throws {
-        guard !FileManager.default.fileExists(atPath: url.path) else { return }
+        // A file from before, whose outline PDFKit did not keep, is drawn again.
+        if let old = PDFDocument(url: url), pages <= 12 || old.outlineRoot?.numberOfChildren ?? 0 > 0 { return }
         var random = SpeedRandom(seed: UInt64(pages))
         let draft = url.appendingPathExtension("draft")
-        try draw(to: draft, pages: pages) { index, context in
+        // PDFDocument.write(to:) drops a newly built outline on macOS 27, so Core Graphics writes it.
+        try draw(to: draft, pages: pages, outline: pages > 12 ? outline(pages: pages) : nil) { index, context in
             let hasFigure = index % figureEvery == figureEvery - 1
             if hasFigure {
                 guard let figure = picture(width: 1400, height: 900, color: true, quality: 0.8, random: &random, draw: nil) else { return }
@@ -38,30 +40,25 @@ enum SpeedSamples {
             }
             text(on: context, index: index, columns: columns, top: hasFigure ? 480 : 790, random: &random)
         }
-        defer { try? FileManager.default.removeItem(at: draft) }
-        guard let document = PDFDocument(url: draft) else { throw Failed(what: "\(url.lastPathComponent): draft") }
-        let root = PDFOutline()
-        var chapter = root, section = root
-        for index in 0..<pages {
-            guard let page = document.page(at: index) else { continue }
-            func entry(_ name: String) -> PDFOutline {
-                let entry = PDFOutline()
-                entry.label = name
-                entry.destination = PDFDestination(page: page, at: CGPoint(x: 72, y: 800))
-                return entry
-            }
-            if index % 30 == 0 {
-                chapter = entry("Chapter \(index / 30 + 1)")
-                root.insertChild(chapter, at: root.numberOfChildren)
-            }
-            if index % 5 == 0 {
-                section = entry("Section \(index / 30 + 1).\(index % 30 / 5 + 1)")
-                chapter.insertChild(section, at: chapter.numberOfChildren)
-            }
-            section.insertChild(entry("What page \(index + 1) is about"), at: section.numberOfChildren)
+        try? FileManager.default.removeItem(at: url)
+        try FileManager.default.moveItem(at: draft, to: url)
+    }
+
+    /// A chapter every 30 pages, a section every 5, and a line for every page.
+    private static func outline(pages: Int) -> CFDictionary {
+        func entry(_ name: String, _ index: Int, _ children: [[CFString: Any]] = []) -> [CFString: Any] {
+            var entry: [CFString: Any] = [kCGPDFOutlineTitle: name, kCGPDFOutlineDestination: index + 1]
+            if !children.isEmpty { entry[kCGPDFOutlineChildren] = children }
+            return entry
         }
-        document.outlineRoot = root
-        guard document.write(to: url) else { throw Failed(what: url.lastPathComponent) }
+        let chapters = stride(from: 0, to: pages, by: 30).map { start in
+            let sections = stride(from: start, to: min(start + 30, pages), by: 5).map { first in
+                let lines = (first..<min(first + 5, pages)).map { entry("What page \($0 + 1) is about", $0) }
+                return entry("Section \(start / 30 + 1).\((first - start) / 5 + 1)", first, lines)
+            }
+            return entry("Chapter \(start / 30 + 1)", start, sections)
+        }
+        return [kCGPDFOutlineChildren: chapters] as CFDictionary
     }
 
     private static func scan(_ url: URL, pages: Int) throws {
@@ -79,41 +76,62 @@ enum SpeedSamples {
         try FileManager.default.moveItem(at: draft, to: url)
     }
 
+    /// Written out by hand: a file saved by PDFKit on macOS 27 has the boxes but no /AcroForm, and
+    /// then the app does not treat it as a form.
     private static func form(_ url: URL, pages: Int, fields: Int) throws {
-        guard !FileManager.default.fileExists(atPath: url.path) else { return }
+        if let catalog = PDFDocument(url: url)?.documentRef?.catalog {
+            var found: CGPDFDictionaryRef?
+            if CGPDFDictionaryGetDictionary(catalog, "AcroForm", &found) { return }
+        }
         var random = SpeedRandom(seed: 5)
-        let draft = url.appendingPathExtension("draft")
-        try draw(to: draft, pages: pages) { index, context in
-            text(on: context, index: index, columns: 1, top: 300, random: &random)
-            // A name above each box, as forms have. Without it the first screenful holds only
-            // empty boxes, which SpeedScreen takes for a page that has not arrived.
-            let font = NSFont(name: "Helvetica", size: 11) ?? .systemFont(ofSize: 11)
-            for number in 0..<fields {
-                let label = NSAttributedString(string: "\(number + 1). \(words[(index + number * 11) % words.count].capitalized) of the applicant",
-                                               attributes: [.font: font])
-                context.textPosition = CGPoint(x: 72 + CGFloat(number % 2) * 230, y: 788 - CGFloat(number / 2) * 44)
-                CTLineDraw(CTLineCreateWithAttributedString(label), context)
-            }
-        }
-        defer { try? FileManager.default.removeItem(at: draft) }
-        guard let document = PDFDocument(url: draft) else { throw Failed(what: "\(url.lastPathComponent): draft") }
+        // 1 the catalog, 2 the pages, 3 the font; then for each page itself, its text and its boxes.
+        var objects = ["", "", "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>"]
+        var kids: [String] = [], boxes: [String] = []
         for index in 0..<pages {
-            guard let page = document.page(at: index) else { continue }
+            let page = objects.count + 1
+            kids.append("\(page) 0 R")
+            var content = ""
+            func line(_ text: String, x: Int, y: Int, size: Int) {
+                content += "BT /F1 \(size) Tf \(x) \(y) Td (\(text)) Tj ET\n"
+            }
+            var annots: [String] = []
             for number in 0..<fields {
-                let box = CGRect(x: 72 + CGFloat(number % 2) * 230, y: 760 - CGFloat(number / 2) * 44, width: 210, height: 24)
-                let field = PDFAnnotation(bounds: box, forType: .widget, withProperties: nil)
-                field.widgetFieldType = .text
-                field.fieldName = "field-\(index)-\(number)"
-                field.font = .systemFont(ofSize: 12)
-                page.addAnnotation(field)
+                let x = 72 + number % 2 * 230, y = 760 - number / 2 * 44
+                line("\(number + 1). \(words[(index + number * 11) % words.count].capitalized) of the applicant", x: x, y: y + 28, size: 11)
+                annots.append("\(page + 2 + number) 0 R")
+            }
+            line("\(index + 1). \(words[index % words.count].capitalized) and \(words[(index * 7 + 3) % words.count])", x: 72, y: 290, size: 15)
+            for row in 0..<17 {
+                line((0..<12).map { _ in words[Int(random.next() % UInt64(words.count))] }.joined(separator: " "), x: 72, y: 270 - row * 12, size: 9)
+            }
+            objects.append("<< /Type /Page /Parent 2 0 R /MediaBox [0 0 595 842] /Resources << /Font << /F1 3 0 R >> >> "
+                + "/Contents \(page + 1) 0 R /Annots [\(annots.joined(separator: " "))] >>")
+            objects.append("<< /Length \(content.utf8.count) >>\nstream\n\(content)endstream")
+            for number in 0..<fields {
+                let x = 72 + number % 2 * 230, y = 760 - number / 2 * 44
+                objects.append("<< /Type /Annot /Subtype /Widget /FT /Tx /T (field-\(index)-\(number)) /Rect [\(x) \(y) \(x + 210) \(y + 24)] "
+                    + "/DA (/F1 12 Tf 0 g) /F 4 /P \(page) 0 R >>")
+                boxes.append("\(objects.count) 0 R")
             }
         }
-        guard document.write(to: url) else { throw Failed(what: url.lastPathComponent) }
+        objects[0] = "<< /Type /Catalog /Pages 2 0 R /AcroForm << /Fields [\(boxes.joined(separator: " "))] "
+            + "/DR << /Font << /F1 3 0 R >> >> /DA (/F1 12 Tf 0 g) >> >>"
+        objects[1] = "<< /Type /Pages /Count \(pages) /Kids [\(kids.joined(separator: " "))] >>"
+        var file = "%PDF-1.6\n", offsets: [Int] = []
+        for (number, object) in objects.enumerated() {
+            offsets.append(file.utf8.count)
+            file += "\(number + 1) 0 obj\n\(object)\nendobj\n"
+        }
+        let table = file.utf8.count
+        file += "xref\n0 \(objects.count + 1)\n0000000000 65535 f \n"
+        for offset in offsets { file += String(format: "%010d 00000 n \n", offset) }
+        file += "trailer\n<< /Size \(objects.count + 1) /Root 1 0 R >>\nstartxref\n\(table)\n%%EOF\n"
+        try Data(file.utf8).write(to: url)
     }
 
     // MARK: Drawing
 
-    private static func draw(to url: URL, pages: Int, _ page: (Int, CGContext) -> Void) throws {
+    private static func draw(to url: URL, pages: Int, outline: CFDictionary? = nil, _ page: (Int, CGContext) -> Void) throws {
         var box = paper
         guard let context = CGContext(url as CFURL, mediaBox: &box, nil) else { throw Failed(what: "no PDF context") }
         for index in 0..<pages {
@@ -123,6 +141,7 @@ enum SpeedSamples {
                 context.endPDFPage()
             }
         }
+        if let outline { CGPDFContextSetOutline(context, outline) }
         context.closePDF()
     }
 
