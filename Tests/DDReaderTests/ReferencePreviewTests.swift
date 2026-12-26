@@ -307,6 +307,23 @@ struct ReferencePreviewTests {
         #expect(card.frame == home)
     }
 
+    @Test func aCoveredCardComesToTheFront() async throws {
+        let stage = try stage(), previews = stage.previews
+        for index in [1, 3] {
+            try stage.move(to: stage.point(index))
+            await previews.opening?.value
+            previews.togglePin()
+        }
+        try #require(previews.pinned.count == 2)
+        let first = previews.pinned[0]
+        func order(_ card: ReferenceCard) throws -> Int { try #require(stage.workspace.subviews.firstIndex(of: card)) }
+        #expect(try order(first) < order(previews.pinned[1]))
+        first.mouseUp(with: try #require(NSEvent.mouseEvent(with: .leftMouseUp, location: .zero, modifierFlags: [], timestamp: 0,
+            windowNumber: stage.window.windowNumber, context: nil, eventNumber: 0, clickCount: 1, pressure: 0)))
+        #expect(previews.pinned.last === first)
+        #expect(try order(first) > order(previews.pinned[0]))
+    }
+
     @Test func aSecondPreviewKeepsOffThePinnedOne() async throws {
         let stage = try stage(), previews = stage.previews
         try stage.move(to: stage.point(1))

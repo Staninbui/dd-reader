@@ -240,6 +240,7 @@ final class ReferencePreview: NSObject {
         card.onClose = { [weak self] in self?.remove($0) }
         card.onVisit = { [weak self] in self?.visit($0) }
         card.onMove = { [weak self] card, origin in self?.move(card, to: origin) }
+        card.onRaise = { [weak self] in self?.raise($0) }
         workspace.addReference(card)
         card.fadeIn(duration: 0.12)
         current = card
@@ -293,6 +294,14 @@ final class ReferencePreview: NSObject {
         }
         pinned.removeAll { $0 === card }
         card.removeFromSuperview()
+        workspace.onFloating?()
+    }
+
+    /// The newest stands on top; one the reader turned to counts as that.
+    func raise(_ card: ReferenceCard) {
+        guard let index = pinned.firstIndex(where: { $0 === card }), index < pinned.count - 1 else { return }
+        pinned.append(pinned.remove(at: index))
+        workspace.addReference(card)
         workspace.onFloating?()
     }
 

@@ -11,6 +11,8 @@ final class ReferenceCard: FloatingSurface {
     var onVisit: ((ReferenceCard) -> Void)?
     /// Dragged by its header to this origin.
     var onMove: ((ReferenceCard, CGPoint) -> Void)?
+    /// Pressed or dropped anywhere on it: it comes to the front, with its buttons.
+    var onRaise: ((ReferenceCard) -> Void)?
 
     private let title = NSTextField(labelWithString: "")
     private let place = NSTextField(labelWithString: "")
@@ -146,7 +148,11 @@ final class ReferenceCard: FloatingSurface {
         onMove?(self, CGPoint(x: held.origin.x + by.dx, y: held.origin.y + by.dy))
     }
 
-    override func mouseUp(with event: NSEvent) { held = nil }
+    /// Only now, because a view that is put elsewhere in the middle of a drag gets no more of it.
+    override func mouseUp(with event: NSEvent) {
+        held = nil
+        if isPinned { onRaise?(self) }
+    }
 }
 
 /// The pieces of the page, one above the other on white paper.
