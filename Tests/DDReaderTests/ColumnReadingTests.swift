@@ -1,0 +1,262 @@
+import PDFKit
+import Testing
+@testable import DDReader
+
+@Suite(.exclusive)
+@MainActor
+struct ColumnReadingTests {
+    let box = CGRect(x: 0, y: 0, width: 600, height: 800)
+
+    @Test func bandsInReadingOrder() {
+        let body = [700, 680, 660, 380, 360, 340].flatMap { y in
+            [40, 320].map { CGRect(x: $0, y: y, width: 240, height: 12) }
+        }
+        let title = CGRect(x: 45, y: 740, width: 480, height: 22)
+        let table = CGRect(x: 45, y: 440, width: 480, height: 160)
+        let plan = ColumnPlan(page: box, lines: (body + [title, table]).reversed())
+        #expect(plan.regions.map(\.midX) == [300, 160, 440, 300, 160, 440])
+        #expect(plan.regions.contains { $0.contains(table) })
+    }
+
+    @Test func insufficientEvidence() {
+        let rows = [CGRect(x: 40, y: 700, width: 230, height: 12),
+                    CGRect(x: 320, y: 420, width: 230, height: 12)]
+        for input in [[], rows] {
+            let plan = ColumnPlan(page: box, lines: input)
+            #expect(plan.uncertain)
+            #expect(plan.regions == [box])
+        }
+    }
+
+    private func book(figure: Bool = false) throws -> URL {
+        _ = NSApplication.shared
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent("\(UUID()).pdf")
+        var media = box
+        let c = try #require(CGContext(url as CFURL, mediaBox: &media, nil))
+        for page in 1...4 {
+            c.beginPDFPage(nil)
+            for i in 0..<36 where page < 4 {
+                if figure && (11...21).contains(i) { continue }
+                for x in page == 3 ? [40] : [40, 320] {
+                    let text = page == 3 ? String(repeating: "Single line of text. ", count: 5)
+                        : "\(x == 40 ? "Left" : "Right") sentence number \(i) on page \(page) here."
+                    c.textPosition = CGPoint(x: x, y: 750 - 20*i)
+                    CTLineDraw(CTLineCreateWithAttributedString(NSAttributedString(string: text,
+                        attributes: [.font: NSFont(name: "Helvetica", size: 12)!])), c)
+                }
+            }
+            if figure { c.fill(CGRect(x: 45, y: 340, width: 510, height: 170)) }
+            c.endPDFPage()
+        }
+        c.closePDF()
+        return url
+    }
+
+    @Test func forwardAndReverse() throws {
+        let url = try book()
+        defer { try? FileManager.default.removeItem(at: url) }
+        let r = Reader()
+        try r.open(url)
+        r.toggleColumnReading()
+        var stops: [ColumnPosition] = []
+        while let p = r.columns.position, stops.last != p, stops.count < 50 {
+            stops.append(p)
+            r.stepColumn(forward: true)
+        }
+        var order: [String] = []
+        for stop in stops {
+            let key = "\(stop.page)-\(stop.region)"
+            if order.last != key { order.append(key) }
+        }
+        #expect(order == ["0-0", "0-1", "1-0", "1-1", "2-0", "3-0"])
+        #expect(r.view.bounds.contains(r.view.convert(box, from: try #require(r.view.document?.page(at: 3)))))
+        for stop in stops.reversed() {
+            #expect(r.columns.position == stop, "\(String(describing: r.columns.position)) vs \(stop)")
+            r.stepColumn(forward: false)
+        }
+    }
+
+    @Test func rightColumnResizeResumeAndExit() throws {
+        let url = try book(), store = url.appendingPathExtension("json")
+        defer { for file in [url, store] { try? FileManager.default.removeItem(at: file) } }
+        let r = Reader(history: ReadingHistory(storageURL: store))
+        try r.open(url)
+        let page = try #require(r.view.currentPage)
+        let target = try #require(page.selection(for: (page.string! as NSString).range(of: "Right sentence number 14")))
+        let rect = target.bounds(for: page)
+        r.view.currentSelection = target
+        let scale = r.view.scaleFactor
+        r.toggleColumnReading()
+        #expect(r.view.scaleFactor > scale)
+        #expect(r.view.bounds.contains(r.view.convert(rect, from: page)))
+        let enlarged = r.view.scaleFactor
+        r.resizeViewport(to: CGRect(x: 0, y: 0, width: 570, height: 500), pinned: true, restoring: nil)
+        #expect(r.view.scaleFactor < enlarged)
+        #expect(r.view.bounds.contains(r.view.convert(rect, from: page)))
+        r.history?.flushCurrent()
+        let history = ReadingHistory(storageURL: store)
+        history.load()
+        let next = Reader(history: history)
+        try next.open(url)
+        #expect(next.columns.position?.region == 1)
+        let restored = try #require(next.view.currentPage)
+        #expect(next.view.bounds.contains(next.view.convert(rect, from: restored)))
+        next.toggleColumnReading()
+        #expect(next.fitsWidth && next.view.bounds.contains(next.view.convert(rect, from: restored)))
+    }
+}
+
+extension ColumnReadingTests {
+    @Test func pictureWithoutCaptionFits() throws {
+        let url = try book(figure: true)
+        defer { try? FileManager.default.removeItem(at: url) }
+        let r = Reader()
+        try r.open(url)
+        r.toggleColumnReading()
+        let page = try #require(r.view.currentPage)
+        let picture = CGRect(x: 45, y: 340, width: 510, height: 170)
+        for _ in 0..<16 where r.columns.position?.region != 2 { r.stepColumn(forward: true) }
+        #expect(r.view.bounds.contains(r.view.convert(picture, from: page)))
+        r.stepColumn(forward: true)
+        #expect(r.columns.position?.region == 3)
+    }
+
+    @Test func lookupDragHighlightNoteAndSearch() async throws {
+        let url = try book(), store = url.appendingPathExtension("json")
+        defer { for file in [url, store] { try? FileManager.default.removeItem(at: file) } }
+        let r = Reader(notes: NoteStore(storageURL: store))
+        try r.open(url)
+        r.toggleColumnReading()
+        let page = try #require(r.view.currentPage)
+        let rect = try #require(page.selection(for: (page.string! as NSString).range(of: "Right sentence"))).bounds(for: page)
+        r.navigation.visit(PDFDestination(page: page, at: CGPoint(x: rect.midX, y: rect.midY)))
+        let start = r.view.convert(CGPoint(x: rect.minX + 5, y: rect.midY), from: page)
+        let end = r.view.convert(CGPoint(x: rect.maxX - 5, y: rect.midY), from: page)
+        try #require(r.view.bounds.contains(start))
+        r.preview(at: start)
+        #expect(r.view.currentSelection?.string == "Right")
+        r.preview(from: start, to: end)
+        let snap = try #require(r.currentSelectionSnapshot())
+        #expect(snap.rawQuote == "Right sentence")
+        let mark = try #require(r.highlightCurrentSelection(undoManager: nil))
+        #expect(r.highlightsHit(on: page, at: CGPoint(x: rect.midX, y: rect.midY)).contains { $0.id == mark.id })
+        let note = try #require(r.saveNote(from: snap, thought: "test", translation: nil, translationSource: nil))
+        r.jump("2")
+        let result = await r.jumpToNote(note)
+        #expect(result == .jumpedOriginal(pageIndex: 0))
+        #expect(r.view.bounds.contains(r.view.convert(rect, from: page)))
+        r.search.open()
+        r.search.search("Left sentence number 25")
+        await r.search.waitUntilFinished()
+        let match = try #require(r.search.matches.first)
+        #expect(r.view.bounds.contains(r.view.convert(match.bounds, from: page)))
+        #expect(r.columns.position?.region == 0)
+        r.search.close()
+        #expect(r.columns.position?.region == 1)
+        #expect(r.view.bounds.contains(r.view.convert(rect, from: page)))
+    }
+
+    @Test func destinationAndTravel() throws {
+        let url = try book()
+        defer { try? FileManager.default.removeItem(at: url) }
+        let r = Reader()
+        try r.open(url)
+        r.toggleColumnReading()
+        let first = r.currentColumn()
+        let page = try #require(r.view.document?.page(at: 1))
+        let point = CGPoint(x: 350, y: 410)
+        let link = PDFAnnotation(bounds: CGRect(x: 45, y: 740, width: 50, height: 12), forType: .link, withProperties: nil)
+        r.view.currentPage?.addAnnotation(link)
+        link.destination = PDFDestination(page: page, at: point)
+        r.navigation.visit(link.destination, link: link)
+        try #require(r.view.canGoBack)
+        try #require(r.view.currentPage === page)
+        let second = r.currentColumn()
+        #expect(second?.page == 1 && second?.region == 1)
+        #expect(r.view.bounds.contains(r.view.convert(point, from: page)))
+        r.view.goBack(nil)
+        #expect(r.currentColumn() == first)
+        r.view.goForward(nil)
+        #expect(r.currentColumn() == second)
+    }
+}
+
+extension ColumnReadingTests {
+    @Test func lastLineClearsPageControls() throws {
+        let url = try book()
+        defer { try? FileManager.default.removeItem(at: url) }
+        let r = Reader()
+        r.view.noticeBottom = 62
+        try r.open(url)
+        let page = try #require(r.view.currentPage)
+        r.toggleColumnReading()
+        let rect = try #require(page.selection(for: (page.string! as NSString).range(of: "Left sentence number 35"))).bounds(for: page)
+        r.navigation.visit(PDFDestination(page: page, at: CGPoint(x: rect.midX, y: rect.midY)))
+        #expect(r.view.convert(rect, from: page).minY >= r.view.noticeBottom)
+    }
+
+    @Test func damagedHistorySurvivesNextSave() throws {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let store = dir.appendingPathComponent("history.json")
+        let data = Data("{bad".utf8)
+        try data.write(to: store)
+        let history = ReadingHistory(storageURL: store)
+        history.load()
+        history.saveNow()
+        let files = try FileManager.default.contentsOfDirectory(at: dir, includingPropertiesForKeys: nil)
+        #expect(files.contains { (try? Data(contentsOf: $0)) == data })
+    }
+
+    @Test func narrowTableCellsStayTogether() {
+        let body = [700, 680, 660, 380, 360, 340].flatMap { y in
+            [40, 320].map { CGRect(x: $0, y: y, width: 240, height: 12) }
+        }
+        let cells = [550, 530, 510].flatMap { y in
+            [40, 175, 320, 455].map { CGRect(x: $0, y: y, width: 95, height: 12) }
+        }
+        let plan = ColumnPlan(page: box, lines: body + cells)
+        #expect(plan.regions.map(\.midX) == [160, 440, 300, 160, 440])
+        #expect(plan.regions.contains { band in cells.allSatisfy { band.contains($0) } })
+    }
+}
+
+extension ColumnReadingTests {
+    @Test func pointerOnRightWithoutSelection() throws {
+        let url = try book()
+        defer { try? FileManager.default.removeItem(at: url) }
+        let r = Reader()
+        try r.open(url)
+        let page = try #require(r.view.currentPage)
+        let point = CGPoint(x: 335, y: 474)
+        let local = r.view.convert(point, from: page)
+        try #require(r.view.bounds.contains(local))
+        r.toggleColumnReading(pointer: local)
+        #expect(r.currentColumn()?.region == 1)
+        #expect(r.view.bounds.contains(r.view.convert(point, from: page)))
+        r.toggleColumnReading()
+        #expect(r.view.bounds.contains(r.view.convert(point, from: page)))
+    }
+
+    @Test func scanShowsWholePageAndNotice() throws {
+        _ = NSApplication.shared
+        let image = NSImage(size: box.size, flipped: false) { rect in
+            NSColor.white.setFill()
+            rect.fill()
+            ("Image only" as NSString).draw(at: CGPoint(x: 80, y: 430), withAttributes: [.foregroundColor: NSColor.black])
+            return true
+        }
+        let doc = PDFDocument()
+        doc.insert(try #require(PDFPage(image: image)), at: 0)
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent("\(UUID()).pdf")
+        defer { try? FileManager.default.removeItem(at: url) }
+        try #require(doc.write(to: url))
+        let r = Reader()
+        try r.open(url)
+        let page = try #require(r.view.currentPage)
+        r.toggleColumnReading()
+        #expect(r.view.navigationNotice != nil)
+        #expect(r.view.bounds.contains(r.view.convert(page.bounds(for: r.view.displayBox), from: page)))
+    }
+}

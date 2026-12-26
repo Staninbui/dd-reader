@@ -55,6 +55,7 @@ final class Reader: NSObject {
     var onDocumentStateChange: (() -> Void)?
     private var columnLayoutCache: [Int: PageColumnLayout] = [:]
     private var securityScopedURL: URL?
+    var columns = ColumnReading()
     lazy var navigation = Navigation(self)
     lazy var search = DocumentSearch(self)
     lazy var wordMarks = WordMarks(self)
@@ -129,6 +130,7 @@ final class Reader: NSObject {
         let fingerprint = try fingerprints.fingerprint(of: url)
 
         history?.flushCurrent()
+        columns = ColumnReading()
         notes?.flushDrafts()
         finishPageItemEditing()
         finishFormEditing()
@@ -490,6 +492,10 @@ final class Reader: NSObject {
     }
 
     func fitWidth() {
+        if columns.position != nil {
+            toggleColumnReading()
+            return
+        }
         fitsWidth = true
         resize()
     }
@@ -499,6 +505,11 @@ final class Reader: NSObject {
     func resizeViewport(to frame: CGRect, pinned: Bool, restoring origin: CGPoint?) {
         resizingViewport = true
         defer { resizingViewport = false }
+        if let position = currentColumn() {
+            view.frame = frame
+            showColumn(position)
+            return
+        }
         let center = CGPoint(x: view.bounds.midX, y: view.bounds.midY)
         let lines = (previewResult?.lines ?? []).compactMap { line -> (page: PDFPage, rect: CGRect)? in
             guard let page = view.document?.page(at: line.pageIndex) else { return nil }
@@ -1252,6 +1263,15 @@ final class ReadingView: PDFView {
         guard clean != text else { return }
         NSPasteboard.general.clearContents()
         NSPasteboard.general.setString(clean, forType: .string)
+    }
+
+    override func keyDown(with event: NSEvent) {
+        let flags = event.modifierFlags.intersection([.command, .option, .control, .shift])
+        if event.keyCode == 49, flags.isEmpty || flags == .shift, let reader, reader.columns.position != nil {
+            reader.stepColumn(forward: flags.isEmpty)
+            return
+        }
+        super.keyDown(with: event)
     }
 
     override func goBack(_ sender: Any?) { reader?.navigation.travel(back: true) }

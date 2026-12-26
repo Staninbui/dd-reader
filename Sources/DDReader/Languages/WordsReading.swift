@@ -796,6 +796,21 @@ extension LanguageTable {
         en Zoom In
         ja 拡大
 
+        按栏阅读
+        繁 按欄閱讀
+        en Column Reading
+        ja 段組みで読む
+
+        按栏阅读下一屏 / 上一屏
+        繁 按欄閱讀下一屏 / 上一屏
+        en Next / Previous Screen in Column Reading
+        ja 段組みで次の画面 / 前の画面
+
+        无法确认分栏，显示整页
+        繁 無法確認分欄，顯示整頁
+        en Column layout unclear. Showing the whole page.
+        ja 段組みを判別できないため、ページ全体を表示します
+
         适合宽度
         繁 適合寬度
         en Fit Width

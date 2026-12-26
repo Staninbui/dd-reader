@@ -158,6 +158,9 @@ final class Application: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
             item.target = self
         }
         navigation.addItem(.separator())
+        let columns = navigation.addItem(withTitle: tr("按栏阅读"), action: #selector(toggleColumns), keyEquivalent: "c")
+        columns.keyEquivalentModifierMask = [.command, .shift]
+        columns.target = self
         let night = navigation.addItem(withTitle: tr("页面变暗"), action: #selector(toggleNightPages), keyEquivalent: "m")
         night.keyEquivalentModifierMask = [.command, .shift]
         night.target = self
@@ -415,6 +418,10 @@ final class Application: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
     }
 
     func validateMenuItem(_ menuItem: NSMenuItem) -> Bool {
+        if menuItem.action == #selector(toggleColumns) {
+            menuItem.state = reader.columns.position == nil ? .off : .on
+            return !window.showsLibrary && reader.view.document != nil && !reader.search.isActive
+        }
         if menuItem.action == #selector(saveForm) { return formSave.canSave }
         // These work on the page, which the library covers.
         let onPage = [#selector(previousLocation), #selector(nextLocation), #selector(toggleOutline), #selector(editPage),
@@ -1256,6 +1263,12 @@ final class Application: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
 
     @objc private func smaller() { reader.zoom(by: 1 / 1.2) }
     @objc private func larger() { reader.zoom(by: 1.2) }
+    @objc private func toggleColumns() {
+        window.makeFirstResponder(reader.view)
+        let cursor = reader.view.convert(window.mouseLocationOutsideOfEventStream, from: nil)
+        reader.toggleColumnReading(pointer: cursor)
+    }
+
     @objc private func fit() { reader.fitWidth() }
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { true }
 }

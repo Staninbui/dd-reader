@@ -13,6 +13,7 @@ final class Navigation: NSObject {
         let point: CGPoint
         let fraction: CGPoint
         let scale: CGFloat
+        let column: ColumnPosition?
         let fitsWidth: Bool
         let marker: CGRect
         let chapterY: CGFloat?
@@ -173,7 +174,8 @@ final class Navigation: NSObject {
         let fraction = CGPoint(x: local.x / view.bounds.width, y: local.y / view.bounds.height)
         let marker = bounds ?? CGRect(x: point.x - 28, y: point.y - 6, width: 56, height: 12)
         return Position(pageIndex: doc.index(for: page), point: point, fraction: fraction,
-                        scale: view.scaleFactor, fitsWidth: reader.fitsWidth, marker: marker, chapterY: chapterY)
+                        scale: view.scaleFactor, column: reader.currentColumn(), fitsWidth: reader.fitsWidth,
+                        marker: marker, chapterY: chapterY)
     }
 
     private func begin() {
@@ -207,10 +209,14 @@ final class Navigation: NSObject {
         future.removeAll()
         begin()
         let zoom = destination.zoom
-        if zoom > 0, zoom != kPDFDestinationUnspecifiedValue, zoom.isFinite {
-            reader.zoom(by: zoom / view.scaleFactor)
+        if reader.columns.position != nil {
+            reader.focusColumn(on: page, at: point)
+        } else {
+            if zoom > 0, zoom != kPDFDestinationUnspecifiedValue, zoom.isFinite {
+                reader.zoom(by: zoom / view.scaleFactor)
+            }
+            view.go(to: PDFDestination(page: page, at: point))
         }
-        view.go(to: PDFDestination(page: page, at: point))
         view.layoutSubtreeIfNeeded()
         observeScroll()
         arrived(at: page, y: point.y)
@@ -227,6 +233,9 @@ final class Navigation: NSObject {
         view.returnMarker?.removeFromSuperview()
 
         let safeTop = reader.search.safeTopInset
+        if reader.columns.position != nil {
+            reader.focusColumn(on: page, at: CGPoint(x: rect.midX, y: rect.midY))
+        }
         let safe = CGRect(
             x: view.bounds.minX,
             y: view.bounds.minY,
@@ -269,16 +278,21 @@ final class Navigation: NSObject {
         if back { past.removeLast(); future.append(current) }
         else { future.removeLast(); past.append(current) }
         begin()
-        reader.fitsWidth = saved.fitsWidth
-        view.scaleFactor = saved.scale
-        view.go(to: page)
-        view.layoutSubtreeIfNeeded()
-        if let clip = view.documentView?.enclosingScrollView?.contentView {
-            let target = CGPoint(x: saved.fraction.x * view.bounds.width, y: saved.fraction.y * view.bounds.height)
-            let actual = clip.convert(view.convert(saved.point, from: page), from: view)
-            let desired = clip.convert(target, from: view)
-            let rect = clip.bounds.offsetBy(dx: actual.x - desired.x, dy: actual.y - desired.y)
-            clip.scroll(to: clip.constrainBoundsRect(rect).origin)
+        if reader.columns.position != nil {
+            if let column = saved.column { reader.showColumn(column) }
+            else { reader.focusColumn(on: page, at: saved.point) }
+        } else {
+            reader.fitsWidth = saved.fitsWidth
+            view.scaleFactor = saved.scale
+            view.go(to: page)
+            view.layoutSubtreeIfNeeded()
+            if let clip = view.documentView?.enclosingScrollView?.contentView {
+                let target = CGPoint(x: saved.fraction.x * view.bounds.width, y: saved.fraction.y * view.bounds.height)
+                let actual = clip.convert(view.convert(saved.point, from: page), from: view)
+                let desired = clip.convert(target, from: view)
+                let rect = clip.bounds.offsetBy(dx: actual.x - desired.x, dy: actual.y - desired.y)
+                clip.scroll(to: clip.constrainBoundsRect(rect).origin)
+            }
         }
         observeScroll()
         anchor = Anchor(position: saved,

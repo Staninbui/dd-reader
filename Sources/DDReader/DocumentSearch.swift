@@ -23,6 +23,7 @@ final class DocumentSearch: NSObject {
         let point: CGPoint
         let fraction: CGPoint
         let scale: CGFloat
+        let column: ColumnPosition?
         let fitsWidth: Bool
         let clipOrigin: CGPoint?
         let viewSize: CGSize
@@ -339,6 +340,9 @@ final class DocumentSearch: NSObject {
         reader.navigatingSearch = true
         defer { reader.navigatingSearch = false }
 
+        if reader.columns.position != nil {
+            reader.focusColumn(on: page, at: CGPoint(x: match.bounds.midX, y: match.bounds.midY))
+        }
         let safe = CGRect(
             x: view.bounds.minX,
             y: view.bounds.minY,
@@ -391,6 +395,7 @@ final class DocumentSearch: NSObject {
             point: point,
             fraction: fraction,
             scale: view.scaleFactor,
+            column: reader.currentColumn(),
             fitsWidth: reader.fitsWidth,
             clipOrigin: view.documentView?.enclosingScrollView?.contentView.bounds.origin,
             viewSize: view.bounds.size,
@@ -410,25 +415,29 @@ final class DocumentSearch: NSObject {
         reader.navigatingSearch = true
         defer { reader.navigatingSearch = false }
 
-        reader.fitsWidth = saved.fitsWidth
-        view.scaleFactor = saved.scale
-        view.go(to: page)
-        view.layoutSubtreeIfNeeded()
-        if let clip = view.documentView?.enclosingScrollView?.contentView {
-            if let origin = saved.clipOrigin,
-               abs(view.bounds.width - saved.viewSize.width) < 1,
-               abs(view.bounds.height - saved.viewSize.height) < 1,
-               abs(view.scaleFactor - saved.scale) < 0.0005 {
-                let rect = CGRect(origin: origin, size: clip.bounds.size)
-                clip.scroll(to: clip.constrainBoundsRect(rect).origin)
-            } else {
-                let target = CGPoint(x: saved.fraction.x * view.bounds.width, y: saved.fraction.y * view.bounds.height)
-                let actual = clip.convert(view.convert(saved.point, from: page), from: view)
-                let desired = clip.convert(target, from: view)
-                let rect = clip.bounds.offsetBy(dx: actual.x - desired.x, dy: actual.y - desired.y)
-                clip.scroll(to: clip.constrainBoundsRect(rect).origin)
+        if reader.columns.position != nil, let column = saved.column {
+            reader.showColumn(column)
+        } else {
+            reader.fitsWidth = saved.fitsWidth
+            view.scaleFactor = saved.scale
+            view.go(to: page)
+            view.layoutSubtreeIfNeeded()
+            if let clip = view.documentView?.enclosingScrollView?.contentView {
+                if let origin = saved.clipOrigin,
+                   abs(view.bounds.width - saved.viewSize.width) < 1,
+                   abs(view.bounds.height - saved.viewSize.height) < 1,
+                   abs(view.scaleFactor - saved.scale) < 0.0005 {
+                    let rect = CGRect(origin: origin, size: clip.bounds.size)
+                    clip.scroll(to: clip.constrainBoundsRect(rect).origin)
+                } else {
+                    let target = CGPoint(x: saved.fraction.x * view.bounds.width, y: saved.fraction.y * view.bounds.height)
+                    let actual = clip.convert(view.convert(saved.point, from: page), from: view)
+                    let desired = clip.convert(target, from: view)
+                    let rect = clip.bounds.offsetBy(dx: actual.x - desired.x, dy: actual.y - desired.y)
+                    clip.scroll(to: clip.constrainBoundsRect(rect).origin)
+                }
+                clip.enclosingScrollView?.reflectScrolledClipView(clip)
             }
-            clip.enclosingScrollView?.reflectScrolledClipView(clip)
         }
         reader.restoreAfterSearch(
             selection: saved.selection,

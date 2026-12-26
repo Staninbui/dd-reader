@@ -18,9 +18,10 @@ struct ReadingLocation: Codable, Equatable, Sendable {
     let fitsWidth: Bool
     let chapterY: Double?
     let anchor: ReadingAnchor?
+    var column: ColumnPosition? = nil
 
     func isClose(to other: ReadingLocation) -> Bool {
-        pageIndex == other.pageIndex &&
+        column == other.column && pageIndex == other.pageIndex &&
             fitsWidth == other.fitsWidth &&
             abs(scale - other.scale) < 0.0005 &&
             abs(pointX - other.pointX) < 1 &&
@@ -256,6 +257,11 @@ final class ReadingHistory: NSObject {
             lastPersistedByID = Dictionary(uniqueKeysWithValues: records.map { ($0.id, $0.location) })
             onChange?()
         } catch {
+            if error is DecodingError {
+                let backup = storageURL.deletingPathExtension()
+                    .appendingPathExtension("unreadable-\(UUID().uuidString).json")
+                try? FileManager.default.moveItem(at: storageURL, to: backup)
+            }
             records = []
             lastPersistedByID = [:]
         }
@@ -457,7 +463,8 @@ final class ReadingHistory: NSObject {
             scale: Double(view.scaleFactor),
             fitsWidth: reader.fitsWidth,
             chapterY: reader.navigation.chapterY.map { Double($0) },
-            anchor: anchor
+            anchor: anchor,
+            column: reader.currentColumn()
         )
     }
 
@@ -528,6 +535,11 @@ final class ReadingHistory: NSObject {
         guard loc.pageIndex >= 0, loc.pageIndex < doc.pageCount,
               let page = doc.page(at: loc.pageIndex) else {
             return .fresh
+        }
+        if let column = loc.column, column.page >= 0, column.page < doc.pageCount {
+            reader.showColumn(column)
+            reader.navigation.syncLocation(page: page, chapterY: loc.chapterY.map { CGFloat($0) })
+            return .restored
         }
         restoreZoom()
         let point = CGPoint(x: CGFloat(loc.pointX), y: CGFloat(loc.pointY))
