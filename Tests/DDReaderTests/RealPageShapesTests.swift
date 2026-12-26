@@ -88,4 +88,129 @@ struct RealPageShapesTests {
         #expect(try sentence(around: "stretches", in: lines) == "A wave that passes stretches one arm of the detector and shrinks the other.")
         #expect(try sentence(around: "wave", in: lines) == "A wave that passes stretches one arm of the detector and shrinks the other.")
     }
+
+    // MARK: Beside formulas
+
+    /// A page drawn piece by piece: text, its place and its runs of a size of their own.
+    private struct Drawn {
+        var text: String
+        var x: CGFloat = 60
+        var y: CGFloat
+        var size: CGFloat = 16
+        /// These letters are set in `other` points, moved by `rise`.
+        var part = ""
+        var other: CGFloat = 16
+        var rise: CGFloat = 0
+
+        var string: NSAttributedString {
+            let string = NSMutableAttributedString(string: text, attributes: [.font: NSFont.systemFont(ofSize: size)])
+            let range = (text as NSString).range(of: part)
+            if range.length > 0 {
+                string.addAttributes([.font: NSFont.systemFont(ofSize: other), .baselineOffset: rise], range: range)
+            }
+            return string
+        }
+
+        var end: CGFloat { x + CTLineGetTypographicBounds(CTLineCreateWithAttributedString(string), nil, nil, nil) }
+    }
+
+    private func reader(_ pieces: [Drawn]) throws -> Reader {
+        var box = CGRect(x: 0, y: 0, width: 612, height: 792)
+        let data = NSMutableData()
+        let context = try #require(CGContext(consumer: try #require(CGDataConsumer(data: data)), mediaBox: &box, nil))
+        context.beginPDFPage(nil)
+        for piece in pieces {
+            context.textPosition = CGPoint(x: piece.x, y: piece.y)
+            CTLineDraw(CTLineCreateWithAttributedString(piece.string), context)
+        }
+        context.endPDFPage()
+        context.closePDF()
+        let reader = Reader()
+        reader.view.document = try #require(PDFDocument(data: data as Data))
+        return reader
+    }
+
+    private func middle(of fragment: String, in reader: Reader) throws -> CGPoint {
+        let page = try #require(reader.view.document?.page(at: 0))
+        let range = ((page.string ?? "") as NSString).range(of: fragment)
+        try #require(range.location != NSNotFound)
+        let box = try #require(page.selection(for: range)).bounds(for: page)
+        return reader.view.convert(CGPoint(x: box.midX, y: box.midY), from: page)
+    }
+
+    private func sentence(at fragment: String, in reader: Reader) throws -> String? {
+        reader.preview(at: try middle(of: fragment, in: reader))
+        reader.expandSentence()
+        return reader.sentence == nil ? nil : reader.previewResult?.query
+    }
+
+    @Test func aTallSymbolStaysInItsParagraph() throws {
+        let r = try reader([
+            Drawn(text: "We keep the weights. Timing accuracy is", y: 700),
+            Drawn(text: "better than ten \u{2243} units and verified", y: 676, part: "\u{2243}", other: 34),
+            Drawn(text: "with an atomic clock. It ends.", y: 652)
+        ])
+        let whole = "Timing accuracy is better than ten \u{2243} units and verified with an atomic clock."
+        for word in ["accuracy", "verified", "atomic"] { #expect(try sentence(at: word, in: r) == whole, "\(word)") }
+    }
+
+    @Test func aHeadingIsNotPartOfTheText() throws {
+        let r = try reader([
+            Drawn(text: "Results of the whole study", y: 706, size: 24),
+            Drawn(text: "The light of the lamp is bright and the", y: 676),
+            Drawn(text: "room is warm. It ends.", y: 652)
+        ])
+        #expect(try sentence(at: "lamp", in: r) == "The light of the lamp is bright and the room is warm.")
+    }
+
+    /// Two runs that touch and stand a little apart in height: one line of the paragraph.
+    @Test func aLineInTwoPiecesIsOneLine() throws {
+        let left = Drawn(text: "ular the sum holds. ", y: 676)
+        let r = try reader([
+            Drawn(text: "Note that the loss is bounded and in", y: 700), left,
+            Drawn(text: "Equation (12) differs from", x: left.end, y: 678),
+            Drawn(text: "the loss used before. It ends.", y: 652)
+        ])
+        #expect(try sentence(at: "differs", in: r) == "Equation (12) differs from the loss used before.")
+        r.clearQuery()
+        r.preview(from: try middle(of: "differs", in: r), to: try middle(of: "loss used", in: r))
+        let hit = try #require(r.previewResult)
+        #expect(hit.query.hasPrefix("differs from the loss"))
+    }
+
+    @Test func aBracketWithoutItsPartnerSwallowsNothing() throws {
+        let lines = ["We set p = f(w and go on with it.", "Next, the switch is used. It ends."]
+        #expect(try sentence(around: "switch", in: lines) == "Next, the switch is used.")
+        let closed = ["The loss (see Fig. 2. It is flat) goes", "down. It ends."]
+        #expect(try sentence(around: "loss", in: closed) == "The loss (see Fig. 2. It is flat) goes down.")
+    }
+
+    @Test func aSubscriptIsNotPartOfTheWord() throws {
+        let r = try reader([Drawn(text: "The covlosst is small", y: 700)])
+        r.preview(at: try middle(of: "covloss", in: r))
+        #expect(r.previewResult?.query == "covlosst", "one size, one word")
+        let below = NSMutableAttributedString(string: "The covloss", attributes: [.font: NSFont.systemFont(ofSize: 16)])
+        below.append(NSAttributedString(string: "t", attributes: [.font: NSFont.systemFont(ofSize: 10), .baselineOffset: -3]))
+        var box = CGRect(x: 0, y: 0, width: 612, height: 792)
+        let data = NSMutableData()
+        let context = try #require(CGContext(consumer: try #require(CGDataConsumer(data: data)), mediaBox: &box, nil))
+        context.beginPDFPage(nil)
+        context.textPosition = CGPoint(x: 60, y: 700)
+        CTLineDraw(CTLineCreateWithAttributedString(below), context)
+        context.endPDFPage()
+        context.closePDF()
+        r.view.document = try #require(PDFDocument(data: data as Data))
+        r.preview(at: try middle(of: "covloss", in: r))
+        #expect(r.previewResult?.query == "covloss")
+    }
+
+    @Test func aPressThatFindsNoWordIsRemembered() throws {
+        let r = try reader([Drawn(text: "Published in 2000 by them", y: 700)])
+        r.preview(at: try middle(of: "2000", in: r))
+        #expect(r.previewResult == nil)
+        let missed = try #require(r.missed)
+        #expect(abs(missed.point.y - 705) < 12 && missed.point.x > 60)
+        r.preview(at: try middle(of: "Published", in: r))
+        #expect(r.missed == nil && r.previewResult?.query == "Published")
+    }
 }

@@ -64,6 +64,18 @@ struct LookupCardTests {
         return own.compactMap { $0 }.filter { !$0.isEmpty } + root.subviews.flatMap(texts(in:))
     }
 
+    @Test func aMissOpensBesideThePress() throws {
+        let rig = try rig([:])
+        let view = rig.reader.view
+        let point = CGPoint(x: view.bounds.midX, y: view.bounds.height * 0.3)
+        rig.reader.miss(at: point, "此处没有可提取的词")
+        rig.space.layoutSubtreeIfNeeded()
+        let card = rig.space.convert(rig.space.card.frame, to: view)
+        #expect(!rig.space.card.isHidden)
+        #expect(min(abs(card.minY - point.y), abs(card.maxY - point.y)) < 30, "\(card) \(point)")
+        #expect(card.minX <= point.x && card.maxX >= point.x)
+    }
+
     // MARK: What comes first
 
     @Test func aSentenceShowsItsTranslationAndNothingElse() async throws {

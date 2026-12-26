@@ -19,20 +19,17 @@ struct SentenceScope {
               seed.lines.allSatisfy({ $0.pageIndex == first.pageIndex }) else { return nil }
         let point = CGPoint(x: first.bounds.midX, y: first.bounds.midY)
         let column = ColumnSelection(page: page, start: point, free: false, manual: nil)
-        let ranges = column.sentenceLines()
-        let pieces = ranges.compactMap { page.selection(for: $0) }
-        // PDFKit may count a trailing newline in the range even when the
-        // returned string excludes it. Compare only visible characters.
-        guard !pieces.isEmpty, pieces.count == ranges.count,
-              let paragraph = WordPreview(ColumnQuote(document: document, pieces: pieces), document: document),
-              paragraph.lines.map({ NSRange(location: $0.range.location, length: $0.source.utf16.count) }) == ranges else { return nil }
+        guard let paragraph = WordPreview(column.sentenceLines(), on: page, document: document) else { return nil }
 
         // Every selected fragment must belong to the same block. Never replace
         // a free selection spanning columns with just its first column.
         var anchor = NSRange(location: NSNotFound, length: 0)
         for part in seed.lines {
+            // PDFKit may count a trailing newline in the range even when the
+            // returned string excludes it. Compare only visible characters.
+            let visible = NSRange(location: part.range.location, length: min(part.range.length, part.source.utf16.count))
             guard let line = paragraph.lines.first(where: {
-                NSIntersectionRange(part.range, $0.range) == part.range
+                NSIntersectionRange(visible, $0.range) == visible
             }) else { return nil }
             let offset = part.range.location - line.range.location
             let position = NSRange(location: line.queryRange.location + offset, length: part.source.utf16.count)
@@ -72,22 +69,28 @@ struct SentenceScope {
         }
     }
 
-    // Treat balanced formulas and citation groups as one adjustable unit.
+    // Treat balanced formulas and citation groups as one adjustable unit. A bracket whose partner
+    // was lost in a formula stands alone, or it would swallow every sentence after it.
     private static func readingUnits(_ text: String) -> [NSRange] {
         let source = text as NSString
         let pattern = try! NSRegularExpression(pattern: #"\S+"#)
+        let tokens = pattern.matches(in: text, range: NSRange(location: 0, length: source.length)).map(\.range)
         var result: [NSRange] = []
-        var depth = 0
-        for match in pattern.matches(in: text, range: NSRange(location: 0, length: source.length)) {
-            if depth > 0 {
-                result[result.count - 1] = NSUnionRange(result.last!, match.range)
-            } else {
-                result.append(match.range)
+        var index = 0
+        while index < tokens.count {
+            var depth = 0
+            var last = index
+            for next in index..<min(tokens.count, index + 40) {
+                for character in source.substring(with: tokens[next]) {
+                    if "([{".contains(character) { depth += 1 }
+                    if ")]}".contains(character) { depth = max(0, depth - 1) }
+                }
+                last = next
+                if depth == 0 { break }
             }
-            for character in source.substring(with: match.range) {
-                if "([{".contains(character) { depth += 1 }
-                if ")]}".contains(character) { depth = max(0, depth - 1) }
-            }
+            if depth > 0 { last = index }
+            result.append(NSUnionRange(tokens[index], tokens[last]))
+            index = last + 1
         }
         return result
     }

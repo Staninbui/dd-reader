@@ -45,6 +45,18 @@ struct WordPreview {
         return rect
     }
 
+    /// “covloss” with a small t below it reads “covlosst” on the page. Up to three letters set smaller at
+    /// the end belong to the formula. A single letter keeps its index: the p of “pgen” means nothing alone.
+    private static func withoutSubscript(_ word: PDFSelection, _ range: NSRange, on page: PDFPage) -> PDFSelection {
+        guard range.length > 3, let text = word.attributedString, text.length == range.length else { return word }
+        func size(_ index: Int) -> CGFloat { (text.attribute(.font, at: index, effectiveRange: nil) as? NSFont)?.pointSize ?? 0 }
+        let main = size(0)
+        var end = range.length
+        while end > 3, size(end - 1) < main * 0.85 { end -= 1 }
+        guard end < range.length, range.length - end <= 3, size(end - 1) >= main * 0.85 else { return word }
+        return page.selection(for: NSRange(location: range.location, length: end)) ?? word
+    }
+
     @MainActor
     static func word(at point: CGPoint, in view: PDFView, column: ColumnSelection? = nil) -> PDFSelection? {
         guard let page = view.page(for: point, nearest: false),
@@ -72,7 +84,7 @@ struct WordPreview {
                         let column = column ?? ColumnSelection(page: page, start: local, free: false, manual: nil)
                         if let split = column.splitWord(in: source, nativeWord: match.range) { return split }
                     }
-                    return part
+                    return withoutSubscript(part, visible, on: page)
                 }
             }
             // Chinese and Japanese put no spaces between words: ask the tokenizer instead.
@@ -92,21 +104,49 @@ struct WordPreview {
         return nil
     }
 
+    private struct Piece {
+        let page: PDFPage
+        let range: NSRange
+        let text: String
+        let bounds: CGRect
+    }
+
     init?(_ selection: PDFSelection, document: PDFDocument) {
         guard let raw = selection.string, !raw.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return nil }
-        let pieces = selection.selectionsByLine()
-        var query = ""
-        var lines: [Line] = []
-        var review = false
-        for (index, piece) in pieces.enumerated() {
+        var pieces: [Piece] = []
+        for piece in selection.selectionsByLine() {
             guard let page = piece.pages.first, page.document === document,
                   piece.numberOfTextRanges(on: page) == 1,
                   let text = piece.string else { return nil }
             let range = piece.range(at: 0, on: page)
-            let source = text.trimmingCharacters(in: .whitespacesAndNewlines)
+            pieces.append(Piece(page: page, range: range, text: text.trimmingCharacters(in: .whitespacesAndNewlines),
+                                bounds: Self.bounds(of: range, on: page, selection: piece)))
+        }
+        self.init(raw: raw, pieces: pieces, document: document)
+    }
+
+    /// Lines given by their places on a page, each from its first word to its last. Their text is the
+    /// page's own, so that every letter keeps its place even where PDFKit would break a line at a formula.
+    init?(_ ranges: [NSRange], on page: PDFPage, document: PDFDocument) {
+        guard let source = page.string as NSString?, ranges.allSatisfy({ NSMaxRange($0) <= source.length }) else { return nil }
+        let pieces = ranges.map { range in
+            Piece(page: page, range: range,
+                  text: source.substring(with: range).replacingOccurrences(of: "[\\r\\n]", with: " ", options: .regularExpression),
+                  bounds: Self.bounds(of: range, on: page))
+        }
+        self.init(raw: pieces.map(\.text).joined(separator: "\n"), pieces: pieces, document: document)
+    }
+
+    private init?(raw: String, pieces: [Piece], document: PDFDocument) {
+        var query = ""
+        var lines: [Line] = []
+        var review = false
+        for (index, piece) in pieces.enumerated() {
+            let page = piece.page, source = piece.text
             var part = source
             var separator = ""
-            if index + 1 < pieces.count, let next = pieces[index + 1].string {
+            if index + 1 < pieces.count {
+                let next = pieces[index + 1].text
                 separator = " "
                 // Chinese and Japanese wrap lines without spaces: join them back directly.
                 if let last = part.unicodeScalars.last,
@@ -124,8 +164,8 @@ struct WordPreview {
                     }
                 }
             }
-            lines.append(Line(source: source, pageIndex: document.index(for: page), range: range,
-                              bounds: Self.bounds(of: range, on: page, selection: piece),
+            lines.append(Line(source: source, pageIndex: document.index(for: page), range: piece.range,
+                              bounds: piece.bounds,
                               queryRange: NSRange(location: query.utf16.count, length: part.utf16.count)))
             query += part + separator
         }
