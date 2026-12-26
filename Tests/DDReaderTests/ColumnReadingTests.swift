@@ -260,3 +260,98 @@ extension ColumnReadingTests {
         #expect(r.view.bounds.contains(r.view.convert(page.bounds(for: r.view.displayBox), from: page)))
     }
 }
+
+extension ColumnReadingTests {
+    private var bodyRows: [CGRect] {
+        [670, 650, 630, 300, 280, 260].flatMap { y in
+            [72, 308].map { CGRect(x: $0, y: y, width: 218, height: 11) }
+        }
+    }
+
+    @Test func splitProseDoesNotInterruptColumns() {
+        // A line ends with a detached word in the right column, beside a left paragraph.
+        let rows = [
+            CGRect(x: 82, y: 540, width: 208, height: 11),
+            CGRect(x: 308, y: 544, width: 199, height: 11),
+            CGRect(x: 517, y: 544, width: 9, height: 11),
+            CGRect(x: 72, y: 390, width: 218, height: 11),
+            CGRect(x: 308, y: 394, width: 44, height: 11),
+            CGRect(x: 363, y: 394, width: 163, height: 11)
+        ]
+        let plan = ColumnPlan(page: box, lines: bodyRows + rows)
+        #expect(plan.regions.map(\.midX) == [181, 417])
+    }
+
+    @Test func proseWithWideWordGapsAndAnInlineFormulaStaysInItsColumn() {
+        let rows = [
+            CGRect(x: 82, y: 450, width: 168, height: 10),
+            CGRect(x: 269, y: 450, width: 21, height: 10),
+            CGRect(x: 308, y: 448, width: 174, height: 10),
+            CGRect(x: 495, y: 448, width: 30, height: 10)
+        ]
+        let plan = ColumnPlan(page: box, lines: bodyRows + rows)
+        #expect(plan.regions.map(\.midX) == [181, 417])
+    }
+
+    @Test func consecutiveBreaksOnOppositeSidesAreNotTableColumns() {
+        let rows = [
+            CGRect(x: 72, y: 450, width: 144, height: 11),
+            CGRect(x: 228, y: 450, width: 62, height: 11),
+            CGRect(x: 308, y: 450, width: 218, height: 11),
+            CGRect(x: 72, y: 436, width: 218, height: 11),
+            CGRect(x: 308, y: 436, width: 150, height: 11),
+            CGRect(x: 468, y: 436, width: 58, height: 11)
+        ]
+        let plan = ColumnPlan(page: box, lines: bodyRows + rows)
+        #expect(plan.regions.map(\.midX) == [181, 417])
+    }
+
+    @Test func numberedHeadingBesideProseIsNotATable() {
+        let rows = [
+            CGRect(x: 72, y: 440, width: 14, height: 11),
+            CGRect(x: 97, y: 440, width: 191, height: 11),
+            CGRect(x: 308, y: 440, width: 218, height: 11)
+        ]
+        let plan = ColumnPlan(page: box, lines: bodyRows + rows)
+        #expect(plan.regions.map(\.midX) == [181, 417])
+    }
+
+    @Test func frontMatterAndCopyrightLeaveBodyGutterIntact() {
+        let title = CGRect(x: 220, y: 730, width: 156, height: 16)
+        let authors = CGRect(x: 121, y: 706, width: 357, height: 12)
+        let footer = CGRect(x: 295, y: 30, width: 180, height: 10)
+        let plan = ColumnPlan(page: box, lines: bodyRows + [title, authors, footer])
+        #expect(plan.regions.map(\.midX) == [300, 181, 417, 300])
+        #expect(plan.regions.first?.contains(title.union(authors)) == true)
+        #expect(plan.regions.last?.contains(footer) == true)
+    }
+
+    @Test func returnToArbitraryRightColumnPosition() throws {
+        let url = try book()
+        defer { try? FileManager.default.removeItem(at: url) }
+        let r = Reader()
+        r.view.noticeBottom = 58
+        try r.open(url)
+        r.toggleColumnReading()
+        let page = try #require(r.view.currentPage)
+        for forward in [true, false] {
+            r.navigation.visit(PDFDestination(page: page, at: CGPoint(x: 400, y: 440)))
+            let origin = try #require(r.currentColumn())
+            try #require(origin.region == 1 && origin.y == 440)
+            let viewport = r.view.convert(r.view.bounds, to: page)
+            r.stepColumn(forward: forward)
+            #expect(r.currentColumn() != origin)
+            r.stepColumn(forward: !forward)
+            #expect(r.currentColumn() == origin)
+            // PDFKit conversions introduce sub-pixel rounding even at the same exact stop.
+            let returned = r.view.convert(r.view.bounds, to: page)
+            #expect(abs(returned.minX - viewport.minX) < 1e-8)
+            #expect(abs(returned.minY - viewport.minY) < 1e-8)
+            #expect(abs(returned.width - viewport.width) < 1e-8)
+            #expect(abs(returned.height - viewport.height) < 1e-8)
+            for _ in 0..<4 { r.stepColumn(forward: forward) }
+            for _ in 0..<4 { r.stepColumn(forward: !forward) }
+            #expect(r.currentColumn() == origin)
+        }
+    }
+}

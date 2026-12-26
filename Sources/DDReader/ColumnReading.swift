@@ -10,6 +10,7 @@ struct ColumnPosition: Codable, Equatable, Sendable {
 struct ColumnReading {
     var position: ColumnPosition?
     var viewport: CGRect?
+    var stepOrigin: ColumnPosition?
     private var cached: (page: PDFPage, plan: ColumnPlan)?
 
     mutating func plan(for page: PDFPage, reader: Reader) -> ColumnPlan {
@@ -145,7 +146,7 @@ extension Reader {
         return (rect.midY + distance / 2, rect.midY - distance / 2, steps > 0 ? distance / steps : screen)
     }
 
-    func showColumn(_ position: ColumnPosition) {
+    func showColumn(_ position: ColumnPosition, stepOrigin: ColumnPosition? = nil) {
         guard let page = view.document?.page(at: position.page) else { return }
         let plan = columns.plan(for: page, reader: self)
         let index = min(max(0, position.region), plan.regions.count - 1)
@@ -159,6 +160,7 @@ extension Reader {
         pan(to: CGPoint(x: rect.midX, y: y), on: page)
         columns.position = ColumnPosition(page: position.page, region: index, y: y)
         columns.viewport = columnClip?.bounds
+        columns.stepOrigin = stepOrigin
         if plan.uncertain { view.showNotice(tr("无法确认分栏，显示整页")) }
     }
 
@@ -168,10 +170,14 @@ extension Reader {
         let plan = columns.plan(for: page, reader: self)
         let rect = plan.regions[current.region]
         let range = limits(rect, scale: scale(for: rect, in: plan, page: page))
-        let offset = (range.top - current.y) / range.stride
+        // A jump or manual scroll may start between standard stops. Use that exact
+        // point as the origin even when stepping back into its column from another page.
+        let origin = columns.viewport == columnClip?.bounds ? columns.stepOrigin ?? current : current
+        let start = origin.page == current.page && origin.region == current.region ? origin.y : range.top
+        let offset = (start - current.y) / range.stride
         let next = forward ? floor(offset + 0.001) + 1 : ceil(offset - 0.001) - 1
         var index = current.region, number = current.page
-        var y = range.top - next * range.stride
+        var y = start - next * range.stride
         if forward ? current.y <= range.bottom + 0.01 : current.y >= range.top - 0.01 {
             index += forward ? 1 : -1
             if !plan.regions.indices.contains(index) {
@@ -181,6 +187,6 @@ extension Reader {
             }
             y = forward ? .greatestFiniteMagnitude : -.greatestFiniteMagnitude
         }
-        showColumn(ColumnPosition(page: number, region: index, y: y))
+        showColumn(ColumnPosition(page: number, region: index, y: y), stepOrigin: origin)
     }
 }

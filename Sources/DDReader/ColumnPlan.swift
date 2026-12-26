@@ -8,7 +8,10 @@ struct ColumnPlan {
     init(page: CGRect, lines: [CGRect], graphics: [CGRect] = []) {
         let rows = lines.map { $0.intersection(page) }.filter { !$0.isEmpty }
         let body = rows.filter { $0.width >= page.width * 0.21 && $0.width < page.width * 0.52 }
-        let layout = NoteOrdering.detectPageColumns(lineBoxes: body, pageBox: page)
+        // A centered title or copyright line can reach just inside the opposite column.
+        // Keep it for full-width display, but don't let it narrow the body gutter.
+        let candidates = body.filter { $0.maxX <= page.midX || $0.minX >= page.midX }
+        let layout = NoteOrdering.detectPageColumns(lineBoxes: candidates, pageBox: page)
         let split = layout.splitX
         let left = body.filter { $0.maxX < split }
         let right = body.filter { $0.minX > split }
@@ -23,13 +26,28 @@ struct ColumnPlan {
         }
 
         let height = body.map(\.height).sorted()[body.count / 2]
-        // Tables often have no glyph in the gutter. Several cells sharing a baseline
-        // across both columns belong to a single full-width row.
+        // A heading number or a detached word can give a prose row three boxes.
+        // Look for well-separated cells or repeated column gaps in neighbouring rows.
+        let cellWidth = min(a.width, b.width) * 0.75
         var cells: [CGRect] = []
         var tables: [CGRect] = []
+        var previous: (row: CGRect, gaps: [ClosedRange<CGFloat>])?
         func finishRow() {
-            if cells.count >= 3 { tables.append(extent(cells)) }
-            cells.removeAll(keepingCapacity: true)
+            defer { cells.removeAll(keepingCapacity: true) }
+            guard cells.count >= 3, cells.filter({ $0.width < cellWidth }).count >= 3 else { return }
+            let row = extent(cells)
+            guard row.minX < split, row.maxX > split else { return }
+            cells.sort { $0.minX < $1.minX }
+            let gaps = zip(cells, cells.dropFirst()).compactMap { left, right in
+                left.maxX < right.minX ? left.maxX...right.minX : nil
+            }
+            if gaps.filter({ $0.upperBound - $0.lowerBound > height * 1.4 }).count >= 2 {
+                tables.append(row)
+            } else if let previous, previous.row.minY - row.maxY < height * 1.8,
+                      gaps.filter({ gap in previous.gaps.contains { $0.overlaps(gap) } }).count >= 2 {
+                tables.append(previous.row.union(row))
+            }
+            previous = (row, gaps)
         }
         for row in rows.sorted(by: { $0.midY > $1.midY }) {
             if let first = cells.first, first.midY - row.midY > height * 0.45 { finishRow() }
