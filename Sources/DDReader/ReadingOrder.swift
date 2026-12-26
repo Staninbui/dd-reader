@@ -16,6 +16,9 @@ enum ReadingOrder {
         let text: String
         let offsets: [Int]
 
+        /// Whether the page's own text comes in another order than it reads.
+        var isScrambled: Bool { zip(offsets, offsets.dropFirst()).contains { $0 > $1 } }
+
         /// Where a unit of the page's own text comes in the reading.
         func place(of offset: Int) -> Int? { offsets.firstIndex(of: offset) }
 
@@ -85,6 +88,20 @@ enum ReadingOrder {
             if let row { rows[row].append(next) } else { rows.append([next]) }
         }
         return rows
+    }
+
+    /// The pieces of a selection as one text: a line break only where the next piece stands on another line.
+    static func text(of pieces: [(text: String, box: CGRect)]) -> String {
+        var result = ""
+        for (index, piece) in pieces.enumerated() {
+            let words = piece.text.trimmingCharacters(in: .whitespacesAndNewlines)
+            if index > 0 {
+                let last = pieces[index - 1].box
+                result += abs(last.midY - piece.box.midY) < max(last.height, piece.box.height) * 0.5 ? " " : "\n"
+            }
+            result += words
+        }
+        return ScanText.joined(result, spaced: true).text
     }
 
     // MARK: Blocks

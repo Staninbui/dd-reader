@@ -78,6 +78,16 @@ struct ReadingOrderTests {
         #expect(reading.place(of: ranges[0].location) == found.location)
     }
 
+    @Test func piecesOfOneLineAreCopiedAsOneLine() throws {
+        let rows = try Self.rows(Self.chineseLines, in: Self.chinese)
+        #expect(ReadingOrder.read(Self.chinese, rows: rows).isScrambled)
+        #expect(!ReadingOrder.read("灯 塔\n账 簿", rows: []).isScrambled)
+        func box(_ x: CGFloat, _ y: CGFloat) -> CGRect { CGRect(x: x, y: y, width: 60, height: 13) }
+        #expect(ReadingOrder.text(of: [("三 ⼗ 年 来 ,", box(280, 700)), ("剪 ⻬ 灯 ", box(400, 700.8)), ("芯", box(72, 680)), (", 再 把 天 ⽓", box(85, 680.1))])
+            == "三十年来,剪齐灯\n芯,再把天气")
+        #expect(ReadingOrder.text(of: []).isEmpty)
+    }
+
     @Test func textInOrderStaysInOrder() throws {
         let raw = """
             今 夜 の 記 録 は い つ も よ り ⻑ い ｡ 壁 の 計 器 が ､ 海 の よ う す と ⻝ い ち が い は じ め た か

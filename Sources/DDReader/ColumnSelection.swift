@@ -338,7 +338,9 @@ struct ColumnSelection {
 
     func select(to end: CGPoint) -> Result {
         if free {
-            guard let native = page.selection(from: start, to: end) else { return .blank }
+            // PDFKit goes by the order in the file, which on a recognized page may not be how it reads.
+            let recognized = PageReading.of(page).flatMap { $0.isScrambled ? $0.selection(from: start, to: end, on: page) : nil }
+            guard let native = recognized ?? page.selection(from: start, to: end) else { return .blank }
             return .selected(native, limited: false)
         }
         guard let origin = line(at: start, slack: CGSize(width: 3, height: 2)) else {

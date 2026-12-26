@@ -26,6 +26,8 @@ final class ReadingWindow: NSWindow {
         case sliding(ColumnSelection, PDFSelection)
         // Keep the origin in window coordinates while the preview bar resizes.
         case selecting(CGPoint, ColumnSelection?)
+        // A plain drag over a recognized page that PDFKit would select in the wrong order.
+        case reading(ColumnSelection)
         // A plain drag handed to PDFKit. Its release opens the preview.
         case native
         case cancelled
@@ -35,7 +37,7 @@ final class ReadingWindow: NSWindow {
 
         var active: Bool {
             switch self {
-            case .pending, .link, .sliding, .selecting, .pageItem: true
+            case .pending, .link, .sliding, .selecting, .reading, .pageItem: true
             case .idle, .native, .cancelled: false
             }
         }
@@ -172,10 +174,21 @@ final class ReadingWindow: NSWindow {
         case let .pending(down):
             let p = event.locationInWindow, start = down.locationInWindow
             if up || hypot(p.x - start.x, p.y - start.y) > Self.tolerance {
+                if !up, let drag = scrambledDrag(from: start, in: reader) {
+                    finish(.reading(drag))
+                    return track(event, in: reader)
+                }
                 // A drag that leaves before the hold is a normal PDFKit selection.
                 finish(!up && gestures.lookUpAfterDrag ? .native : .idle)
                 forward(down, followedBy: event)
             }
+        case let .reading(drag):
+            if up { finish() }
+            guard drag.page.document === reader.view.document else { return true }
+            reader.update(drag, to: reader.view.convert(event.locationInWindow, from: nil), finished: false)
+            // It behaves like PDFKit's own: closing the preview keeps it.
+            reader.querySelection = nil
+            if up, gestures.lookUpAfterDrag { reader.lookUpNativeSelection(message: "") }
         case let .selecting(origin, existing):
             let view = reader.view
             let start = view.convert(origin, from: nil)
@@ -229,6 +242,14 @@ final class ReadingWindow: NSWindow {
             }
         }
         return true
+    }
+
+    private func scrambledDrag(from start: CGPoint, in reader: Reader) -> ColumnSelection? {
+        let point = reader.view.convert(start, from: nil)
+        guard let page = reader.view.page(for: point, nearest: false), reader.hasTextLayer(page),
+              PageReading.of(page)?.isScrambled == true else { return nil }
+        makeFirstResponder(reader.view)
+        return reader.beginSelection(at: point, free: true)
     }
 
     private func forward(_ down: NSEvent, followedBy event: NSEvent) {

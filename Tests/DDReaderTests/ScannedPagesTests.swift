@@ -374,6 +374,14 @@ struct ScannedPagesTests {
         reader.expandSentence()
         #expect(reader.previewResult?.query == "他量一遍灯油,剪齐灯芯,再看风向。")
         #expect(!reader.needsConfirmation)
+        // Copied with a line break only where the line ends.
+        let sentence = try #require(reader.view.currentSelection)
+        #expect(PageReading.text(of: sentence) == "他量一遍灯油,剪齐灯\n芯,再看风向。")
+        #expect((sentence.copy() as? PDFSelection)?.string == sentence.string)
+        // A plain drag along the first line takes that line and nothing below it.
+        #expect(recognized.isScrambled)
+        let line = try #require(recognized.selection(from: CGPoint(x: 62, y: 704), to: CGPoint(x: 560, y: 704), on: page))
+        #expect(PageReading.text(of: line) == "守灯塔的人下山。他量一遍灯油,剪齐灯")
         try press("平")
         reader.expandSentence()
         #expect(reader.previewResult?.query == "今晚比平时长。")

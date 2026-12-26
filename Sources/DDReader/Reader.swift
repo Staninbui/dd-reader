@@ -429,11 +429,11 @@ final class Reader: NSObject {
     /// Opens the preview for a plain drag that PDFKit has just finished selecting.
     /// The selection stays native, so copying and closing the preview keep it.
     @discardableResult
-    func lookUpNativeSelection() -> Bool {
+    func lookUpNativeSelection(message: String? = nil) -> Bool {
         guard view.document != nil, let selection = view.currentSelection,
               LookupGestures.worthLookingUp(selection.string) else { return false }
         querySelection = nil
-        previewSelection()
+        previewSelection(message: message)
         return true
     }
 
@@ -690,7 +690,7 @@ final class Reader: NSObject {
             pageIndex: firstBucket.pageIndex,
             printedPageLabel: regions[0].printedPageLabel,
             chapterTitle: chapter,
-            rawQuote: recognized ? ScanText.cleaned(rawQuote) : rawQuote,
+            rawQuote: recognized ? PageReading.text(of: selection) ?? ScanText.cleaned(rawQuote) : rawQuote,
             normalizedQuote: recognized ? ScanText.cleaned(normalizedQuote) : normalizedQuote,
             prefix: recognized ? ScanText.cleaned(prefix) : prefix,
             suffix: recognized ? ScanText.cleaned(suffix) : suffix,
@@ -1247,8 +1247,8 @@ final class ReadingView: PDFView {
     /// Text from a scan is copied the way it reads, without a blank after every character.
     override func copy(_ sender: Any?) {
         super.copy(sender)
-        guard document?.allowsCopying == true, let text = currentSelection?.string, !text.isEmpty else { return }
-        let clean = ScanText.cleaned(text)
+        guard document?.allowsCopying == true, let selection = currentSelection, let text = selection.string, !text.isEmpty else { return }
+        let clean = PageReading.text(of: selection) ?? ScanText.cleaned(text)
         guard clean != text else { return }
         NSPasteboard.general.clearContents()
         NSPasteboard.general.setString(clean, forType: .string)

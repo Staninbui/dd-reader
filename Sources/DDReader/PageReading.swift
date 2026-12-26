@@ -46,6 +46,34 @@ final class PageReading {
         return ColumnQuote(document: document, pieces: pieces)
     }
 
+    var isScrambled: Bool { reading.isScrambled }
+
+    /// What a selection on a recognized page says, nil on others. It may be made of several pieces of one line.
+    static func text(of selection: PDFSelection) -> String? {
+        guard let first = selection.pages.first, of(first) != nil else { return nil }
+        let pieces = selection.selectionsByLine().compactMap { piece -> (text: String, box: CGRect)? in
+            guard let page = piece.pages.first, let text = piece.string else { return nil }
+            return (text, piece.bounds(for: page))
+        }
+        return ReadingOrder.text(of: pieces)
+    }
+
+    /// Everything between two points as the page reads, as far as the characters nearest to them.
+    func selection(from start: CGPoint, to end: CGPoint, on page: PDFPage) -> PDFSelection? {
+        guard let first = nearest(to: start), let last = nearest(to: end) else { return nil }
+        let low = min(first, last)
+        return selection(NSRange(location: low, length: max(first, last) - low + 1), on: page)
+    }
+
+    private func nearest(to point: CGPoint) -> Int? {
+        func away(_ letter: Letter) -> (CGFloat, CGFloat) {
+            let box = letter.box
+            // The line comes first, then the place in it.
+            return (max(box.minY - point.y, point.y - box.maxY, 0).rounded(), max(box.minX - point.x, point.x - box.maxX, 0))
+        }
+        return letters.min { away($0) < away($1) }.flatMap { reading.place(of: $0.range.location) }
+    }
+
     /// Where the character under a point comes in the reading.
     func place(at point: CGPoint) -> Int? {
         func distance(_ box: CGRect) -> CGFloat { max(box.minX - point.x, point.x - box.maxX, 0) }
