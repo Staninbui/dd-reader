@@ -39,8 +39,8 @@ final class Reader: NSObject {
     }
 
     let view = ReadingView(frame: NSRect(x: 0, y: 0, width: 900, height: 650))
-    // PDFView may add recognized text to a scan. Keep the file's text layer unrendered.
-    private var sourceDocument: PDFDocument?
+    /// Text that PDFKit recognized on scanned pages, told apart from the text in the file.
+    private(set) lazy var scans = ScannedPages(self)
     /// Set while the open file is one that asked for a password.
     private(set) var protection: PDFProtection?
     var fitsWidth = false
@@ -139,7 +139,7 @@ final class Reader: NSObject {
 
         (view.window as? ReadingWindow)?.cancelLookup()
         self.protection = protection
-        sourceDocument = PDFProtection.document(at: url, protection)
+        scans.reset(to: PDFProtection.document(at: url, protection))
         formSession = formDelegate.map {
             let values = FormFilling.values(of: pdf)
             return FormSession(delegate: $0, original: values, saved: values)
@@ -222,6 +222,13 @@ final class Reader: NSObject {
         return out
     }
 
+    /// A scanned page got its text: what was worked out while it had none is worked out again.
+    func textArrived(on page: PDFPage, at index: Int) {
+        columnLayoutCache[index] = nil
+        DocumentLanguageCache.shared.learned(from: page)
+        wordMarks.textArrived(onPage: index)
+    }
+
     func openRecent(_ record: ReadingRecord, password: String? = nil) throws -> OpenRecordOutcome {
         guard let history else { return .needsRelink(record: record, reason: .missingFile) }
         switch history.resolve(record) {
@@ -264,6 +271,7 @@ final class Reader: NSObject {
         if let result = previewResult, let page = view.currentPage,
            let index = view.document?.index(for: page),
            result.lines.contains(where: { $0.pageIndex == index }) { return }
+        if let page = view.currentPage, scans.owesWord(on: page) { return }
         resetPreview()
     }
 
@@ -304,6 +312,7 @@ final class Reader: NSObject {
     }
 
     func dismissPreview() {
+        scans.forgetAsked()
         sentence = nil
         needsConfirmation = false
         previewedSelection = nil
@@ -361,18 +370,20 @@ final class Reader: NSObject {
         previewSelection(message: scope?.warning ?? "")
     }
 
-    func hasTextLayer(_ page: PDFPage) -> Bool {
-        guard let sourceDocument, let document = view.document else { return page.numberOfCharacters > 0 }
-        let index = document.index(for: page)
-        guard index != NSNotFound, let source = sourceDocument.page(at: index) else { return false }
-        return source.numberOfCharacters > 0
+    /// Text can be picked on the page: the file's own, or recognized on a scan (`scans.isRecognized`).
+    func hasTextLayer(_ page: PDFPage) -> Bool { scans.hasText(page) }
+
+    /// What is looked up now was recognized on a scan, so it can be misread.
+    var previewIsRecognized: Bool {
+        guard let document = view.document, let lines = previewResult?.lines else { return false }
+        return Set(lines.map(\.pageIndex)).contains { document.page(at: $0).map(scans.isRecognized) == true }
     }
 
     func preview(at point: CGPoint) {
         dismissPreview()
         view.clearSelection()
         if let page = view.page(for: point, nearest: false), !hasTextLayer(page) {
-            onPreview?(nil, tr("本页无文字层，无法取词"))
+            onPreview?(nil, scans.ask(for: view.convert(point, to: page), on: page))
             return
         }
         guard let selection = WordPreview.word(at: point, in: view) else {
@@ -416,9 +427,9 @@ final class Reader: NSObject {
     func previewSelection(message: String? = nil) {
         let selection = view.currentSelection
         let pages = selection?.pages ?? [view.currentPage].compactMap { $0 }
-        if pages.contains(where: { !hasTextLayer($0) }) {
+        if let bare = pages.first(where: { !hasTextLayer($0) }) {
             dismissPreview()
-            onPreview?(nil, tr("本页无文字层，无法取词"))
+            onPreview?(nil, scans.message(for: bare))
             return
         }
         guard let document = view.document, let selection,
@@ -667,7 +678,8 @@ final class Reader: NSObject {
             lineRanges: firstBucket.lineRanges,
             columnFractionX: colFrac,
             columnSide: columnSide,
-            pageRegions: regions
+            pageRegions: regions,
+            recognized: orderedBuckets.contains { scans.isRecognized($0.page) } ? true : nil
         )
     }
 

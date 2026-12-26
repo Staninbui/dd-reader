@@ -471,6 +471,9 @@ final class AssistantPanel: NSView {
             let quotes = message.unverified.prefix(3).map { "“\(AssistantCardView.short($0, 40))”" }
             rows.append(AssistantStyle.label(tr("这句在标出的那页原文里没找到，引用前请核对：\(listed(quotes))"), color: Theme.statusOrange))
         }
+        if message.recognized == true {
+            rows.append(AssistantStyle.label(tr("用到了从扫描页认出来的文字，可能有错字，引用前请看一眼原页")))
+        }
         if let problem = message.problem { rows.append(AssistantStyle.label(problem, color: Theme.statusOrange, font: .systemFont(ofSize: 12))) }
         if !message.memories.isEmpty {
             rows.append(AssistantStyle.label(tr("带上了你的记忆：\(listed(message.memories.map { AssistantCardView.short($0, 24) }))")))

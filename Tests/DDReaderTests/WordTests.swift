@@ -147,7 +147,7 @@ struct WordTests {
         #expect(reader.view.currentSelection == nil)
     }
 
-    @Test func viewOnlyTextIsNotSourceText() throws {
+    @Test func textOnlyInTheViewIsCalledRecognized() throws {
         let reader = Reader()
         let source = try sample(["Actual text"])
         let url = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString + ".pdf")
@@ -159,15 +159,18 @@ struct WordTests {
         displayed.exchangePage(at: 0, withPageAt: 1)
         let page = try #require(displayed.page(at: 1))
         reader.jump("2")
-        var message = ""
-        reader.onPreview = { _, hint in message = hint }
+        #expect(reader.hasTextLayer(page))
+        #expect(reader.scans.isRecognized(page))
         reader.preview(at: try point("Actual", on: page, in: reader.view))
-        #expect(reader.previewResult == nil)
-        #expect(message.contains("无文字层"))
+        #expect(reader.previewResult?.query == "Actual")
+        #expect(reader.previewIsRecognized)
         reader.view.currentSelection = page.selection(for: NSRange(location: 0, length: 11))
         reader.previewSelection()
-        #expect(reader.previewResult == nil)
-        #expect(message.contains("无文字层"))
+        #expect(reader.previewResult?.query == "Actual text")
+        #expect(reader.currentSelectionSnapshot()?.isRecognized == true)
+        // The page the text was taken from has none left in the view.
+        let bare = try #require(displayed.page(at: 0))
+        #expect(!reader.scans.isRecognized(bare))
     }
 
     @Test func compoundAcrossEitherBreak() throws {

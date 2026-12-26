@@ -360,6 +360,8 @@ struct SlideTests {
 
     @Test func scanHoldMatchesOptionClickAndRecovers() throws {
         let r = try Rig()
+        // The page stays a picture: PDFKit may recognize it by itself while the test runs.
+        r.reader.scans.textCount = { _ in 0 }
         try r.reader.open(SelectionRegressionTests.fixtures.get().appendingPathComponent("D.pdf"))
         var message = ""
         r.reader.onPreview = { _, hint in message = hint }
@@ -377,7 +379,7 @@ struct SlideTests {
         try holdText()
         r.reader.jump("4")
         try #require(r.reader.pageNumber == 4)
-        let expected = "本页无文字层，无法取词"
+        let expected = "正在识别这页的文字，好了就查你点的这个词"
         try r.send(.leftMouseDown, point)
         r.advance(249)
         #expect(message.isEmpty)

@@ -45,7 +45,9 @@ enum DocumentAnchor {
     @MainActor
     static func captureAnchor(on page: PDFPage, around point: CGPoint,
                               visibleInView: CGRect, reader: Reader) -> ReadingAnchor? {
-        guard reader.hasTextLayer(page), let raw = page.string, !raw.isEmpty else { return nil }
+        // Recognized text is not there yet when the book is opened again, so it can't lead back.
+        guard reader.hasTextLayer(page), !reader.scans.isRecognized(page),
+              let raw = page.string, !raw.isEmpty else { return nil }
         let view = reader.view
         let box = page.bounds(for: view.displayBox)
 
@@ -104,6 +106,14 @@ enum DocumentAnchor {
         guard !regions.isEmpty else { return nil }
         let expected = normalizeWhitespace(snapshot.rawQuote)
         guard !expected.isEmpty else { return nil }
+        if snapshot.isRecognized {
+            // The page may not have its text now, or may be read a little differently: the place is what counts.
+            let places = regions.filter { $0.pageIndex >= 0 && $0.pageIndex < doc.pageCount }.map { region in
+                NoteEmphasisRegion(pageIndex: region.pageIndex,
+                                   lineRects: region.lineRects.map(\.cgRect).filter { !$0.isNull && !$0.isEmpty })
+            }.filter { !$0.lineRects.isEmpty }
+            return places.isEmpty ? nil : places
+        }
 
         var extractedParts: [String] = []
         var emphasisRegions: [NoteEmphasisRegion] = []

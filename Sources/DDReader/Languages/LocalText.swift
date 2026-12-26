@@ -62,7 +62,7 @@ enum LanguageTable {
         var words: [AppLanguage: String] = [:]
     }
 
-    static let sources = [reading, library, lookup, assistant, companion, notes, notion, spoken, askAI, page, wordBook, glossary]
+    static let sources = [reading, library, lookup, assistant, companion, notes, notion, spoken, askAI, page, wordBook, glossary, scan]
 
     static let entries: [String: Entry] = {
         var entries: [String: Entry] = [:]

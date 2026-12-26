@@ -9,6 +9,8 @@ struct CompanionContext: Equatable, Sendable {
     var pageCount: Int
     var pageText: String
     var selection: String
+    /// The words were recognized on a scanned page.
+    var recognized = false
 
     /// Page text the model gets: more for a model on this Mac, less for a paid service.
     static func pageLimit(local: Bool) -> Int { local ? 6000 : 3000 }
@@ -159,9 +161,10 @@ enum CompanionPrompt {
             parts.append("当前第 \(context.pageNumber) 页，共 \(context.pageCount) 页。")
         }
         let page = clip(context.pageText, CompanionContext.pageLimit(local: local))
-        parts.append(page.isEmpty ? "<page>（这一页没有可读的文字，可能是扫描图片）</page>" : "<page>\(neutralize(page))</page>")
+        let scan = context.recognized ? AssistantPrompt.scanMark : ""
+        parts.append(page.isEmpty ? "<page>（这一页没有可读的文字，可能是扫描图片）</page>" : "<page\(scan)>\(neutralize(page))</page>")
         let selection = clip(context.selection, CompanionContext.selectionLimit)
-        if !selection.isEmpty { parts.append("<selection>\(neutralize(selection))</selection>") }
+        if !selection.isEmpty { parts.append("<selection\(scan)>\(neutralize(selection))</selection>") }
         if !memories.isEmpty {
             parts.append("（以下是你记得的关于用户的事）\n<memory>\n" + memories.map { "- " + neutralize($0) }.joined(separator: "\n") + "\n</memory>")
         }

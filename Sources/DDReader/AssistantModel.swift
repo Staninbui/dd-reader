@@ -23,6 +23,8 @@ struct AssistantNoteRef: Equatable, Sendable {
     /// Set for a sticky note or text box: it has a place on the page and no quote. Those are
     /// read and shown here; the reader changes them on the page.
     var kind: PageItemKind?
+    /// The quote was recognized on a scanned page.
+    var recognized = false
 
     /// How the model names a note: short, and useless outside this app.
     var shortID: String { String(id.uuidString.prefix(8)).lowercased() }
@@ -210,6 +212,8 @@ struct AssistantMessage: Codable, Equatable, Identifiable, Sendable {
     var actions: [AssistantAction] = []
     /// Quotes in the reply that are not on the page it names.
     var unverified: [String] = []
+    /// The answer rests on text recognized on scanned pages. Nil in files from before that was read.
+    var recognized: Bool?
     var problem: String?
     var stopped = false
 

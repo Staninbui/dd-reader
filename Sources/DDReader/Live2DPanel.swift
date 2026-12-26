@@ -1576,8 +1576,10 @@ final class Live2DPanelController: NSWindowController, NSWindowDelegate {
         guard let pdfView, let document = pdfView.document, let page = pdfView.currentPage else {
             return CompanionContext(pageNumber: 0, pageCount: 0, pageText: "", selection: "")
         }
+        let readable = reader?.hasTextLayer(page) != false
         return CompanionContext(pageNumber: document.index(for: page) + 1, pageCount: document.pageCount,
-                                pageText: page.string ?? "", selection: pdfView.currentSelection?.string ?? "")
+                                pageText: readable ? page.string ?? "" : "", selection: pdfView.currentSelection?.string ?? "",
+                                recognized: reader?.scans.isRecognized(page) == true)
     }
 
     /// Answers the reader, or says something on her own when `nudge` is set.

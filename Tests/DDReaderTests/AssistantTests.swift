@@ -120,6 +120,9 @@ private final class FakeHost: AssistantHosting {
         inLibrary ? nil : AssistantBook(fingerprint: fingerprint, title: "River Notes", currentPage: current, pageCount: pages.count)
     }
     var selection: SelectionSnapshot? { selected }
+    var scanned: Set<Int> = []
+    func isRecognized(_ page: Int) -> Bool { scanned.contains(page) }
+    var textRevision = 0
     func pageText(_ page: Int) -> String { page >= 1 && page <= pages.count ? pages[page - 1] : "" }
     func noteRefs() -> [AssistantNoteRef] { refs.filter { texts[$0.id] != nil } }
     func libraryBooks() -> [AssistantLibraryBook] { library }
@@ -384,6 +387,32 @@ struct AssistantSessionTests {
         #expect(bench.reply?.text == "快了一倍 [[p3]]")
         #expect(bench.reply?.steps.first?.contains("搜了全书") == true)
         #expect(json(bench.lines.bodies[1]).contains("twice as fast"))
+    }
+
+    @Test func textFromAScanIsMarkedForTheModelAndTheReader() async throws {
+        let bench = Bench([says("好"), says("好"), calls("search_book", ["query": "garden results"]), says("快了一倍 [[p3]]")])
+        bench.host.scanned = [1, 3]
+        try await bench.ask("这页讲什么？")
+        #expect(json(bench.lines.bodies[0]).contains("可能有错字"))
+        #expect(bench.reply?.recognized == true)
+
+        bench.host.current = 2
+        try await bench.ask("这页讲什么？")
+        #expect(!json((bench.lines.bodies[1]["messages"] as? [[String: Any]])?.last ?? [:]).contains("可能有错字"))
+        #expect(bench.reply?.recognized == nil)
+
+        try await bench.ask("结果怎么样？")
+        #expect(bench.reply?.recognized == true, "the page it found is a scan")
+    }
+
+    @Test func aPageReadLaterIsFoundToo() async throws {
+        let bench = Bench([calls("search_book", ["query": "zebra"]), says("没有"), calls("search_book", ["query": "zebra"]), says("有 [[p3]]")])
+        try await bench.ask("有斑马吗？")
+        #expect(bench.reply?.steps.first?.contains("没有找到") == true)
+        bench.host.pages[2] = "The zebra came last."
+        bench.host.textRevision += 1
+        try await bench.ask("有斑马吗？")
+        #expect(bench.reply?.steps.first?.contains("找到 1 页") == true)
     }
 
     @Test func turnedOffChipsKeepTheBookAndNotesOut() async throws {

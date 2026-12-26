@@ -298,6 +298,9 @@ final class PreviewBar: NSStackView, NSTextFieldDelegate {
         queryRow.isHidden = result == nil || !(showsDetails || doubtful)
         if result != nil {
             hint.stringValue = (notice + (doubtful ? tr(" 请核对断词") : "")).trimmingCharacters(in: .whitespaces)
+            if reader?.previewIsRecognized == true {
+                hint.stringValue += (hint.stringValue.isEmpty ? "" : "\n") + tr("识别自扫描页，可能有错字")
+            }
             hint.isHidden = hint.stringValue.isEmpty
         }
         dictionaryRow.isHidden = result == nil || pending || !showsDetails
