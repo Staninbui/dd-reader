@@ -571,26 +571,45 @@ final class AssistantSession {
         turns.append(AssistantTurn(role: .user, content: question))
 
         var last = ""
+        var retried = false, sentToSearch = false
         for round in 1...Self.maxRounds {
             draft = ""
             var reply: AssistantClient.Reply?
-            for try await event in client.stream(turns, tools: offered, endpoint: ask.endpoint, model: ask.model, key: ask.key) {
-                try Task.checkCancellation()
-                switch event {
-                case let .text(raw):
-                    let shown = AssistantMarkup.visible(raw)
-                    if shown != draft {
-                        draft = shown
-                        onChange?(.streaming)
+            do {
+                for try await event in client.stream(turns, tools: offered, endpoint: ask.endpoint, model: ask.model, key: ask.key) {
+                    try Task.checkCancellation()
+                    switch event {
+                    case let .text(raw):
+                        let shown = AssistantMarkup.visible(raw)
+                        if shown != draft {
+                            draft = shown
+                            onChange?(.streaming)
+                        }
+                    case let .finished(whole):
+                        reply = whole
                     }
-                case let .finished(whole):
-                    reply = whole
                 }
+            } catch AIError.brokenCall where !retried && round < Self.maxRounds {
+                // A small model gets the form of a tool call wrong now and then, and right the next time.
+                retried = true
+                turns.append(AssistantTurn(role: .user, content: "（应用提示：刚才的工具调用不是合法的 JSON，没有执行。请重新调用一次，文字里的引号和反斜杠要转义。）")) // kept: for the model
+                continue
             }
             try Task.checkCancellation()
             guard let reply else { throw AIError.emptyReply }
             let said = OpenAICompatibleExplainer.clean(reply.text)
             if !said.isEmpty { last = said }
+            if reply.calls.isEmpty, !sentToSearch, round < Self.maxRounds, offered.contains(.searchBook),
+               (ask.book?.pageCount ?? 0) > 1, working.steps.isEmpty, Self.saysNotThere(said) {
+                // It has seen one page and speaks for the whole book. Asked once to look before it says so.
+                sentToSearch = true
+                turns.append(AssistantTurn(role: .assistant, content: said))
+                turns.append(AssistantTurn(role: .user, content: "（应用提示：你只看了当前这一页。先用 search_book 搜全书再回答上面的问题，关键词用书里的语言，换两三种说法。搜过还是没有，才说书里没有。）")) // kept: for the model
+                draft = ""
+                activity = tr("正在想…")
+                changed()
+                continue
+            }
             guard !reply.calls.isEmpty else { return last }
             turns.append(AssistantTurn(role: .assistant, content: said, calls: reply.calls, native: reply.native))
             for call in reply.calls {
@@ -603,6 +622,19 @@ final class AssistantSession {
             changed()
         }
         return last.isEmpty ? tr("查了好几轮还没有结果。可以换个问法，或者告诉我大概在哪一页。") : last
+    }
+
+    /// Whether a reply says that the text does not hold the answer.
+    nonisolated static func saysNotThere(_ text: String) -> Bool {
+        // kept: begin, what models say
+        let patterns = [
+            #"(?:没有?|未|沒有?|並未|并未)(?:明确|明確|具体|具體|直接)?(?:提到|提及|提供|说明|說明|写|寫|给出|給出|包含|找到|出现|出現|讨论|討論|介绍|介紹)"#,
+            #"(?:does|do|did|is|are|was|were)(?: not|n[’']t) (?:\w+ )?(?:state|mention|provide|specif|say|contain|include|give|discuss|explain|describe|found|stated|mentioned|provided)"#,
+            #"no (?:mention|information|reference)|not (?:mentioned|stated|provided|specified|found)"#,
+            #"(?:記載|言及|記述|説明|情報|書かれて)(?:は|が|も)?(?:あり|い)ませ|見つかりませ|触れられていませ"#
+        ]
+        // kept: end
+        return patterns.contains { text.range(of: $0, options: [.regularExpression, .caseInsensitive]) != nil }
     }
 
     static func asksAboutProgress(_ text: String) -> Bool {

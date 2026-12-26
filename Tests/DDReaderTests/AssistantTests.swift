@@ -267,6 +267,33 @@ struct AssistantTextTests {
         #expect(AssistantMarkup.visible("<think>想</think>好") == "好")
     }
 
+    /// Formulas a real model wrote, and text that only looks like one.
+    @Test(arguments: [
+        (#"大于 5.1$\sigma$ 的显著性"#, "大于 5.1σ 的显著性"),
+        (#"$\mathcal{M}$ 差不多是 $\simeq 30M_\odot$ 喵"#, "M 差不多是 ≃ 30M⊙ 喵"),
+        (#"$1.0 \times 10^{-21}$，$70 M_{\odot}$"#, "1.0 × 10⁻²¹，70 M⊙"),
+        (#"$\text{covlosst} \le \sum_i a_i = 1$"#, "covlosst ≤ ∑ᵢ aᵢ = 1"),
+        (#"这个$p_{gen}$，$n-1$ 和 \(x_{2}\)"#, "这个p_gen，n-1 和 x₂"),
+        (#"$$E=mc^2$$ 和 $\frac{a+b}{2}$，$\sqrt{x}$"#, "E=mc² 和 (a+b)/2，√x"),
+        ("从 $5 涨到 $6，US$3 和 HK$20", "从 $5 涨到 $6，US$3 和 HK$20"),
+        ("`$HOME/$x$` 和 $HOME/$USER", "`$HOME/$x$` 和 $HOME/$USER"),
+        (#"C:\alpha 不变"#, #"C:\alpha 不变"#)
+    ])
+    func formulasAreShownAsText(_ written: String, _ shown: String) {
+        #expect(PlainMath.plain(written) == shown)
+        #expect(AssistantMarkup.visible(written) == shown)
+    }
+
+    @Test func sayingThatSomethingIsMissingIsNoticed() {
+        for reply in ["原文没有提到训练时使用的优化器。", "原文没有提供具体数值。", "The provided text does not state what limits it.",
+                      "The text doesn’t explicitly mention it.", "本文には記載がありません。", "原文沒有說明。"] {
+            #expect(AssistantSession.saysNotThere(reply), "\(reply)")
+        }
+        for reply in ["信噪比是 24 [[p1]]。", "中子星没有足够的质量 [[p3]]。", "The loss is not uniform [[p4]]."] {
+            #expect(!AssistantSession.saysNotThere(reply), "\(reply)")
+        }
+    }
+
     @Test @MainActor func aMarkSaysWhatItLeadsTo() {
         let names = ["1a2b3c4d": PageItemKind.sticky.title]
         let reply = AssistantStyle.reply("见 [[n:1a2b3c4d]] 和 [[n:5e6f7a8b]]", pageCount: 3) { names[$0] }
@@ -384,6 +411,48 @@ struct AssistantSessionTests {
         #expect(bench.reply?.text == "快了一倍 [[p3]]")
         #expect(bench.reply?.steps.first?.contains("搜了全书") == true)
         #expect(json(bench.lines.bodies[1]).contains("twice as fast"))
+    }
+
+    @Test func itSearchesBeforeItSaysTheBookIsSilent() async throws {
+        let bench = Bench([says("原文没有提到花园长得多快。"), calls("search_book", ["query": "garden"]), says("快了一倍 [[p3]]")])
+        try await bench.ask("花园长得多快？")
+        #expect(bench.reply?.text == "快了一倍 [[p3]]")
+        #expect(bench.lines.bodies.count == 3)
+        #expect(json(bench.lines.bodies[1]).contains("search_book 搜全书"))
+        #expect(bench.session.messages.count == 2, "the reader sees one question and one answer")
+
+        // Sent to look once, not again and again.
+        let silent = Bench([says("The text does not state it."), calls("search_book", ["query": "zebra"]), says("The book does not mention it.")])
+        try await silent.ask("Any zebras?")
+        #expect(silent.reply?.text == "The book does not mention it.")
+        #expect(silent.lines.bodies.count == 3)
+        let stubborn = Bench([says("原文没有提到。"), says("书里没有提到。")])
+        try await stubborn.ask("有斑马吗？")
+        #expect(stubborn.reply?.text == "书里没有提到。")
+        #expect(stubborn.lines.bodies.count == 2)
+    }
+
+    @Test func aBookKeptOutIsNotSearched() async throws {
+        let bench = Bench([says("这一页没有提到。")])
+        bench.session.usesBook = false
+        try await bench.ask("有斑马吗？")
+        #expect(bench.reply?.text == "这一页没有提到。")
+        #expect(bench.lines.bodies.count == 1)
+    }
+
+    @Test func aToolCallInBrokenFormIsTriedOnceMore() async throws {
+        let broken = ScriptedLines.Answer(lines: ["data: " + json(["error": ["message": "error parsing tool call: raw='{'"]])])
+        let note: [String: Any] = ["page": 2, "quote": "Alpha controls how fast the model learns", "text": "alpha 是步子大小"]
+        let bench = Bench([broken, calls("propose_notes", ["notes": [note]]), says("放在卡片上了")])
+        try await bench.ask("帮我写条笔记")
+        #expect(bench.action?.state == .proposed)
+        #expect(bench.reply?.problem == nil)
+
+        let twice = Bench([broken, broken])
+        try await twice.ask("帮我写条笔记")
+        #expect(twice.reply?.problem == AIError.brokenCall.message)
+        #expect(twice.reply?.problem?.contains("OpenAI") == false, "the address is not to blame")
+        #expect(twice.lines.bodies.count == 2)
     }
 
     @Test func turnedOffChipsKeepTheBookAndNotesOut() async throws {

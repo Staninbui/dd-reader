@@ -58,10 +58,8 @@ struct ColumnSelection {
 
         /// The place in `words` of the one nearest to `x`.
         func nearest(_ x: CGFloat) -> Int {
-            words.indices.min { a, b in
-                let a = words[a].box, b = words[b].box
-                return max(a.minX - x, x - a.maxX) < max(b.minX - x, x - b.maxX)
-            }!
+            func distance(_ index: Int) -> CGFloat { max(words[index].box.minX - x, x - words[index].box.maxX) }
+            return words.indices.min { distance($0) < distance($1) }!
         }
 
         /// The text from one word to another, one range for each run.
@@ -111,11 +109,12 @@ struct ColumnSelection {
     private static func joined(_ lines: [Line]) -> [Line] {
         var rows: [[Line]] = []
         for line in lines.sorted(by: { $0.box.minX < $1.box.minX }) {
-            let row = rows.firstIndex { row in
+            let row = rows.firstIndex { row -> Bool in
                 let last = row[row.count - 1].box
-                let height = min(last.height, line.box.height), gap = line.box.minX - last.maxX
-                return abs(last.midY - line.box.midY) < height * 0.35 && gap < height * 0.6 &&
-                    gap > -height * 0.8 && line.box.maxX > last.maxX
+                let height = min(last.height, line.box.height)
+                let gap = line.box.minX - last.maxX
+                guard abs(last.midY - line.box.midY) < height * 0.35, line.box.maxX > last.maxX else { return false }
+                return gap < height * 0.6 && gap > height * -0.8
             }
             if let row { rows[row].append(line) } else { rows.append([line]) }
         }
@@ -140,7 +139,10 @@ struct ColumnSelection {
         let height = origin.box.height
         if abs(line.box.height - height) <= height * 0.16 { return true }
         func letters(_ line: Line) -> Int { line.words.reduce(0) { $0 + $1.range.length } }
-        func width(_ line: Line) -> CGFloat { line.words.reduce(0) { $0 + $1.box.width } / CGFloat(letters(line)) }
+        func width(_ line: Line) -> CGFloat {
+            let whole: CGFloat = line.words.reduce(0) { $0 + $1.box.width }
+            return whole / CGFloat(letters(line))
+        }
         let spread = abs(log(width(line) / width(origin)))
         if let own = size(), let other = Self.typeSize(of: line, on: page) {
             // A few letters say little about their usual width.
@@ -223,7 +225,7 @@ struct ColumnSelection {
             asked = true
             return size
         }
-        let kin = lines.filter { line in
+        let kin = lines.filter { line -> Bool in
             let b = line.box
             if b == box { return true }
             let overlap = min(box.maxX, b.maxX) - max(box.minX, b.minX)
@@ -237,12 +239,14 @@ struct ColumnSelection {
         for peer in lines where abs(peer.box.midY - box.midY) < height * 0.5 {
             if peer.box.minX > box.maxX + height { rightEdge = min(rightEdge, peer.box.minX) }
         }
-        let candidates = kin.filter { line in
+        let candidates = kin.filter { line -> Bool in
             let b = line.box
             if b == box { return true }
             // A bar or an accent drawn over a line is not a line of its own.
-            let drawnOver = kin.contains {
-                abs($0.box.midY - b.midY) < height * 0.5 && $0.box.width > b.width && $0.box.minX <= b.minX && $0.box.maxX >= b.maxX
+            let drawnOver = kin.contains { other -> Bool in
+                let o = other.box
+                guard abs(o.midY - b.midY) < height * 0.5, o.width > b.width else { return false }
+                return o.minX <= b.minX && o.maxX >= b.maxX
             }
             return !drawnOver && b.maxX < rightEdge && abs(b.minX - box.minX) < max(3 * height, box.width * 0.15)
         }
