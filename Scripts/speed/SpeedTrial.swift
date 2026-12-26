@@ -79,6 +79,7 @@ enum SpeedTrial {
     private static func write(_ values: [String: Any]) {
         guard let path = environment["DDREADER_SPEED_OUT"] else { return }
         var line = values
+        if environment["DDREADER_SPEED_KIND"] == "3000 words" { line["book"] = "3000 words" }
         line["refresh"] = NSScreen.main?.maximumFramesPerSecond ?? 0
         for (key, value) in line {
             if let number = value as? Double { line[key] = (number * 100).rounded() / 100 }
@@ -113,7 +114,9 @@ enum SpeedTrial {
             looks = stage.screen.looks()
         } while !settled(looks, since: start, before: before) && speedClock() - start < 20_000
         stage.screen.end()
-        var result: [String: Any] = ["what": what, "held": held, "stall": stalls.end()]
+        // Work put off to a moment later blocks the app just the same, so versions are compared by `wait`.
+        let stall = stalls.end()
+        var result: [String: Any] = ["what": what, "held": held, "stall": stall, "wait": max(held, stall)]
         result["every"] = looks.count > 1 ? (looks[looks.count - 1].at - looks[0].at) / Double(looks.count - 1) : 0
         let after = looks.filter { $0.at > start }
         if let first = after.first(where: { $0.hash != before?.hash && $0.ink >= SpeedScreen.inked }) {
@@ -295,14 +298,24 @@ enum SpeedTrial {
                 // The word goes into the word book and to the disk within a second.
                 stalls.begin()
                 await pause(1300)
-                line["stall"] = stalls.end()
-                if let seed = environment["DDREADER_SPEED_KIND"] { line["book"] = seed }
+                let stall = stalls.end()
+                line["stall"] = stall
+                line["wait"] = max(held, stall)
                 write(line)
                 isFirst = false
                 stage.reader.clearQuery()
                 await pause(200)
             }
         }
+        guard environment["DDREADER_SPEED_KIND"] == "3000 words" else { return }
+        // Since 1.8.0 the whole word book is written 20 seconds after the last word.
+        let file = VocabularyStore.defaultStorageURL().path
+        func written() -> Date? { (try? FileManager.default.attributesOfItem(atPath: file))?[.modificationDate] as? Date }
+        let before = written()
+        let stalls = SpeedStalls()
+        stalls.begin()
+        await pause(23_000)
+        write(["what": "word book, later", "kind": "warm", "stall": stalls.end(), "written": written() != before])
     }
 
     /// Ordinary long words, spread over the page.

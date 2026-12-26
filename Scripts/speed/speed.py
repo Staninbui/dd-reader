@@ -17,6 +17,7 @@ What is measured, in milliseconds:
   held   the app answers nothing at all          first  the new page begins to show
   done   the page stands still, or the word is explained
   stall  the longest wait after that, while the app is tidying up
+  wait   the longer of held and stall; compare versions by this one, as one may do later what another does at once
 
 "cold" means that the file was thrown out of memory before the start, so it is read from the disk, and
 the app was just started. The frameworks of macOS stay in memory, so a start right after switching the
@@ -313,6 +314,7 @@ def one_round(session, pdfs, number, quick):
         book = next((pdf for pdf in pdfs if pdf.endswith("pro-git.pdf")), pdfs[0])
         lines = session.start("lookup", book, KIND="3000 words")
         session.keep(lines, pdf=os.path.basename(book))
+        session.keep(session.start("pages", book, KIND="3000 words"), pdf=os.path.basename(book))
     session.fresh()
 
 
@@ -390,13 +392,13 @@ def collect(work, name):
                 continue
             what = line["what"] + (", 3000 words kept" if line.get("book") == "3000 words" else "")
             key = (what, line.get("pdf", ""), line.get("kind", ""))
-            for value in ("held", "first", "done", "stall", "longest", "late", "blank", "work"):
+            for value in ("wait", "held", "first", "done", "stall", "longest", "late", "blank", "work"):
                 if isinstance(line.get(value), (int, float)):
                     groups[key][value].append(line[value])
     return groups, left_out
 
 
-ORDER = ["launch", "open", "part", "jump", "next", "scroll", "show contents", "lookup"]
+ORDER = ["launch", "open", "part", "jump", "next", "scroll", "show contents", "lookup", "word book"]
 
 
 def report(work, names):
@@ -423,7 +425,7 @@ def report(work, names):
             lines.append(f"- {json.dumps(json.load(file), ensure_ascii=False)}")
     lines += ["", "| what | file | kind | value | " + " | ".join(names) + " |", "|---|---|---|---|" + "---|" * len(names)]
     for key in sorted(keys, key=place):
-        for value in ("held", "first", "done", "stall", "longest", "late", "blank", "work"):
+        for value in ("wait", "held", "first", "done", "stall", "longest", "late", "blank", "work"):
             cells = []
             for name in names:
                 numbers = found[name].get(key, {}).get(value, [])
