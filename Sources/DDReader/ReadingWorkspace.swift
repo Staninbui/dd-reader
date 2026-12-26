@@ -53,15 +53,18 @@ final class ReadingWorkspace: NSView {
     /// In the reader view's coordinates. Set by the app.
     var obstacles: (() -> [CGRect])?
     private(set) weak var hud: ReaderHUD?
+    /// What figures, formulas and references look like, shown beside the links to them.
+    private(set) lazy var references = ReferencePreview(workspace: self)
     /// The card or the bar came, went or moved.
     var onFloating: (() -> Void)?
 
     /// What stands over the page and is needed for reading, the most important first: the lookup
-    /// card, unless it is in the sidebar, then the page bar. In the window's coordinates.
+    /// card, unless it is in the sidebar, then the previews and the page bar. In the window's coordinates.
     var floating: [CGRect] {
         guard !isHiddenOrHasHiddenAncestor else { return [] }
         var frames: [CGRect] = []
         if !panel.pinned, !card.isHidden { frames.append(card.frame) }
+        frames += references.frames
         if let hud, !hud.isHidden { frames.append(hud.frame) }
         return frames.map { convert($0, to: nil) }
     }
@@ -225,6 +228,12 @@ final class ReadingWorkspace: NSView {
         addSubview(hud, positioned: .below, relativeTo: cardBackdrop)
         layoutHUD()
     }
+
+    /// Previews lie over the page and its bar, and under the lookup card and the side panels.
+    func addReference(_ view: NSView) { addSubview(view, positioned: .below, relativeTo: cardBackdrop) }
+
+    /// The search bar at the top of the page, when it is open.
+    var referenceInset: CGFloat { searchBar.isOpen ? reader.search.safeTopInset : 0 }
 
     func layoutHUD() {
         defer { onFloating?() }
@@ -490,6 +499,7 @@ final class ReadingWorkspace: NSView {
         )
         reader.search.safeTopInset = searchBar.isOpen ? searchHeight + 20 : 0
         layoutHUD()
+        references.arrange()
         repositionCard()
     }
 
@@ -497,6 +507,7 @@ final class ReadingWorkspace: NSView {
         reader.view.returnMarker?.removeFromSuperview()
         reader.view.clearEmphasis()
         guard !layingOut else { return }
+        references.pageMoved()
         outline.update()
         guard !panel.pinned, !panel.isHidden else { return }
         repositionCard()
@@ -573,7 +584,8 @@ final class ReadingWorkspace: NSView {
             let place = selected ?? fallback
             // Only a card with no room above the selection needs to know what comes next.
             let below = Self.fitsAbove(place, height: height, in: area) ? [] : nextLines(below: place)
-            frame = Self.placement(in: area, anchor: place, height: height, nextLines: below, avoiding: obstacles?() ?? [],
+            frame = Self.placement(in: area, anchor: place, height: height, nextLines: below,
+                                   avoiding: (obstacles?() ?? []) + references.frames.map { $0.offsetBy(dx: -reader.view.frame.minX, dy: 0) },
                                    least: panel.detailed ? 280 : 106)
                 .offsetBy(dx: reader.view.frame.minX, dy: 0)
         }

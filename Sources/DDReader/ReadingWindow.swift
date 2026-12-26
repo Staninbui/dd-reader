@@ -426,6 +426,7 @@ final class ReadingWindow: NSWindow {
                 returnToText()
                 return
             }
+            if !(firstResponder is NSTextView), workspace?.references.closeOne() == true { return }
             if workspace?.searchBar.isOpen == true {
                 if let editor = firstResponder as? NSTextView {
                     if workspace?.searchBar.isEditing(editor) == true {
@@ -445,6 +446,7 @@ final class ReadingWindow: NSWindow {
                 returnToText()
                 return
             }
+            if !(firstResponder is NSTextView), workspace?.references.closeOne(pinnedToo: true) == true { return }
         }
         if event.type == .keyDown, event.keyCode == 48, let reader, reader.formSession != nil, reader.formEditor == nil,
            event.modifierFlags.intersection([.command, .control, .option]).isEmpty,
@@ -454,6 +456,11 @@ final class ReadingWindow: NSWindow {
         }
         if event.type == .scrollWheel && lookup.active { cancelLookup() }
         if event.type == .mouseMoved || event.type == .flagsChanged { hover(event) }
+        if event.type == .mouseMoved, !lookup.active {
+            workspace?.references.pointerMoved(to: event.locationInWindow, over: contentView?.hitTest(event.locationInWindow),
+                                               flags: event.modifierFlags)
+        }
+        if event.type == .leftMouseDown { workspace?.references.pressed(at: event.locationInWindow) }
         guard let reader, [.leftMouseDown, .leftMouseDragged, .leftMouseUp].contains(event.type) else {
             super.sendEvent(event)
             return
