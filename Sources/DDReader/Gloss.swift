@@ -12,7 +12,7 @@ enum Gloss {
     }
 
     private static let longest = 160
-    private static let leadingMarks = #"^(?:\d{1,2}[.)]?\s+|[①-⑳]\s*|\[[^\]]{1,80}\]\s*|\([^)]{1,80}\)\s+)+"#
+    private static let leadingMarks = #"^(?:\d{1,2}[.)]?\s+|[①-⑳]\s*|〘[^〙]{1,20}〙\s*|\[[^\]]{1,80}\]\s*|\([^)]{1,80}\)\s+)+"#
     private static let partsOfSpeech = DefinitionLayout.partsOfSpeech.sorted { $0.count > $1.count }
         .map(NSRegularExpression.escapedPattern(for:)).joined(separator: "|")
 
@@ -28,7 +28,15 @@ enum Gloss {
     /// A pronunciation, with at most a few letters of inflection before it: “| 英 ˈnet | ” or “複〜s | -s | ”.
     private static let bars = #"^[^|\n]{0,20}\|[^|\n]{1,80}\|\s*"#
     /// “ 2 ” before a meaning in Chinese or Japanese.
-    private static let wideNumbers = #"(?:^|\s)\d{1,2}\s+(?=[(（\[［〔]|[CU](?=[\s,(（\p{Han}\p{Hiragana}\p{Katakana}])|[\p{Han}\p{Hiragana}\p{Katakana}])"#
+    private static let wideNumbers = #"(?:^\s*[CU]\s?|^|\s)\d{1,2}\s+(?=[(（\[［〔〘]|[CU](?=[\s,(（\p{Han}\p{Hiragana}\p{Katakana}])|[\p{Han}\p{Hiragana}\p{Katakana}])"#
+    /// 大辞林 on a loan word: “スループット 4【throughput】 入力から …”, an accent and the spelling after the word.
+    private static let loanHead = #"^([\p{Katakana}ー・]{2,})\s*\d{0,2}\s*(?:【[^】]*】|[A-Za-z][A-Za-z '-]*)\s*(?=\S)"#
+    /// “ずしょ づ―【図書】”: an old spelling and the characters, both known already.
+    private static let kanaHead = #"^\p{Hiragana}+[ 　]+[\p{Hiragana}―‐・]*\s*【[^】]*】\s*"#
+    /// “〈子項目〉図書頭…” and “〈親項目〉フレーム” point to other entries.
+    private static let otherEntries = #"\s*〈[子親]項目〉.*$"#
+    /// “more ～; most ～/” and “は比較なし” say how an adverb is compared, not what it means.
+    private static let comparison = #"^(?:(?:more|most)\s*[～~〜]\s*[;,/；，]?\s*|[\s,，、\d]*は(?:また)?比較なし\s*[)）]?\s*)+"#
     private static let tones = "āáǎàēéěèīíǐìōóǒòūúǔùǖǘǚǜ"
 
     static func short(_ entry: String) -> Short {
@@ -66,7 +74,13 @@ enum Gloss {
         case "zh-Hans", "zh-Hant": return !kana && scalars.contains { $0.properties.isIdeographic }
         case "ja": return kana
         case "ko": return scalars.contains(where: LanguageDetector.isHangul)
-        default: return LanguageDetector.detect(String(definition.prefix(300))) == ReadingLanguage.named(target).code
+        default:
+            // An English entry with its Chinese or Japanese in between still counts as English to the detector.
+            let start = String(definition.prefix(300))
+            guard !start.unicodeScalars.contains(where: {
+                $0.properties.isIdeographic || LanguageDetector.isKana($0) || LanguageDetector.isHangul($0)
+            }) else { return false }
+            return LanguageDetector.detect(start) == ReadingLanguage.named(target).code
         }
     }
 
@@ -115,6 +129,8 @@ enum Gloss {
                 } else if item.kind == .plain {
                     // “| 英 ˈnet | n. (plural nets) 1 網 …” and “名詞複〜s | -s | 1 ネットワーク …”
                     if rest.hasPrefix("|") { rest = without(bars, in: rest) }
+                    rest = rest.replacingOccurrences(of: loanHead, with: "$1 ", options: .regularExpression)
+                    rest = without(kanaHead, in: rest)
                     // “[计] 吞吐量” in ECDICT names a field and says nothing about the part of speech above it.
                     if rest.range(of: #"^\[\p{Han}{1,3}\]"#, options: .regularExpression) != nil { part = "" }
                     if let hit = rest.range(of: shortParts, options: .regularExpression) {
@@ -154,6 +170,7 @@ enum Gloss {
             text = String(text[marks.upperBound...])
         }
         if let example = text.range(of: #": |[▸▶►‣]"#, options: .regularExpression) { text = String(text[..<example.lowerBound]) }
+        text = without(otherEntries, in: without(comparison, in: text))
         if text.unicodeScalars.contains(where: { $0.properties.isIdeographic }) {
             // [可數名詞，可以用a/an/one修飾 …], a countable C, and the pinyin after the Chinese.
             text = without(#"\s*[\[［〔][^\]］〕]*(?:名詞|名词|動詞|动词)[^\]］〕]*(?:[\]］〕]|$)"#, in: text)

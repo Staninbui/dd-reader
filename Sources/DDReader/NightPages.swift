@@ -140,6 +140,8 @@ extension ReadingView {
         effectiveAppearance.performAsCurrentDrawingAppearance {
             self.backgroundColor = dim ? PageLight.canvas : Theme.canvas
         }
+        // The shadow around a page would come out as a bright rim.
+        if pageShadowsEnabled == dim { pageShadowsEnabled = !dim }
         if let scroller = pageScroller {
             // Left alone until the reader first dims a page.
             if dim, scroller.contentFilters.isEmpty {

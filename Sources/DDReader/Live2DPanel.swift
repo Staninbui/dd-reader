@@ -576,11 +576,13 @@ final class Live2DPanelController: NSWindowController, NSWindowDelegate {
         guard let window else { return }
         if window.frame.origin == origin {
             glideTarget = nil
+            bubble.follow()
         } else if glides, followTimer != nil, !pixelStage.reducesMotion() {
             glideTarget = origin
         } else {
             glideTarget = nil
             shift(window, to: origin)
+            bubble.follow()
         }
     }
 
@@ -599,6 +601,8 @@ final class Live2DPanelController: NSWindowController, NSWindowDelegate {
         guard hypot(dx, dy) > 2 else {
             glideTarget = nil
             shift(window, to: target)
+            // From here its place can be another one.
+            bubble.follow()
             return
         }
         shift(window, to: CGPoint(x: from.x + dx * 0.35, y: from.y + dy * 0.35))

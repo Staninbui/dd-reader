@@ -495,14 +495,23 @@ final class CompanionBubble: NSObject, NSTextFieldDelegate {
         let place = Self.placed(size, tip: tip, screen: screen, avoiding: avoiding(),
                                 keeping: panel.parent == nil ? nil : balloon.tail)
         balloon.tail = place.tail
+        // She looks around after each move of the balloon, and the balloon after each of hers. They
+        // stop once nothing moves.
+        let settled = panel.parent != nil && panel.isVisible && Self.isSame(panel.frame, place.frame)
         if panel.parent == nil { parent.addChildWindow(panel, ordered: .above) }
         panel.setFrame(place.frame, display: true)
         panel.orderFront(nil)
-        onPlaced?()
+        if !settled { onPlaced?() }
+    }
+
+    /// A window may round what it is given, so less than a point is no move.
+    nonisolated static func isSame(_ a: CGRect, _ b: CGRect) -> Bool {
+        abs(a.minX - b.minX) < 1 && abs(a.minY - b.minY) < 1 && abs(a.width - b.width) < 1 && abs(a.height - b.height) < 1
     }
 
     /// The balloon stands to the left of her head, or to the right when only that side is free.
-    /// `keeping` is the side it is on now: it does not swap sides without need.
+    /// `keeping` is the side it is on now: it does not swap sides without need. When something is in
+    /// the way on both sides it goes higher, lower or further off, until it covers nothing.
     nonisolated static func placed(_ size: CGSize, tip: CGPoint, screen: CGRect, avoiding: [CGRect],
                                    keeping: ComicBubbleView.Tail?) -> (frame: CGRect, tail: ComicBubbleView.Tail) {
         func frame(_ tail: ComicBubbleView.Tail) -> CGRect {
@@ -513,8 +522,30 @@ final class CompanionBubble: NSObject, NSTextFieldDelegate {
         if frame(.right).minX >= screen.minX + 4 { sides.append(.right) }
         if frame(.left).maxX <= screen.maxX - 4 { sides.append(.left) }
         if let keeping, sides.contains(keeping) { sides = [keeping] + sides.filter { $0 != keeping } }
-        let free = sides.first { side in !avoiding.contains { $0.intersects(frame(side)) } }
-        let tail = free ?? sides.first ?? .left
+        func isFree(_ frame: CGRect) -> Bool { !avoiding.contains { $0.intersects(frame) } }
+        if let side = sides.first(where: { isFree(frame($0)) }) { return (frame(side), side) }
+        let gap = CompanionPlacement.gap
+        let heights: [CGFloat] = avoiding.flatMap { block -> [CGFloat] in [block.maxY + gap, block.minY - gap - size.height] }
+        let beside: [CGFloat] = avoiding.flatMap { block -> [CGFloat] in [block.minX - gap - size.width, block.maxX + gap] }
+        var best: (frame: CGRect, tail: ComicBubbleView.Tail, cost: CGFloat)?
+        for side in sides {
+            let usual = frame(side)
+            let room = screen == .infinite ? screen : screen.insetBy(dx: 4, dy: 4).union(usual)
+            // Away from her head to one side only when no height is free.
+            for (xs, ys) in [([usual.minX], heights), (beside, [usual.minY] + heights)] where best == nil {
+                for x in xs {
+                    for y in ys {
+                        let moved = CGRect(x: x, y: y, width: size.width, height: size.height)
+                        guard room == .infinite || room.contains(moved), isFree(moved) else { continue }
+                        // Lower down it hides some of her, so higher is better even when it is a longer way.
+                        let cost: CGFloat = abs(x - usual.minX) + (y > usual.minY ? y - usual.minY : 3 * (usual.minY - y))
+                        if cost < (best?.cost ?? .infinity) { best = (moved, side, cost) }
+                    }
+                }
+            }
+        }
+        if let best { return (best.frame, best.tail) }
+        let tail = sides.first ?? .left
         return (frame(tail), tail)
     }
 

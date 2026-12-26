@@ -512,13 +512,16 @@ extension Reader {
 
 /// A small popover beside the item with a plain text field. ⌘↩, Esc or a click elsewhere saves.
 @MainActor
-final class PageItemEditor: NSObject, NSPopoverDelegate {
+final class PageItemEditor: NSObject, NSPopoverDelegate, NSTextViewDelegate {
     let itemID: UUID
     let kind: PageItemKind
     let textView = NoteTextView()
     private let popover = NSPopover()
     private weak var reader: Reader?
     private var finished = false
+    /// Typing is taken back in here alone. The window's own list would keep the steps after the text
+    /// view is gone, and undoing one of them then crashes. What was written is one step there.
+    private let typing = UndoManager()
 
     init(item: PageItem, reader: Reader) {
         itemID = item.id
@@ -528,6 +531,7 @@ final class PageItemEditor: NSObject, NSPopoverDelegate {
         textView.string = item.text
         textView.isRichText = false
         textView.allowsUndo = true
+        textView.delegate = self
         textView.font = NSFont.systemFont(ofSize: 13)
         textView.textContainerInset = NSSize(width: 2, height: 4)
         textView.frame = NSRect(x: 0, y: 0, width: 260, height: 110)
@@ -595,6 +599,8 @@ final class PageItemEditor: NSObject, NSPopoverDelegate {
     func popoverDidClose(_ notification: Notification) {
         finish()
     }
+
+    func undoManager(for view: NSTextView) -> UndoManager? { typing }
 }
 
 // MARK: - Menus

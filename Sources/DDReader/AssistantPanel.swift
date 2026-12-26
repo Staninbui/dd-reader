@@ -370,7 +370,7 @@ final class AssistantPanel: NSView {
         if session.busy {
             let row = liveRow ?? AssistantLiveRow()
             liveRow = row
-            row.show(text: session.draft, activity: session.activity, pageCount: pageCount)
+            row.show(text: session.draft, activity: session.activity, pageCount: pageCount) { [session] in session.noteTitle($0) }
             insert(row, at: stack.arrangedSubviews.count)
         } else {
             liveRow = nil
@@ -385,7 +385,9 @@ final class AssistantPanel: NSView {
 
     private func showStreaming() {
         let follow = isAtBottom
-        liveRow?.show(text: session.draft, activity: session.activity, pageCount: session.host?.book?.pageCount ?? 0)
+        liveRow?.show(text: session.draft, activity: session.activity, pageCount: session.host?.book?.pageCount ?? 0) { [session] in
+            session.noteTitle($0)
+        }
         if follow { scrollToBottom() }
     }
 
@@ -460,7 +462,7 @@ final class AssistantPanel: NSView {
         if !message.steps.isEmpty { rows.append(AssistantStyle.label(message.steps.joined(separator: " · "))) }
         if !message.text.isEmpty {
             let text = FlowTextView.make(label: tr("DD助手说"))
-            text.show(AssistantStyle.reply(message.text, pageCount: pageCount))
+            text.show(AssistantStyle.reply(message.text, pageCount: pageCount) { [session] in session.noteTitle($0) })
             text.onMark = { [weak self] mark in self?.follow(mark, from: id) }
             rows.append(text)
         }
@@ -1153,9 +1155,9 @@ private final class AssistantLiveRow: NSStackView {
 
     required init?(coder: NSCoder) { fatalError("Programmatic view") }
 
-    func show(text words: String, activity: String, pageCount: Int) {
+    func show(text words: String, activity: String, pageCount: Int, noteTitle: (String) -> String?) {
         text.isHidden = words.isEmpty
-        text.show(AssistantStyle.reply(words, pageCount: pageCount))
+        text.show(AssistantStyle.reply(words, pageCount: pageCount, noteTitle: noteTitle))
         status.stringValue = words.isEmpty ? activity : ""
         status.isHidden = !words.isEmpty
     }

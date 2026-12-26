@@ -102,7 +102,8 @@ enum AssistantStyle {
     static let body = NSFont.systemFont(ofSize: 13)
     static let small = NSFont.systemFont(ofSize: 11)
 
-    static func reply(_ text: String, pageCount: Int) -> NSAttributedString {
+    /// `noteTitle` names what a note's number stands for when that is no ordinary note.
+    static func reply(_ text: String, pageCount: Int, noteTitle: (String) -> String? = { _ in nil }) -> NSAttributedString {
         let out = NSMutableAttributedString()
         let lines = AssistantMarkup.lines(text)
         for (index, line) in lines.enumerated() {
@@ -125,14 +126,14 @@ enum AssistantStyle {
             }
             let base: [NSAttributedString.Key: Any] = [.font: font, .foregroundColor: NSColor.labelColor, .paragraphStyle: style]
             out.append(NSAttributedString(string: lead, attributes: base))
-            for span in line.spans { out.append(piece(span, base: base, pageCount: pageCount)) }
+            for span in line.spans { out.append(piece(span, base: base, pageCount: pageCount, noteTitle: noteTitle)) }
             if index < lines.count - 1 { out.append(NSAttributedString(string: "\n", attributes: base)) }
         }
         return out
     }
 
     private static func piece(_ span: AssistantMarkup.Span, base: [NSAttributedString.Key: Any],
-                              pageCount: Int) -> NSAttributedString {
+                              pageCount: Int, noteTitle: (String) -> String?) -> NSAttributedString {
         var style = base
         switch span {
         case let .text(value):
@@ -152,7 +153,7 @@ enum AssistantStyle {
             }
             return mark(.page(number), tr("第 \(number) 页"), style)
         case let .note(id):
-            return mark(.note(id), tr("你的笔记"), style)
+            return mark(.note(id), noteTitle(id) ?? tr("你的笔记"), style)
         }
     }
 

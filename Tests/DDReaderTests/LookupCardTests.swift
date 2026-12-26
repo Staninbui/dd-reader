@@ -405,7 +405,22 @@ struct LookupCardTests {
         #expect(japanese.lines == ["名詞  (テレビ・ラジオの)ネットワーク, 放送網", "名詞  網状組織"])
     }
 
+    /// What a Japanese reader gets from 英和 and 大辞林. Written after what the card showed on a Mac.
+    @Test func theShortDefinitionLeavesOutTheMarksOfJapaneseDictionaries() {
+        let adverb = Gloss.short("sub・stan・tial・ly | səbstǽnʃəli | 副詞more ～; most ～/ 2 は比較なし 1 かなり, 相当に ▸ substantially higher 2 実質的に.")
+        #expect(adverb.lines == ["副詞  かなり, 相当に", "副詞  実質的に"])
+        let noun = Gloss.short("gra・di・ent | ɡréɪdiənt | 名詞C1 〘主に英〙 (道路・線路などの)傾斜(の角度), 勾配. 2 〘理〙 (気温・気圧などの)勾配")
+        #expect(noun.lines == ["名詞  (道路・線路などの)傾斜(の角度), 勾配", "名詞  (気温・気圧などの)勾配"])
+        let loan = Gloss.short("スループット 4【throughput】 入力から出力までを含めたシステムの総合的な処理能力。")
+        #expect(loan.lines == ["スループット 入力から出力までを含めたシステムの総合的な処理能力。"])
+        let frame = Gloss.short("フレームワーク 5【framework】 ①骨組み。骨格。枠組み。 ② 体制。組織。〈親項目〉フレーム")
+        #expect(frame.lines == ["骨組み。骨格。枠組み。", "体制。組織。"])
+        #expect(Gloss.short("ずしょ づ―【図書】 → としょ(図書)〈子項目〉図書頭図書寮").lines == ["→ としょ(図書)"])
+    }
+
     @Test nonisolated func anEntryExplainsOnlyInItsOwnLanguage() {
+        // A bilingual entry is read as English by the detector, and says nothing in English.
+        #expect(!Gloss.explains("throughput noun (of a machine or system) 吞吐量 the throughput of the machine", in: "en"))
         #expect(Gloss.explains("throughput noun 吞吐量", in: "zh-Hans"))
         #expect(!Gloss.explains("throughput noun the amount of material", in: "zh-Hans"))
         #expect(!Gloss.explains("throughput 名詞 処理量のこと", in: "zh-Hans"))

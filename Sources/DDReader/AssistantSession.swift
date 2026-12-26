@@ -690,6 +690,9 @@ final class AssistantSession {
         return host?.noteRefs().first { $0.shortID == String(wanted.prefix(8)) }
     }
 
+    /// 便签 or 文本框 for a mark in a reply that leads to one, nil for a note.
+    func noteTitle(_ short: String) -> String? { note(short)?.kind?.title }
+
     // MARK: Carrying out what the model asks
 
     private func step(_ text: String) {

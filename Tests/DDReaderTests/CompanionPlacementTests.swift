@@ -68,7 +68,35 @@ struct CompanionPlacementTests {
         let step = CompanionPlacement.offset(parts: [her], obstacles: [card.offsetBy(dx: 0, dy: -20), wide], area: small)
         #expect(!moved(her, step).intersects(card.offsetBy(dx: 0, dy: -20)))
         // Nothing helps at all: she stays.
-        #expect(CompanionPlacement.offset(parts: [her], obstacles: [small], area: small) == .zero)
+        #expect(CompanionPlacement.offset(parts: [her], obstacles: [small], area: small, screen: small) == .zero)
+    }
+
+    /// 700 wide, with a long line in her balloon: both together fit nowhere beside the card.
+    @Test func whenHerBalloonIsTooTallSheClearsTheCardAlone() {
+        let window = CGRect(x: 100, y: 60, width: 700, height: 820), screen = CGRect(x: 0, y: 0, width: 1470, height: 920)
+        let her = CGRect(x: 568, y: 84, width: 208, height: 312)
+        let balloon = CGRect(x: 400, y: 350, width: 240, height: 420)
+        let card = CGRect(x: 300, y: 220, width: 360, height: 200), wide = CGRect(x: 260, y: 74, width: 380, height: 32)
+        let step = CompanionPlacement.offset(parts: [her, balloon], obstacles: [card, wide], area: window, screen: screen)
+        let now = moved(her, step)
+        #expect(!now.intersects(card) && !now.intersects(wide) && window.contains(now))
+        // The balloon then finds a place of its own.
+        let tip = CGPoint(x: now.minX + 60, y: now.maxY - 40)
+        let placed = CompanionBubble.placed(balloon.size, tip: tip, screen: screen, avoiding: [card, wide], keeping: nil)
+        #expect(!placed.frame.intersects(card) && screen.contains(placed.frame))
+    }
+
+    /// 520 wide, with a long answer in the card: no room for her beside, above or below it.
+    @Test func withNoRoomInTheWindowSheStepsOutOfIt() {
+        let window = CGRect(x: 100, y: 60, width: 520, height: 820), screen = CGRect(x: 0, y: 0, width: 1470, height: 920)
+        let her = CGRect(x: 300, y: 300, width: 208, height: 312)
+        let card = CGRect(x: 180, y: 200, width: 360, height: 470), wide = CGRect(x: 170, y: 74, width: 380, height: 32)
+        let step = CompanionPlacement.offset(parts: [her], obstacles: [card, wide], area: window, screen: screen)
+        let now = moved(her, step)
+        #expect(!now.intersects(card) && screen.contains(now))
+        // The answer closes: there is room again, and she is back at her own place.
+        let small = CGRect(x: 180, y: 650, width: 360, height: 90)
+        #expect(CompanionPlacement.offset(parts: [her], obstacles: [small, wide], area: window, screen: screen, current: step) == .zero)
     }
 
     @Test func theBalloonTakesTheFreeSide() {
@@ -80,9 +108,14 @@ struct CompanionPlacementTests {
         let card = CGRect(x: 380, y: 280, width: 360, height: 200)
         let right = CompanionBubble.placed(size, tip: tip, screen: screen, avoiding: [card.offsetBy(dx: -60, dy: 0)], keeping: nil)
         #expect(right.tail == .left && right.frame.minX == tip.x - 4)
-        // Both sides taken: the usual one, and she moves instead.
-        let both = CompanionBubble.placed(size, tip: tip, screen: screen, avoiding: [CGRect(x: 380, y: 280, width: 700, height: 200)], keeping: nil)
-        #expect(both.tail == .right)
+        // Both sides taken: the usual one, higher up.
+        let long = CGRect(x: 380, y: 280, width: 700, height: 200)
+        let both = CompanionBubble.placed(size, tip: tip, screen: screen, avoiding: [long], keeping: nil)
+        #expect(both.tail == .right && both.frame.minY == long.maxY + CompanionPlacement.gap)
+        // No room above: lower down. Nowhere at all: where it always is.
+        let tall = CGRect(x: 380, y: 280, width: 700, height: 600)
+        #expect(CompanionBubble.placed(size, tip: tip, screen: screen, avoiding: [tall], keeping: nil).frame.maxY == tall.minY - CompanionPlacement.gap)
+        #expect(CompanionBubble.placed(size, tip: tip, screen: screen, avoiding: [screen], keeping: nil).frame == left.frame)
         // While it is up it does not change sides as long as its own is free.
         #expect(CompanionBubble.placed(size, tip: tip, screen: screen, avoiding: [], keeping: .left).tail == .left)
         // At the screen's edges there is only one side.

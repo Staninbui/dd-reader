@@ -267,6 +267,13 @@ struct AssistantTextTests {
         #expect(AssistantMarkup.visible("<think>想</think>好") == "好")
     }
 
+    @Test @MainActor func aMarkSaysWhatItLeadsTo() {
+        let names = ["1a2b3c4d": PageItemKind.sticky.title]
+        let reply = AssistantStyle.reply("见 [[n:1a2b3c4d]] 和 [[n:5e6f7a8b]]", pageCount: 3) { names[$0] }
+        let words = reply.string.filter { !"\u{2060}\u{200B}\u{202F}".contains($0) }
+        #expect(words == "见 便签 和 你的笔记")
+    }
+
     @Test @MainActor func aPageMarkIsNeverSplitOverTwoLines() {
         let reply = AssistantStyle.reply("原文是 “double-click any word on this page.” [[p1]]，见 [[n:1a2b3c4d]]", pageCount: 200)
         for width in stride(from: 90, through: 420, by: 3) {
