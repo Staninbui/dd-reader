@@ -204,6 +204,8 @@ final class Live2DPanelController: NSWindowController, NSWindowDelegate {
     private var lastExchange: CompanionExchange?
     /// Takes the reader's question and her answer to DD助手. Set by the app.
     var onAskAssistant: ((CompanionExchange) -> Void)?
+    /// Asks the reader to allow a cloud service. True when it is allowed now. Set by the app.
+    var onAskConsent: (() -> Bool)?
     /// The book and its notes, for saving what she said. Set by the app.
     weak var reader: Reader? {
         didSet { reader?.noteSaved = { [weak self] in self?.noteSaved() } }
@@ -1063,10 +1065,10 @@ final class Live2DPanelController: NSWindowController, NSWindowDelegate {
                    emptyQuestion: aboutSelection && hasSelection ? Self.selectionQuestion : nil)
     }
 
-    /// What 问精灵 asks when the reader just presses Enter.
+    /// What 带去问读书精灵 asks when the reader just presses Enter.
     static var selectionQuestion: String { tr("选中的这段在讲什么？") }
 
-    /// From 问精灵 in the lookup bar: talk about the selected text.
+    /// From the menu of 问 AI in the lookup card: talk about the selected text.
     func askAboutSelection() {
         talk(aboutSelection: true)
     }
@@ -1364,6 +1366,8 @@ final class Live2DPanelController: NSWindowController, NSWindowDelegate {
         }
         noted = CompanionLearning.fact(in: text).flatMap { memory.learn($0) }.map { [$0] } ?? []
         if CompanionLearning.isQuestion(text) { topic = CompanionLearning.topic(of: text) }
+        // Asked once for all of the AI, and never when she speaks up by herself.
+        if waitsForConsent { _ = onAskConsent?() }
         respond(userLine: text, nudge: nil)
     }
 
@@ -1377,18 +1381,24 @@ final class Live2DPanelController: NSWindowController, NSWindowDelegate {
         case unavailable(String)
     }
 
-    /// The same AI service as AI explanations. A cloud service also needs its own
-    /// online switch, because chatting sends the page.
+    /// A cloud service and its key are there, and only the reader's yes is missing.
+    private var waitsForConsent: Bool {
+        guard let endpoint = aiSettings.endpoint, !AIEndpoint.isLocal(endpoint), !online.allows(.companion) else { return false }
+        return keys.hasKey(account: AIEndpoint.keyAccount(for: endpoint))
+    }
+
+    /// The same AI service as 问 AI. A cloud service also needs the reader's yes, because
+    /// chatting sends the page.
     private func brain() -> Brain {
         guard let endpoint = aiSettings.endpoint, let model = aiSettings.settings?.model else {
-            return .unavailable(tr("我还不能聊天哦。在「DD Reader › AI 解释设置」里配一个模型就好，本机的 Ollama 也可以。"))
+            return .unavailable(tr("我还不能聊天哦。在「DD Reader › AI 设置」里配一个模型就好，本机的 Ollama 也可以。"))
         }
         if AIEndpoint.isLocal(endpoint) { return .ready(endpoint: endpoint, model: model, key: nil) }
-        guard online.isEnabled(.readingCompanion) else {
-            return .unavailable(tr("要用云端模型和我聊天，先在「DD Reader › 联网功能」里打开「\(OnlineFeature.readingCompanion.title)」。"))
+        guard online.allows(.companion) else {
+            return .unavailable(tr("要用云端模型和我聊天，先在「DD Reader › 联网功能」里打开「\(OnlineFeature.ai.title)」。"))
         }
         guard let key = try? keys.loadKey(account: AIEndpoint.keyAccount(for: endpoint)), !key.isEmpty else {
-            return .unavailable(tr("云端服务还没有 API key，在「AI 解释设置」里填一下吧。"))
+            return .unavailable(tr("云端服务还没有 API key，在「AI 设置」里填一下吧。"))
         }
         return .ready(endpoint: endpoint, model: model, key: key)
     }

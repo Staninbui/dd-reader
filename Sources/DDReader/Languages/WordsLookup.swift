@@ -131,11 +131,6 @@ extension LanguageTable {
         en Show only the answer
         ja 訳または語釈だけを表示
 
-        完整词条、改选区、重新翻译和 AI 解释
-        繁 完整詞條、調整選取範圍、重新翻譯和 AI 解釋
-        en The whole entry, the edges of the selection, translating again and AI Explanation
-        ja 項目の全文、選択範囲の調整、再翻訳、AI解説
-
         正在查词…
         繁 正在查詞…
         en Looking it up…
@@ -231,16 +226,6 @@ extension LanguageTable {
         en Note
         ja メモ
 
-        问精灵⟦按钮⟧
-        繁 問精靈
-        en Companion
-        ja マスコット
-
-        问DD助手⟦按钮⟧
-        繁 問DD助手
-        en Assistant
-        ja アシスタント
-
         固定到右侧栏
         繁 固定到右側邊欄
         en Pin to Right Sidebar
@@ -295,26 +280,6 @@ extension LanguageTable {
         繁 摘錄或寫下想法 ⇧⌘N
         en Keep the excerpt or write a thought ⇧⌘N
         ja 抜き書きや考えをメモ ⇧⌘N
-
-        把选中的文字带去问读书精灵
-        繁 把選取的文字帶去問讀書精靈
-        en Ask the companion about the selected text
-        ja 選択したテキストについてマスコットに聞く
-
-        问精灵
-        繁 問精靈
-        en Ask Companion
-        ja マスコットに聞く
-
-        带着选中的文字打开DD助手
-        繁 帶著選取的文字開啟DD助手
-        en Open DD Assistant with the selected text
-        ja 選択したテキストを持ってDDアシスタントを開く
-
-        问DD助手
-        繁 問DD助手
-        en Ask DD Assistant
-        ja DDアシスタントに聞く
 
         逐词调整范围
         繁 逐詞調整範圍
@@ -661,11 +626,6 @@ extension LanguageTable {
         en Gives the selected text and a little around it (about {0} characters) to the model on this Mac. Nothing leaves this Mac, and it's free.
         ja 選択したテキストと前後の原文（約{0}文字）をこのMacのモデルに渡します。外部には送信せず、料金もかかりません。
 
-        点「AI 解释」后，会把选中文字和同页前后少量原文（共约 {0} 字）发送到 {1}，按服务商价格计费。不会发送文件名、路径、笔记或其他页面。
-        繁 點「AI 解釋」後，會把選取文字和同頁前後少量原文（共約 {0} 字）傳送到 {1}，按服務商價格計費。不會傳送檔案名、路徑、筆記或其他頁面。
-        en Clicking AI Explanation sends the selected text and a little around it on the same page (about {0} characters in all) to {1}, at the service's price. File names, paths, notes and other pages are never sent.
-        ja 「AI解説」をクリックすると、選択したテキストと同じページの前後の原文（合計約{0}文字）を{1}に送信し、サービスの料金がかかります。ファイル名、パス、メモ、ほかのページは送信しません。
-
         本机模型正在生成…第一次使用时要先把模型载入内存，可能要等几十秒。
         繁 這部 Mac 的模型正在產生…第一次使用時要先把模型載入記憶體，可能要等幾十秒。
         en The model on this Mac is writing… The first time, it has to be loaded into memory, which can take a while.
@@ -706,11 +666,6 @@ extension LanguageTable {
         en This Mac · {0}
         ja このMac · {0}
 
-        还没有设置 AI 服务。打开「AI 解释设置」选本机模型，或填写云端服务和 API key。
-        繁 還沒有設定 AI 服務。開啟「AI 解釋設定」選這部 Mac 的模型，或填寫雲端服務和 API key。
-        en No AI service is set up yet. Open AI Explanation Settings to pick a model on this Mac, or enter a cloud service and an API key.
-        ja AIサービスがまだ設定されていません。「AI解説の設定」を開いて、このMacのモデルを選ぶか、クラウドサービスとAPIキーを入力してください。
-
         服务地址不对。示例：https://api.openai.com/v1 或 http://localhost:11434/v1。
         繁 服務地址不對。範例：https://api.openai.com/v1 或 http://localhost:11434/v1。
         en The service address isn't right. Examples: https://api.openai.com/v1 or http://localhost:11434/v1.
@@ -725,16 +680,6 @@ extension LanguageTable {
         繁 還沒有填寫模型名稱。
         en No model name has been entered yet.
         ja モデル名がまだ入力されていません。
-
-        还没有为这个云端服务保存 API key。请在「AI 解释设置」里填写。
-        繁 還沒有為這個雲端服務儲存 API key。請在「AI 解釋設定」裡填寫。
-        en No API key is saved for this cloud service. Enter one in AI Explanation Settings.
-        ja このクラウドサービスのAPIキーがまだ保存されていません。「AI解説の設定」で入力してください。
-
-        读取钥匙串里的 API key 失败。可以在「AI 解释设置」里重新保存。
-        繁 讀取鑰匙圈裡的 API key 失敗。可以在「AI 解釋設定」裡重新儲存。
-        en Couldn't read the API key from the keychain. You can save it again in AI Explanation Settings.
-        ja キーチェーンのAPIキーを読み取れませんでした。「AI解説の設定」で保存し直せます。
 
         服务拒绝了这个 API key（401/403）。请检查 key 是否正确或已过期。
         繁 服務拒絕了這個 API key（401/403）。請檢查 key 是否正確或已過期。
@@ -831,11 +776,6 @@ extension LanguageTable {
         en Find Services on This Mac
         ja このMacのサービスを探す
 
-        允许 AI 解释联网（云端服务需要）
-        繁 允許 AI 解釋連網（雲端服務需要）
-        en Let AI Explanation go online (needed for cloud services)
-        ja AI解説の通信を許可（クラウドサービスに必要）
-
         刷新模型列表
         繁 重新整理模型列表
         en Refresh Models
@@ -845,21 +785,6 @@ extension LanguageTable {
         繁 刪除已儲存的 key
         en Delete Saved Key
         ja 保存したキーを削除
-
-        停用 AI 解释
-        繁 停用 AI 解釋
-        en Turn Off AI Explanation
-        ja AI解説をオフにする
-
-        AI 解释设置
-        繁 AI 解釋設定
-        en AI Explanation Settings
-        ja AI解説の設定
-
-        选中文字后，在查询面板点「AI 解释」。只有点按钮时才会把选中的文字和同一页前后各约 {0} 字原文交给模型。不发送文件名、路径、笔记或其他页面。读书精灵也用这里的模型；DD助手没有单独选过模型时也用它。
-        繁 選取文字後，在查詢面板點「AI 解釋」。只有點按鈕時才會把選取的文字和同一頁前後各約 {0} 字原文交給模型。不傳送檔案名、路徑、筆記或其他頁面。讀書精靈也用這裡的模型；DD助手沒有單獨選過模型時也用它。
-        en Select text, then click AI Explanation in the lookup panel. Only that click gives the model the selected text and about {0} characters before and after it on the same page. File names, paths, notes and other pages are never sent. The companion uses this model too, and so does DD Assistant until you pick one for it.
-        ja テキストを選択し、検索パネルの「AI解説」をクリックします。クリックしたときだけ、選択したテキストと同じページの前後それぞれ約{0}文字をモデルに渡します。ファイル名、パス、メモ、ほかのページは送信しません。マスコットもこのモデルを使い、DDアシスタントも個別に選んでいなければこれを使います。
 
         模型来源
         繁 模型來源
@@ -946,11 +871,6 @@ extension LanguageTable {
         en Found {0} with {1} {1|model|models}. Pick one, then click Save.
         ja {0}が見つかりました（モデル{1}個）。1つ選んで「保存」をクリックしてください。
 
-        列出云端模型要先勾选「允许 AI 解释联网」。也可以直接输入模型名称。
-        繁 列出雲端模型要先勾選「允許 AI 解釋連網」。也可以直接輸入模型名稱。
-        en To list cloud models, first check “Let AI Explanation go online”. You can also type the model name.
-        ja クラウドのモデルを表示するには、先に「AI解説の通信を許可」にチェックを入れてください。モデル名を直接入力することもできます。
-
         先填写 API key，才能列出这个服务的模型。
         繁 先填寫 API key，才能列出這個服務的模型。
         en Enter the API key first to list this service's models.
@@ -1001,11 +921,6 @@ extension LanguageTable {
         en Saved. Select text and the model on this Mac will explain it, with nothing sent out and nothing to pay.
         ja 保存しました。テキストを選択すると、このMacのモデルで解説できます。外部には送信せず、料金もかかりません。
 
-        已保存。勾选上方「允许 AI 解释联网」后就能使用。
-        繁 已儲存。勾選上方「允許 AI 解釋連網」後就能使用。
-        en Saved. Check “Let AI Explanation go online” above to start using it.
-        ja 保存しました。上の「AI解説の通信を許可」にチェックを入れると使えます。
-
         已保存。
         繁 已儲存。
         en Saved.
@@ -1020,11 +935,6 @@ extension LanguageTable {
         繁 沒能刪除鑰匙圈裡的 key，請再試一次。
         en The key couldn't be deleted from the keychain. Please try again.
         ja キーチェーンのキーを削除できませんでした。もう一度お試しください。
-
-        已停用。查询面板不再显示「AI 解释」。钥匙串里的 key 保留，需要时可以删除。
-        繁 已停用。查詢面板不再顯示「AI 解釋」。鑰匙圈裡的 key 保留，需要時可以刪除。
-        en Turned off. The lookup panel no longer shows AI Explanation. The key stays in the keychain, and you can delete it if you like.
-        ja オフにしました。検索パネルに「AI解説」は表示されなくなります。キーチェーンのキーは残っています。必要なら削除できます。
 
         选区跨句，请确认范围
         繁 選取範圍跨句，請確認範圍

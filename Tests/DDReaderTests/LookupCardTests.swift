@@ -28,7 +28,7 @@ struct LookupCardTests {
         let service = FixtureTranslator()
         let model = TranslationModel(service: service)
         let space = ReadingWorkspace(reader: reader, dictionary: session, translation: model)
-        // The four buttons under a selection, as in the app.
+        // The buttons under a selection, as in the app.
         space.panel.onAskCompanion = {}
         space.panel.onAskAssistant = {}
         space.frame.size = size

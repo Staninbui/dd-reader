@@ -2,8 +2,8 @@ import PDFKit
 
 /// The lookup card. It opens with the answer alone: a sentence's translation, or the first line
 /// or two of a word's entry, over the buttons that keep it. 详情 opens the rest: the box to
-/// correct the text in, the edges of a sentence, the whole entry, and AI 解释. In the pinned
-/// sidebar there is room, so the rest is always there.
+/// correct the text in, the edges of a sentence and the whole entry. In the pinned sidebar
+/// there is room, so the rest is always there. 问 AI answers under all of it when it is pressed.
 final class PreviewBar: NSStackView, NSTextFieldDelegate {
     private let dictionary: DictionarySession
     /// The looked-up word, or for a sentence only which language goes into which: the sentence
@@ -20,12 +20,17 @@ final class PreviewBar: NSStackView, NSTextFieldDelegate {
     private let expand = NSButton(title: tr("整句"), target: nil, action: nil)
     let highlightButton = PillButton(title: tr("高亮"), target: nil, action: nil)
     let noteButton = PillButton(title: tr("记一笔", "按钮"), target: nil, action: nil)
-    let askButton = PillButton(title: tr("问精灵", "按钮"), target: nil, action: nil)
-    let assistantButton = PillButton(title: tr("问DD助手", "按钮"), target: nil, action: nil)
+    /// The one way to the AI from a selection. It explains right here; its right-click menu takes
+    /// the selection to DD助手 or to the companion instead.
+    let askButton = PillButton(title: tr("问 AI", "按钮"), target: nil, action: nil)
     /// Opens DD助手 with the selection. Set by the app.
-    var onAskAssistant: (() -> Void)?
+    var onAskAssistant: (() -> Void)? { didSet { fillAskMenu() } }
     /// Opens the companion's box about the selected text. Set by the app.
-    var onAskCompanion: (() -> Void)?
+    var onAskCompanion: (() -> Void)? { didSet { fillAskMenu() } }
+    /// Asks the reader to allow a cloud service. True when it is allowed now. Set by the app.
+    var onAskConsent: (() -> Bool)? { didSet { aiRow.onAskConsent = onAskConsent } }
+    /// Opens the place where a model is picked or a key is entered. Set by the app.
+    var onSetUpAI: (() -> Void)? { didSet { aiRow.onSetUp = onSetUpAI } }
     private let queryRow = NSStackView()
     let noteActionRow = NSStackView()
     private let rangeRow = NSStackView()
@@ -154,12 +159,8 @@ final class PreviewBar: NSStackView, NSTextFieldDelegate {
         noteButton.setAccessibilityLabel(tr("记一笔"))
         askButton.target = self
         askButton.action = #selector(askClicked)
-        askButton.toolTip = tr("把选中的文字带去问读书精灵")
-        askButton.setAccessibilityLabel(tr("问精灵"))
-        assistantButton.target = self
-        assistantButton.action = #selector(askAssistantClicked)
-        assistantButton.toolTip = tr("带着选中的文字打开DD助手")
-        assistantButton.setAccessibilityLabel(tr("问DD助手"))
+        askButton.setAccessibilityLabel(tr("问 AI"))
+        aiRow.onTip = { [weak self] in self?.askButton.toolTip = $0 }
         edges.target = self
         edges.action = #selector(moveBoundary)
         edges.setAccessibilityLabel(tr("逐词调整范围"))
@@ -171,23 +172,21 @@ final class PreviewBar: NSStackView, NSTextFieldDelegate {
         headRow.spacing = 5
         headRow.heightAnchor.constraint(equalToConstant: Self.headHeight).isActive = true
         for item in [query, locationPill] { queryRow.addArrangedSubview(item) }
-        for item in [highlightButton, noteButton, askButton, assistantButton, NSView()] { noteActionRow.addArrangedSubview(item) }
+        for item in [highlightButton, noteButton, askButton, NSView()] { noteActionRow.addArrangedSubview(item) }
         noteActionRow.spacing = 6
         noteActionRow.isHidden = true
         // No button ever leaves the row: where words don't fit, shortenActions leaves the pictures.
         noteActionRow.setClippingResistancePriority(.defaultLow, for: .horizontal)
         for item in [edges, preview] { rangeRow.addArrangedSubview(item) }
         rangeRow.spacing = 4
-        for item in [edges, preview, expand, highlightButton, noteButton, askButton, assistantButton] { item.controlSize = .small }
+        for item in [edges, preview, expand, highlightButton, noteButton, askButton] { item.controlSize = .small }
         highlightButton.tint = Theme.statusOrange
         highlightButton.restyle(symbol: "highlighter")
         noteButton.tint = Theme.statusBlue
         noteButton.restyle(symbol: "square.and.pencil")
         askButton.tint = Theme.statusGreen
-        askButton.restyle(symbol: "bubble.left.and.text.bubble.right")
-        assistantButton.tint = Theme.statusBlue
-        assistantButton.restyle(symbol: "text.bubble")
-        assistantButton.imagePosition = .noImage
+        askButton.restyle(symbol: "sparkles")
+        fillAskMenu()
         // The note editor opens right under 记一笔, above the reference rows, and takes the
         // spare height while it is open; the dictionary, translation and AI rows stay below.
         for row in [headRow, lead, hint, rangeRow, queryRow, noteActionRow, noteComposer, dictionaryRow, translationRow, aiRow] {
@@ -281,7 +280,6 @@ final class PreviewBar: NSStackView, NSTextFieldDelegate {
         queryRow.isHidden = result == nil || !(showsDetails || result?.needsReview == true)
         dictionaryRow.isHidden = result == nil || pending || !showsDetails
         translationRow.folded = !showsDetails
-        aiRow.folded = !showsDetails
         lead.expanded = showsDetails
     }
 
@@ -337,7 +335,7 @@ final class PreviewBar: NSStackView, NSTextFieldDelegate {
         let title = detailed ? tr("收起") : lead.isCut ? tr("展开全文") : tr("详情")
         if more.title != title { more.title = title }
         more.image = Theme.symbol(detailed ? "chevron.up" : "chevron.down", title, size: 10)
-        more.toolTip = detailed ? tr("只留译文或释义") : tr("完整词条、改选区、重新翻译和 AI 解释")
+        more.toolTip = detailed ? tr("只留译文或释义") : tr("完整词条、改选区和重新翻译")
         fitHead()
     }
 
@@ -372,17 +370,17 @@ final class PreviewBar: NSStackView, NSTextFieldDelegate {
     }
 
     /// Where the row is too narrow for its words, buttons go down to their pictures one after another,
-    /// the two 问 buttons first. The real widths are measured, so a longer word in any language counts.
+    /// 问 AI last. The real widths are measured, so a longer word in any language counts.
     private func shortenActions() {
-        let buttons = [highlightButton, noteButton, askButton, assistantButton].filter { !$0.isHidden }
+        let buttons = [highlightButton, noteButton, askButton].filter { !$0.isHidden }
         guard bounds.width > 0, !buttons.isEmpty else { return }
         let state = ActionRowState(width: bounds.width, titles: buttons.map(\.title))
         guard state != fittedActions else { return }
         fittedActions = state
-        let order = [askButton, assistantButton, highlightButton, noteButton].filter { !$0.isHidden }
+        let order = [highlightButton, noteButton, askButton].filter { !$0.isHidden }
         for count in 0...order.count {
             for (index, button) in order.enumerated() {
-                button.imagePosition = index < count ? .imageOnly : button === assistantButton ? .noImage : .imageLeading
+                button.imagePosition = index < count ? .imageOnly : .imageLeading
                 button.invalidateIntrinsicContentSize()
             }
             // The row ends with an empty view, so there is a gap after every button.
@@ -437,17 +435,28 @@ final class PreviewBar: NSStackView, NSTextFieldDelegate {
         openNoteComposer()
     }
 
-    @objc private func askAssistantClicked() {
-        onAskAssistant?()
-    }
-
     /// 接着问 under an AI explanation.
     var onContinueInAssistant: ((ExplainRequest, String) -> Void)? {
         didSet { aiRow.onContinue = onContinueInAssistant }
     }
 
     @objc private func askClicked() {
-        onAskCompanion?()
+        // What was corrected in the box counts, also without Return.
+        if editingQuery { finishEditing() }
+        // More than one explanation can take in: DD助手 reads the whole selection.
+        if ExplainRequest.collapse(queryText).count > ExplainRequest.selectionLimit {
+            onAskAssistant?()
+        } else {
+            aiRow.ask()
+        }
+    }
+
+    private func fillAskMenu() {
+        let menu = NSMenu(title: tr("问 AI"))
+        menu.addItem(LibraryMenuItem(tr("解释这段")) { [weak self] in self?.askClicked() })
+        if onAskAssistant != nil { menu.addItem(LibraryMenuItem(tr("带去问DD助手")) { [weak self] in self?.onAskAssistant?() }) }
+        if onAskCompanion != nil { menu.addItem(LibraryMenuItem(tr("带去问读书精灵")) { [weak self] in self?.onAskCompanion?() }) }
+        askButton.menu = menu
     }
 
     func openNoteComposer() {
@@ -610,12 +619,13 @@ final class PreviewBar: NSStackView, NSTextFieldDelegate {
         }
         hint.isHidden = result != nil && message.isEmpty && result?.needsReview != true
         hint.stringValue = message + (result?.needsReview == true ? tr(" 请核对断词") : "")
-        // 问精灵 needs no notes store, so the row shows whenever something is selected.
+        // 问 AI needs no notes store, so the row shows whenever something is selected.
         noteActionRow.isHidden = result == nil || (reader?.notes == nil && onAskCompanion == nil && onAskAssistant == nil)
         highlightButton.isHidden = reader?.notes == nil
         noteButton.isHidden = reader?.notes == nil
-        askButton.isHidden = onAskCompanion == nil
-        assistantButton.isHidden = onAskAssistant == nil
+        askButton.isHidden = onAskCompanion == nil && onAskAssistant == nil
+        // A range that still has to be confirmed is not a question yet.
+        askButton.isEnabled = !pending
         if result == nil {
             if !noteComposer.isHidden {
                 reader?.notes?.flushDrafts()
@@ -659,7 +669,7 @@ final class PreviewBar: NSStackView, NSTextFieldDelegate {
         } else {
             translationRow.show(nil)
         }
-        // Prepared only; nothing is sent until the reader presses the AI button.
+        // Prepared only; nothing is sent until the reader presses 问 AI.
         aiRow.show(result != nil && !pending ? aiRequest(result?.query ?? "") : nil)
         query.isEnabled = result != nil && !pending
         query.stringValue = result?.query ?? ""

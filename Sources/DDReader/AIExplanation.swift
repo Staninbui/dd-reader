@@ -66,7 +66,7 @@ struct AIServiceSettings: Codable, Equatable, Sendable {
         let keyPage: String
     }
 
-    /// The cloud services on offer, for DD助手 and for AI 解释 alike. The model is only a
+    /// The cloud services on offer, for all of the AI. The model is only a
     /// suggestion: the service lists the ones it actually has.
     static let cloudPresets: [Preset] = [
         Preset(title: "ChatGPT", settings: .init(baseURL: "https://api.openai.com/v1", model: "gpt-6.2-sol"),
@@ -168,7 +168,17 @@ final class AISettingsStore {
     let storageURL: URL
     private var observers: [@MainActor () -> Void] = []
     private(set) var settings: AIServiceSettings?
+    /// Services that were in use before, the latest first, so that going back to one whose
+    /// address was typed by hand does not mean typing it again.
+    private(set) var used: [AIServiceSettings] = []
     private(set) var lastSaveFailed = false
+
+    /// The file. Earlier versions read `baseURL` and `model` from it and pass over the rest.
+    private struct Stored: Codable {
+        var baseURL: String?
+        var model: String?
+        var used: [AIServiceSettings]?
+    }
 
     static func defaultStorageURL(environment: [String: String] = ProcessInfo.processInfo.environment) -> URL {
         if let custom = environment["DDREADER_AI_CONFIG_PATH"]?.trimmingCharacters(in: .whitespacesAndNewlines),
@@ -182,8 +192,9 @@ final class AISettingsStore {
 
     init(storageURL: URL) {
         self.storageURL = storageURL
-        if let data = try? Data(contentsOf: storageURL) {
-            settings = try? JSONDecoder().decode(AIServiceSettings.self, from: data)
+        if let data = try? Data(contentsOf: storageURL), let stored = try? JSONDecoder().decode(Stored.self, from: data) {
+            if let baseURL = stored.baseURL, let model = stored.model { settings = AIServiceSettings(baseURL: baseURL, model: model) }
+            used = stored.used ?? []
         }
     }
 
@@ -193,25 +204,38 @@ final class AISettingsStore {
         return try? AIEndpoint.chatURL(from: settings.baseURL)
     }
 
-    /// Forget the service. The key stays in the Keychain until deleted there.
+    /// Use no service. The key stays in the Keychain until deleted there.
     func clear() {
         settings = nil
-        try? FileManager.default.removeItem(at: storageURL)
+        if used.isEmpty { try? FileManager.default.removeItem(at: storageURL) } else { write() }
         for observer in observers { observer() }
+    }
+
+    /// Keeps a service on the list of those in use before. Written with the next change.
+    func remember(_ value: AIServiceSettings) {
+        used.removeAll { $0.baseURL == value.baseURL }
+        used = Array(([value] + used).prefix(8))
     }
 
     func save(_ value: AIServiceSettings) {
         let value = value.trimmed
+        if let before = settings, before.baseURL != value.baseURL { remember(before) }
+        used.removeAll { $0.baseURL == value.baseURL }
         settings = value
+        write()
+        for observer in observers { observer() }
+    }
+
+    private func write() {
+        let stored = Stored(baseURL: settings?.baseURL, model: settings?.model, used: used.isEmpty ? nil : used)
         do {
             try FileManager.default.createDirectory(at: storageURL.deletingLastPathComponent(),
                                                     withIntermediateDirectories: true)
-            try JSONEncoder().encode(value).write(to: storageURL, options: .atomic)
+            try JSONEncoder().encode(stored).write(to: storageURL, options: .atomic)
             lastSaveFailed = false
         } catch {
             lastSaveFailed = true
         }
-        for observer in observers { observer() }
     }
 
     func addObserver(_ observer: @escaping @MainActor () -> Void) {
@@ -349,8 +373,8 @@ enum AIError: Error, Equatable, Sendable {
         case .invalidBaseURL: tr("服务地址不对。示例：https://api.openai.com/v1 或 http://localhost:11434/v1。")
         case .insecureBaseURL: tr("只有本机服务（localhost）可以用 http，其他地址请用 https，以免 key 明文传输。")
         case .missingModel: tr("还没有填写模型名称。")
-        case .missingKey: tr("还没有为这个云端服务保存 API key。请在「AI 解释设置」里填写。")
-        case .keychain: tr("读取钥匙串里的 API key 失败。可以在「AI 解释设置」里重新保存。")
+        case .missingKey: tr("还没有为这个云端服务保存 API key。请在「AI 设置」里填写。")
+        case .keychain: tr("读取钥匙串里的 API key 失败。可以在「AI 设置」里重新保存。")
         case .unauthorized: tr("服务拒绝了这个 API key（401/403）。请检查 key 是否正确或已过期。")
         case .paymentRequired: tr("服务提示余额不足（402）。请到服务商后台查看。")
         case .notFound: tr("服务地址或模型名称不对（404）。")

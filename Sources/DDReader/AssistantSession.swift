@@ -164,11 +164,11 @@ final class AssistantSession {
         guard let endpoint = models.endpoint, let base = models.baseURL else { return .needsSetup }
         if AIEndpoint.isLocal(endpoint) { return .ready }
         guard models.hasKey(base) else { return .needsKey }
-        return online.isEnabled(.assistant) ? .ready : .needsConsent
+        return online.allows(.assistant) ? .ready : .needsConsent
     }
 
     /// The reader has allowed DD助手 to use a cloud service.
-    var cloudAllowed: Bool { online.isEnabled(.assistant) }
+    var cloudAllowed: Bool { online.allows(.assistant) }
 
     /// No book is on screen: the talk is about the library and the notes.
     var inLibrary: Bool { host?.book == nil }

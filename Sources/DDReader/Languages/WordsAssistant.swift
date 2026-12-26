@@ -406,11 +406,6 @@ extension LanguageTable {
         en Change {0} Key…
         ja {0}のキーを変更…
 
-        和「AI 解释」用同一个模型
-        繁 和「AI 解釋」用同一個模型
-        en Use the Same Model as AI Explanation
-        ja AI解説と同じモデルを使う
-
         正在找…
         繁 正在找…
         en Looking…
@@ -1160,11 +1155,6 @@ extension LanguageTable {
         繁 key 沒能存進鑰匙圈，請再試一次。
         en The key couldn't be saved to the keychain. Please try again.
         ja キーをキーチェーンに保存できませんでした。もう一度お試しください。
-
-        key 存好了，但没拿到模型列表。在「AI 解释设置」里填上模型名称就能用。
-        繁 key 存好了，但沒拿到模型列表。在「AI 解釋設定」裡填上模型名稱就能用。
-        en The key is saved, but the list of models couldn't be fetched. Enter the model name in AI Explanation Settings to use it.
-        ja キーは保存しましたが、モデルの一覧を取得できませんでした。「AI解説の設定」でモデル名を入力すると使えます。
 
         （第 {0} 页，书里没有这一页）
         繁 （第 {0} 頁，書裡沒有這一頁）

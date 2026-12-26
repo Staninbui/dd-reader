@@ -55,10 +55,10 @@ final class ReadingWorkspace: NSView {
     private(set) weak var hud: ReaderHUD?
 
     init(reader: Reader, dictionary: DictionarySession = DictionarySession(),
-         translation: TranslationModel? = nil) {
+         translation: TranslationModel? = nil, ai: AIExplainModel? = nil) {
         self.reader = reader
         outline = OutlineSidebar(reader: reader)
-        panel = PreviewBar(reader: reader, dictionary: dictionary, translation: translation)
+        panel = PreviewBar(reader: reader, dictionary: dictionary, translation: translation, ai: ai)
         searchBar = SearchBar(reader: reader)
         notesSidebar = NotesSidebarView(reader: reader)
         super.init(frame: reader.view.frame)

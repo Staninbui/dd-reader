@@ -490,14 +490,12 @@ struct AssistantSessionTests {
         #expect(json(bench.lines.bodies[2]).contains("twice as fast"), "the app searches for it")
     }
 
-    @Test func aCloudServiceNeedsItsOwnConsent() async throws {
+    @Test func aCloudServiceNeedsTheReadersYes() async throws {
         let bench = Bench([says("好")], base: "https://api.example.com/v1", key: "k")
         #expect(bench.session.availability == .needsConsent)
         #expect(!bench.session.send("这一页讲什么？"))
         #expect(bench.lines.bodies.isEmpty)
-        bench.online.setEnabled(.readingCompanion, true)
-        #expect(bench.session.availability == .needsConsent, "the companion's switch is not enough")
-        bench.online.setEnabled(.assistant, true)
+        bench.online.setEnabled(.ai, true)
         #expect(bench.session.availability == .ready)
         try await bench.ask("这一页讲什么？")
         #expect(bench.reply?.text == "好")
@@ -675,7 +673,7 @@ struct AssistantSessionTests {
         #expect(try bench.keys.loadKey(account: account) == "good")
         #expect(bench.session.models.model == service.suggested)
         #expect(bench.session.availability == .needsConsent)
-        bench.online.setEnabled(.assistant, true)
+        bench.online.setEnabled(.ai, true)
         #expect(bench.session.availability == .ready)
         try await bench.ask("这一页讲什么？")
         #expect(bench.reply?.text == "好")
@@ -753,25 +751,16 @@ struct AssistantSessionTests {
         #expect(second.contains("seal") && second.contains("twice as fast"))
     }
 
-    @Test func aChoiceHereLeavesTheOtherFeaturesAlone() throws {
+    @Test func aChoiceHereServesTheWholeApp() throws {
         let bench = Bench([])
-        let before = bench.shared.settings
         bench.session.models.choose("https://api.deepseek.com", "deepseek-chat")
-        #expect(bench.shared.settings == before)
+        #expect(bench.shared.settings == AIServiceSettings(baseURL: "https://api.deepseek.com", model: "deepseek-chat"))
         #expect(bench.session.serviceLabel == "deepseek-chat · DeepSeek")
         #expect(bench.session.availability == .needsKey)
-        bench.session.models.follow()
+        #expect(bench.session.models.servesAll)
+        bench.session.models.choose("http://127.0.0.1:11434/v1", "test-model")
         #expect(bench.session.serviceLabel == "test-model · 本机")
         #expect(bench.session.availability == .ready)
-    }
-
-    @Test func anEarlierYesDoesNotCoverTheLibrary() throws {
-        let url = FileManager.default.temporaryDirectory.appendingPathComponent("DD-online-\(UUID().uuidString).json")
-        try Data(#"{"version":1,"enabled":["assistant","aiExplanation"]}"#.utf8).write(to: url)
-        let access = OnlineAccess(storageURL: url)
-        #expect(access.isEnabled(.aiExplanation))
-        #expect(!access.isEnabled(.assistant))
-        #expect(OnlineFeature.assistant.consent.contains("书库"))
     }
 
     // MARK: Memory
@@ -1007,7 +996,7 @@ struct AssistantWorkspaceTests {
         var asked = 0
         panel.onAskConsent = {
             asked += 1
-            bench.online.setEnabled(.assistant, true)
+            bench.online.setEnabled(.ai, true)
             return true
         }
         panel.openKeyCard(bench.session.models.service)

@@ -1,13 +1,15 @@
 import AppKit
 
-/// Where AI explanations come from: a model on this Mac (free, nothing leaves it)
-/// or a cloud service with the reader's own key. The model is picked from the list
-/// the service reports, and can still be typed by hand.
+/// Where the answers of the AI come from, for 问 AI, DD助手 and the companion alike: a model
+/// on this Mac (free, nothing leaves it) or a cloud service with the reader's own key. The model
+/// is picked from the list the service reports, and can still be typed by hand.
 @MainActor
 final class AISettingsWindowController: NSWindowController, NSComboBoxDelegate {
     enum Mode: Int { case local = 0, cloud = 1 }
 
     private let settings: AISettingsStore
+    /// A model an earlier version kept for DD助手 alone. What is saved here replaces it.
+    private let own: AISettingsStore
     private let keys: any AIKeyStore
     private let online: OnlineAccess
     private let catalog: AIModelCatalog
@@ -16,10 +18,11 @@ final class AISettingsWindowController: NSWindowController, NSComboBoxDelegate {
     private var listing: Task<Void, Never>?
 
     let modeSwitch = NSSegmentedControl(labels: [tr("本机模型"), tr("云端服务")], trackingMode: .selectOne, target: nil, action: nil)
+    let caption = NSTextField(wrappingLabelWithString: "")
     let localCaption = NSTextField(wrappingLabelWithString: "")
     let findButton = NSButton(title: tr("查找本机服务"), target: nil, action: nil)
     let localServers = NSPopUpButton()
-    let enableBox = NSButton(checkboxWithTitle: tr("允许 AI 解释联网（云端服务需要）"), target: nil, action: nil)
+    let enableBox = NSButton(checkboxWithTitle: tr("允许 AI 联网（云端服务需要）"), target: nil, action: nil)
     let presets = NSPopUpButton()
     let baseField = NSTextField()
     let modelBox = NSComboBox()
@@ -27,23 +30,24 @@ final class AISettingsWindowController: NSWindowController, NSComboBoxDelegate {
     let keyField = NSSecureTextField()
     let saveButton = NSButton(title: tr("保存"), target: nil, action: nil)
     let deleteKeyButton = NSButton(title: tr("删除已保存的 key"), target: nil, action: nil)
-    let clearButton = NSButton(title: tr("停用 AI 解释"), target: nil, action: nil)
+    let clearButton = NSButton(title: tr("停用 AI"), target: nil, action: nil)
     let keyStatus = NSTextField(wrappingLabelWithString: "")
     let statusLabel = NSTextField(wrappingLabelWithString: "")
     private var cloudViews: [NSView] = []
     private var localViews: [NSView] = []
 
-    init(settings: AISettingsStore = .shared, keys: any AIKeyStore = KeychainAIKeyStore(),
+    init(settings: AISettingsStore = .shared, own: AISettingsStore = AssistantModels.ownChoice, keys: any AIKeyStore = KeychainAIKeyStore(),
          online: OnlineAccess = .shared, catalog: AIModelCatalog = AIModelCatalog(),
          probe: AIModelCatalog = AIModelCatalog(transport: URLSessionAITransport(timeout: 2))) {
         self.settings = settings
+        self.own = own
         self.keys = keys
         self.online = online
         self.catalog = catalog
         self.probe = probe
         let win = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 520, height: 600),
                            styleMask: [.titled, .closable, .resizable], backing: .buffered, defer: false)
-        win.title = tr("AI 解释设置")
+        win.title = tr("AI 设置")
         win.backgroundColor = Theme.chrome
         win.isReleasedWhenClosed = false
         win.minSize = NSSize(width: 460, height: 480)
@@ -64,11 +68,8 @@ final class AISettingsWindowController: NSWindowController, NSComboBoxDelegate {
 
     private func buildUI() {
         guard let content = window?.contentView else { return }
-        let heading = NSTextField(labelWithString: tr("AI 解释"))
+        let heading = NSTextField(labelWithString: tr("AI 设置"))
         heading.font = .systemFont(ofSize: 15, weight: .semibold)
-        let caption = NSTextField(wrappingLabelWithString:
-            tr("选中文字后，在查询面板点「AI 解释」。只有点按钮时才会把选中的文字和同一页前后各约 \(ExplainRequest.contextLimit) 字原文交给模型。"
-            + "不发送文件名、路径、笔记或其他页面。读书精灵也用这里的模型；DD助手没有单独选过模型时也用它。"))
         caption.font = .systemFont(ofSize: 11.5)
         caption.textColor = Theme.textSecondary
 
@@ -94,6 +95,7 @@ final class AISettingsWindowController: NSWindowController, NSComboBoxDelegate {
 
         enableBox.target = self
         enableBox.action = #selector(toggleEnabled)
+        enableBox.allowsMixedState = true
         presets.addItem(withTitle: tr("选择常用服务…"))
         for preset in AIServiceSettings.cloudPresets { presets.addItem(withTitle: preset.title) }
         presets.target = self
@@ -159,18 +161,19 @@ final class AISettingsWindowController: NSWindowController, NSComboBoxDelegate {
     }
 
     private func loadFields() {
-        let current = settings.settings
+        let current = settings.settings ?? own.settings
         baseField.stringValue = current?.baseURL ?? ""
         setModels([], selected: current?.model ?? "")
         keyField.stringValue = ""
         statusLabel.stringValue = ""
         modeSwitch.selectedSegment = (current?.isLocal ?? true) ? Mode.local.rawValue : Mode.cloud.rawValue
         refreshSwitch()
+        refreshCaption()
         applyMode()
         if current == nil {
             // First visit: look for a model server on this Mac and offer it.
             findLocal()
-        } else if current?.isLocal == true || online.isEnabled(.aiExplanation) || online.isEnabled(.assistant) {
+        } else if current?.isLocal == true || mayListModels {
             refreshModels()
         }
     }
@@ -184,8 +187,17 @@ final class AISettingsWindowController: NSWindowController, NSComboBoxDelegate {
     }
 
     private func refreshSwitch() {
-        enableBox.state = online.isEnabled(.aiExplanation) ? .on : .off
+        enableBox.state = OnlineConsent.mark(.ai, online)
     }
+
+    private func refreshCaption() {
+        caption.stringValue = tr("「问 AI」、DD助手和读书精灵都用这里的模型，选一次就行。在DD助手输入框的左下角也能换，换了就一起换。")
+        if let mine = own.settings, mine != settings.settings {
+            caption.stringValue += "\n" + tr("DD助手现在单独用 \(mine.model)。在这里点「保存」后，三个都用同一个模型。")
+        }
+    }
+
+    private var mayListModels: Bool { online.allows(.explanation) || online.allows(.assistant) }
 
     private func refreshKeyStatus() {
         guard mode == .cloud, let endpoint = try? AIEndpoint.chatURL(from: baseField.stringValue) else {
@@ -285,8 +297,8 @@ final class AISettingsWindowController: NSWindowController, NSComboBoxDelegate {
         let local = AIEndpoint.isLocal(endpoint)
         var key: String?
         if !local {
-            guard online.isEnabled(.aiExplanation) || online.isEnabled(.assistant) else {
-                show(tr("列出云端模型要先勾选「允许 AI 解释联网」。也可以直接输入模型名称。"), ok: false)
+            guard mayListModels else {
+                show(tr("列出云端模型要先勾选「允许 AI 联网」。也可以直接输入模型名称。"), ok: false)
                 return
             }
             let typed = keyField.stringValue.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -322,17 +334,11 @@ final class AISettingsWindowController: NSWindowController, NSComboBoxDelegate {
     }
 
     @objc private func toggleEnabled() {
-        if enableBox.state == .off {
-            online.setEnabled(.aiExplanation, false)
-            return
-        }
-        let alert = NSAlert()
-        alert.messageText = tr("打开「\(OnlineFeature.aiExplanation.title)」？")
-        alert.informativeText = OnlineFeature.aiExplanation.consent
-        alert.addButton(withTitle: tr("打开", "开关"))
-        alert.addButton(withTitle: tr("取消"))
-        if alert.runModal() == .alertFirstButtonReturn {
-            online.setEnabled(.aiExplanation, true)
+        // The press has already moved the check mark on; what counts is what was allowed before.
+        if online.isEnabled(.ai) {
+            online.setEnabled(.ai, false)
+        } else {
+            _ = OnlineConsent.ask(.ai, online, offersOff: true)
         }
         refreshSwitch()
     }
@@ -376,14 +382,19 @@ final class AISettingsWindowController: NSWindowController, NSComboBoxDelegate {
                 return
             }
         }
+        if let mine = own.settings {
+            settings.remember(mine)
+            own.clear()
+        }
         settings.save(value)
+        refreshCaption()
         refreshKeyStatus()
         if settings.lastSaveFailed {
             show(tr("这次设置有效，但没能写入文件，重启后需要重新填写。"), ok: false)
         } else if local {
             show(tr("已保存。选中文字后就能用本机模型解释，不出本机，也不收费。"), ok: true)
-        } else if !online.isEnabled(.aiExplanation) {
-            show(tr("已保存。勾选上方「允许 AI 解释联网」后就能使用。"), ok: true)
+        } else if !online.isEnabled(.ai) {
+            show(tr("已保存。勾选上方「允许 AI 联网」后就能使用。"), ok: true)
         } else {
             show(tr("已保存。"), ok: true)
         }
@@ -402,10 +413,13 @@ final class AISettingsWindowController: NSWindowController, NSComboBoxDelegate {
 
     @objc private func clearSettings() {
         listing?.cancel()
+        for before in [own.settings, settings.settings].compactMap({ $0 }) { settings.remember(before) }
         settings.clear()
+        own.clear()
+        refreshCaption()
         baseField.stringValue = ""
         setModels([], selected: "")
-        show(tr("已停用。查询面板不再显示「AI 解释」。钥匙串里的 key 保留，需要时可以删除。"), ok: true)
+        show(tr("已停用。再点「问 AI」时会请你重新选模型。钥匙串里的 key 保留，需要时可以删除。"), ok: true)
         refreshKeyStatus()
     }
 
