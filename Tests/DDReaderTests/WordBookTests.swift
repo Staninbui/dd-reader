@@ -141,7 +141,7 @@ private func filled() -> VocabularyStore {
         controller.reload()
         let shown = texts(in: controller.list)
         #expect(shown.filter { ["embed", "throughput", "gradient"].contains($0) } == ["embed", "throughput", "gradient"])
-        #expect(shown.contains { $0.contains("n. 倾斜度, 梯度") })
+        #expect(shown.contains { $0.contains("n.  倾斜度, 梯度") })
         #expect(shown.contains { $0.contains("We embed tokens.") })
         #expect(shown.contains { $0.contains("★★★☆☆") && $0.contains("查过 2 次") })
     }
