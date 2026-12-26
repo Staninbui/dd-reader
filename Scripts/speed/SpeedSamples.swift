@@ -85,6 +85,15 @@ enum SpeedSamples {
         let draft = url.appendingPathExtension("draft")
         try draw(to: draft, pages: pages) { index, context in
             text(on: context, index: index, columns: 1, top: 300, random: &random)
+            // A name above each box, as forms have. Without it the first screenful holds only
+            // empty boxes, which SpeedScreen takes for a page that has not arrived.
+            let font = NSFont(name: "Helvetica", size: 11) ?? .systemFont(ofSize: 11)
+            for number in 0..<fields {
+                let label = NSAttributedString(string: "\(number + 1). \(words[(index + number * 11) % words.count].capitalized) of the applicant",
+                                               attributes: [.font: font])
+                context.textPosition = CGPoint(x: 72 + CGFloat(number % 2) * 230, y: 788 - CGFloat(number / 2) * 44)
+                CTLineDraw(CTLineCreateWithAttributedString(label), context)
+            }
         }
         defer { try? FileManager.default.removeItem(at: draft) }
         guard let document = PDFDocument(url: draft) else { throw Failed(what: "\(url.lastPathComponent): draft") }
