@@ -290,7 +290,7 @@ final class PreviewBar: NSStackView, NSTextFieldDelegate {
         if asked, let text = translationRow.currentTranslatedText { content.translation = text }
         let entry = dictionary.found && !dictionary.isSentence
         // The whole entry is right below while the details are open.
-        if entry, !showsDetails { content.gloss = Gloss.short(dictionary.definition).lines.joined(separator: "\n") }
+        if entry, !showsDetails { content.gloss = Gloss.short(dictionary.leading).lines.joined(separator: "\n") }
         guard content.translation.isEmpty, !entry else { return content }
         if asked {
             let status = translationRow.status
@@ -344,7 +344,7 @@ final class PreviewBar: NSStackView, NSTextFieldDelegate {
     private func fitHead() {
         var said: [String] = []
         if dictionary.found, !dictionary.isSentence {
-            let mark = Gloss.short(dictionary.definition).sound
+            let mark = Gloss.short(dictionary.leading).sound
             let base = dictionary.term.caseInsensitiveCompare(PhraseCandidates.cleaned(queryText)) == .orderedSame ? "" : dictionary.term
             let both = [base, mark].filter { !$0.isEmpty }
             said = both.isEmpty ? [] : [both.joined(separator: "  ")] + both
@@ -365,7 +365,7 @@ final class PreviewBar: NSStackView, NSTextFieldDelegate {
         guard !updating, mayTranslate, !dictionary.searching, !dictionary.term.isEmpty else { return }
         mayTranslate = false
         guard !dictionary.isSentence, !translationRow.automatic, translationRow.hasSource else { return }
-        if dictionary.found && Gloss.explains(dictionary.definition, in: translationRow.pair.target) { return }
+        if dictionary.found && Gloss.explains(dictionary.leading, in: translationRow.pair.target) { return }
         translationRow.lead()
     }
 

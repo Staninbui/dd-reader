@@ -8,6 +8,8 @@ final class DictionarySession {
     private let online: OnlineAccess
     private let languages: TranslationLanguages
     private let etymologyDelay: Duration
+    /// The English dictionary that comes with the app. Nil leaves everything to macOS.
+    private let offline: OfflineDictionary?
     private var pending: Task<Void, Never>?
     private(set) var etymologyTask: Task<Void, Never>?
     private var localOrigin: EtymologyEntry?
@@ -16,6 +18,10 @@ final class DictionarySession {
     private(set) var term = ""
     private(set) var choices: [String] = []
     private(set) var definition = ""
+    /// The part of `definition` that says what the word means, from the dictionary that comes
+    /// first. The top of the card is made from it.
+    var leading: String { summary ?? definition }
+    private var summary: String?
     private(set) var source = ""
     /// A whole sentence is on show. The dictionary has no entry for one and is not asked;
     /// its words can be picked from `choices`.
@@ -45,13 +51,15 @@ final class DictionarySession {
 
     init(service: any DictionaryService = LocalDictionary.shared, speaker: any Pronouncing = Pronunciation(),
          etymology: (any EtymologyService)? = WiktionaryEtymology(), online: OnlineAccess = .shared,
-         etymologyDelay: Duration = .milliseconds(350), languages: TranslationLanguages = .shared) {
+         etymologyDelay: Duration = .milliseconds(350), languages: TranslationLanguages = .shared,
+         offline: OfflineDictionary? = nil) {
         self.service = service
         self.languages = languages
         self.speaker = speaker
         self.etymologyService = etymology
         self.online = online
         self.etymologyDelay = etymologyDelay
+        self.offline = offline
         online.addObserver { [weak self] in
             guard let self else { return }
             self.refreshEtymology()
@@ -70,6 +78,7 @@ final class DictionarySession {
         term = ""
         choices = []
         definition = ""
+        summary = nil
         source = ""
         resetEtymology()
         onChange?()
@@ -101,6 +110,7 @@ final class DictionarySession {
         source = ""
         searching = !requested.isEmpty && !isIdleSentence
         definition = searching ? tr("正在查词…") : ""
+        summary = nil
         resetEtymology()
         onChange?()
         guard searching else {
@@ -108,23 +118,28 @@ final class DictionarySession {
             pending = nothing
             return nothing
         }
+        // It is a dictionary of English; the word can be in a German book.
+        let offline = ReadingLanguage.named(language).code == ReadingLanguage.english.code ? self.offline : nil
+        let target = languages.target
         let task = Task { [weak self, service, language] in
             guard !requested.isEmpty, !Task.isCancelled else { return }
-            let result = await Self.resolve(requested, using: service, language: language)
+            let system = await Self.resolve(requested, using: service, language: language, hasOffline: offline != nil)
+            let result = await Self.combine(system, with: offline, term: requested, target: target)
             guard !Task.isCancelled, let self else { return }
             // Read after the reply: the context can arrive while the lookup is running.
             let context = self.context
-            if let base = result.base, !choices.contains(base) { choices.append(base) }
+            for base in result.bases where !choices.contains(base) { choices.append(base) }
             if term != result.match { stop() }
             term = result.match
             source = result.source
             definition = result.text
+            summary = result.summary
             searching = false
             definitionReady = true
             // A phrase can be answered by its headword's entry, whose origin is the headword's.
-            if !result.source.isEmpty, !result.match.contains(" "),
-               let origin = LocalOrigin.extract(from: result.text) {
-                localOrigin = EtymologyEntry(text: origin, source: result.source, link: nil)
+            if !system.source.isEmpty, !system.match.contains(" "),
+               let origin = LocalOrigin.extract(from: system.text) {
+                localOrigin = EtymologyEntry(text: origin, source: system.source, link: nil)
             }
             if !result.source.isEmpty, let context, let vocabulary {
                 vocabulary.record(term: result.match, definition: result.text, source: result.source, context: context)
@@ -137,11 +152,51 @@ final class DictionarySession {
         return task
     }
 
+    private typealias SystemAnswer = (match: String, base: String?, source: String, text: String)
+
+    private struct Answer: Sendable {
+        var match: String
+        /// Words to offer in the menu beside the one that was asked for.
+        var bases: [String]
+        var source: String
+        var text: String
+        var summary: String?
+    }
+
+    /// Puts the offline entry and the macOS one under each other. The offline one goes first, since
+    /// it is short and in the reader's language, unless macOS explains the word in a language the
+    /// offline one does not have.
+    private nonisolated static func combine(_ system: SystemAnswer, with offline: OfflineDictionary?,
+                                            term: String, target: String) async -> Answer {
+        var answer = Answer(match: system.match, bases: system.base.map { [$0] } ?? [], source: system.source, text: system.text)
+        guard let entry = offline?.entry(for: term), let own = OfflineAnswer(entry, target: target) else { return answer }
+        // A form is kept under its word, however macOS answered: “models” and “model” are one word to learn.
+        answer.match = entry.lookedUp == nil ? PhraseCandidates.cleaned(term) : entry.word
+        if answer.match.isEmpty { answer.match = entry.word }
+        // The menu lists the word on show, and the words it is a form of.
+        for word in [answer.match] + entry.bases.map(\.word) where !answer.bases.contains(word) { answer.bases.append(word) }
+        guard !system.source.isEmpty else {
+            answer.source = OfflineAnswer.source
+            answer.text = own.text
+            answer.summary = own.short
+            return answer
+        }
+        if !OfflineAnswer.isChinese(target), Gloss.explains(system.text, in: target) {
+            answer.source = system.source + " ＋ " + OfflineAnswer.source
+            answer.text = system.text + "\n\n" + OfflineAnswer.source + "\n" + own.text
+            answer.summary = system.text
+        } else {
+            answer.source = OfflineAnswer.source + " ＋ " + system.source
+            answer.text = own.text + "\n\n" + system.source + "\n" + system.text
+            answer.summary = own.short
+        }
+        return answer
+    }
+
     // Resolve text and morphology outside the main actor. A successful original
     // still exposes its lemma as a manual choice, without another dictionary call.
     private nonisolated static func resolve(_ term: String, using service: any DictionaryService,
-                                            language: String) async
-        -> (match: String, base: String?, source: String, text: String) {
+                                            language: String, hasOffline: Bool) async -> SystemAnswer {
         guard term.utf16.count <= 256 else {
             return (term, nil, "", tr("选区较长，请从菜单选择单词或缩小选区。"))
         }
@@ -163,6 +218,9 @@ final class DictionarySession {
             case .missing:
                 // Some dictionaries only list the base phrase under its verb.
                 guard sawMismatchedEntry, candidate == base else { continue }
+            case .unavailable where hasOffline:
+                // Nothing to ask the reader to switch on: there is a dictionary, and it may know the word.
+                continue
             case .unavailable:
                 let name = ReadingLanguage.named(language).name
                 let advice = language == "en" ? tr("英语或英汉词典") : tr("\(name)词典")

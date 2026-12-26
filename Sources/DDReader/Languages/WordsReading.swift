@@ -856,10 +856,10 @@ extension LanguageTable {
         en Double-click a word
         ja 単語をダブルクリック
 
-        旁边先给出一两行释义，可以发音，点「详情」看完整词条。查过的词会记下来，可以导出成 Anki 生词卡。
-        繁 旁邊先給出一兩行釋義，可以發音，點「詳情」看完整詞條。查過的詞會記下來，可以匯出成 Anki 單字卡。
-        en A short definition appears beside it, and you can hear the word. More shows the whole entry. Words you look up are kept and can be exported as Anki cards.
-        ja すぐ横に短い語釈が表示され、発音も聞けます。「詳しく」で項目の全文を表示します。調べた単語は記録され、Ankiの単語カードとして書き出せます。
+        旁边先给出一两行释义，可以发音，点「详情」看完整词条。查过的词记在「生词本」（⇧⌘B）里，可以导出成 Anki 生词卡。
+        繁 旁邊先給出一兩行釋義，可以發音，點「詳情」看完整詞條。查過的詞記在「生字本」（⇧⌘B）裡，可以匯出成 Anki 單字卡。
+        en A short definition appears beside it, and you can hear the word. More shows the whole entry. Words you look up are kept in Word Book (⇧⌘B) and can be exported as Anki cards.
+        ja すぐ横に短い語釈が表示され、発音も聞けます。「詳しく」で項目の全文を表示します。調べた単語は「単語帳」（⇧⌘B）に記録され、Ankiの単語カードとして書き出せます。
 
         拖选一句话再松开
         繁 拖選一句話再鬆開
