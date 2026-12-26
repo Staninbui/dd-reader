@@ -73,6 +73,9 @@ final class Reader: NSObject {
     private weak var previewedSelection: PDFSelection?
     weak var querySelection: PDFSelection?
 
+    /// The app has files read here before they open; see `BookOpening`.
+    let fingerprints = FileFingerprints()
+
     init(history: ReadingHistory? = nil, notes: NoteStore? = nil) {
         self.history = history
         self.notes = notes
@@ -123,7 +126,7 @@ final class Reader: NSObject {
         // Before the first page is handed out: PDFKit asks it which class each field gets.
         let formDelegate = FormDocumentDelegate.attach(to: pdf)
         guard pdf.pageCount > 0, let first = pdf.page(at: 0) else { throw OpenError.unreadable }
-        let fingerprint = try ReadingHistory.fingerprint(of: url)
+        let fingerprint = try fingerprints.fingerprint(of: url)
 
         history?.flushCurrent()
         notes?.flushDrafts()

@@ -135,6 +135,9 @@ private final class FakeHost: AssistantHosting {
         if let page { visited.append(page) }
         return true
     }
+    func openBook(of note: AssistantNoteRef) -> Bool {
+        openBook(note.fingerprint, page: nil, quote: nil) && visitNote(note)
+    }
     func showLibrary() {
         inLibrary = true
         onPlace?()

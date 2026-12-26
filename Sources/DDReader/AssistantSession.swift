@@ -25,6 +25,8 @@ protocol AssistantHosting: AnyObject {
 
     /// Opens a book, at a page and a quote on it when given. False when that cannot be done now.
     @discardableResult func openBook(_ fingerprint: String, page: Int?, quote: String?) -> Bool
+    /// Opens the book of a note and goes to the note. False when that cannot be done now.
+    @discardableResult func openBook(of note: AssistantNoteRef) -> Bool
     /// Shows the library page.
     func showLibrary()
 
@@ -1012,12 +1014,7 @@ final class AssistantSession {
     func openNote(_ short: String) -> String? {
         guard let found = note(short) else { return tr("找不到这条笔记了") }
         guard found.sameBook else {
-            // A sticky note has no quote to look for, so its book opens first and then shows it.
-            let onPage = found.kind != nil
-            if inLibrary, host?.openBook(found.fingerprint, page: onPage ? nil : found.page, quote: onPage ? nil : found.quote) == true {
-                if onPage { host?.visitNote(found) }
-                return nil
-            }
+            if inLibrary, host?.openBook(of: found) == true { return nil }
             return tr("这条笔记在《\(found.book)》第 \(found.page) 页")
         }
         host?.visitNote(found)

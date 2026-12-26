@@ -19,7 +19,9 @@ final class AssistantBridge: AssistantHosting {
     /// The library covers the page, so what is said now is not about the book under it.
     var libraryIsShown: () -> Bool = { false }
     /// Opens a file of the library. False when it is not open afterwards.
-    var onOpenBook: ((LibraryItem) -> Bool)?
+    /// Opens a file and calls back once it is on screen, which can be after a long file was read.
+    /// False when it is neither open nor on its way.
+    var onOpenBook: ((LibraryItem, _ then: @escaping @MainActor () -> Void) -> Bool)?
     var onShowLibrary: (() -> Void)?
 
     private struct WrittenFile {
@@ -121,9 +123,22 @@ final class AssistantBridge: AssistantHosting {
 
     @discardableResult
     func openBook(_ fingerprint: String, page: Int?, quote: String?) -> Bool {
-        guard let item = library?.item(fingerprint: fingerprint), onOpenBook?(item) == true else { return false }
-        if let page { visit(page: page, quote: quote) }
-        return true
+        openBook(fingerprint) { [weak self] in
+            if let page { self?.visit(page: page, quote: quote) }
+        }
+    }
+
+    @discardableResult
+    func openBook(of note: AssistantNoteRef) -> Bool {
+        openBook(note.fingerprint) { [weak self] in self?.visitNote(note) }
+    }
+
+    /// `then` runs only when that very book is open: the reader may have picked another file for it.
+    private func openBook(_ fingerprint: String, then: @escaping @MainActor () -> Void) -> Bool {
+        guard let item = library?.item(fingerprint: fingerprint), let onOpenBook else { return false }
+        return onOpenBook(item) { [weak self] in
+            if self?.reader.currentFingerprint == fingerprint { then() }
+        }
     }
 
     func showLibrary() { onShowLibrary?() }

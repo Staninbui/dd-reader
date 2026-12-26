@@ -25,6 +25,9 @@ final class Application: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
     private lazy var reader = Reader(history: history, notes: notes)
     private lazy var annotatedPDFExport = AnnotatedPDFExportController(window: window, reader: reader)
     private lazy var formSave = FormSaveController(window: window, reader: reader)
+    /// Reads a file through before it opens, so that a long one does not hold up the window.
+    private lazy var opening = BookOpening(fingerprints: reader.fingerprints)
+    private var openingNotice: NSView?
     private let hud = ReaderHUD()
     private let lookupGestureMenu = LookupGestureMenu()
     private lazy var referenceMenu = ReferenceMenu(preview: { [weak self] in self?.workspace?.references }, isOnPage: { [weak self] in
@@ -248,6 +251,7 @@ final class Application: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         }
         let view = reader.view
         view.registerForDraggedTypes([.fileURL])
+        opening.onSlow = { [weak self] name in self?.showOpening(name) }
         view.onDrop = { [weak self] url in self?.open(url) }
         welcome.onDrop = { [weak self] url in self?.open(url) }
         welcome.onAdd = { [weak self] urls in self?.library.add(urls) }
@@ -390,6 +394,7 @@ final class Application: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
 
     func windowShouldClose(_ sender: NSWindow) -> Bool {
         guard reader.hasUnsavedForm() else { return true }
+        opening.cancel()
         // `close()` does not ask again.
         formSave.beforeLosingForm { [weak self] in self?.window.close() }
         return false
@@ -397,6 +402,7 @@ final class Application: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
 
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
         guard reader.hasUnsavedForm() else { return .terminateNow }
+        opening.cancel()
         // When the reader decides to stay, a later quit is an ordinary one.
         let again = reopens
         reopens = false
@@ -422,6 +428,7 @@ final class Application: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
     @objc private func saveForm() { formSave.save() }
 
     func windowWillClose(_ notification: Notification) {
+        opening.cancel()
         workspace?.notesSidebar.flushPendingEdits()
         history.flushCurrent()
         notes.flushDrafts()
@@ -431,6 +438,7 @@ final class Application: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
     }
 
     func applicationWillTerminate(_ notification: Notification) {
+        opening.cancel()
         workspace?.notesSidebar.flushPendingEdits()
         history.flushCurrent()
         notes.flushDrafts()
@@ -557,10 +565,10 @@ final class Application: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         let panel = assistantPanel
         assistantBridge.library = library
         assistantBridge.libraryIsShown = { [weak self] in self?.window.showsLibrary ?? false }
-        assistantBridge.onOpenBook = { [weak self] item in
+        assistantBridge.onOpenBook = { [weak self] item, then in
             guard let self else { return false }
-            self.open(item)
-            return self.reader.currentFingerprint == item.fingerprint && !self.window.showsLibrary
+            self.open(item, then: then)
+            return self.opening.url != nil || (self.reader.currentFingerprint == item.fingerprint && !self.window.showsLibrary)
         }
         assistantBridge.onShowLibrary = { [weak self] in self?.showLibrary() }
         panel.onAskConsent = { OnlineConsent.ask(.ai) }
@@ -746,6 +754,7 @@ final class Application: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
             // An unsaved form or a password is asked about first, and then the word is still shown.
             open(item) { [weak self] in self?.point(at: context) }
         } else {
+            opening.cancel()
             window.makeKeyAndOrderFront(nil)
             if window.showsLibrary { hideLibrary() }
             point(at: context)
@@ -855,6 +864,7 @@ final class Application: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
     private func open(_ item: LibraryItem, then: (@MainActor () -> Void)? = nil) {
         // Still open under the library: nothing to load.
         if reader.view.document != nil, reader.currentFingerprint == item.fingerprint {
+            opening.cancel()
             hideLibrary()
             then?()
             return
@@ -871,6 +881,7 @@ final class Application: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
                                       scale: 1, fitsWidth: true, chapterY: nil, anchor: nil),
             lastOpenedAt: item.openedAt ?? item.addedAt)
         if item.path.isEmpty {
+            opening.cancel()
             promptRelink(for: record, reason: .missingFile)
         } else {
             openRecent(record, then: then)
@@ -916,9 +927,9 @@ final class Application: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
 
     private func openNotedDocument(_ summary: NotedDocumentSummary) {
         if summary.fileAvailable {
-            open(URL(fileURLWithPath: summary.lastPath))
-            workspace?.showNotesSidebar()
+            open(URL(fileURLWithPath: summary.lastPath)) { [weak self] in self?.workspace?.showNotesSidebar() }
         } else {
+            opening.cancel()
             hideLibrary()
             workspace?.showNotesOffline(fingerprint: summary.fingerprint)
         }
@@ -930,21 +941,32 @@ final class Application: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         panel.message = tr("重新选择对应 PDF 文件以恢复原文跳转")
         panel.beginSheetModal(for: window) { [weak self] response in
             guard let self, response == .OK, let url = panel.url else { return }
-            self.formSave.beforeLosingForm { [weak self] in
-                self?.openNow(url) { [weak self] in
-                    guard let self else { return }
-                    self.workspace?.notesSidebar.exitOfflineMode()
-                    if self.reader.currentFingerprint != expectedFingerprint {
-                        self.reader.setPendingOldVersionHint(expectedFingerprint)
-                        self.workspace?.showNotesSidebar()
-                    }
+            self.open(url) { [weak self] in
+                guard let self else { return }
+                self.workspace?.notesSidebar.exitOfflineMode()
+                if self.reader.currentFingerprint != expectedFingerprint {
+                    self.reader.setPendingOldVersionHint(expectedFingerprint)
+                    self.workspace?.showNotesSidebar()
                 }
             }
         }
     }
 
-    private func open(_ url: URL, relinking recordID: UUID? = nil) {
-        formSave.beforeLosingForm { [weak self] in self?.openNow(url, relinking: recordID) }
+    /// The file is read first, which may take a while and leaves the open book alone. From the question
+    /// about an unsaved form on, everything happens as if it had been read at once.
+    /// `then` runs once the file is open.
+    private func open(_ url: URL, relinking recordID: UUID? = nil, then: (@MainActor () -> Void)? = nil) {
+        opening.prepare(url) { [weak self] in
+            self?.formSave.beforeLosingForm { [weak self] in self?.openNow(url, relinking: recordID, then: then) }
+        }
+    }
+
+    /// Says which file is on its way when that takes a moment. `nil` takes the notice away.
+    private func showOpening(_ name: String?) {
+        openingNotice?.removeFromSuperview()
+        openingNotice = nil
+        guard let name, let content = window.contentView else { return }
+        openingNotice = content.addNotice(tr("正在打开「\(name)」…"), bottom: 72)
     }
 
     /// A file with a password is no error: ask for it and try again. False for every other error.
@@ -984,7 +1006,17 @@ final class Application: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
     }
 
     private func openRecent(_ record: ReadingRecord, then: (@MainActor () -> Void)? = nil) {
-        formSave.beforeLosingForm { [weak self] in self?.openRecentNow(record, then: then) }
+        let open: @MainActor () -> Void = { [weak self] in
+            self?.formSave.beforeLosingForm { [weak self] in self?.openRecentNow(record, then: then) }
+        }
+        // Where the file is now. When it cannot be found, opening asks for it.
+        guard case let .resolved(url, _, securityScoped) = history.resolve(record) else {
+            opening.cancel()
+            open()
+            return
+        }
+        if securityScoped { url.stopAccessingSecurityScopedResource() }
+        opening.prepare(url, then: open)
     }
 
     private func openRecentNow(_ record: ReadingRecord, password: String? = nil, then: (@MainActor () -> Void)? = nil) {
