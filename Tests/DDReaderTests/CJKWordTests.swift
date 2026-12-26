@@ -41,6 +41,30 @@ struct CJKWordTests {
         #expect(mixed?.text == "の自己注意")
     }
 
+    /// Recognized text once it was put in order: words run over the ends of its lines.
+    @Test func wordsOfAPageInOrder() throws {
+        let source = "気圧は下がり、風は北東から。\u{2029}剪齐灯芯,再" as NSString
+        func word(_ place: Int, _ hint: String) -> String? {
+            CJKWords.word(at: place, in: source, hint: hint).map { source.substring(with: $0) }
+        }
+        #expect(word(0, "ja") == "気圧" && word(1, "ja") == "気圧")
+        #expect(word(6, "ja") == nil && word(source.length, "ja") == nil && word(-1, "ja") == nil)
+        #expect(word(source.range(of: "芯").location, "zh-Hans")?.contains("芯") == true)
+        #expect(word(source.range(of: "芯").location, "zh-Hans")?.contains(",") == false)
+    }
+
+    @Test func aSentenceEndsAtAWideFullStop() throws {
+        let reader = Reader()
+        let doc = try sample(["注意機構を使う。長い文でも精度が", "落ちにくい。次の節で述べる。"])
+        reader.view.document = doc
+        let page = try #require(doc.page(at: 0))
+        reader.preview(at: try point("精", on: page, in: reader.view))
+        try #require(reader.previewResult != nil)
+        reader.expandSentence()
+        #expect(reader.previewResult?.query == "長い文でも精度が落ちにくい。")
+        #expect(!reader.needsConfirmation)
+    }
+
     @Test func wordsMapBackAcrossLineBreaks() throws {
         let source = "自然言語処理では注意機\n構が使われる。" as NSString
         let run = try #require(CJKWords.run(in: source, around: NSRange(location: 0, length: 1)) { _, _ in true })

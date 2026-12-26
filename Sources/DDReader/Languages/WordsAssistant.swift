@@ -983,7 +983,7 @@ extension LanguageTable {
 
         将发送：{0} · {1} · {2}
         繁 將傳送：{0} · {1} · {2}
-        en To be sent: {0} · {1} · {2}
+        en Sends {0} · {1} · {2}
         ja 送信内容：{0} · {1} · {2}
 
         停下

@@ -19,6 +19,8 @@ final class TranslationModel {
     private let service: any DeviceTranslating
     private(set) var pending: Task<Void, Never>?
     private(set) var state = State.idle { didSet { onChange?() } }
+    /// Terms of the book's glossary that the translation on show puts in other words.
+    private(set) var missedTerms: [GlossaryTerm] = []
     var onChange: (() -> Void)?
 
     init(service: any DeviceTranslating) { self.service = service }
@@ -31,7 +33,7 @@ final class TranslationModel {
 
     @discardableResult
     func request(_ source: String, pair: TranslationPair = .englishToChinese,
-                 download: Bool = false) -> Task<Void, Never> {
+                 download: Bool = false, terms: [GlossaryTerm] = []) -> Task<Void, Never> {
         pending?.cancel()
         state = .checking
         let task = Task { [weak self, service] in
@@ -50,8 +52,11 @@ final class TranslationModel {
                 case .missing: self?.state = download ? .declined : .missing
                 case .installed:
                     self?.state = .translating
-                    let result = try await service.translate(source, pair: pair)
+                    let (result, missed) = try await Glossary.translate(source, terms: terms) {
+                        try await service.translate($0, pair: pair)
+                    }
                     try Task.checkCancellation()
+                    self?.missedTerms = missed
                     self?.state = result.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
                         ? .failed : .result(result)
                 }

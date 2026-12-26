@@ -51,6 +51,8 @@ final class DocumentSearch: NSObject {
     private(set) var state: State = .idle
     private(set) var matches: [Match] = []
     private(set) var currentIndex: Int?
+    /// Scanned pages the last search passed over, because their text is not recognized yet.
+    private(set) var unreadScans = 0
     var isSearching: Bool { state == .searching }
     var onChange: (() -> Void)?
     var onNavigateMatch: (() -> Void)?
@@ -136,6 +138,7 @@ final class DocumentSearch: NSObject {
         query = text
         matches.removeAll()
         currentIndex = nil
+        unreadScans = 0
         clearHighlights()
 
         guard let view, let doc = view.document else {
@@ -173,7 +176,10 @@ final class DocumentSearch: NSObject {
                 for i in pageIndex..<batchEnd {
                     guard let page = doc.page(at: i) else { continue }
                     let hasText = self.reader?.hasTextLayer(page) ?? (page.numberOfCharacters > 0)
-                    guard hasText else { continue }
+                    guard hasText else {
+                        if self.reader?.scans.isUnread(page) == true { self.unreadScans += 1 }
+                        continue
+                    }
                     anyText = true
                     batch.append(contentsOf: Self.findMatches(of: normalized, on: page, pageIndex: i))
                 }
@@ -438,7 +444,17 @@ final class DocumentSearch: NSObject {
 
     private static func findMatches(of normalizedQuery: String, on page: PDFPage, pageIndex: Int) -> [Match] {
         guard let raw = page.string, !raw.isEmpty else { return [] }
-        let units = Array(raw.utf16)
+        // Recognized Chinese and Japanese text has a blank after every character, which nobody types,
+        // and its lines may be in any order.
+        let recognized = PageReading.of(page)
+        let text = recognized?.text ?? ScanText.unified(raw)
+        func selection(_ part: NSRange) -> PDFSelection? {
+            if let recognized { return recognized.selection(part, on: page) }
+            return page.selection(for: part)
+        }
+        let normalizedQuery = ScanText.joined(normalizedQuery, spaced: recognized != nil).text
+        let units = Array(text.utf16)
+        let end = units.count
         var normUnits: [UInt16] = []
         var origMap: [Int] = []
         normUnits.reserveCapacity(units.count)
@@ -446,7 +462,7 @@ final class DocumentSearch: NSObject {
 
         var inSpace = false
         for (idx, u) in units.enumerated() {
-            let isWhitespace = u == 32 || u == 10 || u == 13 || u == 9 || u == 0xA0
+            let isWhitespace = u == 32 || u == 10 || u == 13 || u == 9 || u == 0xA0 || u == 0x2029
             if isWhitespace {
                 if !inSpace && !normUnits.isEmpty {
                     normUnits.append(32)
@@ -467,18 +483,20 @@ final class DocumentSearch: NSObject {
         while searchStart < normString.length {
             let found = normString.range(
                 of: normalizedQuery,
-                options: .caseInsensitive,
+                // Recognized punctuation is narrow, and the reader types the wide kind.
+                options: recognized == nil ? .caseInsensitive : [.caseInsensitive, .widthInsensitive],
                 range: NSRange(location: searchStart, length: normString.length - searchStart)
             )
             if found.location == NSNotFound || found.length == 0 { break }
             let endIdx = min(origMap.count - 1, found.location + found.length - 1)
             if found.location < origMap.count {
                 let origStart = origMap[found.location]
-                let origEnd = min(units.count, origMap[endIdx] + 1)
+                let origEnd = min(end, origMap[endIdx] + 1)
                 if origEnd > origStart,
-                   let selection = page.selection(for: NSRange(location: origStart, length: origEnd - origStart)) {
+                   let selection = selection(NSRange(location: origStart, length: origEnd - origStart)) {
                     selection.color = Self.otherColor
-                    let range = NSRange(location: origStart, length: origEnd - origStart)
+                    let part = NSRange(location: origStart, length: origEnd - origStart)
+                    let range = recognized?.reading.ranges(of: part).first ?? part
                     let lines = selection.selectionsByLine()
                     let rects = lines.map { $0.bounds(for: page) }.filter { !$0.isNull && !$0.isEmpty }
                     let fallback = WordPreview.bounds(of: range, on: page, selection: selection)

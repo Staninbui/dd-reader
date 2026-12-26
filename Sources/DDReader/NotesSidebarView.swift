@@ -1223,6 +1223,7 @@ private final class NoteRowCellView: NSTableCellView {
         if let printed = note.source.printedPageLabel, !printed.isEmpty {
             metaParts.append(tr("印刷页 \(printed)"))
         }
+        if note.source.isRecognized { metaParts.append(tr("识别自扫描页")) }
         if let chapter = note.source.chapterTitle, !chapter.isEmpty {
             metaParts.append(chapter)
         }

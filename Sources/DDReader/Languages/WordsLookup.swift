@@ -741,6 +741,11 @@ extension LanguageTable {
         en The reply isn't in the expected format. Does this address support OpenAI's chat/completions API?
         ja 返答の形式が正しくありません。このアドレスはOpenAIのchat/completions APIに対応していますか？
 
+        模型这次写的操作格式不对，没有做成。可以再问一次，或者换一个模型。
+        繁 模型這次寫的操作格式不對，沒有完成。可以再問一次，或者換一個模型。
+        en The model wrote its request in a form that couldn't be read, so nothing was done. Ask again, or choose another model.
+        ja モデルが操作を正しい形式で書けなかったため、実行できませんでした。もう一度質問するか、別のモデルを選んでください。
+
         服务没有返回内容，可以再试一次。
         繁 服務沒有傳回內容，可以再試一次。
         en The service returned nothing. You can try again.

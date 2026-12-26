@@ -15,6 +15,8 @@ final class ReadingWindow: NSWindow {
 
     /// Covers the reading page while it is on screen; the page keeps its place underneath.
     weak var library: LibraryView?
+    /// Puts the companion's answer away. False when none is up.
+    var closeAnswer: (() -> Bool)?
     var showsLibrary: Bool { library?.isHidden == false }
 
     private enum Lookup {
@@ -24,6 +26,8 @@ final class ReadingWindow: NSWindow {
         case sliding(ColumnSelection, PDFSelection)
         // Keep the origin in window coordinates while the preview bar resizes.
         case selecting(CGPoint, ColumnSelection?)
+        // A plain drag over a recognized page that PDFKit would select in the wrong order.
+        case reading(ColumnSelection)
         // A plain drag handed to PDFKit. Its release opens the preview.
         case native
         case cancelled
@@ -33,7 +37,7 @@ final class ReadingWindow: NSWindow {
 
         var active: Bool {
             switch self {
-            case .pending, .link, .sliding, .selecting, .pageItem: true
+            case .pending, .link, .sliding, .selecting, .reading, .pageItem: true
             case .idle, .native, .cancelled: false
             }
         }
@@ -116,7 +120,7 @@ final class ReadingWindow: NSWindow {
             finish(.cancelled)
             // Same answer as a click: say why nothing was picked, e.g. on punctuation.
             reader.dismissPreview()
-            reader.onPreview?(nil, tr("此处没有可提取的词"))
+            reader.miss(at: start, view.page(for: start, nearest: false).map(reader.scans.messageWithoutWord) ?? tr("此处没有可提取的词"))
             return
         }
         column.prepareSlide()
@@ -170,10 +174,21 @@ final class ReadingWindow: NSWindow {
         case let .pending(down):
             let p = event.locationInWindow, start = down.locationInWindow
             if up || hypot(p.x - start.x, p.y - start.y) > Self.tolerance {
+                if !up, let drag = scrambledDrag(from: start, in: reader) {
+                    finish(.reading(drag))
+                    return track(event, in: reader)
+                }
                 // A drag that leaves before the hold is a normal PDFKit selection.
                 finish(!up && gestures.lookUpAfterDrag ? .native : .idle)
                 forward(down, followedBy: event)
             }
+        case let .reading(drag):
+            if up { finish() }
+            guard drag.page.document === reader.view.document else { return true }
+            reader.update(drag, to: reader.view.convert(event.locationInWindow, from: nil), finished: false)
+            // It behaves like PDFKit's own: closing the preview keeps it.
+            reader.querySelection = nil
+            if up, gestures.lookUpAfterDrag { reader.lookUpNativeSelection(message: "") }
         case let .selecting(origin, existing):
             let view = reader.view
             let start = view.convert(origin, from: nil)
@@ -227,6 +242,14 @@ final class ReadingWindow: NSWindow {
             }
         }
         return true
+    }
+
+    private func scrambledDrag(from start: CGPoint, in reader: Reader) -> ColumnSelection? {
+        let point = reader.view.convert(start, from: nil)
+        guard let page = reader.view.page(for: point, nearest: false), reader.hasTextLayer(page),
+              PageReading.of(page)?.isScrambled == true else { return nil }
+        makeFirstResponder(reader.view)
+        return reader.beginSelection(at: point, free: true)
     }
 
     private func forward(_ down: NSEvent, followedBy event: NSEvent) {
@@ -408,6 +431,7 @@ final class ReadingWindow: NSWindow {
 
     override func sendEvent(_ event: NSEvent) {
         if showsLibrary {
+            if event.type == .keyDown, event.keyCode == 53, !(firstResponder is NSTextView), closeAnswer?() == true { return }
             super.sendEvent(event)
             return
         }
@@ -426,6 +450,7 @@ final class ReadingWindow: NSWindow {
                 returnToText()
                 return
             }
+            if !(firstResponder is NSTextView), workspace?.references.closeOne() == true { return }
             if workspace?.searchBar.isOpen == true {
                 if let editor = firstResponder as? NSTextView {
                     if workspace?.searchBar.isEditing(editor) == true {
@@ -445,6 +470,8 @@ final class ReadingWindow: NSWindow {
                 returnToText()
                 return
             }
+            if !(firstResponder is NSTextView), closeAnswer?() == true { return }
+            if !(firstResponder is NSTextView), workspace?.references.closeOne(pinnedToo: true) == true { return }
         }
         if event.type == .keyDown, event.keyCode == 48, let reader, reader.formSession != nil, reader.formEditor == nil,
            event.modifierFlags.intersection([.command, .control, .option]).isEmpty,
@@ -454,6 +481,11 @@ final class ReadingWindow: NSWindow {
         }
         if event.type == .scrollWheel && lookup.active { cancelLookup() }
         if event.type == .mouseMoved || event.type == .flagsChanged { hover(event) }
+        if event.type == .mouseMoved, !lookup.active {
+            workspace?.references.pointerMoved(to: event.locationInWindow, over: contentView?.hitTest(event.locationInWindow),
+                                               flags: event.modifierFlags)
+        }
+        if event.type == .leftMouseDown { workspace?.references.pressed(at: event.locationInWindow) }
         guard let reader, [.leftMouseDown, .leftMouseDragged, .leftMouseUp].contains(event.type) else {
             super.sendEvent(event)
             return

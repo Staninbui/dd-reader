@@ -19,7 +19,9 @@ final class AssistantBridge: AssistantHosting {
     /// The library covers the page, so what is said now is not about the book under it.
     var libraryIsShown: () -> Bool = { false }
     /// Opens a file of the library. False when it is not open afterwards.
-    var onOpenBook: ((LibraryItem) -> Bool)?
+    /// Opens a file and calls back once it is on screen, which can be after a long file was read.
+    /// False when it is neither open nor on its way.
+    var onOpenBook: ((LibraryItem, _ then: @escaping @MainActor () -> Void) -> Bool)?
     var onShowLibrary: (() -> Void)?
 
     private struct WrittenFile {
@@ -63,8 +65,20 @@ final class AssistantBridge: AssistantHosting {
     func pageText(_ page: Int) -> String {
         guard let document = reader.view.document, page >= 1, page <= document.pageCount,
               let found = document.page(at: page - 1), reader.hasTextLayer(found) else { return "" }
-        return found.string ?? ""
+        return PageReading.of(found)?.plain ?? ScanText.cleaned(found.string ?? "")
     }
+
+    func isRecognized(_ page: Int) -> Bool {
+        guard let document = reader.view.document, page >= 1, page <= document.pageCount else { return false }
+        return document.page(at: page - 1).map(reader.scans.isRecognized) == true
+    }
+
+    var unreadScans: Int {
+        guard let document = reader.view.document else { return 0 }
+        return (0..<document.pageCount).filter { document.page(at: $0).map(reader.scans.isUnread) == true }.count
+    }
+
+    var textRevision: Int { reader.scans.revision }
 
     func noteRefs() -> [AssistantNoteRef] {
         beforeNotes?()
@@ -75,7 +89,8 @@ final class AssistantBridge: AssistantHosting {
             (ref: AssistantNoteRef(id: note.id, book: NotionNoteSendPayload.strippedBookName(from: note.documentTitle),
                                    sameBook: known.contains(note.id), page: note.source.pageIndex + 1,
                                    quote: note.source.normalizedQuote, thought: note.thought,
-                                   fingerprint: note.documentFingerprint), at: note.updatedAt)
+                                   fingerprint: note.documentFingerprint,
+                                   recognized: note.source.isRecognized), at: note.updatedAt)
         }
         for item in notes.writtenPageItems {
             let name = notes.documents[item.documentFingerprint]?.displayName ?? tr("未命名文档")
@@ -108,9 +123,22 @@ final class AssistantBridge: AssistantHosting {
 
     @discardableResult
     func openBook(_ fingerprint: String, page: Int?, quote: String?) -> Bool {
-        guard let item = library?.item(fingerprint: fingerprint), onOpenBook?(item) == true else { return false }
-        if let page { visit(page: page, quote: quote) }
-        return true
+        openBook(fingerprint) { [weak self] in
+            if let page { self?.visit(page: page, quote: quote) }
+        }
+    }
+
+    @discardableResult
+    func openBook(of note: AssistantNoteRef) -> Bool {
+        openBook(note.fingerprint) { [weak self] in self?.visitNote(note) }
+    }
+
+    /// `then` runs only when that very book is open: the reader may have picked another file for it.
+    private func openBook(_ fingerprint: String, then: @escaping @MainActor () -> Void) -> Bool {
+        guard let item = library?.item(fingerprint: fingerprint), let onOpenBook else { return false }
+        return onOpenBook(item) { [weak self] in
+            if self?.reader.currentFingerprint == fingerprint { then() }
+        }
     }
 
     func showLibrary() { onShowLibrary?() }
@@ -157,8 +185,13 @@ final class AssistantBridge: AssistantHosting {
     /// Looks for a quote on a page and the ones beside it.
     private func find(_ quote: String, near index: Int, in document: PDFDocument) -> (page: PDFPage, selection: PDFSelection)? {
         for candidate in [index, index + 1, index - 1] where candidate >= 0 && candidate < document.pageCount {
-            guard let page = document.page(at: candidate), reader.hasTextLayer(page), let text = page.string,
-                  let range = AssistantQuote.range(of: quote, in: text),
+            guard let page = document.page(at: candidate), reader.hasTextLayer(page), let text = page.string else { continue }
+            if let recognized = PageReading.of(page) {
+                if let range = AssistantQuote.range(of: quote, in: recognized.text),
+                   let selection = recognized.selection(range, on: page) { return (page, selection) }
+                continue
+            }
+            guard let range = AssistantQuote.range(of: quote, in: ScanText.unified(text)),
                   let selection = page.selection(for: range) else { continue }
             return (page, selection)
         }

@@ -21,7 +21,7 @@ enum CJKWords {
     nonisolated static func isWordPart(_ scalar: Unicode.Scalar) -> Bool {
         if scalar.properties.isIdeographic || LanguageDetector.isKana(scalar) { return true }
         switch scalar.value {
-        case 0x3005...0x3007, 0x303B, 0xFF10...0xFF19, 0xFF21...0xFF3A, 0xFF41...0xFF5A: return true
+        case 0x2E80...0x2FD5, 0x3005...0x3007, 0x303B, 0xFF10...0xFF19, 0xFF21...0xFF3A, 0xFF41...0xFF5A: return true
         default: return false
         }
     }
@@ -123,7 +123,7 @@ enum CJKWords {
             text += source.substring(with: segment)
             offsets += segment.location..<NSMaxRange(segment)
         }
-        return Run(text: text, offsets: offsets)
+        return Run(text: ScanText.unified(text), offsets: offsets)
     }
 
     /// Page ranges of the words in `run`. A word may span a line break.
@@ -187,6 +187,7 @@ enum CJKWords {
         let end = min(NSMaxRange(line), source.length)
         var index = max(0, line.location)
         guard index < end else { return nil }
+        if let recognized = PageReading.of(page) { return word(at: point, in: recognized, on: page, hint: hint) }
         let context = source.substring(with: NSRange(location: index, length: end - index))
         var near: NSRange?
         while index < end {
@@ -215,6 +216,32 @@ enum CJKWords {
             }
         }
         return near.flatMap { page.selection(for: $0) }
+    }
+
+    /// The same on a recognized page, whose text is put in order first. The word may go on in the next line.
+    static func word(at point: CGPoint, in page: PageReading, on pdfPage: PDFPage, hint: String?) -> PDFSelection? {
+        guard let place = page.place(at: point), let word = word(at: place, in: page.text as NSString, hint: hint) else { return nil }
+        return page.selection(word, on: pdfPage)
+    }
+
+    /// The word around one character of a text without blanks or line breaks inside its words.
+    nonisolated static func word(at place: Int, in source: NSString, hint: String?, limit: Int = 48) -> NSRange? {
+        guard place >= 0, place < source.length, character(in: source, at: place).wordPart else { return nil }
+        var stretch = character(in: source, at: place).range
+        for _ in 0..<limit where stretch.location > 0 {
+            let previous = character(in: source, at: stretch.location - 1)
+            guard previous.wordPart else { break }
+            stretch = NSUnionRange(previous.range, stretch)
+        }
+        for _ in 0..<limit where NSMaxRange(stretch) < source.length {
+            let next = character(in: source, at: NSMaxRange(stretch))
+            guard next.wordPart else { break }
+            stretch = NSUnionRange(stretch, next.range)
+        }
+        let around = NSIntersectionRange(NSRange(location: max(0, stretch.location - 24), length: stretch.length + 48),
+                                         NSRange(location: 0, length: source.length))
+        let run = Run(text: source.substring(with: stretch), offsets: Array(stretch.location..<NSMaxRange(stretch)))
+        return words(in: run, context: source.substring(with: around), hint: hint).first { NSLocationInRange(place, $0) }
     }
 
     /// A token without spaces split into its words, each with its share of the token's box,

@@ -23,6 +23,8 @@ struct AssistantNoteRef: Equatable, Sendable {
     /// Set for a sticky note or text box: it has a place on the page and no quote. Those are
     /// read and shown here; the reader changes them on the page.
     var kind: PageItemKind?
+    /// The quote was recognized on a scanned page.
+    var recognized = false
 
     /// How the model names a note: short, and useless outside this app.
     var shortID: String { String(id.uuidString.prefix(8)).lowercased() }
@@ -210,6 +212,10 @@ struct AssistantMessage: Codable, Equatable, Identifiable, Sendable {
     var actions: [AssistantAction] = []
     /// Quotes in the reply that are not on the page it names.
     var unverified: [String] = []
+    /// The answer rests on text recognized on scanned pages. Nil in files from before that was read.
+    var recognized: Bool?
+    /// Scanned pages whose text was not there when the book was searched in vain.
+    var unread: Int?
     var problem: String?
     var stopped = false
 
@@ -404,12 +410,12 @@ enum AssistantMarkup {
         } else if text.hasSuffix("[") {
             text.removeLast()
         }
-        return text.trimmingCharacters(in: .whitespacesAndNewlines)
+        return PlainMath.plain(text.trimmingCharacters(in: .whitespacesAndNewlines))
     }
 
     /// The reply as plain words for the clipboard and for notes: marks go, page numbers stay readable.
     static func plain(_ text: String) -> String {
-        lines(text).map { line -> String in
+        lines(PlainMath.plain(text)).map { line -> String in
             let words = line.spans.map { span -> String in
                 switch span {
                 case let .text(value), let .bold(value), let .code(value): return value
