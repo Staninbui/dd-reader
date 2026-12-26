@@ -17,7 +17,7 @@ struct OfflineEntry: Equatable, Sendable {
     let word: String
     let sound: String
     /// One line for each part of speech or field: "n. 生产量", "[计] 吞吐量".
-    let chinese: [String]
+    var chinese: [String]
     let english: [String]
     let forms: [Form]
     /// The Chinese and English exams that list the word: zk, gk, cet4 …
