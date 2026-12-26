@@ -90,7 +90,7 @@ enum SentenceUnits {
         if endsInCJK(unit) {
             // 「…だ。」と言った goes on after the quote.
             let isQuote = unit.last.map { "」』｣”’".contains($0) } == true
-            let goesOn = isQuote && index + 1 < words.count && ["と", "っ"].contains(words[index + 1].prefix(1))
+            let goesOn = isQuote && index + 1 < words.count && ["と", "っ"].contains(words[index + 1].prefix(1)) // kept: matched against the page
             return goesOn ? .inside : .stop
         }
         var word = unit.lowercased()
