@@ -126,7 +126,7 @@ struct ColumnSelection {
         guard let label = start.first?.lowercased() else { return false }
         if label == "footnote:" { return true }
         guard ["figure", "fig.", "table"].contains(label), start.count > 1 else { return false }
-        return start[1].range(of: #"^(?:[A-Za-z]?\d+(?:[.\-]\d+)*[a-z]?|[IVXLC]+)[.:|]$"#, options: .regularExpression) != nil
+        return start[1].range(of: #"^(?:(?:[A-Za-z]\.?)?\d+(?:[.\-]\d+)*[a-z]?|[IVXLC]+)[.:|]$"#, options: .regularExpression) != nil
     }
 
     // Follow aligned neighbours, stopping at changes of text block or typography.
