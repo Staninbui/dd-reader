@@ -327,7 +327,8 @@ final class PreviewBar: NSStackView, NSTextFieldDelegate {
     }
 
     private static func sameText(_ one: String, _ other: String) -> Bool {
-        func plain(_ text: String) -> String { text.lowercased().split(whereSeparator: \.isWhitespace).joined(separator: " ") }
+        // A full stop can come back as “。”.
+        func plain(_ text: String) -> String { text.lowercased().filter { $0.isLetter || $0.isNumber } }
         return plain(one) == plain(other)
     }
 

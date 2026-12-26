@@ -63,7 +63,7 @@ final class FixtureTranslator: DeviceTranslating {
         inputs.append(source)
         pairs.append(pair)
         if source == "First." { return await withCheckedContinuation { held = $0; started.continuation.yield(()) } }
-        return echoes ? source : "译：" + source
+        return echoes ? source + "。" : "译：" + source
     }
 }
 
