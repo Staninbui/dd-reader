@@ -121,7 +121,7 @@ private func found(_ text: String, seen: [String] = [], terms: [String] = [], di
     @Test func aLongPageAndALongListAreQuick() {
         var forms = WordForms(dictionary: words)
         let letters = Array("abcdefghijklmnopqrstuvwxyz").map(String.init)
-        let many = letters.flatMap { a in letters.flatMap { b in letters.prefix(6).map { "zq" + a + b + $0 } } }
+        let many = letters.flatMap { a in letters.flatMap { b in letters.prefix(6).map { "zq\(a)\(b)\($0)" } } }
         let matcher = WordMatcher(items: many.map { .init(words: $0, kind: .seen) }, forms: &forms)
         let page = String(repeating: "Some words of a page that zqabc nobody knows. ", count: 200)
         let clock = ContinuousClock()
