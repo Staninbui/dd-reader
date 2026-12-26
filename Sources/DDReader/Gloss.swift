@@ -16,7 +16,25 @@ enum Gloss {
     private static let partsOfSpeech = DefinitionLayout.partsOfSpeech.sorted { $0.count > $1.count }
         .map(NSRegularExpression.escapedPattern(for:)).joined(separator: "|")
 
-    static func short(_ definition: String) -> Short {
+    /// Bilingual dictionaries letter their blocks: “… wǎngluò B. transitive verb ① …”.
+    private static let letteredBlock = #"[A-H]\.\s*(?:(?:in)?transitive\s+|reflexive\s+)?(\#(partsOfSpeech))(?=[\s(\[（〔①])"#
+    /// “n.”, “vt.” and 名詞, as other dictionaries write a part of speech, at the start of a line.
+    /// ECDICT writes “a. 渐升的” for an adjective; before other letters “a.” can be a numbered sense.
+    private static let shortParts = #"^(?:(?:(?:n|v|vt|vi|adj|a(?=\.\s+[\p{Han}(（\[<])|adv|ad|prep|conj|pron|int|interj|aux|art|num|abbr|det|pl|pref|suff|vbl)\.(?:\s*[,/&]\s*)?)+(?=\s)|(?:自|他|助)?動詞|代?名詞|形容詞|副詞|前置詞|接続詞|間投詞|冠詞|(?:名|动|形|副|代|数|量|介|连|助|叹)(?=\s))"#
+    /// The next of those further along the line: “… 修飾] v. 1 聯播”.
+    private static let laterPart = #"(?<=[\]］〕。])\s+(?=(?:n|v|vt|vi|adj|adv)\.\s+[(（\d])"#
+    /// “图书馆 túshūguǎn 名 …”: the word is already at the top of the card.
+    private static let chineseHead = #"(?m)^\p{Han}{1,8}\s+(?:[^\s\p{Han}]*[\#(tones)][^\s\p{Han}]*\s+){1,4}(?=(?:名|动|形|副|代|数|量|介|连|助|叹)\s)"#
+    /// A pronunciation, with at most a few letters of inflection before it: “| 英 ˈnet | ” or “複〜s | -s | ”.
+    private static let bars = #"^[^|\n]{0,20}\|[^|\n]{1,80}\|\s*"#
+    /// “ 2 ” before a meaning in Chinese or Japanese.
+    private static let wideNumbers = #"(?:^|\s)\d{1,2}\s+(?=[(（\[［〔]|[CU](?=[\s,(（\p{Han}\p{Hiragana}\p{Katakana}])|[\p{Han}\p{Hiragana}\p{Katakana}])"#
+    private static let tones = "āáǎàēéěèīíǐìōóǒòūúǔùǖǘǚǜ"
+
+    static func short(_ entry: String) -> Short {
+        let definition = entry.replacingOccurrences(of: letteredBlock, with: "\n$1", options: .regularExpression)
+            .replacingOccurrences(of: laterPart, with: "\n", options: .regularExpression)
+            .replacingOccurrences(of: chineseHead, with: "", options: .regularExpression)
         var short = Short(sound: sound(in: definition))
         // `DictionaryText.present` puts the Chinese it found on top, with an empty line under it.
         let parts = definition.components(separatedBy: "\n\n")
@@ -77,7 +95,9 @@ enum Gloss {
     private static func senses(_ text: String) -> [(part: String, text: String)] {
         var part = ""
         var found: [(part: String, text: String)] = []
+        var afterPart = false
         for item in DefinitionLayout.lines(text) {
+            defer { afterPart = item.kind == .partOfSpeech }
             switch item.kind {
             case .headword: continue
             case .partOfSpeech: part = item.text
@@ -85,15 +105,31 @@ enum Gloss {
             case .bullet: continue
             case .sense, .plain:
                 var rest = item.text
+                var named = afterPart
                 // "noun the amount of material …" and "water noun liquid."
-                if item.kind == .plain, let hit = rest.range(of: #"^(?:\S+\s+){0,3}?(?:\#(partsOfSpeech))\s+"#, options: .regularExpression) {
+                if item.kind == .plain, let hit = rest.range(of: #"^(?:\S+\s+){0,3}?(?:\#(partsOfSpeech))(?:\s+|(?=①))"#, options: .regularExpression) {
                     let head = rest[hit].trimmingCharacters(in: .whitespaces)
                     if let name = head.range(of: "(?:\(partsOfSpeech))$", options: .regularExpression) { part = String(head[name]) }
                     rest = String(rest[hit.upperBound...])
+                    named = true
+                } else if item.kind == .plain {
+                    // “| 英 ˈnet | n. (plural nets) 1 網 …” and “名詞複〜s | -s | 1 ネットワーク …”
+                    if rest.hasPrefix("|") { rest = without(bars, in: rest) }
+                    // “[计] 吞吐量” in ECDICT names a field and says nothing about the part of speech above it.
+                    if rest.range(of: #"^\[\p{Han}{1,3}\]"#, options: .regularExpression) != nil { part = "" }
+                    if let hit = rest.range(of: shortParts, options: .regularExpression) {
+                        part = rest[hit].trimmingCharacters(in: .whitespaces)
+                        rest = without(bars, in: rest[hit.upperBound...].trimmingCharacters(in: .whitespaces))
+                        named = true
+                    }
                 }
-                // ひと【人】 ①人間。② 世間の人。
-                let pieces = rest.components(separatedBy: CharacterSet(charactersIn: "①②③④⑤⑥⑦⑧⑨⑩⑪⑫"))
-                for piece in pieces.count > 1 ? Array(pieces.dropFirst()) : pieces {
+                // ひと【人】 ①人間。② 世間の人。 What stands before the first number is the headword,
+                // or after a part of speech a meaning of its own.
+                let marked = rest.unicodeScalars.contains(where: { $0.properties.isIdeographic })
+                    ? rest.replacingOccurrences(of: wideNumbers, with: "①", options: .regularExpression) : rest
+                let pieces = marked.components(separatedBy: CharacterSet(charactersIn: "①②③④⑤⑥⑦⑧⑨⑩⑪⑫"))
+                let headed = pieces.count > 1 && !(named && saysSomething(pieces[0]))
+                for piece in headed ? Array(pieces.dropFirst()) : pieces {
                     let words = Self.meaning(of: piece)
                     if !words.isEmpty { found.append((part: part, text: words)) }
                 }
@@ -102,13 +138,28 @@ enum Gloss {
         return found
     }
 
+    private static func without(_ pattern: String, in text: String) -> String {
+        text.replacingOccurrences(of: pattern, with: "", options: .regularExpression)
+    }
+
+    /// More than “(plural networks)”.
+    private static func saysSomething(_ text: String) -> Bool {
+        without(#"\([^)]*\)|（[^）]*）|\[[^\]]*\]"#, in: text).contains { $0.isLetter }
+    }
+
     /// Without its number, its labels and its examples.
     private static func meaning(of sense: String) -> String {
         var text = sense.trimmingCharacters(in: .whitespacesAndNewlines)
         if let marks = text.range(of: leadingMarks, options: .regularExpression), marks.upperBound < text.endIndex {
             text = String(text[marks.upperBound...])
         }
-        if let example = text.range(of: ": ") { text = String(text[..<example.lowerBound]) }
+        if let example = text.range(of: #": |[▸▶►‣]"#, options: .regularExpression) { text = String(text[..<example.lowerBound]) }
+        if text.unicodeScalars.contains(where: { $0.properties.isIdeographic }) {
+            // [可數名詞，可以用a/an/one修飾 …], a countable C, and the pinyin after the Chinese.
+            text = without(#"\s*[\[［〔][^\]］〕]*(?:名詞|名词|動詞|动词)[^\]］〕]*(?:[\]］〕]|$)"#, in: text)
+            text = without(#"^\s*[CU](?:\s*[,/]\s*[CU])?\s*(?=[(（\[〔\p{Han}\p{Hiragana}\p{Katakana}])"#, in: text)
+            text = without(#"(?<=[\p{Han}…)）])\s+[^\s\p{Han}]*[\#(tones)][^\s\p{Han}]*(?:\s+[^\s\p{Han}]*[\#(tones)][^\s\p{Han}]*)*"#, in: text)
+        }
         return text.trimmingCharacters(in: CharacterSet(charactersIn: " .;:"))
     }
 }

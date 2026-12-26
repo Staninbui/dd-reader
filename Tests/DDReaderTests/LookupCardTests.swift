@@ -108,6 +108,18 @@ struct LookupCardTests {
         #expect(!texts(in: rig.panel).contains { $0.contains("未找到") })
     }
 
+    @Test func aTranslationThatChangesNothingIsNotShownAsOne() async throws {
+        let rig = try rig(["other": "other noun"])
+        rig.service.echoes = true
+        try select("throughput", in: rig)
+        try await settle(rig)
+        #expect(rig.panel.lead.translatedText.isEmpty)
+        #expect(rig.panel.lead.content.note == rig.session.definition && !rig.session.definition.isEmpty)
+        rig.reader.expandSentence()
+        try await settle(rig)
+        #expect(rig.panel.lead.translatedText.isEmpty && rig.panel.lead.content.note.contains("原文语言"))
+    }
+
     @Test func withoutAnyAnswerItSaysWhyAndOffersTheDownload() async throws {
         let rig = try rig(["other": "other noun"])
         rig.service.availability = .missing
@@ -143,6 +155,37 @@ struct LookupCardTests {
         #expect(session.choices.contains("device") && session.choices.filter { $0.contains(" ") }.count == 1)
         await session.search("注意力机制让模型找到关键的词").value
         #expect(session.isSentence)
+    }
+
+    /// Real papers break words at line ends all the time, often with nothing on the page to
+    /// tell a hyphen from a break. That must not keep a sentence from being translated.
+    @Test func anUncertainBreakInASentenceStillShowsTheTranslationFirst() async throws {
+        let lines = ["We compare the blor-", "vex layers with VGG-", "16 on every image."]
+        let rig = try rig([:], document: try WordTests().sample(lines))
+        let page = try #require(rig.reader.view.currentPage)
+        rig.reader.view.currentSelection = page.selection(for: NSRange(location: 0, length: page.numberOfCharacters))
+        rig.reader.previewSelection()
+        try #require(rig.reader.previewResult?.needsReview == true)
+        try await settle(rig)
+        #expect(rig.panel.lead.translatedText == "译：We compare the blorvex layers with VGG-16 on every image.")
+        #expect(!texts(in: rig.panel).contains { $0.contains("请核对断词") })
+        #expect(rig.space.card.frame.height < 140, "\(rig.space.card.frame.height)")
+        // The words can still be checked and corrected in the details.
+        rig.panel.showDetails(true)
+        #expect(texts(in: rig.panel).contains("请核对断词"))
+    }
+
+    @Test func anUncertainBreakInAWordIsCorrectedFirst() async throws {
+        let rig = try rig([:], document: try WordTests().sample(["A blor-", "vex example"]))
+        try select("blor-\nvex", in: rig)
+        try #require(rig.reader.previewResult?.needsReview == true)
+        try await settle(rig)
+        #expect(rig.service.inputs.isEmpty)
+        let shown = texts(in: rig.panel)
+        // Both halves are there to be joined.
+        #expect(shown.contains("请核对断词") && shown.contains("blor- vex"), "\(shown)")
+        let box = try #require(views(NSTextField.self, in: rig.panel).first { $0.isEditable })
+        #expect(box.frame.height < 24, "one line: \(box.frame.height)")
     }
 
     // MARK: 详情
@@ -249,6 +292,17 @@ struct LookupCardTests {
         #expect(ReadingWorkspace.placement(in: bounds, anchor: middle, height: 130, nextLines: [26, 52]).minY == middle.maxY + 9)
     }
 
+    @Test func openedBesideALongSelectionItIsTallEnoughToRead() {
+        let bounds = CGRect(x: 0, y: 0, width: 800, height: 760)
+        let paragraph = CGRect(x: 100, y: 10, width: 600, height: 600)
+        let closed = ReadingWorkspace.placement(in: bounds, anchor: paragraph, height: 220)
+        #expect(!closed.intersects(paragraph) && closed.height < 140)
+        let opened = ReadingWorkspace.placement(in: bounds, anchor: paragraph, height: 420, least: 280)
+        #expect(opened.height == 280 && bounds.contains(opened))
+        // Never taller than what is in it.
+        #expect(ReadingWorkspace.placement(in: bounds, anchor: paragraph, height: 200, least: 280).height == 200)
+    }
+
     @Test func itMovesOutFromUnderTheCompanion() {
         let bounds = CGRect(x: 0, y: 0, width: 1000, height: 700)
         let line = CGRect(x: 520, y: 300, width: 200, height: 18)
@@ -335,6 +389,20 @@ struct LookupCardTests {
         #expect(Gloss.short("steady").lines == ["steady"])
         #expect(Gloss.short("").lines.isEmpty)
         #expect(Gloss.short(String(repeating: "word ", count: 200)).lines.first.map { $0.count < 170 } == true)
+    }
+
+    /// The bilingual dictionaries of macOS each write an entry their own way. Only the meaning is
+    /// wanted: no second pronunciation, grammar note, pinyin or example.
+    @Test func theShortDefinitionReadsTheBilingualDictionaries() {
+        let simplified = Gloss.short("network | BrE ˈnɛtwəːk, AmE ˈnɛtˌwərk | A. noun 网络 wǎngluò▸ a road network 道路网B. transitive verb ① Computing (link) 把…联网 bǎ… liánwǎng ② British (broadcast) 联播 liánbō ‹programme›C. intransitive verb 建立关系网 jiànlì guānxìwǎng")
+        #expect(simplified.sound == "ˈnɛtˌwərk")
+        #expect(simplified.lines == ["noun  网络", "verb  Computing (link) 把…联网"])
+        let traditional = Gloss.short("network | 美 ˈnɛt,wɝk | | 英 ˈnet,wə:k | n. (plural networks) 1 網眼織物　[可數名詞，可以用a/an/one修飾, 亦可加-(e)s構成複數] 2 網狀系統 [可數名詞] v. 1 聯播")
+        #expect(traditional.lines == ["n.  網眼織物", "v.  聯播"])
+        let japanese = Gloss.short("net・work | nétwə̀ːrk | 名詞複〜s | -s | 1 C(テレビ・ラジオの)ネットワーク, 放送網 ▸ the three major networks 3大ネットワーク 2 C網状組織")
+        let chinese = Gloss.short("图书馆 túshūguǎn 名 搜集、整理、收藏各种图书的机构。")
+        #expect(chinese.lines == ["名  搜集、整理、收藏各种图书的机构。"])
+        #expect(japanese.lines == ["名詞  (テレビ・ラジオの)ネットワーク, 放送網", "名詞  網状組織"])
     }
 
     @Test nonisolated func anEntryExplainsOnlyInItsOwnLanguage() {

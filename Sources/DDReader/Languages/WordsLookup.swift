@@ -113,8 +113,8 @@ extension LanguageTable {
 
         选一个词查释义
         繁 選一個詞查釋義
-        en Pick a word to look up
-        ja 単語を選んで調べる
+        en Words…
+        ja 単語…
 
         详情
         繁 詳情
@@ -425,6 +425,11 @@ extension LanguageTable {
         繁 重試
         en Try Again
         ja 再試行
+
+        译文和原文一样，可能认错了原文语言。可以在「查询 › 原文语言」里固定。
+        繁 譯文和原文一樣，可能認錯了原文語言。可以在「查詢 › 原文語言」裡固定。
+        en The translation is the same as the original. If the original language was detected wrongly, set it in Look Up › Original Language.
+        ja 訳文が原文と同じです。原文の言語が誤って判定されたときは「調べる › 原文の言語」で固定できます。
 
         设备端翻译未完成，请检查语言包或调整选区。
         繁 裝置端翻譯未完成，請檢查語言包或調整選取範圍。

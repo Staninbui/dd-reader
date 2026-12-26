@@ -293,6 +293,7 @@ struct OfflineAnswer: Equatable, Sendable {
         var lines = chinese ? entry.chinese : entry.english
         guard !lines.isEmpty else { return nil }
         if code == "zh-Hant" { lines = lines.map(Self.traditional) }
+        if !chinese { lines = lines.map(Self.spelledOut) }
         // DefinitionLayout and Gloss read "word | sound |" as the headword.
         let head = entry.sound.isEmpty ? [] : ["\(entry.word) | \(entry.sound) |"]
         whole = (head + lines).joined(separator: "\n")
@@ -333,6 +334,17 @@ struct OfflineAnswer: Equatable, Sendable {
     }
 
     static func isChinese(_ target: String) -> Bool { ReadingLanguage.named(target).code.hasPrefix("zh") }
+
+    /// The English side marks parts of speech with one letter of its own: "s. forsaken by its owner", "r fast".
+    static func spelledOut(_ line: String) -> String {
+        let marks = [("n", "n."), ("v", "v."), ("[as]", "adj."), ("r", "adv.")]
+        for (letter, name) in marks {
+            // "v. t." is already the longer way to write it.
+            guard let mark = line.range(of: "^\(letter)\\.?\\s+(?![ti]\\.)", options: .regularExpression) else { continue }
+            return name + " " + line[mark.upperBound...]
+        }
+        return line
+    }
 
     /// ECDICT is written in Simplified Chinese.
     static func traditional(_ text: String) -> String {

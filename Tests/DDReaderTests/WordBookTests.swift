@@ -75,14 +75,14 @@ private func filled() -> VocabularyStore {
     @Test func theMeaningComesFromTheOfflineDictionaryOrFromWhatWasKept() throws {
         let store = filled()
         let gradient = try WordBook.meaning(of: #require(store.entry(forKey: "gradient")), dictionary: words, target: "zh-Hans")
-        #expect(gradient.lines == ["n. 倾斜度, 梯度", "a. 渐升的"] && gradient.sound == "ˈgreidiənt" && gradient.commonness == 3)
+        #expect(gradient.lines == ["n.  倾斜度, 梯度", "a.  渐升的"] && gradient.sound == "ˈgreidiənt" && gradient.commonness == 3)
         // Words kept by earlier versions, or without the dictionary, show what macOS said.
         store.record(term: "ansatz", definition: "ansatz | ˈanzats | noun an assumption about the form of a function.",
                      source: "macOS", context: context("An ansatz."))
         let ansatz = try WordBook.meaning(of: #require(store.entry(forKey: "ansatz")), dictionary: words, target: "zh-Hans")
         #expect(ansatz.lines.first?.contains("an assumption") == true && ansatz.sound == "ˈanzats" && ansatz.commonness == 0)
         let alone = try WordBook.meaning(of: #require(store.entry(forKey: "gradient")), dictionary: nil, target: "zh-Hans")
-        #expect(alone.lines == ["n. 倾斜度"])
+        #expect(alone.lines == ["n.  倾斜度"])
     }
 
     @Test func theWordIsFoundAgainOnItsPage() throws {

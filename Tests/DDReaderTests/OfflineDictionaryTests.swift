@@ -177,9 +177,9 @@ private func dictionary(_ entries: [String] = lines) -> OfflineDictionary {
     @Test @MainActor func theCardGetsOneOrTwoShortLines() throws {
         let short = Gloss.short(try answer("throughput").short)
         #expect(short.sound == "ˈθruːput")
-        #expect(short.lines == ["n. 生产量, 通过量", "通过量; 产量"])
+        #expect(short.lines == ["n.  生产量, 通过量", "通过量; 产量"])
         let level = Gloss.short(try answer("levels").short)
-        #expect(level.lines == ["n. 水平, 水准", "vt. 弄平"])
+        #expect(level.lines == ["n.  水平, 水准", "vt.  弄平"])
         // A phrase has no sound and stands alone.
         let phrase = Gloss.short(try answer("level off").short)
         #expect(phrase.sound.isEmpty && phrase.lines == ["平整, 变平, 稳定"])
@@ -190,7 +190,7 @@ private func dictionary(_ entries: [String] = lines) -> OfflineDictionary {
         let line = "run\t\tn. 跑, 赛跑, 奔跑, 奔跑的路程, 趋向, 流出, 运转时间, 连续\\nvi. 跑\t\t\t\t\t"
         let entry = try #require(dictionary([line]).entry(for: "run"))
         let answer = try #require(OfflineAnswer(entry, target: "zh-Hans"))
-        #expect(Gloss.short(answer.short).lines == ["n. 跑, 赛跑, 奔跑, 奔跑的路程", "vi. 跑"])
+        #expect(Gloss.short(answer.short).lines == ["n.  跑, 赛跑, 奔跑, 奔跑的路程", "vi.  跑"])
         #expect(answer.text.contains("运转时间, 连续"))
     }
 
@@ -222,6 +222,11 @@ private func dictionary(_ entries: [String] = lines) -> OfflineDictionary {
             let short = try answer("throughput", target: target).short
             #expect(short.contains("output relative to input") && !short.contains("生产量"), "\(target)")
         }
+        // The dictionary's own letters for the parts of speech are spelled out.
+        #expect(OfflineAnswer.spelledOut("s. forsaken by its owner") == "adj. forsaken by its owner")
+        #expect(OfflineAnswer.spelledOut("r in the open") == "adv. in the open")
+        #expect(OfflineAnswer.spelledOut("v. t. To transfer") == "v. t. To transfer")
+        #expect(OfflineAnswer.spelledOut("A kind of divorce") == "A kind of divorce")
         // Without one there is nothing to show them.
         let phrase = try #require(dictionary().entry(for: "loss function"))
         #expect(OfflineAnswer(phrase, target: "ja") == nil)
