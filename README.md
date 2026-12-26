@@ -402,6 +402,7 @@ swift test --filter NotionF16Tests
 | `Sources/DDReader/` | 应用源码(AppKit、PDFKit) |
 | `Tests/DDReaderTests/` | 测试 |
 | `Scripts/` | 运行脚本、图标生成、测试样例生成 |
+| `Scripts/speed/` | 测打开、翻页和查词的速度，比较两个版本；只在临时副本里编译，不进发布的应用 |
 | `Resources/` | 应用图标;`Dictionary/` 是离线词典的许可证(数据由脚本生成);`Pixel/` 是七个像素角色的总览图和侧面骨架 |
 | `docs/` | 产品规划与分功能的开发、验收清单 |
 
