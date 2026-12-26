@@ -41,6 +41,7 @@ final class Application: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
                                                        obsidian: obsidianExport, anki: ankiExport, annotatedPDF: annotatedPDFExport)
     private lazy var assistantPanel = AssistantPanel(session: assistantSession)
     private var memoryWindow: UserMemoryWindowController?
+    private var wordBookWindow: WordBookWindowController?
     private lazy var welcome = WelcomeView(openTarget: self, openAction: #selector(choose), sampleAction: #selector(openSample))
     private lazy var libraryView = LibraryView(store: library, notes: notes, welcome: welcome)
     /// Holds DD助手 while the library is on screen.
@@ -179,6 +180,9 @@ final class Application: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
             item.keyEquivalentModifierMask = [.command, .option]
         }
         action(tr("返回正文"), #selector(ReadingWindow.returnToText), "\r", shift: true)
+        let wordBook = lookup.addItem(withTitle: tr("生词本…"), action: #selector(openWordBook), keyEquivalent: "b")
+        wordBook.keyEquivalentModifierMask = [.command, .shift]
+        wordBook.target = self
         lookupGestureMenu.install(in: lookup)
         translationLanguageMenu.install(in: lookup)
         let assistantMenu = submenu(tr("DD助手"))
@@ -208,7 +212,7 @@ final class Application: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         window.contentMinSize = NSSize(width: 520, height: 320)
         let content = window.contentView!
         window.reader = reader
-        let dictionary = DictionarySession()
+        let dictionary = DictionarySession(offline: OfflineDictionary.shared)
         dictionary.vocabulary = vocabulary
         let workspace = ReadingWorkspace(reader: reader, dictionary: dictionary)
         self.workspace = workspace
@@ -238,11 +242,14 @@ final class Application: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         libraryView.onAdd = { [weak self] urls in self?.library.add(urls) }
         libraryView.onChooseFiles = { [weak self] in self?.chooseForLibrary() }
         libraryView.onRemove = { [weak self] ids in self?.removeFromLibrary(ids) }
+        libraryView.onWordBook = { [weak self] in self?.openWordBook() }
+        libraryView.wordCount = { [weak self] in self?.vocabulary.entries.count ?? 0 }
         library.onChange = { [weak self] in self?.libraryView.setNeedsReload() }
         notes.addObserver { [weak self] in
             guard let self, self.window.showsLibrary else { return }
             self.libraryView.setNeedsReload()
         }
+        vocabulary.addObserver { [weak self] in self?.libraryView.setNeedsReload() }
         reader.navigation.onChange = { [weak self] in self?.refresh() }
         history.onChange = { [weak self] in
             guard let self else { return }
@@ -641,6 +648,55 @@ final class Application: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
             memoryWindow = UserMemoryWindowController { [weak self] in self?.assistantBridge.progressLines() ?? [] }
         }
         memoryWindow?.showWindow(self)
+    }
+
+    // MARK: - 生词本
+
+    @objc private func openWordBook() {
+        if wordBookWindow == nil {
+            let controller = WordBookWindowController(store: vocabulary)
+            controller.openBook = { [weak self] in self?.reader.currentFingerprint }
+            controller.onShow = { [weak self] context in self?.show(context) ?? true }
+            controller.onExport = { [weak self] book in
+                guard let self else { return }
+                // The questions of the export belong to the main window.
+                self.window.makeKeyAndOrderFront(nil)
+                if let book {
+                    self.ankiExport.exportBook(fingerprint: book.fingerprint, title: book.title)
+                } else {
+                    self.ankiExport.exportAll()
+                }
+            }
+            wordBookWindow = controller
+        }
+        wordBookWindow?.showWindow(self)
+    }
+
+    /// Turns to the page a word was read on and marks it there. False when the library does not have the book.
+    private func show(_ context: WordContext) -> Bool {
+        let fingerprint = context.documentFingerprint
+        if reader.view.document == nil || reader.currentFingerprint != fingerprint {
+            guard let item = library.item(fingerprint: fingerprint) else { return false }
+            window.makeKeyAndOrderFront(nil)
+            open(item)
+        } else {
+            window.makeKeyAndOrderFront(nil)
+            if window.showsLibrary { hideLibrary() }
+        }
+        // Asking about an unsaved form or a missing file comes first; then the page stays where it is.
+        guard reader.currentFingerprint == fingerprint, !window.showsLibrary,
+              let page = reader.view.document?.page(at: context.pageIndex) else { return true }
+        if let range = WordBook.place(of: context, in: page.string ?? ""), let word = page.selection(for: range) {
+            let lines = word.selectionsByLine().map { $0.bounds(for: page) }.filter { !$0.isEmpty }
+            let box = lines.reduce(CGRect.null) { $0.union($1) }
+            if !box.isNull {
+                reader.navigation.visitRegion(page: page, rect: box,
+                                              emphasisRegions: [NoteEmphasisRegion(pageIndex: context.pageIndex, lineRects: lines)])
+                return true
+            }
+        }
+        reader.jump("\(context.pageIndex + 1)")
+        return true
     }
 
     /// `swift run` has no bundle, so load the checked-in icon from the source tree.

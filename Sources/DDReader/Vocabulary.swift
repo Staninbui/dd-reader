@@ -185,6 +185,10 @@ final class VocabularyStore {
     private(set) var loadFailed = false
     private(set) var writeCount = 0
     private var pendingSave: DispatchWorkItem?
+    private var observers: [@MainActor () -> Void] = []
+
+    /// Told after a word was added, changed or removed.
+    func addObserver(_ observer: @escaping @MainActor () -> Void) { observers.append(observer) }
 
     static func defaultStorageURL(environment: [String: String] = ProcessInfo.processInfo.environment) -> URL {
         if let custom = environment["DDREADER_VOCABULARY_PATH"]?.trimmingCharacters(in: .whitespacesAndNewlines),
@@ -294,12 +298,20 @@ final class VocabularyStore {
         scheduleSave()
     }
 
+    /// Brings back a word that was just removed, unless it was looked up again meanwhile.
+    func restore(_ entry: VocabularyEntry) {
+        guard self.entry(forKey: entry.key) == nil else { return }
+        entries.append(entry)
+        scheduleSave()
+    }
+
     func removeAll() {
         entries = []
         scheduleSave()
     }
 
     private func scheduleSave() {
+        defer { observers.forEach { $0() } }
         pendingSave?.cancel()
         guard debounceInterval > 0 else {
             saveNow()
