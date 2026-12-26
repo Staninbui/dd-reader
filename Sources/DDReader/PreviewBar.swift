@@ -41,6 +41,12 @@ final class PreviewBar: NSStackView, NSTextFieldDelegate {
     private let dictionaryRow: DictionaryBar
     private let aiRow: AIExplainBar
     let noteComposer = NoteComposerView()
+    /// Where the reader fixes how a word is translated in this book. Part of the details.
+    let termRow = TermRow()
+    /// What is fixed for the word on show.
+    private var fixedTerm: GlossaryTerm?
+    /// Opens the book's glossary. Set by the app.
+    var onOpenGlossary: (() -> Void)? { didSet { termRow.onOpen = onOpenGlossary } }
     /// True when a row should take the panel's spare height: the note being written, or an
     /// expanded dictionary entry in the pinned sidebar. Otherwise the rows keep their own heights.
     var stretches: Bool { !noteComposer.isHidden || dictionaryRow.fills }
@@ -75,6 +81,7 @@ final class PreviewBar: NSStackView, NSTextFieldDelegate {
         if !rangeRow.isHidden { rows.append(22) }
         if !queryRow.isHidden { rows.append(24) }
         if !noteActionRow.isHidden { rows.append(24) }
+        if !termRow.isHidden { rows.append(TermRow.height) }
         if !dictionaryRow.isHidden { rows.append(dictionaryRow.cardHeight) }
         return 20 + rows.reduce(0, +) + spacing * CGFloat(rows.count - 1)
             + noteComposer.extraHeight + translationRow.extraHeight + aiRow.extraHeight
@@ -193,10 +200,15 @@ final class PreviewBar: NSStackView, NSTextFieldDelegate {
         fillAskMenu()
         // The note editor opens right under 记一笔, above the reference rows, and takes the
         // spare height while it is open; the dictionary, translation and AI rows stay below.
-        for row in [headRow, lead, hint, rangeRow, queryRow, noteActionRow, noteComposer, dictionaryRow, translationRow, aiRow] {
+        for row in [headRow, lead, hint, rangeRow, queryRow, noteActionRow, noteComposer, termRow, dictionaryRow, translationRow, aiRow] {
             addArrangedSubview(row)
             row.widthAnchor.constraint(equalTo: widthAnchor).isActive = true
         }
+        translationRow.glossary = { [weak self] in self?.bookTerms ?? [] }
+        termRow.onSave = { [weak self] term, translation in self?.fix(term, as: translation) }
+        termRow.onLeave = { [weak self] in self?.window?.makeFirstResponder(self?.reader?.view) }
+        // Changed in the window of the glossary, or taken away there.
+        dictionary.vocabulary?.addObserver { [weak self] in self?.refreshLead() }
         translationRow.onLayout = { [weak self] in self?.relayout() }
         aiRow.onLayout = { [weak self] in self?.relayout() }
         dictionaryRow.onLayout = { [weak self] in self?.relayout() }
@@ -293,6 +305,42 @@ final class PreviewBar: NSStackView, NSTextFieldDelegate {
         lead.expanded = showsDetails
     }
 
+    /// The terms of the open book, into every language.
+    private var bookTerms: [GlossaryTerm] {
+        guard let store = dictionary.vocabulary, let books = reader?.glossaryBooks, !books.isEmpty else { return [] }
+        return store.terms(in: books)
+    }
+
+    /// Looks up what is fixed for the word on show, and offers to fix it where there is a book to do it for.
+    private func refreshTerm() {
+        let wasHidden = termRow.isHidden
+        // A form is fixed under its word, as it is kept in 生词本.
+        let headword = dictionary.found && !dictionary.isSentence ? dictionary.term : ""
+        let name = headword.isEmpty ? queryText : headword
+        let target = translationRow.target
+        let isShown = reader?.previewResult != nil && reader?.needsConfirmation != true
+        let hasBook = dictionary.vocabulary != nil && reader?.currentFingerprint != nil
+        let isTerm = !ReadingLanguage.isWholeSentence(queryText) && Glossary.key(name) != nil
+        let possible = isShown && hasBook && isTerm
+        fixedTerm = possible ? Glossary.term(for: [headword, queryText], among: bookTerms.filter { $0.target == target }) : nil
+        // The headword is only known once the dictionary has answered.
+        termRow.isHidden = !possible || !showsDetails || dictionary.searching
+        if termRow.isHidden { termRow.clear() } else { termRow.show(fixedTerm?.term ?? Glossary.clean(name), translation: fixedTerm?.translation ?? "") }
+        if wasHidden != termRow.isHidden { relayout() }
+    }
+
+    private func fix(_ term: String, as translation: String) {
+        guard let store = dictionary.vocabulary, let reader, let book = reader.currentFingerprint else { return }
+        let target = translationRow.target
+        if translation.isEmpty {
+            guard let old = store.terms(in: reader.glossaryBooks).first(where: { $0.key == Glossary.key(term) && $0.target == target }) else { return }
+            store.removeTerm(id: old.id)
+            reader.view.showUndoNotice(tr("已从术语表去掉「\(old.term)」")) { [weak store] in store?.restoreTerm(old) }
+        } else if store.fixTerm(term, as: translation, target: target, book: book, title: reader.bookTitle) != nil {
+            reader.view.showNotice(tr("已记进本书术语表"), success: true)
+        }
+    }
+
     private func leadContent() -> LookupLead.Content {
         var content = LookupLead.Content()
         guard reader?.previewResult != nil, reader?.needsConfirmation != true, !queryText.isEmpty else { return content }
@@ -306,6 +354,16 @@ final class PreviewBar: NSStackView, NSTextFieldDelegate {
         let entry = dictionary.found && !dictionary.isSentence
         // The whole entry is right below while the details are open.
         if entry, !showsDetails { content.gloss = Gloss.short(dictionary.leading).lines.joined(separator: "\n") }
+        if let fixedTerm {
+            // The reader's own word is the answer; the engine's would only stand beside it.
+            content.fixed = tr("本书译法：\(fixedTerm.translation)")
+            content.translation = ""
+            return content
+        }
+        if !content.translation.isEmpty, !translationRow.model.missedTerms.isEmpty {
+            let missed = translationRow.model.missedTerms.map { $0.term + " → " + $0.translation }.joined(separator: tr("、"))
+            content.note = tr("译文没用上术语表里的：\(missed)")
+        }
         guard content.translation.isEmpty, !entry else { return content }
         if unchanged {
             content.note = ReadingLanguage.isSentenceLike(queryText)
@@ -332,6 +390,7 @@ final class PreviewBar: NSStackView, NSTextFieldDelegate {
 
     private func refreshLead() {
         guard !updating else { return }
+        refreshTerm()
         let before = lead.isHidden ? 0 : lead.height
         lead.show(leadContent())
         lead.isHidden = lead.content.isEmpty
@@ -388,7 +447,7 @@ final class PreviewBar: NSStackView, NSTextFieldDelegate {
     private func translateIfUnexplained() {
         guard !updating, mayTranslate, !dictionary.searching, !dictionary.term.isEmpty else { return }
         mayTranslate = false
-        guard !dictionary.isSentence, !translationRow.automatic, translationRow.hasSource else { return }
+        guard !dictionary.isSentence, !translationRow.automatic, translationRow.hasSource, fixedTerm == nil else { return }
         if dictionary.found && Gloss.explains(dictionary.leading, in: translationRow.pair.target) { return }
         translationRow.lead()
     }

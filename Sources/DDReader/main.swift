@@ -42,6 +42,7 @@ final class Application: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
     private lazy var assistantPanel = AssistantPanel(session: assistantSession)
     private var memoryWindow: UserMemoryWindowController?
     private var wordBookWindow: WordBookWindowController?
+    private var glossaryWindow: GlossaryWindowController?
     private lazy var welcome = WelcomeView(openTarget: self, openAction: #selector(choose), sampleAction: #selector(openSample))
     private lazy var libraryView = LibraryView(store: library, notes: notes, welcome: welcome)
     /// Holds DD助手 while the library is on screen.
@@ -185,6 +186,12 @@ final class Application: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         let wordBook = lookup.addItem(withTitle: tr("生词本…"), action: #selector(openWordBook), keyEquivalent: "b")
         wordBook.keyEquivalentModifierMask = [.command, .shift]
         wordBook.target = self
+        let glossary = lookup.addItem(withTitle: tr("本书术语表…"), action: #selector(openGlossary), keyEquivalent: "b")
+        glossary.keyEquivalentModifierMask = [.command, .option]
+        glossary.target = self
+        let wordMarks = lookup.addItem(withTitle: tr("标出查过的词"), action: #selector(toggleWordMarks), keyEquivalent: "u")
+        wordMarks.keyEquivalentModifierMask = [.command, .shift]
+        wordMarks.target = self
         lookupGestureMenu.install(in: lookup)
         translationLanguageMenu.install(in: lookup)
         let assistantMenu = submenu(tr("DD助手"))
@@ -288,6 +295,8 @@ final class Application: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         }
         workspace.onPin = { [weak self] _ in self?.updateNotesButton() }
         workspace.notesSidebar.reload()
+        workspace.panel.onOpenGlossary = { [weak self] in self?.openGlossary() }
+        reader.wordMarks.start(with: vocabulary)
         workspace.panel.onAskCompanion = { [weak self] in self?.askCompanionAboutSelection() }
         workspace.obstacles = { [weak self] in
             guard let self, let panel = self.live2DPanel else { return [] }
@@ -395,6 +404,8 @@ final class Application: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         // These work on the page, which the library covers.
         let onPage = [#selector(previousLocation), #selector(nextLocation), #selector(toggleOutline), #selector(editPage),
                       #selector(toggleNightPages)]
+        if menuItem.action == #selector(toggleWordMarks) { menuItem.state = WordMarkChoice.shared.isOn ? .on : .off }
+        if menuItem.action == #selector(openGlossary) { return reader.view.document != nil }
         if menuItem.action == #selector(toggleNightPages) { menuItem.state = reader.view.isDimmed ? .on : .off }
         if window.showsLibrary, let action = menuItem.action, onPage.contains(action) { return false }
         return true
@@ -565,6 +576,8 @@ final class Application: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         reader.onDocumentStateChange = { [weak self] in
             documentChange?()
             self?.assistantSession.bookChanged()
+            // Notes taken over from an earlier version of the file bring its glossary along.
+            self?.reader.wordMarks.wordsChanged()
         }
         notes.addObserver { [weak self] in self?.assistantPanel.notesChanged() }
         for name in [Notification.Name.PDFViewPageChanged, .PDFViewSelectionChanged] {
@@ -694,6 +707,26 @@ final class Application: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
             wordBookWindow = controller
         }
         wordBookWindow?.showWindow(self)
+    }
+
+    @objc private func openGlossary() {
+        if glossaryWindow == nil {
+            let controller = GlossaryWindowController(store: vocabulary)
+            controller.openBook = { [weak self] in
+                guard let reader = self?.reader, reader.view.document != nil, !reader.glossaryBooks.isEmpty else { return nil }
+                return GlossaryWindowController.Book(fingerprints: reader.glossaryBooks, title: reader.bookTitle)
+            }
+            glossaryWindow = controller
+        }
+        glossaryWindow?.showWindow(self)
+    }
+
+    /// 标出查过的词 (⇧⌘U): one press puts the marks away, another brings them back.
+    @objc private func toggleWordMarks() {
+        let marks = WordMarkChoice.shared
+        marks.setOn(!marks.isOn)
+        guard reader.view.document != nil, !window.showsLibrary else { return }
+        reader.view.showNotice(marks.isOn ? tr("用淡淡的点线标出查过的词") : tr("不再标出查过的词，按 ⇧⌘U 换回来"))
     }
 
     /// Turns to the page a word was read on and marks it there. False when the library does not have the book.
