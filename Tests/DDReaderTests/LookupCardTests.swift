@@ -409,7 +409,7 @@ struct LookupCardTests {
     @Test func theShortDefinitionLeavesOutTheMarksOfJapaneseDictionaries() {
         let adverb = Gloss.short("sub・stan・tial・ly | səbstǽnʃəli | 副詞more ～; most ～/ 2 は比較なし 1 かなり, 相当に ▸ substantially higher 2 実質的に.")
         #expect(adverb.lines == ["副詞  かなり, 相当に", "副詞  実質的に"])
-        let noun = Gloss.short("gra・di・ent | ɡréɪdiənt | 名詞C1 〘主に英〙 (道路・線路などの)傾斜(の角度), 勾配. 2 〘理〙 (気温・気圧などの)勾配")
+        let noun = Gloss.short("gra・di・ent | ɡréɪdiənt | 名詞C1 ｟主に英｠ (道路・線路などの)傾斜(の角度), 勾配. 2 〘理〙 (気温・気圧などの)勾配")
         #expect(noun.lines == ["名詞  (道路・線路などの)傾斜(の角度), 勾配", "名詞  (気温・気圧などの)勾配"])
         let loan = Gloss.short("スループット 4【throughput】 入力から出力までを含めたシステムの総合的な処理能力。")
         #expect(loan.lines == ["スループット 入力から出力までを含めたシステムの総合的な処理能力。"])

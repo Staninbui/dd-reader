@@ -12,7 +12,7 @@ enum Gloss {
     }
 
     private static let longest = 160
-    private static let leadingMarks = #"^(?:\d{1,2}[.)]?\s+|[①-⑳]\s*|〘[^〙]{1,20}〙\s*|\[[^\]]{1,80}\]\s*|\([^)]{1,80}\)\s+)+"#
+    private static let leadingMarks = #"^(?:\d{1,2}[.)]?\s+|[①-⑳]\s*|〘[^〙]{1,20}〙\s*|｟[^｠]{1,20}｠\s*|\[[^\]]{1,80}\]\s*|\([^)]{1,80}\)\s+)+"#
     private static let partsOfSpeech = DefinitionLayout.partsOfSpeech.sorted { $0.count > $1.count }
         .map(NSRegularExpression.escapedPattern(for:)).joined(separator: "|")
 
@@ -28,7 +28,7 @@ enum Gloss {
     /// A pronunciation, with at most a few letters of inflection before it: “| 英 ˈnet | ” or “複〜s | -s | ”.
     private static let bars = #"^[^|\n]{0,20}\|[^|\n]{1,80}\|\s*"#
     /// “ 2 ” before a meaning in Chinese or Japanese.
-    private static let wideNumbers = #"(?:^\s*[CU]\s?|^|\s)\d{1,2}\s+(?=[(（\[［〔〘]|[CU](?=[\s,(（\p{Han}\p{Hiragana}\p{Katakana}])|[\p{Han}\p{Hiragana}\p{Katakana}])"#
+    private static let wideNumbers = #"(?:^\s*[CU]\s?|^|\s)\d{1,2}\s+(?=[(（\[［〔〘｟]|[CU](?=[\s,(（\p{Han}\p{Hiragana}\p{Katakana}])|[\p{Han}\p{Hiragana}\p{Katakana}])"#
     /// 大辞林 on a loan word: “スループット 4【throughput】 入力から …”, an accent and the spelling after the word.
     private static let loanHead = #"^([\p{Katakana}ー・]{2,})\s*\d{0,2}\s*(?:【[^】]*】|[A-Za-z][A-Za-z '-]*)\s*(?=\S)"#
     /// “ずしょ づ―【図書】”: an old spelling and the characters, both known already.
