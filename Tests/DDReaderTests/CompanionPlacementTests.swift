@@ -99,6 +99,111 @@ struct CompanionPlacementTests {
         #expect(CompanionPlacement.offset(parts: [her], obstacles: [small, wide], area: window, screen: screen, current: step) == .zero)
     }
 
+    /// 700 wide, at the place she has from the start: the page bar reaches under her feet, so her own
+    /// place is never free. She stayed where the card had sent her.
+    @Test func sheGoesBackAsFarAsTheBarLetsHer() {
+        let window = CGRect(x: 100, y: 60, width: 700, height: 820), screen = CGRect(x: 0, y: 0, width: 1470, height: 920)
+        let her = CGRect(x: 568, y: 84, width: 208, height: 312)
+        let wide = CGRect(x: 260, y: 74, width: 380, height: 32), card = CGRect(x: 420, y: 160, width: 360, height: 200)
+        func move(_ now: CGVector, _ blocks: [CGRect], freer: Bool) -> CompanionPlacement.Move {
+            CompanionPlacement.move(parts: [her], obstacles: blocks, area: window, screen: screen, now: now, freer: freer)
+        }
+        let home = CompanionPlacement.offset(parts: [her], obstacles: [wide], area: window, screen: screen)
+        #expect(home != .zero && move(.zero, [wide], freer: false) == .now(home))
+        #expect(move(home, [wide], freer: false) == .stay)
+        guard case .now(let aside) = move(home, [card, wide], freer: false) else { Issue.record("the card is on her"); return }
+        #expect(!moved(her, aside).intersects(card) && !moved(her, aside).intersects(wide))
+        #expect(move(aside, [card, wide], freer: false) == .stay)
+        // The card closes, or goes and the bar with it.
+        #expect(move(aside, [wide], freer: true) == .later(home))
+        #expect(move(aside, [], freer: true) == .later(.zero))
+        // Scrolled by a line, the card leaves a place that is a little nearer: not worth the walk.
+        let bit = CGVector(dx: home.dx, dy: home.dy + 12)
+        #expect(move(bit, [wide], freer: false) == .stay)
+        #expect(move(bit, [wide], freer: true) == .later(home))
+        #expect(move(CGVector(dx: 0, dy: 12), [], freer: false) == .later(.zero))
+    }
+
+    /// Outside the window she comes in again as soon as there is room, also when that is further.
+    @Test func sheComesBackIntoTheWindow() {
+        let window = CGRect(x: 100, y: 60, width: 520, height: 820), screen = CGRect(x: 0, y: 0, width: 1470, height: 920)
+        let her = CGRect(x: 404, y: 84, width: 192, height: 288)
+        let wide = CGRect(x: 170, y: 74, width: 380, height: 32)
+        let out = CGVector(dx: window.maxX + 8 - her.minX, dy: 0)
+        let home = CompanionPlacement.offset(parts: [her], obstacles: [wide], area: window, screen: screen)
+        #expect(CompanionPlacement.move(parts: [her], obstacles: [wide], area: window, screen: screen, now: out, freer: false) == .later(home))
+        #expect(window.contains(moved(her, home)))
+    }
+
+    /// Any window, place, card and balloon: she and the balloon come to rest, off the card and on
+    /// the screen, while it opens, is scrolled and closes. Then she is as near to her place as before.
+    @Test func sheAlwaysComesToRest() {
+        var seed: UInt64 = 7
+        func pick(_ range: ClosedRange<Int>) -> CGFloat {
+            seed = seed &* 6364136223846793005 &+ 1442695040888963407
+            return CGFloat(range.lowerBound + Int((seed >> 33) % UInt64(range.count)))
+        }
+        let screen = CGRect(x: 0, y: 0, width: 1470, height: 920)
+        var notBack = 0
+        for round in 0..<1500 {
+            let width: CGFloat = [520, 600, 700, 1000, 1300][round % 5], height: CGFloat = [372, 600, 820][round % 3]
+            let window = CGRect(x: pick(0...Int(1470 - width)), y: pick(0...Int(920 - height)), width: width, height: height)
+            let tall: CGFloat = [110, 208, 312][(round / 15) % 3], broad = (tall * 2 / 3).rounded()
+            let her = round % 2 == 0
+                ? CGRect(x: window.maxX - 24 - broad, y: window.minY + 24, width: broad, height: tall)
+                : CGRect(x: window.minX + pick(0...Int(width - broad)), y: window.minY + pick(0...Int(height - tall)), width: broad, height: tall)
+            let size = CGSize(width: pick(120...260), height: pick(60...420))
+            let wide = CGRect(x: window.midX - 190, y: window.minY + 14, width: 380, height: 32)
+            var card = CGRect(x: window.minX + pick(8...Int(width - 368)), y: 0, width: 360, height: pick(90...min(480, Int(height) - 20)))
+            card.origin.y = window.minY + pick(8...Int(height - card.height - 8))
+
+            var aside = CGVector.zero, asideFor = 0, blocks = [wide]
+            func place(_ keeping: ComicBubbleView.Tail?) -> (frame: CGRect, tail: ComicBubbleView.Tail) {
+                let now = moved(her, aside)
+                return CompanionBubble.placed(size, tip: CGPoint(x: now.minX + now.width * 0.36, y: now.minY + now.height * 0.86),
+                                              screen: screen, avoiding: blocks, keeping: keeping)
+            }
+            var balloon = place(nil)
+            // What the panel does, until nothing moves any more.
+            func rest(settling start: Bool = false) -> Bool {
+                var settling = start
+                for _ in 0..<40 {
+                    let parts = [her, balloon.frame.offsetBy(dx: -aside.dx, dy: -aside.dy)]
+                    let freer = blocks.count < asideFor, before = aside
+                    if settling {
+                        aside = CompanionPlacement.offset(parts: parts, obstacles: blocks, area: window, screen: screen)
+                    } else {
+                        switch CompanionPlacement.move(parts: parts, obstacles: blocks, area: window, screen: screen, now: aside, freer: freer) {
+                        case .stay: break
+                        case .now(let next): aside = next
+                        case .later: settling = true; continue
+                        }
+                    }
+                    asideFor = blocks.count
+                    let old = balloon.frame.offsetBy(dx: aside.dx - before.dx, dy: aside.dy - before.dy)
+                    balloon = place(freer || (settling && aside == .zero) ? nil : balloon.tail)
+                    if aside == before, CompanionBubble.isSame(old, balloon.frame) { return true }
+                    settling = false
+                }
+                return false
+            }
+            #expect(rest(settling: true))
+            let home = aside
+            for step in 0..<4 {
+                if step > 0 { card.origin.y += round % 4 < 2 ? 14 : -14 }
+                blocks = [card, wide]
+                #expect(rest(), "round \(round) does not come to rest")
+                #expect(!moved(her, aside).intersects(card) && !balloon.frame.intersects(card), "round \(round) covers the card")
+                #expect(screen.union(her).contains(moved(her, aside)), "round \(round) leaves the screen")
+            }
+            blocks = [wide]
+            #expect(rest())
+            if hypot(aside.dx, aside.dy) > hypot(home.dx, home.dy) + 0.5 { notBack += 1 }
+        }
+        // A balloon as tall as the window can find her own place too narrow the second time.
+        #expect(notBack < 15)
+    }
+
     /// She walked up to two points short of her place in both directions and stood there for good.
     @Test func herWalkAlwaysArrives() {
         let rounding: [FloatingPointRoundingRule] = [.down, .up, .toNearestOrAwayFromZero]
@@ -201,6 +306,59 @@ struct CompanionStandingAsideTests {
         #expect(rig.frame != own, "she waits a moment before she goes back")
         rig.panel.keepClear(settling: true)
         #expect(rig.frame == own)
+    }
+
+    /// Her own place stays taken by the page bar, as in a narrow window.
+    @Test func withTheBarAtHerFeetSheStillComesBack() async throws {
+        let rig = try Rig()
+        defer { rig.close() }
+        rig.panel.keepClear(settling: true)
+        let own = rig.frame
+        let bar = CGRect(x: own.minX - 200, y: own.minY - 10, width: 260, height: 32)
+        rig.obstacles = [bar]
+        rig.panel.keepClear(settling: true)
+        let home = rig.frame
+        #expect(home != own && !home.intersects(bar))
+
+        let card = home.insetBy(dx: 20, dy: 40)
+        rig.obstacles = [card, bar]
+        rig.panel.keepClear()
+        let away = rig.frame
+        #expect(!away.intersects(card) && !away.intersects(bar))
+
+        rig.obstacles = [bar]
+        rig.panel.keepClear()
+        #expect(rig.frame == away, "she waits a moment before she goes back")
+        // By herself.
+        for _ in 0..<60 where rig.frame != home { try await Task.sleep(for: .milliseconds(50)) }
+        #expect(rig.frame == home)
+        rig.panel.keepClear()
+        #expect(rig.frame == home)
+    }
+
+    @Test func aNarrowerWindowTakesHerAlong() throws {
+        let rig = try Rig()
+        defer { rig.close() }
+        rig.panel.keepClear(settling: true)
+        rig.host.setFrame(CGRect(x: rig.host.frame.minX, y: rig.host.frame.minY, width: 520, height: 700), display: true)
+        let window = rig.host.frame
+        let bar = CGRect(x: window.midX - 190, y: window.minY + 14, width: 380, height: 32)
+        rig.obstacles = [bar]
+        rig.panel.keepClear(settling: true)
+        let home = rig.frame
+        #expect(window.contains(home) && !home.intersects(bar))
+        let card = CGRect(x: window.minX + 80, y: window.minY + 100, width: 360, height: 180)
+        rig.obstacles = [card, bar]
+        rig.panel.keepClear()
+        #expect(!rig.frame.intersects(card) && !rig.frame.intersects(bar))
+        rig.obstacles = [bar]
+        rig.panel.keepClear(settling: true)
+        #expect(rig.frame == home)
+        // Wide again: her own place is free.
+        rig.host.setFrame(CGRect(x: window.minX, y: window.minY, width: 1000, height: 700), display: true)
+        rig.obstacles = [CGRect(x: rig.host.frame.midX - 150, y: window.minY + 14, width: 300, height: 32)]
+        rig.panel.keepClear(settling: true)
+        #expect(rig.frame.maxX == rig.host.frame.maxX - 24 && rig.frame.minY == rig.host.frame.minY + 24)
     }
 
     @Test func standingAsideDoesNotBecomeHerPlace() throws {

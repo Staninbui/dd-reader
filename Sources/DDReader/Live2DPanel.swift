@@ -390,6 +390,8 @@ final class Live2DPanelController: NSWindowController, NSWindowDelegate {
         comingBack = nil
         glideTarget = nil
         aside = .zero
+        asideFor = 0
+        balloonAfresh = false
         initiativeTimer?.invalidate()
         initiativeTimer = nil
         speaker.stop()
@@ -508,7 +510,9 @@ final class Live2DPanelController: NSWindowController, NSWindowDelegate {
     var glides = true
     /// How far she stands from her own place. Only the reader's hand changes that place itself.
     private var aside = CGVector.zero
-    /// Going back, once her place has been free for a moment.
+    /// How many things were in the way when she took the place where she stands.
+    private var asideFor = 0
+    /// Going back, once a better place has been free for a moment.
     private var comingBack: DispatchWorkItem?
     private var glideTarget: CGPoint?
     /// Set while a look at what is in the way is on its way; true when it decides afresh.
@@ -543,7 +547,7 @@ final class Live2DPanelController: NSWindowController, NSWindowDelegate {
         }
     }
 
-    /// Steps aside from what must stay free, and back once her own place is free.
+    /// Steps aside from what must stay free, and back, to her own place or as near to it as is free.
     ///
     /// While the page scrolls, the card moves with every line. So she stays where she stands as
     /// long as that is free, and waits a moment before she goes back. `settling` skips both.
@@ -555,28 +559,46 @@ final class Live2DPanelController: NSWindowController, NSWindowDelegate {
         let away = CGVector(dx: own.x - window.frame.minX, dy: own.y - window.frame.minY)
         let parts = ([body] + (bubble.shownFrame.map { [$0] } ?? [])).map { $0.offsetBy(dx: away.dx, dy: away.dy) }
         let blocks = obstacles()
-        let next = CompanionPlacement.offset(parts: parts, obstacles: blocks, area: area,
-                                             screen: (host.screen ?? NSScreen.main)?.visibleFrame ?? .infinite,
-                                             current: settling ? nil : aside)
+        // The system pushes a panel down that reaches over the top of the screen, and her panel is
+        // taller than she is. So the room for her ends that much lower.
+        var room = area, screen = CGRect.infinite
+        if let visible = (host.screen ?? NSScreen.main)?.visibleFrame {
+            let top = visible.maxY - max(0, window.frame.maxY - body.maxY)
+            screen = CGRect(x: visible.minX, y: visible.minY, width: visible.width, height: max(1, top - visible.minY))
+            room.size.height = max(1, min(area.maxY, top) - area.minY)
+        }
+        let freer = blocks.count < asideFor
         comingBack?.cancel()
         comingBack = nil
-        if next == .zero, aside != .zero, !settling, CompanionPlacement.isClear(parts, of: blocks, at: aside) {
-            let work = DispatchWorkItem { [weak self] in
-                MainActor.assumeIsolated { self?.keepClear(settling: true) }
+        if settling {
+            aside = CompanionPlacement.offset(parts: parts, obstacles: blocks, area: room, screen: screen)
+        } else {
+            switch CompanionPlacement.move(parts: parts, obstacles: blocks, area: room, screen: screen, now: aside, freer: freer) {
+            case .stay: break
+            case .now(let next): aside = next
+            case .later:
+                let work = DispatchWorkItem { [weak self] in
+                    MainActor.assumeIsolated { self?.keepClear(settling: true) }
+                }
+                comingBack = work
+                DispatchQueue.main.asyncAfter(deadline: .now() + Self.backAfter, execute: work)
+                return
             }
-            comingBack = work
-            DispatchQueue.main.asyncAfter(deadline: .now() + Self.backAfter, execute: work)
-            return
         }
-        aside = next
-        stand(at: CGPoint(x: own.x + next.dx, y: own.y + next.dy))
+        asideFor = blocks.count
+        // The balloon can go back to its usual side as well, also when it had to change sides alone.
+        if freer || (settling && aside == .zero) { balloonAfresh = true }
+        stand(at: CGPoint(x: own.x + aside.dx, y: own.y + aside.dy))
     }
+
+    /// Set until she has arrived: her balloon then forgets the side it is on.
+    private var balloonAfresh = false
 
     private func stand(at origin: CGPoint) {
         guard let window else { return }
         if window.frame.origin == origin {
             glideTarget = nil
-            bubble.follow()
+            placeBalloon()
         } else if glides, followTimer != nil, !pixelStage.reducesMotion() {
             glideTarget = origin
         } else {
@@ -604,11 +626,16 @@ final class Live2DPanelController: NSWindowController, NSWindowDelegate {
         arrive(window, at: target)
     }
 
-    /// The end of the way: from here her balloon can have another place. Back at her own place it
-    /// goes to its usual side again, also when it had to change sides on the way out.
+    /// The end of the way: from here her balloon can have another place.
     private func arrive(_ panel: NSWindow, at origin: CGPoint) {
         shift(panel, to: origin)
-        bubble.follow(afresh: aside == .zero)
+        placeBalloon()
+    }
+
+    private func placeBalloon() {
+        let afresh = balloonAfresh
+        balloonAfresh = false
+        bubble.follow(afresh: afresh)
     }
 
     /// The reader's hand puts her somewhere: that is her own place from now on.
@@ -618,6 +645,8 @@ final class Live2DPanelController: NSWindowController, NSWindowDelegate {
         comingBack?.cancel()
         comingBack = nil
         aside = .zero
+        asideFor = 0
+        balloonAfresh = false
         window.setFrameOrigin(origin)
         if let host { dock = Self.dock(host: standing(in: host.frame), panel: window.frame) }
     }

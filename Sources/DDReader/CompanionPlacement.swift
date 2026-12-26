@@ -26,7 +26,7 @@ enum CompanionPlacement {
     /// `current` is how far she stands now; she keeps that as long as it is free.
     static func offset(parts: [CGRect], obstacles: [CGRect], area: CGRect, screen: CGRect = .infinite,
                        current: CGVector? = nil) -> CGVector {
-        guard let body = parts.first, let first = obstacles.first else { return .zero }
+        guard let body = parts.first, !obstacles.isEmpty else { return .zero }
         let inside = area.union(body), onScreen = room(screen, for: body)
         let balloons = parts.dropFirst().map { room(screen, for: $0) }
         for count in stride(from: obstacles.count, to: 0, by: -1) {
@@ -34,7 +34,42 @@ enum CompanionPlacement {
             if let way = shortestWay(parts, off: wanted, in: [inside] + balloons, current: current) { return way }
             if parts.count > 1, let way = shortestWay([body], off: wanted, in: [inside], current: current) { return way }
         }
-        return shortestWay([body], off: [first], in: [onScreen], current: current) ?? .zero
+        for count in stride(from: obstacles.count, to: 0, by: -1) {
+            if let way = shortestWay([body], off: Array(obstacles.prefix(count)), in: [onScreen], current: current) { return way }
+        }
+        return .zero
+    }
+
+    /// What she does when something came, went or moved.
+    enum Move: Equatable {
+        /// Where she stands is right.
+        case stay
+        /// Where she stands is free, but there is a better place now. There is no hurry.
+        case later(CGVector)
+        /// She covers something, or her balloon does and has no other place.
+        case now(CGVector)
+    }
+
+    /// With the card still up she only walks when that brings her this much nearer to her own place.
+    /// A page that was scrolled by a line is no reason.
+    static let worthTheWalk: CGFloat = 24
+
+    /// Whether she moves from where she stands, `now` away from her own place. `freer` when something
+    /// she stood aside for is gone. Her own place can stay taken, by the page bar in a narrow window,
+    /// so she goes back to the nearest place that is free, not only to her own.
+    static func move(parts: [CGRect], obstacles: [CGRect], area: CGRect, screen: CGRect = .infinite,
+                     now: CGVector, freer: Bool) -> Move {
+        guard let body = parts.first else { return .stay }
+        guard isClear(parts, of: obstacles, at: now) else {
+            return .now(offset(parts: parts, obstacles: obstacles, area: area, screen: screen, current: now))
+        }
+        let best = offset(parts: parts, obstacles: obstacles, area: area, screen: screen)
+        guard best != now else { return .stay }
+        let inside = area.union(body)
+        func isInside(_ step: CGVector) -> Bool { inside.contains(body.offsetBy(dx: step.dx, dy: step.dy)) }
+        let comesIn = !isInside(now) && isInside(best)
+        let saved = now.length - best.length
+        return best == .zero || comesIn || saved > (freer ? 0.5 : worthTheWalk) ? .later(best) : .stay
     }
 
     private static func room(_ screen: CGRect, for part: CGRect) -> CGRect { screen == .infinite ? screen : screen.union(part) }
