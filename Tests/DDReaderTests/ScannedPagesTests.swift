@@ -161,7 +161,8 @@ struct ScannedPagesTests {
 
             bench.arrive()
             bench.pass(1)
-            #expect(bench.scans.status(of: try bench.page(0)) == .recognized)
+            let first = try bench.page(0)
+            #expect(bench.scans.status(of: first) == .recognized)
             #expect(bench.scans.revision > revision)
             #expect(reader.previewResult?.query == "lantern")
             #expect(reader.previewIsRecognized)
@@ -206,7 +207,8 @@ struct ScannedPagesTests {
             bench.reader.dismissPreview()
             bench.arrive()
             bench.pass(1)
-            #expect(bench.scans.status(of: try bench.page(0)) == .recognized)
+            let first = try bench.page(0)
+            #expect(bench.scans.status(of: first) == .recognized)
             #expect(bench.reader.previewResult == nil)
         }
     }
@@ -271,7 +273,8 @@ struct ScannedPagesTests {
             bench.arrive()
             bench.pass(3)
             #expect(bench.scans.notice == "文字认出来了，可以查词，可能有错字")
-            #expect(bench.scans.status(of: try bench.page(0)) == .recognized)
+            let first = try bench.page(0)
+            #expect(bench.scans.status(of: first) == .recognized)
         }
     }
 
