@@ -26,7 +26,7 @@ enum ReferenceKind: String, CaseIterable, Sendable {
 
     /// Names of what is only a place to go on reading, with nothing there to look at beside the page.
     static func isPlace(destination name: String) -> Bool {
-        name.lowercased().range(of: #"^(sub)*(section|paragraph)|^(chapter|part|page|appendix|app|sec|cha?p?|toc|hd|navigation|doc-start|titlepage)[-_.*:\d]|^sec\d"#,
+        ReferenceKind(destination: name) == nil && name.lowercased().range(of: #"^doc-start$|^(sub)*(section|paragraph)|^(chapter|part|page|appendix|app|sec|cha?p?|toc|hd|navigation|doc-start|titlepage)[-_.*:\d]|^sec\d"#,
                                 options: .regularExpression) != nil
     }
 

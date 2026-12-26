@@ -27,6 +27,10 @@ final class Application: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
     private lazy var formSave = FormSaveController(window: window, reader: reader)
     private let hud = ReaderHUD()
     private let lookupGestureMenu = LookupGestureMenu()
+    private lazy var referenceMenu = ReferenceMenu(preview: { [weak self] in self?.workspace?.references }, isOnPage: { [weak self] in
+        guard let self else { return false }
+        return self.reader.view.document != nil && !self.window.showsLibrary
+    })
     private let translationLanguageMenu = TranslationLanguageMenu()
     private let recentMenu = NSMenu(title: tr("最近打开"))
     private let recentPopover = NSPopover()
@@ -152,6 +156,7 @@ final class Application: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         let night = navigation.addItem(withTitle: tr("页面变暗"), action: #selector(toggleNightPages), keyEquivalent: "m")
         night.keyEquivalentModifierMask = [.command, .shift]
         night.target = self
+        referenceMenu.install(in: navigation)
         let lookup = submenu(tr("查询"))
         func action(_ title: String, _ selector: Selector, _ key: String, shift: Bool = false) {
             let item = lookup.addItem(withTitle: title, action: selector, keyEquivalent: key)
@@ -281,7 +286,10 @@ final class Application: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         }
         workspace.installHUD(hud)
         workspace.onFloating = { [weak self] in self?.live2DPanel?.clearSoon() }
-        view.onPageLight = { [weak self] in self?.refresh() }
+        view.onPageLight = { [weak self] in
+            self?.refresh()
+            self?.workspace?.references.pageLightChanged()
+        }
         workspace.onNotesCount = { [weak self] count in
             self?.notesCount = count
             self?.updateNotesButton()
