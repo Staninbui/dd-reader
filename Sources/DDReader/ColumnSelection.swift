@@ -11,6 +11,14 @@ final class ColumnQuote: PDFSelection {
         for piece in pieces { add(piece) }
     }
 
+    /// PDFKit copies a selection it is to show as a search result, through an initializer this class does not have.
+    override func copy(with zone: NSZone? = nil) -> Any {
+        guard let document = pages.first?.document else { return super.copy(with: zone) }
+        let copy = ColumnQuote(document: document, pieces: pieces)
+        copy.color = color
+        return copy
+    }
+
     /// In reading order, as they were put together. PDFKit goes by their place in the file, and joins neighbours.
     override func selectionsByLine() -> [PDFSelection] { pieces.flatMap { $0.selectionsByLine() } }
 
