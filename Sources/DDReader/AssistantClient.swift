@@ -349,6 +349,8 @@ enum AssistantPrompt {
     static let selectionLimit = 2000
     static let historyTurns = 10
     static let historyClip = 1500
+    /// Goes into the tag around text recognized on a scan. The model learns there that it can be wrong.
+    static let scanMark = " from=\"从扫描页认出来的，可能有错字，不能当成原文一字不差；用到其中的数字、公式和人名时要提醒用户核对\"" // kept: for the model
 
     // kept: begin, for the model
     static func system(tools: Bool, book: AssistantBook?, sight: AssistantSight) -> String {
@@ -404,9 +406,9 @@ enum AssistantPrompt {
         text.count > limit ? String(text.prefix(limit)) + "…" : text
     }
 
-    static func page(_ number: Int, _ text: String, limit: Int = pageLimit) -> String {
+    static func page(_ number: Int, _ text: String, limit: Int = pageLimit, recognized: Bool = false) -> String {
         let shown = clip(neutralize(AssistantIndex.clean(text)), limit)
-        return "<page n=\"\(number)\">" + (shown.isEmpty ? "（这一页没有可读的文字，可能是扫描图片）" : shown) + "</page>"
+        return "<page n=\"\(number)\"\(recognized ? scanMark : "")>" + (shown.isEmpty ? "（这一页没有可读的文字，可能是扫描图片）" : shown) + "</page>"
     }
 
     static func note(_ note: AssistantNoteRef) -> String {
@@ -415,7 +417,7 @@ enum AssistantPrompt {
             return "<note id=\"\(note.shortID)\" from=\"\(place)\" page=\"\(note.page)\" kind=\"\(kind.nameForModel)\">"
                 + "写在页面上的：\(clip(neutralize(note.thought), 600))</note>"
         }
-        var words = "原文：\(clip(neutralize(note.quote), 300))"
+        var words = (note.recognized ? "摘录（从扫描页认出来的，可能有错字）：" : "原文：") + clip(neutralize(note.quote), 300)
         if !note.thought.isEmpty { words += "\n想法：\(clip(neutralize(note.thought), 600))" }
         return "<note id=\"\(note.shortID)\" from=\"\(place)\" page=\"\(note.page)\">\(words)</note>"
     }
@@ -433,16 +435,18 @@ enum AssistantPrompt {
         return "<item id=\"\(book.shortID)\">\(facts.joined(separator: "；"))\(opening)</item>"
     }
 
+    /// `scannedPage` and `scannedSelection`: that text was recognized on a scan.
     static func question(_ text: String, book: AssistantBook?, pageText: String?, selection: String?,
-                         library: String? = nil, memories: [String]) -> String {
+                         library: String? = nil, memories: [String],
+                         scannedPage: Bool = false, scannedSelection: Bool = false) -> String {
         var parts: [String] = []
         if let library { parts.append("<library>\(library)</library>") }
         if let book {
             parts.append("<book>\(neutralize(book.title))，共 \(book.pageCount) 页</book>")
-            if let pageText { parts.append(page(book.currentPage, pageText)) }
+            if let pageText { parts.append(page(book.currentPage, pageText, recognized: scannedPage)) }
         }
         if let selection, !selection.isEmpty {
-            parts.append("<selection>\(clip(neutralize(ExplainRequest.collapse(selection)), selectionLimit))</selection>")
+            parts.append("<selection\(scannedSelection ? scanMark : "")>\(clip(neutralize(ExplainRequest.collapse(selection)), selectionLimit))</selection>")
         }
         if !memories.isEmpty {
             parts.append("<memory>\n" + memories.map { "- " + neutralize($0) }.joined(separator: "\n") + "\n</memory>")

@@ -320,12 +320,14 @@ struct SearchTests {
 
         let scanURL = try makeScanOnlyBook()
         defer { try? FileManager.default.removeItem(at: scanURL) }
+        r.scans.textCount = { _ in 0 }
         try r.open(scanURL)
         w.openSearch()
         r.search.search("Scanned")
         await r.search.waitUntilFinished()
         #expect(r.search.state == .noTextLayer)
         #expect(r.search.statusText == "无文字层")
+        #expect(r.search.unreadScans == 1)
         #expect(r.search.matches.isEmpty)
         #expect(r.view.highlightedSelections == nil)
     }

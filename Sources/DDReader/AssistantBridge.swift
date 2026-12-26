@@ -66,6 +66,13 @@ final class AssistantBridge: AssistantHosting {
         return found.string ?? ""
     }
 
+    func isRecognized(_ page: Int) -> Bool {
+        guard let document = reader.view.document, page >= 1, page <= document.pageCount else { return false }
+        return document.page(at: page - 1).map(reader.scans.isRecognized) == true
+    }
+
+    var textRevision: Int { reader.scans.revision }
+
     func noteRefs() -> [AssistantNoteRef] {
         beforeNotes?()
         let here = libraryIsShown() ? [] : reader.currentFingerprint.map { notes.notes(for: $0) } ?? []
@@ -75,7 +82,8 @@ final class AssistantBridge: AssistantHosting {
             (ref: AssistantNoteRef(id: note.id, book: NotionNoteSendPayload.strippedBookName(from: note.documentTitle),
                                    sameBook: known.contains(note.id), page: note.source.pageIndex + 1,
                                    quote: note.source.normalizedQuote, thought: note.thought,
-                                   fingerprint: note.documentFingerprint), at: note.updatedAt)
+                                   fingerprint: note.documentFingerprint,
+                                   recognized: note.source.isRecognized), at: note.updatedAt)
         }
         for item in notes.writtenPageItems {
             let name = notes.documents[item.documentFingerprint]?.displayName ?? tr("未命名文档")

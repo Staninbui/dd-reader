@@ -158,7 +158,9 @@ final class SearchBar: FloatingSurface, NSTextFieldDelegate {
         status.textColor = (search.state == .noMatches || search.state == .noTextLayer)
             ? Theme.statusOrange
             : Theme.textSecondary
-        status.toolTip = search.state == .noTextLayer ? tr("此文档无文字层，无法搜索") : nil
+        status.toolTip = search.unreadScans > 0
+            ? tr("\(search.unreadScans) 页扫描页还没认出文字，没有搜到那里。翻到那一页，等认出来就能搜")
+            : search.state == .noTextLayer ? tr("此文档无文字层，无法搜索") : nil
         let hadMatches = nextButton.isEnabled
         let hasMatches = !search.matches.isEmpty
         previousButton.isEnabled = hasMatches

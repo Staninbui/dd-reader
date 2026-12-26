@@ -8,8 +8,12 @@ protocol AssistantHosting: AnyObject {
     var book: AssistantBook? { get }
     /// What is selected on the page now.
     var selection: SelectionSnapshot? { get }
-    /// The text of a page counted from one; empty for a scan without text.
+    /// The text of a page counted from one; empty for a scan whose text is not recognized yet.
     func pageText(_ page: Int) -> String
+    /// The page's text was recognized on a scan, so it can be misread.
+    func isRecognized(_ page: Int) -> Bool
+    /// Changes when a page gets text it did not have before.
+    var textRevision: Int { get }
     /// Every note, sticky note and text box, this book's first, newest first.
     func noteRefs() -> [AssistantNoteRef]
     /// Recent books and how far the reader is in each.
@@ -55,6 +59,8 @@ protocol AssistantHosting: AnyObject {
 }
 
 extension AssistantHosting {
+    func isRecognized(_ page: Int) -> Bool { false }
+    var textRevision: Int { 0 }
     func visitNote(_ note: AssistantNoteRef) -> Bool { visit(page: note.page, quote: note.quote) }
 }
 
@@ -115,7 +121,7 @@ final class AssistantSession {
     /// What it is doing right now, such as 正在搜全书….
     private(set) var activity = ""
     private(set) var pending: Task<Void, Never>?
-    private var index: (fingerprint: String, index: AssistantIndex)?
+    private var index: (fingerprint: String, revision: Int, index: AssistantIndex)?
     /// Services and models that turned a request with tools down.
     private var withoutTools: Set<String> = []
 
@@ -494,6 +500,8 @@ final class AssistantSession {
         var actions: [AssistantAction] = []
         var source: SelectionSnapshot?
         var memories: [String] = []
+        /// Something recognized on a scan went to the model.
+        var recognized = false
     }
     private var working = Working()
 
@@ -529,6 +537,7 @@ final class AssistantSession {
         reply.steps = working.steps
         reply.actions = working.actions
         reply.memories = working.memories
+        reply.recognized = working.recognized ? true : nil
         working = Working()
         pending = nil
         busy = false
@@ -548,10 +557,14 @@ final class AssistantSession {
         turns += AssistantPrompt.history(ask.earlier)
         var memories = ask.memories
         if !memory.paused, ask.book != nil, Self.asksAboutProgress(ask.text) { memories += host.progressLines() }
+        let scannedPage = usesPage && ask.book.map { isScan($0.currentPage) } == true
+        let scannedSelection = ask.selection?.isRecognized == true
+        if scannedSelection { working.recognized = true }
         var question = AssistantPrompt.question(ask.text, book: ask.book,
                                                 pageText: usesPage ? ask.book.map { host.pageText($0.currentPage) } : nil,
                                                 selection: ask.selection?.rawQuote,
-                                                library: usesLibrary ? libraryOverview() : nil, memories: memories)
+                                                library: usesLibrary ? libraryOverview() : nil, memories: memories,
+                                                scannedPage: scannedPage, scannedSelection: scannedSelection)
         if !useTools, usesLibrary {
             let found = findBooks(ask.text, limit: 5)
             if !found.isEmpty { question = found.map { AssistantPrompt.item($0.book, $0.snippet) }.joined(separator: "\n") + "\n" + question }
@@ -564,8 +577,7 @@ final class AssistantSession {
             // The model cannot search by itself, so the app looks once with the question's own words.
             let found = try await searchBook(ask.text, limit: 3).filter { $0.page != book.currentPage || !usesPage }
             if !found.isEmpty {
-                question = found.map { "<page n=\"\($0.page)\">\(AssistantPrompt.neutralize($0.snippet))</page>" }
-                    .joined(separator: "\n") + "\n" + question
+                question = pieces(found) + "\n" + question
             }
         }
         turns.append(AssistantTurn(role: .user, content: question))
@@ -623,7 +635,8 @@ final class AssistantSession {
 
     private func bookIndex() async throws -> AssistantIndex? {
         guard let host, let book = host.book else { return nil }
-        if let index, index.fingerprint == book.fingerprint { return index.index }
+        let revision = host.textRevision
+        if let index, index.fingerprint == book.fingerprint, index.revision == revision { return index.index }
         var texts: [String] = []
         for page in 1...max(1, book.pageCount) {
             texts.append(host.pageText(page))
@@ -637,8 +650,21 @@ final class AssistantSession {
         let raw = texts
         let built = await Task.detached(priority: .userInitiated) { AssistantIndex(raw) }.value
         try Task.checkCancellation()
-        index = (book.fingerprint, built)
+        index = (book.fingerprint, revision, built)
         return built
+    }
+
+    /// Whether a page that goes to the model was recognized on a scan. The reply then says so.
+    private func isScan(_ page: Int) -> Bool {
+        guard host?.isRecognized(page) == true else { return false }
+        working.recognized = true
+        return true
+    }
+
+    /// Search results for the model.
+    private func pieces(_ found: [(page: Int, snippet: String)]) -> String {
+        found.map { "<page n=\"\($0.page)\"\(isScan($0.page) ? AssistantPrompt.scanMark : "")>\(AssistantPrompt.neutralize($0.snippet))</page>" }
+            .joined(separator: "\n")
     }
 
     private func searchBook(_ query: String, limit: Int) async throws -> [(page: Int, snippet: String)] {
@@ -719,7 +745,7 @@ final class AssistantSession {
             guard let hits = try? await searchBook(words, limit: 6), !Task.isCancelled else { return "没搜成。" }
             step(hits.isEmpty ? "搜了全书「\(words)」，没有找到" : "搜了全书「\(words)」，找到 \(hits.count) 页")
             guard !hits.isEmpty else { return "没有找到。可以换书里的语言或同义词再搜一次。" }
-            return hits.map { "<page n=\"\($0.page)\">\(AssistantPrompt.neutralize($0.snippet))</page>" }.joined(separator: "\n")
+            return pieces(hits)
 
         case .readPages:
             guard usesBook else { return "用户没有让你看整篇。" }
@@ -729,7 +755,9 @@ final class AssistantSession {
             let asked = AssistantToolCall.integer(values["to"]) ?? from
             let to = min(max(from, asked), from + Self.maxPagesPerRead - 1, pageCount)
             step(from == to ? "读了第 \(from) 页" : "读了第 \(from)–\(to) 页")
-            return (from...to).map { AssistantPrompt.page($0, host.pageText($0), limit: Self.pageReadLimit) }.joined(separator: "\n")
+            return (from...to).map {
+                AssistantPrompt.page($0, host.pageText($0), limit: Self.pageReadLimit, recognized: isScan($0))
+            }.joined(separator: "\n")
 
         case .searchNotes:
             guard usesNotes else { return "用户没有让你看笔记。" }

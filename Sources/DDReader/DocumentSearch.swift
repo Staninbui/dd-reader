@@ -51,6 +51,8 @@ final class DocumentSearch: NSObject {
     private(set) var state: State = .idle
     private(set) var matches: [Match] = []
     private(set) var currentIndex: Int?
+    /// Scanned pages the last search passed over, because their text is not recognized yet.
+    private(set) var unreadScans = 0
     var isSearching: Bool { state == .searching }
     var onChange: (() -> Void)?
     var onNavigateMatch: (() -> Void)?
@@ -136,6 +138,7 @@ final class DocumentSearch: NSObject {
         query = text
         matches.removeAll()
         currentIndex = nil
+        unreadScans = 0
         clearHighlights()
 
         guard let view, let doc = view.document else {
@@ -173,7 +176,10 @@ final class DocumentSearch: NSObject {
                 for i in pageIndex..<batchEnd {
                     guard let page = doc.page(at: i) else { continue }
                     let hasText = self.reader?.hasTextLayer(page) ?? (page.numberOfCharacters > 0)
-                    guard hasText else { continue }
+                    guard hasText else {
+                        if self.reader?.scans.isUnread(page) == true { self.unreadScans += 1 }
+                        continue
+                    }
                     anyText = true
                     batch.append(contentsOf: Self.findMatches(of: normalized, on: page, pageIndex: i))
                 }

@@ -265,6 +265,9 @@ final class AssistantCardView: SurfaceView {
         if !draft.quoteFound {
             column.append(AssistantStyle.label(tr("原文里没找到它引的那句，会挂在这一页的开头"), color: Theme.statusOrange))
         }
+        if draft.source?.isRecognized == true {
+            column.append(AssistantStyle.label(tr("识别自扫描页，可能有错字")))
+        }
         column.append(editing ? editor(draft.id, draft.text) : text(draft.text.isEmpty ? tr("（只存摘录）") : draft.text))
         let words = fullWidthStack(column, spacing: 3)
         guard listed else { return words }
