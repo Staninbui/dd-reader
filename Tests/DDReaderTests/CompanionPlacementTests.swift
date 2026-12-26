@@ -1,6 +1,7 @@
 import AppKit
 import PDFKit
 import Testing
+@testable import ColumnSamples
 @testable import DDReader
 
 /// She keeps off the page bar and the lookup card, and goes back to where the reader put her.
