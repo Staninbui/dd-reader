@@ -486,6 +486,11 @@ extension LanguageTable {
         en Type here. ↩ sends, Esc closes
         ja 話しかける… ↩送信・Esc閉じる
 
+        点一下收起，也可以按 Esc
+        繁 點一下收起，也可以按 Esc
+        en Click to close, or press Esc
+        ja クリックまたはEscで閉じる
+
         懂了
         繁 懂了
         en Got It

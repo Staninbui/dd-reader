@@ -1175,6 +1175,7 @@ final class Application: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         panel.earlierVisit = { [weak self] in self?.history.earlierVisit }
         panel.onOpenMemory = { [weak self] in self?.openMemoryWindow() }
         live2DPanel = panel
+        window.closeAnswer = { [weak panel] in panel?.closeAnswer() == true }
         keepCompanionOffAssistant()
         return panel
     }

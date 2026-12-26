@@ -15,6 +15,8 @@ final class ReadingWindow: NSWindow {
 
     /// Covers the reading page while it is on screen; the page keeps its place underneath.
     weak var library: LibraryView?
+    /// Puts the companion's answer away. False when none is up.
+    var closeAnswer: (() -> Bool)?
     var showsLibrary: Bool { library?.isHidden == false }
 
     private enum Lookup {
@@ -408,6 +410,7 @@ final class ReadingWindow: NSWindow {
 
     override func sendEvent(_ event: NSEvent) {
         if showsLibrary {
+            if event.type == .keyDown, event.keyCode == 53, !(firstResponder is NSTextView), closeAnswer?() == true { return }
             super.sendEvent(event)
             return
         }
@@ -446,6 +449,7 @@ final class ReadingWindow: NSWindow {
                 returnToText()
                 return
             }
+            if !(firstResponder is NSTextView), closeAnswer?() == true { return }
             if !(firstResponder is NSTextView), workspace?.references.closeOne(pinnedToo: true) == true { return }
         }
         if event.type == .keyDown, event.keyCode == 48, let reader, reader.formSession != nil, reader.formEditor == nil,

@@ -198,7 +198,7 @@ final class Live2DPanelController: NSWindowController, NSWindowDelegate {
     private var loadMs = 0
     private var textures = 0
     private var lastError: String?
-    private let bubble = CompanionBubble()
+    let bubble = CompanionBubble()
     private let chat = CompanionChatClient()
     private let aiSettings: AISettingsStore
     private let keys: any AIKeyStore
@@ -237,6 +237,8 @@ final class Live2DPanelController: NSWindowController, NSWindowDelegate {
     private let voice = CompanionVoice()
     private let listener = CompanionListener()
     private var voiceTask: Task<Void, Never>?
+    /// What she says now answers the reader, and waits for them to put it away.
+    private var answering = false
     private var listenTask: Task<Void, Never>?
     private var wantsListening = false
     private var listeningByKey = false
@@ -329,6 +331,7 @@ final class Live2DPanelController: NSWindowController, NSWindowDelegate {
         bubble.onDismiss = { [weak self] in
             if NSApp.keyWindow is CompanionPanel { self?.host?.makeKey() }
         }
+        bubble.onRead = { [weak self] in self?.answerPutAway() }
         bubble.onMouth = { [weak self] level in
             // With a voice, the sound moves her mouth; the typing only does when she is silent.
             guard let self, self.voiceMode == .off else { return }
@@ -1421,9 +1424,9 @@ final class Live2DPanelController: NSWindowController, NSWindowDelegate {
     private func recall(_ what: CompanionRecall) {
         switch what {
         case .progress:
-            say(CompanionRecall.progressLine(Array(progressLines().prefix(3)), language: language))
+            say(CompanionRecall.progressLine(Array(progressLines().prefix(3)), language: language), stays: true)
         case .memory:
-            say(CompanionRecall.memoryLine(count: memory.items.count, paused: memory.paused, language: language))
+            say(CompanionRecall.memoryLine(count: memory.items.count, paused: memory.paused, language: language), stays: true)
             onOpenMemory?()
         }
     }
@@ -1463,7 +1466,9 @@ final class Live2DPanelController: NSWindowController, NSWindowDelegate {
             shownNotes = new
             extras.notes = Self.rows(new)
         }
-        bubble.show(extras)
+        // Understood is as good as a click: it goes by itself now, after time to take the note back.
+        answering = false
+        bubble.show(extras, leaving: true)
         if petActive { pixelStage.play(.jump) }
     }
 
@@ -1509,7 +1514,33 @@ final class Live2DPanelController: NSWindowController, NSWindowDelegate {
         }
     }
 
+    /// Esc on the page puts her answer away. False when none is up.
+    @discardableResult
+    func closeAnswer() -> Bool {
+        guard bubble.stays else { return false }
+        bubble.hide()
+        return true
+    }
+
+    /// The reader is done with the answer: she stops reading it out, or the voice still being made
+    /// would bring it up again, and she does not speak up right away.
+    private func answerPutAway() {
+        answering = false
+        voiceTask?.cancel()
+        voiceTask = nil
+        speaker.stop()
+        initiative.spoke(at: Date())
+    }
+
+    /// Her answer is about the book that was open. One whose voice is still being made goes too.
+    private func dropAnswer() {
+        guard answering, pending == nil else { return }
+        answerPutAway()
+        if [.line, .thinking].contains(bubble.mode) { bubble.hide() }
+    }
+
     @objc private func documentChanged() {
+        dropAnswer()
         history = []
         lastExchange = nil
         topic = nil
@@ -1519,7 +1550,7 @@ final class Live2DPanelController: NSWindowController, NSWindowDelegate {
         initiative.pageTurned(at: Date())
     }
 
-    private func send(_ text: String) {
+    func send(_ text: String) {
         host?.makeKey()
         initiative.spoke(at: Date())
         explainedAgain = false
@@ -1595,7 +1626,7 @@ final class Live2DPanelController: NSWindowController, NSWindowDelegate {
                 say(nudge.offlineLine(persona: persona, page: context.pageNumber, language: language))
             } else {
                 mood.troubledUntil = Date().addingTimeInterval(Self.troubleTime)
-                say(reason)
+                say(reason, stays: userLine != nil)
             }
         case let .ready(endpoint, model, key):
             let messages = CompanionPrompt.messages(persona: persona, context: context, history: history,
@@ -1663,6 +1694,8 @@ final class Live2DPanelController: NSWindowController, NSWindowDelegate {
 
     private func finish(_ result: Result<String, any Error>, asked: Asked, streamed: Bool, stopped: Bool) {
         let userLine = asked.userLine
+        // An answer about another book does not wait on this one.
+        let stays = userLine != nil && asked.fingerprint == reader?.currentFingerprint
         switch result {
         case let .success(raw):
             let line = CompanionStreamText.visible(raw, persona: asked.persona)
@@ -1678,9 +1711,11 @@ final class Live2DPanelController: NSWindowController, NSWindowDelegate {
             if stopped {
                 // Stopped means quiet: no voice for the half line.
                 takeExtras(verdict: false)
-                if let panel = window { bubble.say(line, parent: panel, typing: false, extras: extras) }
+                answering = stays
+                if let panel = window { bubble.say(line, parent: panel, typing: false, extras: extras, stays: stays) }
             } else {
-                say(line, typed: !streamed, verdict: userLine.map { explainedAgain || CompanionLearning.isQuestion($0) } ?? false)
+                say(line, typed: !streamed, verdict: userLine.map { explainedAgain || CompanionLearning.isQuestion($0) } ?? false,
+                    stays: stays)
             }
         case let .failure(error):
             if error is CancellationError { return }
@@ -1690,7 +1725,7 @@ final class Live2DPanelController: NSWindowController, NSWindowDelegate {
             }
             let message = (error as? AIError)?.message ?? AIError.malformed.message
             mood.troubledUntil = Date().addingTimeInterval(Self.troubleTime)
-            say(tr("呜，我这边出错了：\(message)"))
+            say(tr("呜，我这边出错了：\(message)"), stays: stays)
         }
     }
 
@@ -1698,23 +1733,25 @@ final class Live2DPanelController: NSWindowController, NSWindowDelegate {
     /// best voice that is running. The balloon waits for the voice so the two stay together.
     /// With `typed` false the line is already on screen (it streamed in), so it is not
     /// typed out again and the balloon does not go back to thinking while the voice renders.
-    /// `verdict` puts 懂了 and 没懂 under it.
-    private func say(_ line: String, typed: Bool = true, verdict: Bool = false) {
+    /// `verdict` puts 懂了 and 没懂 under it. `stays` is for answers to the reader: they are up until
+    /// the reader puts them away.
+    private func say(_ line: String, typed: Bool = true, verdict: Bool = false, stays: Bool = false) {
         guard let panel = window else { return }
         takeExtras(verdict: verdict)
+        answering = stays
         voiceTask?.cancel()
         voiceTask = nil
         speaker.stop()
         let mode = voiceMode
         guard mode != .off else {
-            bubble.say(line, parent: panel, typing: typed, extras: extras)
+            bubble.say(line, parent: panel, typing: typed, extras: extras, stays: stays)
             return
         }
         let model = selectedCharacter?.personaKey ?? ""
         if typed, self.voice.waits(mode: mode, line: line, model: model, latin: language.latin), bubble.mode != .thinking {
             bubble.think(parent: panel)
         } else if !typed {
-            bubble.say(line, parent: panel, typing: false, extras: extras)
+            bubble.say(line, parent: panel, typing: false, extras: extras, stays: stays)
         }
         let voice = self.voice
         let latin = language.latin
@@ -1727,7 +1764,7 @@ final class Live2DPanelController: NSWindowController, NSWindowDelegate {
             if case let .parts(parts, _) = rendition {
                 // The rest is still being made: play each piece as it comes.
                 let started = self.speaker.begin(parts.first)
-                self.bubble.say(line, parent: panel, typing: typed, duration: parts.expected, extras: self.extras)
+                self.bubble.say(line, parent: panel, typing: typed, duration: parts.expected, extras: self.extras, stays: self.answering)
                 do {
                     for try await part in parts.rest {
                         guard self.speaker.append(part, to: started) else { break }
@@ -1745,20 +1782,20 @@ final class Live2DPanelController: NSWindowController, NSWindowDelegate {
             switch rendition {
             case let .audio(audio, _):
                 self.speaker.play(audio)
-                self.bubble.say(line, parent: panel, typing: typed, duration: audio.duration, extras: self.extras)
+                self.bubble.say(line, parent: panel, typing: typed, duration: audio.duration, extras: self.extras, stays: self.answering)
             case let .system(language, pitch, rate):
                 if self.speaker.speak(line, language: language, pitch: pitch, rate: rate) {
                     self.bubble.say(line, parent: panel, typing: typed,
-                                    duration: CompanionSpeaker.estimatedDuration(of: line, rate: rate), extras: self.extras)
+                                    duration: CompanionSpeaker.estimatedDuration(of: line, rate: rate), extras: self.extras, stays: self.answering)
                 } else if self.missingVoiceNoted.insert(language).inserted {
                     // No macOS voice for this language: say why once, then stay quiet.
                     self.bubble.say(line + "\n\n" + CompanionSpeaker.missingVoiceMessage(language: language), parent: panel,
-                                    typing: typed, extras: self.extras)
+                                    typing: typed, extras: self.extras, stays: self.answering)
                 } else {
-                    self.bubble.say(line, parent: panel, typing: typed, extras: self.extras)
+                    self.bubble.say(line, parent: panel, typing: typed, extras: self.extras, stays: self.answering)
                 }
             case .silent, .parts:
-                self.bubble.say(line, parent: panel, typing: typed, extras: self.extras)
+                self.bubble.say(line, parent: panel, typing: typed, extras: self.extras, stays: self.answering)
             }
         }
     }

@@ -129,7 +129,12 @@ final class CompanionBubble: NSObject, NSTextFieldDelegate {
     /// What an empty Enter asks, when the box was opened for a selection.
     private var emptyQuestion: String?
     private var streamPhase = 0.0
-    private(set) var mode = Mode.hidden
+    private(set) var mode = Mode.hidden { didSet { if mode != .line { stays = false } } }
+    /// The answer to the reader's own question: it stays up until they put it away. What she says
+    /// on her own goes by itself.
+    private(set) var stays = false {
+        didSet { balloon.toolTip = stays ? tr("点一下收起，也可以按 Esc") : nil }
+    }
     private var full = ""
     private var shown = 0
     private var progress = 0.0
@@ -146,6 +151,8 @@ final class CompanionBubble: NSObject, NSTextFieldDelegate {
     var onSubmit: ((String) -> Void)?
     var onMouth: ((Double) -> Void)?
     var onDismiss: (() -> Void)?
+    /// An answer that stayed up was put away.
+    var onRead: (() -> Void)?
     /// The reader pressed stop, or clicked the balloon, while she was still talking.
     var onStop: (() -> Void)?
     /// The reader takes back what she wrote down in this row.
@@ -323,9 +330,12 @@ final class CompanionBubble: NSObject, NSTextFieldDelegate {
 
     /// Types `text` out a few characters at a time, then leaves it up long enough to read.
     /// With `duration` (how long her voice takes), the typing keeps pace with the voice.
-    /// `extras` stand under the text for as long as it is up.
-    func say(_ text: String, parent: NSWindow, typing: Bool = true, duration: TimeInterval? = nil, extras: Extras = .none) {
+    /// `extras` stand under the text for as long as it is up. With `stays`, it is up until the reader
+    /// puts it away.
+    func say(_ text: String, parent: NSWindow, typing: Bool = true, duration: TimeInterval? = nil, extras: Extras = .none,
+             stays: Bool = false) {
         mode = .line
+        self.stays = stays
         field.isHidden = true
         preview.isHidden = true
         stopButton.isHidden = true
@@ -342,13 +352,21 @@ final class CompanionBubble: NSObject, NSTextFieldDelegate {
         startTicker()
     }
 
-    /// Changes what stands under the line that is up now.
-    func show(_ extras: Extras) {
+    /// Changes what stands under the line that is up now. `leaving` lets go of one that stays: the
+    /// reader is done with it.
+    func show(_ extras: Extras, leaving: Bool = false) {
         guard mode == .line, let parent = panel.parent else { return }
         layOut(extras, parent: parent)
         // Time to read the new row, and to press what is still there.
         let left = extras.verdict || extras.notes.contains(where: \.canUndo)
-        if hideAt != nil { hideAt = Date().addingTimeInterval(left ? Self.extrasTime : 4) }
+        let time = left ? Self.extrasTime : 4
+        if hideAt != nil { hideAt = now().addingTimeInterval(time) }
+        guard leaving, stays else { return }
+        stays = false
+        // Its clock was stopped. A line still being typed gets its time at the end, as usual.
+        guard shown >= full.count else { return }
+        hideAt = now().addingTimeInterval(max(time, voiceLength))
+        startTicker()
     }
 
     static let extraRow: CGFloat = 20
@@ -439,7 +457,7 @@ final class CompanionBubble: NSObject, NSTextFieldDelegate {
     func hide() {
         stopTicker()
         onMouth?(0)
-        let was = mode
+        let was = mode, stayed = stays
         mode = .hidden
         hideExtras()
         field.isHidden = true
@@ -449,6 +467,7 @@ final class CompanionBubble: NSObject, NSTextFieldDelegate {
         panel.orderOut(nil)
         if was != .hidden {
             onDismiss?()
+            if stayed { onRead?() }
             onPlaced?()
         }
     }
@@ -565,8 +584,11 @@ final class CompanionBubble: NSObject, NSTextFieldDelegate {
     }
 
     private var phase = 0.0
+    /// Tests turn the clock forward and call `tick` themselves.
+    var now: () -> Date = { Date() }
+    var isTicking: Bool { ticker != nil }
 
-    private func tick() {
+    func tick() {
         switch mode {
         case .thinking:
             dots += 1
@@ -582,9 +604,13 @@ final class CompanionBubble: NSObject, NSTextFieldDelegate {
                 onMouth?(Self.mouthLevel(for: full[full.index(full.startIndex, offsetBy: shown - 1)], phase: phase))
             } else if hideAt == nil {
                 onMouth?(0)
-                hideAt = Date().addingTimeInterval(max(Self.holdTime(for: full, voice: voiceLength),
+                guard !stays else {
+                    stopTicker()
+                    return
+                }
+                hideAt = now().addingTimeInterval(max(Self.holdTime(for: full, voice: voiceLength),
                                                        extras.rows > 0 ? Self.extrasTime : 0))
-            } else if let hideAt, Date() >= hideAt {
+            } else if let hideAt, now() >= hideAt {
                 hide()
             }
         case .input, .listening, .streaming, .hidden:
@@ -592,7 +618,7 @@ final class CompanionBubble: NSObject, NSTextFieldDelegate {
         }
     }
 
-    private func clicked() {
+    func clicked() {
         if mode == .streaming {
             stopPressed()
         } else if mode == .line, shown < full.count {
