@@ -117,7 +117,8 @@ struct RealPageShapesTests {
     private func reader(_ pieces: [Drawn]) throws -> Reader {
         var box = CGRect(x: 0, y: 0, width: 612, height: 792)
         let data = NSMutableData()
-        let context = try #require(CGContext(consumer: try #require(CGDataConsumer(data: data)), mediaBox: &box, nil))
+        let consumer = try #require(CGDataConsumer(data: data))
+        let context = try #require(CGContext(consumer: consumer, mediaBox: &box, nil))
         context.beginPDFPage(nil)
         for piece in pieces {
             context.textPosition = CGPoint(x: piece.x, y: piece.y)
@@ -193,7 +194,8 @@ struct RealPageShapesTests {
         below.append(NSAttributedString(string: "t", attributes: [.font: NSFont.systemFont(ofSize: 10), .baselineOffset: -3]))
         var box = CGRect(x: 0, y: 0, width: 612, height: 792)
         let data = NSMutableData()
-        let context = try #require(CGContext(consumer: try #require(CGDataConsumer(data: data)), mediaBox: &box, nil))
+        let consumer = try #require(CGDataConsumer(data: data))
+        let context = try #require(CGContext(consumer: consumer, mediaBox: &box, nil))
         context.beginPDFPage(nil)
         context.textPosition = CGPoint(x: 60, y: 700)
         CTLineDraw(CTLineCreateWithAttributedString(below), context)

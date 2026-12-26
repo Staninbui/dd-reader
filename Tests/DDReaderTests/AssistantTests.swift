@@ -429,7 +429,8 @@ struct AssistantSessionTests {
 
         bench.host.current = 2
         try await bench.ask("这页讲什么？")
-        #expect(!json((bench.lines.bodies[1]["messages"] as? [[String: Any]])?.last ?? [:]).contains("可能有错字"))
+        let asked = json((bench.lines.bodies[1]["messages"] as? [[String: Any]])?.last ?? [:])
+        #expect(!asked.contains("可能有错字"))
         #expect(bench.reply?.recognized == nil)
 
         try await bench.ask("结果怎么样？")

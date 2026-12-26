@@ -46,7 +46,8 @@ struct ScannedPagesTests {
                 context.draw(try picture(200, 120), in: CGRect(x: 60, y: 600, width: 100, height: 60))
             case .strips:
                 for row in 0..<8 {
-                    context.draw(try picture(1240, 200), in: CGRect(x: 0, y: CGFloat(row) * 99, width: 612, height: 99))
+                    // Each strip differs, as in a real scan: equal pictures are written only once.
+                    context.draw(try picture(1240, 200 + row), in: CGRect(x: 0, y: CGFloat(row) * 99, width: 612, height: 99))
                 }
             case .scanInForm:
                 let layer = try #require(CGLayer(context, size: Self.box.size, auxiliaryInfo: nil))

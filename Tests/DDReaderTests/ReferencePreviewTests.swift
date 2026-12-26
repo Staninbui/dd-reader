@@ -58,7 +58,40 @@ private enum ReferenceSample {
         }
         context.endPDFPage()
         context.closePDF()
-        return data as Data
+        return named(data as Data)
+    }
+
+    /// Core Graphics on macOS 27 writes where a link leads and drops its name. This puts the names back
+    /// the way LaTeX writes them, as an update at the end of the file.
+    private static func named(_ data: Data) -> Data {
+        var file = String(data: data, encoding: .isoLatin1)!
+        func groups(_ pattern: String) -> [[String]] {
+            let regex = try! NSRegularExpression(pattern: pattern, options: .dotMatchesLineSeparators)
+            return regex.matches(in: file, range: NSRange(location: 0, length: (file as NSString).length)).map { match in
+                (1..<match.numberOfRanges).map { (file as NSString).substring(with: match.range(at: $0)) }
+            }
+        }
+        let catalog = groups(#"(\d+) 0 obj\s*<<( /Type /Catalog.*?)>>\s*endobj"#)[0]
+        let previous = groups(#"startxref\s+(\d+)"#).last![0], size = groups(#"/Size (\d+)"#).last![0]
+        var places: [String: String] = [:]
+        var objects: [(number: Int, body: String)] = []
+        for found in groups(#"(\d+) 0 obj\s*<< /Dest (\d+) 0 R ((?:(?!endobj).)*?)>>\s*endobj"#) {
+            let corner = found[2].components(separatedBy: "/Rect [")[1].split(separator: " ").prefix(2).compactMap { Double($0) }
+            guard let link = links.first(where: { abs($0.x - 1 - corner[0]) < 0.5 && abs($0.y - 3 - corner[1]) < 0.5 }) else { continue }
+            places[link.name] = "\(found[1]) 0 R"
+            objects.append((Int(found[0])!, "<< /Dest (\(link.name)) \(found[2])>>"))
+        }
+        let list = places.keys.sorted().map { "(\($0)) \(places[$0]!)" }.joined(separator: " ")
+        objects.append((Int(catalog[0])!, "<<\(catalog[1]) /Names << /Dests << /Names [\(list)] >> >> >>"))
+        var table = ""
+        file += "\n"
+        for object in objects {
+            table += "\(object.number) 1\n" + String(format: "%010d 00000 n \n", file.data(using: .isoLatin1)!.count)
+            file += "\(object.number) 0 obj\n\(object.body)\nendobj\n"
+        }
+        let start = file.data(using: .isoLatin1)!.count
+        file += "xref\n\(table)trailer\n<< /Size \(size) /Root \(catalog[0]) 0 R /Prev \(previous) >>\nstartxref\n\(start)\n%%EOF\n"
+        return file.data(using: .isoLatin1)!
     }
 }
 
