@@ -292,9 +292,8 @@ final class Reader: NSObject {
     /// Where a press found no word, so that the card saying so opens there.
     private(set) var missed: (page: PDFPage, point: CGPoint)?
 
-    /// Says why nothing was picked up at a point of the view.
+    /// Says why nothing was picked up at a point of the view, after `dismissPreview`.
     func miss(at point: CGPoint, _ message: String) {
-        dismissPreview()
         missed = view.page(for: point, nearest: true).map { ($0, view.convert(point, to: $0)) }
         onPreview?(nil, message)
     }
