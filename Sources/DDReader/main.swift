@@ -604,6 +604,8 @@ final class Application: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
             self?.reader.wordMarks.wordsChanged()
         }
         notes.addObserver { [weak self] in self?.assistantPanel.notesChanged() }
+        vocabulary.addObserver { [weak self] in self?.assistantPanel.pageOrSelectionChanged() }
+        TranslationLanguages.shared.addObserver { [weak self] in self?.assistantPanel.pageOrSelectionChanged() }
         for name in [Notification.Name.PDFViewPageChanged, .PDFViewSelectionChanged] {
             NotificationCenter.default.addObserver(self, selector: #selector(assistantViewChanged), name: name, object: reader.view)
         }
@@ -1197,7 +1199,7 @@ final class Application: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
 
     private func companionPanel() -> Live2DPanelController {
         if let live2DPanel { return live2DPanel }
-        let panel = Live2DPanelController(host: window, pdfView: reader.view)
+        let panel = Live2DPanelController(host: window, pdfView: reader.view, vocabulary: vocabulary)
         panel.reader = reader
         panel.onAskAssistant = { [weak self] exchange in
             guard let self else { return }

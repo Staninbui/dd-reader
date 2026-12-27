@@ -165,9 +165,14 @@ final class AIExplainBar: NSStackView {
     /// How much goes where, for the note and for the tooltip of 问 AI.
     private var whatIsSent: String {
         guard let request = model.request else { return "" }
+        if request.glossary.isEmpty {
+            return model.isLocal
+                ? tr("会把选中文字和前后少量原文（约 \(request.characterCount) 字）交给本机模型，不出本机，不收费。")
+                : tr("会把选中文字和同页前后少量原文（共约 \(request.characterCount) 字）发送到 \(model.host)，按服务商价格计费。不会发送文件名、路径、笔记或其他页面。")
+        }
         return model.isLocal
-            ? tr("会把选中文字和前后少量原文（约 \(request.characterCount) 字）交给本机模型，不出本机，不收费。")
-            : tr("会把选中文字和同页前后少量原文（共约 \(request.characterCount) 字）发送到 \(model.host)，按服务商价格计费。不会发送文件名、路径、笔记或其他页面。")
+            ? tr("会把选中文字、前后少量原文和 \(request.glossary.count) 条术语（约 \(request.characterCount) 字）交给本机模型，不出本机，不收费。")
+            : tr("会把选中文字、同页前后少量原文和 \(request.glossary.count) 条术语（共约 \(request.characterCount) 字）发送到 \(model.host)，按服务商价格计费。不会发送文件名、路径、笔记或其他页面。")
     }
 
     /// Everything that would be sent can be read here before the button is pressed.
@@ -203,6 +208,7 @@ final class AIExplainBar: NSStackView {
         if !request.before.isEmpty { lines.append(tr("上文：…\(request.before)")) }
         lines.append(tr("选中：\(request.selection)"))
         if !request.after.isEmpty { lines.append(tr("下文：\(request.after)…")) }
+        if !request.glossary.isEmpty { lines.append(tr("术语：\(Glossary.previewList(request.glossary))")) }
         return lines.joined(separator: "\n\n")
     }
 }

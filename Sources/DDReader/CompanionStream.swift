@@ -81,7 +81,8 @@ enum CompanionStreamText {
 enum CompanionSendPreview {
     /// `将发送：第 12 页 · 约 3100 字 · 本机`, or `… · Claude` for a cloud service.
     /// `memories` is how many things she remembers go along.
-    static func line(context: CompanionContext, history: [ChatTurn], endpoint: URL, memories: [String] = []) -> String {
+    static func line(context: CompanionContext, history: [ChatTurn], endpoint: URL, memories: [String] = [],
+                     glossary: [GlossaryTerm] = []) -> String {
         let local = AIEndpoint.isLocal(endpoint)
         let page = CompanionPrompt.clip(context.pageText, CompanionContext.pageLimit(local: local))
         let selection = CompanionPrompt.clip(context.selection, CompanionContext.selectionLimit)
@@ -96,9 +97,11 @@ enum CompanionSendPreview {
         var more = [what]
         if earlier > 0 { more.append(tr("前面的对话")) }
         if !memories.isEmpty { more.append(tr("\(memories.count) 条记忆")) }
+        if !glossary.isEmpty { more.append(tr("\(glossary.count) 条术语（\(Glossary.previewList(glossary))）")) }
         what = listed(more)
         let remembered = memories.reduce(0) { $0 + $1.count }
-        return tr("将发送：\(what) · \(amount(page.count + selection.count + earlier + remembered)) · \(serviceName(for: endpoint))")
+        let termsCount = Glossary.promptCharacterCount(glossary)
+        return tr("将发送：\(what) · \(amount(page.count + selection.count + earlier + remembered + termsCount)) · \(serviceName(for: endpoint))")
     }
 
     /// Rounded to the hundred once it passes a hundred, since it is only a sense of size.

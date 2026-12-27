@@ -22,9 +22,90 @@ struct GlossaryTerm: Codable, Equatable, Identifiable, Sendable {
 enum Glossary {
     static let maxLength = 80
     static let maxWords = 8
+    static let maxPromptTerms = 30
+
+    private struct PromptEntry: Encodable {
+        let term: String
+        let translation: String
+    }
+
+    private struct PromptTermKey: Hashable {
+        let key: String
+        let target: String
+    }
 
     static func oneLine(_ text: String) -> String {
         text.split(whereSeparator: \.isWhitespace).joined(separator: " ")
+    }
+
+    /// Strips framing XML tags and collapses newlines/control whitespace to a single space.
+    static func safePromptField(_ text: String) -> String {
+        var result = oneLine(text)
+        while true {
+            let next = result.replacingOccurrences(
+                of: #"<\s*/?\s*(?:glossary|selection|before|after|library|book|item|page|note|memory|system)\b[^>]*>"#,
+                with: "",
+                options: [.regularExpression, .caseInsensitive]
+            )
+            if next == result { break }
+            result = next
+        }
+        return oneLine(result)
+    }
+
+    /// Returns up to `limit` unique terms from `terms` that appear in `texts` (searched in priority order),
+    /// preserving first-seen order across `texts` (and order of first appearance within each text).
+    static func matching(
+        _ terms: [GlossaryTerm],
+        in texts: [String],
+        limit: Int = maxPromptTerms,
+        dictionary: OfflineDictionary? = OfflineDictionary.shared
+    ) -> [GlossaryTerm] {
+        guard !terms.isEmpty, limit > 0,
+              texts.contains(where: { !$0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }) else {
+            return []
+        }
+        var forms = WordForms(dictionary: dictionary)
+        let matcher = WordMatcher(items: terms.map { WordMatcher.Item(words: oneLine($0.term), kind: .term) }, forms: &forms)
+        var result: [GlossaryTerm] = []
+        var seenIDs: Set<UUID> = []
+        var seenKeys: Set<PromptTermKey> = []
+        for text in texts where !text.isEmpty {
+            let matches = matcher.matches(in: text, limit: Int.max)
+            for match in matches {
+                let term = terms[match.item]
+                let key = PromptTermKey(key: term.key, target: term.target)
+                guard seenIDs.insert(term.id).inserted && seenKeys.insert(key).inserted else { continue }
+                result.append(term)
+                if result.count == limit { return result }
+            }
+        }
+        return result
+    }
+
+    /// Formats matched terms as a `<glossary>...</glossary>` block where each entry is a JSON-encoded
+    /// `{"term":...,"translation":...}` line.
+    static func promptBlock(_ terms: [GlossaryTerm]) -> String {
+        guard !terms.isEmpty else { return "" }
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = [.sortedKeys, .withoutEscapingSlashes]
+        let lines = terms.compactMap { term -> String? in
+            let entry = PromptEntry(term: safePromptField(term.term), translation: safePromptField(term.translation))
+            guard let data = try? encoder.encode(entry) else { return nil }
+            return "- " + String(decoding: data, as: UTF8.self)
+        }
+        return (["<glossary>"] + lines + ["</glossary>"]).joined(separator: "\n")
+    }
+
+    /// Formats matched terms for UI tooltips/previews: `term1 → trans1、term2 → trans2`.
+    static func previewList(_ terms: [GlossaryTerm]) -> String {
+        terms.map { "\(safePromptField($0.term)) → \(safePromptField($0.translation))" }
+            .joined(separator: tr("、"))
+    }
+
+    /// Content character count (sum of single-line term + translation lengths) for send-size previews.
+    static func promptCharacterCount(_ terms: [GlossaryTerm]) -> Int {
+        terms.reduce(0) { $0 + safePromptField($1.term).count + safePromptField($1.translation).count }
     }
 
     /// Without the marks around it, on one line.

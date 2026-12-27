@@ -128,6 +128,8 @@ final class CompanionBubble: NSObject, NSTextFieldDelegate {
     private let unclearButton = NSButton()
     /// What an empty Enter asks, when the box was opened for a selection.
     private var emptyQuestion: String?
+    /// Recomputes the send preview while the reader types.
+    var previewForText: ((String) -> String?)?
     private var streamPhase = 0.0
     private(set) var mode = Mode.hidden { didSet { if mode != .line { stays = false } } }
     /// The answer to the reader's own question: it stays up until they put it away. What she says
@@ -252,7 +254,8 @@ final class CompanionBubble: NSObject, NSTextFieldDelegate {
 
     /// The typing box. `sending` is the line saying what will go out and where;
     /// `emptyQuestion` is what Enter asks when the box is left empty.
-    func ask(parent: NSWindow, sending: String? = nil, emptyQuestion: String? = nil) {
+    func ask(parent: NSWindow, sending: String? = nil, emptyQuestion: String? = nil,
+             previewForText: ((String) -> String?)? = nil) {
         mode = .input
         hideExtras()
         stopTicker()
@@ -263,6 +266,7 @@ final class CompanionBubble: NSObject, NSTextFieldDelegate {
         field.stringValue = ""
         field.isHidden = false
         self.emptyQuestion = emptyQuestion
+        self.previewForText = previewForText
         // The return sign stands before what Enter would ask, so the whole question fits the box.
         let hint = emptyQuestion.map { "↩ \($0)" } ?? tr("想说点什么？回车发送，Esc 收起")
         field.placeholderAttributedString = NSAttributedString(
@@ -278,6 +282,7 @@ final class CompanionBubble: NSObject, NSTextFieldDelegate {
                              width: body.width - inset.left - inset.right,
                              height: body.height - 16 - extra)
         preview.stringValue = sending ?? ""
+        preview.toolTip = sending
         preview.isHidden = sending == nil
         preview.frame = CGRect(x: body.minX + inset.left, y: body.minY + 6,
                                width: body.width - inset.left - inset.right, height: previewHeight)
@@ -291,7 +296,7 @@ final class CompanionBubble: NSObject, NSTextFieldDelegate {
         // A label keeps two points free on each side.
         let rect = (line as NSString).boundingRect(with: CGSize(width: width - 4, height: 1000), options: [.usesLineFragmentOrigin],
                                                     attributes: [.font: NSFont.systemFont(ofSize: 10.5)])
-        return rect.height > 18 ? ceil(rect.height) + 2 : 14
+        return rect.height > 18 ? min(ceil(rect.height) + 2, 74) : 14
     }
 
     func think(parent: NSWindow) {
@@ -459,6 +464,7 @@ final class CompanionBubble: NSObject, NSTextFieldDelegate {
         onMouth?(0)
         let was = mode, stayed = stays
         mode = .hidden
+        previewForText = nil
         hideExtras()
         field.isHidden = true
         preview.isHidden = true
@@ -631,6 +637,25 @@ final class CompanionBubble: NSObject, NSTextFieldDelegate {
     }
 
     // MARK: Input
+
+    func controlTextDidChange(_ notification: Notification) {
+        guard mode == .input, let parent = panel.parent, let next = previewForText?(field.stringValue) else { return }
+        let previewHeight = Self.previewHeight(next)
+        let extra = Self.footerHeight - 14 + previewHeight
+        let size = CGSize(width: Self.maxWidth,
+                          height: ComicBubbleView.size(for: "字" /* kept: measured */, maxWidth: Self.maxWidth).height + 4 + extra)
+        place(size: size, parent: parent)
+        let body = balloon.body
+        let inset = ComicBubbleView.padding
+        field.frame = CGRect(x: body.minX + inset.left, y: body.minY + 8 + extra,
+                             width: body.width - inset.left - inset.right,
+                             height: body.height - 16 - extra)
+        preview.stringValue = next
+        preview.toolTip = next
+        preview.isHidden = false
+        preview.frame = CGRect(x: body.minX + inset.left, y: body.minY + 6,
+                               width: body.width - inset.left - inset.right, height: previewHeight)
+    }
 
     func control(_ control: NSControl, textView: NSTextView, doCommandBy selector: Selector) -> Bool {
         switch selector {

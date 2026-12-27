@@ -8,6 +8,8 @@ protocol AssistantHosting: AnyObject {
     var book: AssistantBook? { get }
     /// What is selected on the page now.
     var selection: SelectionSnapshot? { get }
+    /// Book- and target-language-scoped glossary terms for the open book. Empty in library mode.
+    var glossaryTerms: [GlossaryTerm] { get }
     /// The text of a page counted from one; empty for a scan whose text is not recognized yet.
     func pageText(_ page: Int) -> String
     /// The page's text was recognized on a scan, so it can be misread.
@@ -63,6 +65,7 @@ protocol AssistantHosting: AnyObject {
 }
 
 extension AssistantHosting {
+    var glossaryTerms: [GlossaryTerm] { [] }
     func isRecognized(_ page: Int) -> Bool { false }
     var unreadScans: Int { 0 }
     var textRevision: Int { 0 }
@@ -107,6 +110,7 @@ final class AssistantSession {
     private let keys: any AIKeyStore
     private let online: OnlineAccess
     let memory: UserMemoryStore
+    private let dictionary: OfflineDictionary?
     weak var host: (any AssistantHosting)?
     var onChange: ((Change) -> Void)?
     /// Something was written that ⌘Z should take back, with the name for the Undo menu.
@@ -161,13 +165,15 @@ final class AssistantSession {
          settings: AISettingsStore = .shared, ownModel: AISettingsStore = AssistantModels.ownChoice,
          keys: any AIKeyStore = KeychainAIKeyStore(), online: OnlineAccess = .shared, memory: UserMemoryStore = .shared,
          catalog: AIModelCatalog = AIModelCatalog(),
-         probe: AIModelCatalog = AIModelCatalog(transport: URLSessionAITransport(timeout: 2))) {
+         probe: AIModelCatalog = AIModelCatalog(transport: URLSessionAITransport(timeout: 2)),
+         dictionary: OfflineDictionary? = OfflineDictionary.shared) {
         self.client = client
         self.store = store
         models = AssistantModels(shared: settings, own: ownModel, keys: keys, online: online, catalog: catalog, probe: probe)
         self.keys = keys
         self.online = online
         self.memory = memory
+        self.dictionary = dictionary
         models.onChange = { [weak self] in self?.changed() }
         online.addObserver { [weak self] in self?.changed() }
         memory.addObserver { [weak self] in self?.changed() }
@@ -215,16 +221,28 @@ final class AssistantSession {
     /// The selection that would go along with a question now.
     var activeSelection: SelectionSnapshot? { usesSelection ? host?.selection : nil }
 
+    private func matchedGlossary(for question: String, pageText: String?, selection: String?) -> [GlossaryTerm] {
+        guard let host, host.book != nil else { return [] }
+        let terms = host.glossaryTerms
+        guard !terms.isEmpty else { return [] }
+        let clippedSelection = selection.map { AssistantPrompt.clip(ExplainRequest.collapse($0), AssistantPrompt.selectionLimit) } ?? ""
+        let clippedPage = pageText.map { AssistantPrompt.clip(AssistantIndex.clean($0), AssistantPrompt.pageLimit) } ?? ""
+        return Glossary.matching(terms, in: [clippedSelection, question, clippedPage], dictionary: dictionary)
+    }
+
     /// What would go out if the reader pressed Enter now, and where.
     func sendLine(for text: String) -> String {
         if AssistantCommand.parse(text) != nil { return tr("由 DD Reader 直接记下，不发送给模型") }
         guard let endpoint = models.endpoint else { return "" }
         let page = usesPage ? host?.book?.currentPage : nil
-        return AssistantPrompt.sendLine(page: page, pageText: page.flatMap { host?.pageText($0) } ?? "",
+        let pageText = page.flatMap { host?.pageText($0) }
+        let selection = activeSelection?.rawQuote
+        let matched = matchedGlossary(for: text, pageText: pageText, selection: selection)
+        return AssistantPrompt.sendLine(page: page, pageText: pageText ?? "",
                                         library: usesLibrary ? libraryOverview() : nil,
-                                        selection: activeSelection?.rawQuote, history: messages,
+                                        selection: selection, history: messages,
                                         memories: memory.pick(for: text, budget: .assistant).map(\.text),
-                                        endpoint: endpoint)
+                                        endpoint: endpoint, glossary: matched)
     }
 
     // MARK: Conversations
@@ -561,7 +579,9 @@ final class AssistantSession {
         let sight = AssistantSight(inBook: ask.book != nil, pages: usesBook, notes: usesNotes, library: usesLibrary,
                                    selection: ask.selection != nil, writes: !readOnly)
         let offered = useTools ? AssistantTool.offered(sight) : []
-        var turns = [AssistantTurn(role: .system, content: AssistantPrompt.system(tools: useTools, book: ask.book, sight: sight))]
+        let pageText = usesPage ? ask.book.map { host.pageText($0.currentPage) } : nil
+        let matched = matchedGlossary(for: ask.text, pageText: pageText, selection: ask.selection?.rawQuote)
+        var turns = [AssistantTurn(role: .system, content: AssistantPrompt.system(tools: useTools, book: ask.book, sight: sight, hasGlossary: !matched.isEmpty))]
         turns += AssistantPrompt.history(ask.earlier)
         var memories = ask.memories
         if !memory.paused, ask.book != nil, Self.asksAboutProgress(ask.text) { memories += host.progressLines() }
@@ -569,10 +589,11 @@ final class AssistantSession {
         let scannedSelection = ask.selection?.isRecognized == true
         if scannedSelection { working.recognized = true }
         var question = AssistantPrompt.question(ask.text, book: ask.book,
-                                                pageText: usesPage ? ask.book.map { host.pageText($0.currentPage) } : nil,
+                                                pageText: pageText,
                                                 selection: ask.selection?.rawQuote,
                                                 library: usesLibrary ? libraryOverview() : nil, memories: memories,
-                                                scannedPage: scannedPage, scannedSelection: scannedSelection)
+                                                scannedPage: scannedPage, scannedSelection: scannedSelection,
+                                                glossary: matched)
         if !useTools, usesLibrary {
             let found = findBooks(ask.text, limit: 5)
             if !found.isEmpty { question = found.map { AssistantPrompt.item($0.book, $0.snippet) }.joined(separator: "\n") + "\n" + question }

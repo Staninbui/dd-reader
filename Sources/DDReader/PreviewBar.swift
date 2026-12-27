@@ -105,8 +105,9 @@ final class PreviewBar: NSStackView, NSTextFieldDelegate {
     private func syncLocationPill() { locationPill?.isHidden = location.stringValue.isEmpty }
 
     init(reader: Reader, dictionary: DictionarySession = DictionarySession(),
-         translation: TranslationModel? = nil, ai: AIExplainModel? = nil) {
-        translationRow = TranslationBar(model: translation)
+         translation: TranslationModel? = nil, ai: AIExplainModel? = nil,
+         languages: TranslationLanguages = .shared) {
+        translationRow = TranslationBar(model: translation, languages: languages)
         aiRow = AIExplainBar(model: ai)
         dictionaryRow = DictionaryBar(reader: reader, session: dictionary)
         self.dictionary = dictionary
@@ -208,7 +209,14 @@ final class PreviewBar: NSStackView, NSTextFieldDelegate {
         termRow.onSave = { [weak self] term, translation in self?.fix(term, as: translation) }
         termRow.onLeave = { [weak self] in self?.window?.makeFirstResponder(self?.reader?.view) }
         // Changed in the window of the glossary, or taken away there.
-        dictionary.vocabulary?.addObserver { [weak self] in self?.refreshLead() }
+        dictionary.vocabulary?.addObserver { [weak self] in
+            self?.refreshLead()
+            self?.refreshAIRequest()
+        }
+        translationRow.languages.addObserver { [weak self] in
+            self?.refreshLead()
+            self?.refreshAIRequest()
+        }
         translationRow.onLayout = { [weak self] in self?.relayout() }
         aiRow.onLayout = { [weak self] in self?.relayout() }
         dictionaryRow.onLayout = { [weak self] in self?.relayout() }
@@ -675,6 +683,11 @@ final class PreviewBar: NSStackView, NSTextFieldDelegate {
                            surface: result.query, lookedUpAt: Date())
     }
 
+    private func refreshAIRequest() {
+        guard aiRow.model.request != nil, reader?.previewResult != nil, reader?.needsConfirmation != true else { return }
+        aiRow.show(aiRequest(queryText))
+    }
+
     /// The selection plus a little of the same page around it, from the current preview's lines.
     private func aiRequest(_ selection: String) -> ExplainRequest? {
         guard let reader, let lines = reader.previewResult?.lines,
@@ -688,8 +701,10 @@ final class PreviewBar: NSStackView, NSTextFieldDelegate {
         }
         let before = text(first.pageIndex, first.range.location)
         let after = text(last.pageIndex, max(0, NSMaxRange(last.range) - 1))
+        let target = translationRow.target
+        let terms = bookTerms.filter { $0.target == target }
         return ExplainRequest.make(selection: selection, beforeIn: before.text, at: before.place,
-                                   afterIn: after.text, at: after.place + 1)
+                                   afterIn: after.text, at: after.place + 1, terms: terms)
     }
 
     private func show(_ result: WordPreview?, _ message: String) {

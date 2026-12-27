@@ -224,6 +224,9 @@ final class Live2DPanelController: NSWindowController, NSWindowDelegate {
     /// Opens 关于你的记忆. Set by the app.
     var onOpenMemory: (() -> Void)?
     private let memory: UserMemoryStore
+    private let vocabulary: VocabularyStore?
+    private let languages: TranslationLanguages
+    private let dictionary: OfflineDictionary?
     /// Written down since her last line, to be shown under the next one.
     private var noted: [UserMemoryStore.Learned] = []
     /// What the row under the line on screen can take back.
@@ -290,8 +293,13 @@ final class Live2DPanelController: NSWindowController, NSWindowDelegate {
 
     init(library: Live2DLibrary = Live2DLibrary(), pixels: PixelLibrary = PixelLibrary(), host: NSWindow? = nil, pdfView: PDFView? = nil,
          defaults: UserDefaults = .standard, aiSettings: AISettingsStore = .shared,
-         keys: any AIKeyStore = KeychainAIKeyStore(), online: OnlineAccess = .shared, memory: UserMemoryStore = .shared) {
+         keys: any AIKeyStore = KeychainAIKeyStore(), online: OnlineAccess = .shared, memory: UserMemoryStore = .shared,
+         vocabulary: VocabularyStore? = nil, languages: TranslationLanguages = .shared,
+         dictionary: OfflineDictionary? = OfflineDictionary.shared) {
         self.memory = memory
+        self.vocabulary = vocabulary
+        self.languages = languages
+        self.dictionary = dictionary
         self.library = library
         self.pixels = pixels
         self.host = host
@@ -1214,6 +1222,16 @@ final class Live2DPanelController: NSWindowController, NSWindowDelegate {
         return CGPoint(x: frame.minX + frame.width * 0.36, y: frame.minY + frame.height * 0.86)
     }
 
+    private func matchedGlossary(for userLine: String?, context: CompanionContext, local: Bool) -> [GlossaryTerm] {
+        guard let reader, let vocabulary, reader.view.document != nil, !reader.glossaryBooks.isEmpty else { return [] }
+        let target = languages.target
+        let terms = vocabulary.terms(in: reader.glossaryBooks).filter { $0.target == target }
+        guard !terms.isEmpty else { return [] }
+        let clippedSelection = CompanionPrompt.clip(context.selection, CompanionContext.selectionLimit)
+        let clippedPage = CompanionPrompt.clip(context.pageText, CompanionContext.pageLimit(local: local))
+        return Glossary.matching(terms, in: [clippedSelection, userLine ?? "", clippedPage], dictionary: dictionary)
+    }
+
     /// Opens the box where the reader types to her. Under it, a line says what will be
     /// sent and to whom. With `aboutSelection`, an empty Enter asks about the selection.
     func talk(aboutSelection: Bool = false) {
@@ -1226,15 +1244,32 @@ final class Live2DPanelController: NSWindowController, NSWindowDelegate {
         stopListening()
         speaker.stop()
         let context = readingContext()
-        var sending: String?
-        if case let .ready(endpoint, _, _) = brain() {
-            voice.warm(mode: voiceMode, language: language, model: selectedCharacter?.personaKey ?? "")
-            sending = CompanionSendPreview.line(context: context, history: history, endpoint: endpoint,
-                                                memories: memories(for: nil, context: context))
-        }
         let hasSelection = !context.selection.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        let initialQuery: String? = aboutSelection && hasSelection ? Self.selectionQuestion : nil
+        var sending: String?
+        var previewForText: ((String) -> String?)?
+        if case let .ready(endpoint, _, _) = brain() {
+            let local = AIEndpoint.isLocal(endpoint)
+            voice.warm(mode: voiceMode, language: language, model: selectedCharacter?.personaKey ?? "")
+            sending = CompanionSendPreview.line(
+                context: context, history: history, endpoint: endpoint,
+                memories: memories(for: initialQuery, context: context),
+                glossary: matchedGlossary(for: initialQuery, context: context, local: local)
+            )
+            previewForText = { [weak self] text in
+                guard let self else { return nil }
+                let typed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+                let query = typed.isEmpty ? initialQuery : typed
+                return CompanionSendPreview.line(
+                    context: context, history: self.history, endpoint: endpoint,
+                    memories: self.memories(for: query, context: context),
+                    glossary: self.matchedGlossary(for: query, context: context, local: local)
+                )
+            }
+        }
         bubble.ask(parent: panel, sending: sending,
-                   emptyQuestion: aboutSelection && hasSelection ? Self.selectionQuestion : nil)
+                   emptyQuestion: initialQuery,
+                   previewForText: previewForText)
     }
 
     /// What 带去问读书精灵 asks when the reader just presses Enter.
@@ -1630,9 +1665,11 @@ final class Live2DPanelController: NSWindowController, NSWindowDelegate {
                 say(reason, stays: userLine != nil)
             }
         case let .ready(endpoint, model, key):
+            let local = AIEndpoint.isLocal(endpoint)
             let messages = CompanionPrompt.messages(persona: persona, context: context, history: history,
-                                                    userLine: userLine, nudge: nudge, local: AIEndpoint.isLocal(endpoint),
-                                                    language: language, memories: memories(for: userLine, context: context))
+                                                    userLine: userLine, nudge: nudge, local: local,
+                                                    language: language, memories: memories(for: userLine, context: context),
+                                                    glossary: matchedGlossary(for: userLine, context: context, local: local))
             voice.warm(mode: voiceMode, language: language, model: selectedCharacter?.personaKey ?? "")
             // She only shows she is thinking when the reader asked her something.
             if userLine != nil { bubble.think(parent: panel) }

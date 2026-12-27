@@ -13,6 +13,7 @@ final class AssistantBridge: AssistantHosting {
     private let annotatedPDF: AnnotatedPDFExportController
     private let obsidianSettings: ObsidianExportSettingsStore
     private let ankiSettings: AnkiExportSettingsStore
+    private let languages: TranslationLanguages
     /// Lets the notes sidebar store what is being typed before notes are read or written.
     var beforeNotes: (() -> Void)?
     var library: LibraryStore?
@@ -35,7 +36,8 @@ final class AssistantBridge: AssistantHosting {
 
     init(reader: Reader, notes: NoteStore, history: ReadingHistory, vocabulary: VocabularyStore,
          obsidian: ObsidianExportController, anki: AnkiExportController, annotatedPDF: AnnotatedPDFExportController,
-         obsidianSettings: ObsidianExportSettingsStore = .shared, ankiSettings: AnkiExportSettingsStore = .shared) {
+         obsidianSettings: ObsidianExportSettingsStore = .shared, ankiSettings: AnkiExportSettingsStore = .shared,
+         languages: TranslationLanguages = .shared) {
         self.reader = reader
         self.notes = notes
         self.history = history
@@ -45,6 +47,7 @@ final class AssistantBridge: AssistantHosting {
         self.annotatedPDF = annotatedPDF
         self.obsidianSettings = obsidianSettings
         self.ankiSettings = ankiSettings
+        self.languages = languages
     }
 
     // MARK: Reading
@@ -60,6 +63,12 @@ final class AssistantBridge: AssistantHosting {
         guard !libraryIsShown(), let text = reader.view.currentSelection?.string,
               !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return nil }
         return reader.currentSelectionSnapshot()
+    }
+
+    var glossaryTerms: [GlossaryTerm] {
+        guard !libraryIsShown(), reader.view.document != nil, !reader.glossaryBooks.isEmpty else { return [] }
+        let target = languages.target
+        return vocabulary.terms(in: reader.glossaryBooks).filter { $0.target == target }
     }
 
     func pageText(_ page: Int) -> String {

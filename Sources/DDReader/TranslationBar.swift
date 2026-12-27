@@ -2,7 +2,7 @@ import AppKit
 
 final class TranslationBar: NSStackView {
     let model: TranslationModel
-    private let languages: TranslationLanguages
+    let languages: TranslationLanguages
     private var source = ""
     /// The card asked for this translation by itself, so it stands at the top of the card.
     private(set) var automatic = false
