@@ -21,19 +21,35 @@ struct ColumnReading {
     var position: ColumnPosition?
     var viewport: CGRect?
     var stepOrigin: StepOrigin?
+    var showedUncertainNotice = false
+    var appliedScale: CGFloat?
+    var manualScale: CGFloat?
     private var cached: (page: PDFPage, plan: ColumnPlan)?
 
     mutating func plan(for page: PDFPage, reader: Reader) -> ColumnPlan {
         if let cached, cached.page === page { return cached.plan }
         let box = page.bounds(for: reader.view.displayBox)
+        let source = reader.scans.originalPage(for: page) ?? page
         var lines: [CGRect] = []
+        var bottom = box.minY
         if page.rotation == 0, reader.scans.status(of: page) == .ownText,
-           page.numberOfCharacters < 18000, !PageReading.isUpright(page) {
-            lines = ColumnSelection.rows(of: page).map(\.box)
+           source.numberOfCharacters < 18000, !PageReading.isUpright(source) {
+            let rows = ColumnSelection.rows(of: source)
+            lines = rows.map(\.box)
+            // Exclude the isolated page number from both text and ink detection.
+            // Otherwise the number can join two short last lines into a false figure.
+            if let last = rows.min(by: { $0.box.midY < $1.box.midY }),
+               last.box.midY < box.minY + box.height * 0.1, last.words.count == 1,
+               let word = last.words.first, let text = source.string as NSString?,
+               text.substring(with: word.range).range(of: #"^\d+(-\d+)?$"#, options: .regularExpression) != nil,
+               !lines.contains(where: { $0 != last.box && $0.midY <= last.box.maxY }) {
+                lines.removeAll { $0 == last.box }
+                bottom = last.box.maxY
+            }
         }
         var plan = ColumnPlan(page: box, lines: lines)
         if plan.regions.count > 1 {
-            let graphics = Self.figureBands(page, box: box, lines: lines)
+            let graphics = Self.figureBands(source, box: box, lines: lines, bottom: bottom)
             if !graphics.isEmpty { plan = ColumnPlan(page: box, lines: lines, graphics: graphics) }
         }
         cached = (page, plan)
@@ -42,7 +58,7 @@ struct ColumnReading {
 
     /// Look for ink on both sides in gaps between text rows. Render the original page only,
     /// without highlights, OCR or display filters. Bitmap rows run down from the top.
-    private static func figureBands(_ page: PDFPage, box: CGRect, lines: [CGRect]) -> [CGRect] {
+    private static func figureBands(_ page: PDFPage, box: CGRect, lines: [CGRect], bottom: CGFloat) -> [CGRect] {
         let size = 512
         guard let source = page.pageRef,
               let c = CGContext(data: nil, width: size, height: size, bitsPerComponent: 8, bytesPerRow: size,
@@ -57,7 +73,7 @@ struct ColumnReading {
         let rows = lines.filter { $0.width > box.width * 0.21 }.sorted { $0.maxY > $1.maxY }
         var top = box.maxY
         var bands: [CGRect] = []
-        for row in rows + [CGRect(origin: box.origin, size: .zero)] {
+        for row in rows + [CGRect(x: box.minX, y: bottom, width: 0, height: 0)] {
             let bottom = max(box.minY, row.maxY)
             defer { top = min(top, row.minY) }
             guard top - bottom > 32 else { continue }
@@ -147,6 +163,7 @@ extension Reader {
     }
 
     private func scale(for rect: CGRect, in plan: ColumnPlan, page: PDFPage) -> CGFloat {
+        if rect.width < page.bounds(for: view.displayBox).width, let manual = columns.manualScale { return manual }
         let size = page.rotation % 180 == 0 ? rect.size : CGSize(width: rect.height, height: rect.width)
         let width = max(1, view.bounds.width - 32) / max(1, size.width)
         let whole = plan.uncertain || (plan.regions.count > 1 && rect.width == page.bounds(for: view.displayBox).width)
@@ -193,7 +210,11 @@ extension Reader {
         columns.position = ColumnPosition(page: position.page, region: index, y: y)
         columns.viewport = columnClip?.bounds
         columns.stepOrigin = stepOrigin
-        if plan.uncertain { view.showNotice(tr("无法确认分栏，显示整页")) }
+        columns.appliedScale = view.scaleFactor
+        if plan.uncertain && !columns.showedUncertainNotice {
+            columns.showedUncertainNotice = true
+            view.showNotice(tr("无法确认分栏，显示整页"))
+        }
     }
 
     func stepColumn(forward: Bool) {
@@ -201,6 +222,12 @@ extension Reader {
               let page = doc.page(at: current.page) else { return }
         let plan = columns.plan(for: page, reader: self)
         let rect = plan.regions[current.region]
+        // A menu zoom or pinch changes PDFKit's scale without moving to a new stop.
+        // Use the new visible height for the stride, and still fit wide figures.
+        if columns.appliedScale != view.scaleFactor, rect.width < page.bounds(for: view.displayBox).width {
+            columns.manualScale = view.scaleFactor
+            columns.stepOrigin = nil
+        }
         let range = limits(rect, scale: scale(for: rect, in: plan, page: page))
         // A jump or manual scroll may start between standard stops. Use that exact
         // point as the origin even when stepping back into its column from another page.

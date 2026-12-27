@@ -175,6 +175,9 @@ final class ScannedPages: NSObject {
         return Place(index: index, original: original)
     }
 
+    /// Never displayed, so PDFKit cannot add recognized lines to the file's text.
+    func originalPage(for page: PDFPage) -> PDFPage? { locate(page)?.original }
+
     /// Characters the file itself has on the page.
     private func ownCount(_ place: Place) -> Int {
         if let known = ownCounts[place.index] { return known }

@@ -506,6 +506,7 @@ final class Reader: NSObject {
         resizingViewport = true
         defer { resizingViewport = false }
         if let position = currentColumn() {
+            columns.manualScale = nil
             view.frame = frame
             showColumn(position)
             return

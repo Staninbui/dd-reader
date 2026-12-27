@@ -28,7 +28,8 @@ struct ColumnReadingTests {
         }
     }
 
-    private func book(figure: Bool = false, separateTables: Bool = false) throws -> URL {
+    private func book(figure: Bool = false, separateTables: Bool = false, extraLine: String? = nil,
+                      footer: String? = nil) throws -> URL {
         _ = NSApplication.shared
         let url = FileManager.default.temporaryDirectory.appendingPathComponent("\(UUID()).pdf")
         var media = box
@@ -46,7 +47,7 @@ struct ColumnReadingTests {
                     continue
                 }
                 for x in page == 3 ? [40] : [40, 320] {
-                    let text = page == 3 ? String(repeating: "Single line of text. ", count: 5)
+                    let text = footer == "4177" && i == 35 ? "Short ending." : page == 3 ? String(repeating: "Single line of text. ", count: 5)
                         : "\(x == 40 ? "Left" : "Right") sentence number \(i) on page \(page) here."
                     c.textPosition = CGPoint(x: x, y: 750 - 20*i)
                     CTLineDraw(CTLineCreateWithAttributedString(NSAttributedString(string: text,
@@ -54,6 +55,13 @@ struct ColumnReadingTests {
                 }
             }
             if figure { c.fill(CGRect(x: 45, y: 340, width: 510, height: 170)) }
+            for (line, y) in [(extraLine, 420), (footer, 25)] {
+                guard let line else { continue }
+                let text = CTLineCreateWithAttributedString(NSAttributedString(string: line,
+                    attributes: [.font: NSFont.systemFont(ofSize: 10)]))
+                c.textPosition = CGPoint(x: box.midX - CTLineGetTypographicBounds(text, nil, nil, nil) / 2, y: CGFloat(y))
+                CTLineDraw(text, c)
+            }
             c.endPDFPage()
         }
         c.closePDF()
@@ -504,5 +512,90 @@ extension ColumnReadingTests {
             #expect(r.currentColumn() == origin)
             #expect(r.view.bounds.contains(r.view.convert(target, from: page)))
         }
+    }
+}
+
+extension ColumnReadingTests {
+    @Test func displayedTableKeepsOriginalRegions() throws {
+        let url = try book(separateTables: true)
+        let displayed = try book(separateTables: true, extraLine: "12.34     12.34")
+        defer { for file in [url, displayed] { try? FileManager.default.removeItem(at: file) } }
+        let r = Reader()
+        try r.open(url)
+        let original = try #require(PDFDocument(url: url))
+        let page = try #require(r.view.currentPage)
+        let before = r.columns.plan(for: page, reader: r)
+        try #require(before.regions.count == 2)
+        let window = NSWindow(contentRect: r.view.frame, styleMask: [.titled], backing: .buffered, defer: false)
+        defer { window.orderOut(nil) }
+        window.contentView = r.view
+        window.makeKeyAndOrderFront(nil)
+        window.display()
+        var rendered = ColumnReading()
+        #expect(rendered.plan(for: page, reader: r).regions == before.regions)
+        // As in ScannedPagesTests, model extra text returned by PDFKit after display
+        // without depending on the timing or availability of system recognition.
+        try r.open(displayed)
+        r.scans.reset(to: original)
+        r.view.layoutSubtreeIfNeeded()
+        window.display()
+        let shown = try #require(r.view.currentPage)
+        try #require(window.isVisible)
+        try #require(r.view.bounds.intersects(r.view.convert(box, from: shown)))
+        try #require(shown.numberOfCharacters > page.numberOfCharacters)
+        var fresh = ColumnReading()
+        let after = fresh.plan(for: shown, reader: r)
+        #expect(after.regions == before.regions)
+    }
+
+    @Test func uncertainNoticeDoesNotRepeatOnResize() throws {
+        let url = try book()
+        defer { try? FileManager.default.removeItem(at: url) }
+        let r = Reader()
+        try r.open(url)
+        r.jump("4")
+        r.toggleColumnReading()
+        let notice = try #require(r.view.navigationNotice)
+        notice.removeFromSuperview()
+        for pinned in [false, true] {
+            r.resizeViewport(to: CGRect(x: 0, y: 0, width: pinned ? 610 : 760, height: 600),
+                             pinned: pinned, restoring: nil)
+            #expect(r.view.navigationNotice?.superview == nil)
+        }
+    }
+
+    @Test func isolatedNumericFooterIsNotAStop() throws {
+        for footer in ["4177", "061102-7", "Copyright 2026"] {
+            let url = try book(footer: footer)
+            defer { try? FileManager.default.removeItem(at: url) }
+            let r = Reader()
+            try r.open(url)
+            let page = try #require(r.view.currentPage)
+            let plan = r.columns.plan(for: page, reader: r)
+            #expect(plan.regions.count == (footer == "Copyright 2026" ? 3 : 2))
+        }
+    }
+
+    @Test func steppingUsesManualColumnZoomAndVisibleHeight() throws {
+        let url = try book(figure: true)
+        defer { try? FileManager.default.removeItem(at: url) }
+        let r = Reader()
+        try r.open(url)
+        r.toggleColumnReading()
+        r.zoom(by: 1.5)
+        let zoom = r.view.scaleFactor
+        let start = try #require(r.currentColumn())
+        r.stepColumn(forward: true)
+        let next = try #require(r.currentColumn())
+        #expect(r.view.scaleFactor == zoom)
+        #expect(next.y < start.y && start.y - next.y <= r.view.bounds.height / zoom)
+        r.stepColumn(forward: false)
+        #expect(r.currentColumn() == start)
+        #expect(r.view.scaleFactor == zoom)
+        for _ in 0..<30 where r.currentColumn()?.region != 2 { r.stepColumn(forward: true) }
+        try #require(r.currentColumn()?.region == 2)
+        #expect(r.view.scaleFactor < zoom)
+        r.stepColumn(forward: true)
+        #expect(r.view.scaleFactor == zoom)
     }
 }
