@@ -488,7 +488,11 @@ final class Reader: NSObject {
 
     func zoom(by factor: CGFloat) {
         fitsWidth = false
+        let position = currentColumn()
         view.scaleFactor *= factor
+        if let position, rememberColumnZoom(at: position) {
+            showColumn(position)
+        }
     }
 
     func fitWidth() {
@@ -506,9 +510,7 @@ final class Reader: NSObject {
         resizingViewport = true
         defer { resizingViewport = false }
         if let position = currentColumn() {
-            columns.manualScale = nil
-            view.frame = frame
-            showColumn(position)
+            resizeColumnViewport(to: frame, at: position)
             return
         }
         let center = CGPoint(x: view.bounds.midX, y: view.bounds.midY)

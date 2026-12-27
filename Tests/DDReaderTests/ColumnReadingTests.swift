@@ -29,7 +29,7 @@ struct ColumnReadingTests {
     }
 
     private func book(figure: Bool = false, separateTables: Bool = false, extraLine: String? = nil,
-                      footer: String? = nil) throws -> URL {
+                      footer: String? = nil, frontMatter: Bool = false) throws -> URL {
         _ = NSApplication.shared
         let url = FileManager.default.temporaryDirectory.appendingPathComponent("\(UUID()).pdf")
         var media = box
@@ -37,6 +37,7 @@ struct ColumnReadingTests {
         for page in 1...4 {
             c.beginPDFPage(nil)
             for i in 0..<36 where page < 4 {
+                if frontMatter && page == 1 && i < 8 { continue }
                 if figure && (11...21).contains(i) { continue }
                 if separateTables && (11...21).contains(i) {
                     for x in [50, 130, 195, 380, 445, 505] {
@@ -55,7 +56,11 @@ struct ColumnReadingTests {
                 }
             }
             if figure { c.fill(CGRect(x: 45, y: 340, width: 510, height: 170)) }
-            for (line, y) in [(extraLine, 420), (footer, 25)] {
+            var centered = [(extraLine, 420), (footer, 25)]
+            if frontMatter && page == 1 {
+                centered += [("A title centered above the two columns", 730), ("First Author and Second Author", 665)]
+            }
+            for (line, y) in centered {
                 guard let line else { continue }
                 let text = CTLineCreateWithAttributedString(NSAttributedString(string: line,
                     attributes: [.font: NSFont.systemFont(ofSize: 10)]))
@@ -664,5 +669,101 @@ extension ColumnReadingTests {
         #expect(plan.regions.count == 3)
         #expect(plan.regions.last?.minY == ending.minY)
         #expect(plan.regions.last?.width == box.width)
+    }
+}
+
+extension ColumnReadingTests {
+    @Test func firstSpaceLeavesVisibleFrontMatter() throws {
+        let url = try book(frontMatter: true)
+        defer { try? FileManager.default.removeItem(at: url) }
+        let r = Reader()
+        try r.open(url)
+        r.toggleColumnReading()
+        let page = try #require(r.view.currentPage)
+        let first = try #require(r.currentColumn())
+        let top = r.view.convert(r.view.bounds, to: page)
+        let author = try #require(page.selection(for: (page.string! as NSString).range(of: "First Author")))
+        try #require(top.contains(author.bounds(for: page)))
+        r.stepColumn(forward: true)
+        let left = r.view.convert(r.view.bounds, to: page)
+        #expect(left.width < top.width && left.midX < box.midX)
+        r.stepColumn(forward: false)
+        #expect(r.currentColumn() == first)
+        #expect(abs(r.view.convert(r.view.bounds, to: page).midY - top.midY) < 0.001)
+    }
+
+    @Test func shortViewportStillStopsOnAuthors() throws {
+        let url = try book(frontMatter: true)
+        defer { try? FileManager.default.removeItem(at: url) }
+        let r = Reader()
+        r.view.frame.size.height = 155
+        try r.open(url)
+        r.toggleColumnReading()
+        let page = try #require(r.view.currentPage)
+        let author = try #require(page.selection(for: (page.string! as NSString).range(of: "First Author")))
+        let bounds = author.bounds(for: page)
+        try #require(!r.view.convert(r.view.bounds, to: page).intersects(bounds))
+        r.stepColumn(forward: true)
+        #expect(r.view.convert(r.view.bounds, to: page).contains(bounds))
+    }
+
+    @Test func enlargedColumnsStartAtLeadingEdge() throws {
+        let url = try book()
+        defer { try? FileManager.default.removeItem(at: url) }
+        let r = Reader()
+        try r.open(url)
+        r.toggleColumnReading()
+        let page = try #require(r.view.currentPage)
+        r.zoom(by: 1.2)
+        for side in ["Left", "Right"] {
+            if side == "Right" {
+                for _ in 0..<20 where r.currentColumn()?.region == 0 { r.stepColumn(forward: true) }
+            }
+            r.stepColumn(forward: true)
+            let visible = r.view.convert(r.view.bounds, to: page)
+            let word = try #require(page.selection(for: (page.string! as NSString).range(of: side)))
+            let start = word.bounds(for: page).minX
+            #expect(visible.minX <= start && start - visible.minX < 16)
+        }
+    }
+
+    @Test func horizontalPanSurvivesSpaceInBothDirections() throws {
+        let url = try book()
+        defer { try? FileManager.default.removeItem(at: url) }
+        let r = Reader()
+        try r.open(url)
+        r.toggleColumnReading()
+        let page = try #require(r.view.currentPage)
+        let clip = try #require(r.view.documentView?.enclosingScrollView?.contentView)
+        r.zoom(by: 1.5)
+        let left = r.view.convert(r.view.bounds, to: page).minX
+        clip.scroll(to: clip.bounds.offsetBy(dx: 68, dy: 0).origin)
+        clip.enclosingScrollView?.reflectScrolledClipView(clip)
+        let panned = r.view.convert(r.view.bounds, to: page)
+        try #require(panned.minX > left + 5)
+        for forward in [true, true, false, false] {
+            r.stepColumn(forward: forward)
+            let visible = r.view.convert(r.view.bounds, to: page)
+            #expect(abs(visible.minX - panned.minX) < 0.001)
+        }
+        r.resizeViewport(to: CGRect(x: 0, y: 0, width: 640, height: 650), pinned: true, restoring: nil)
+        r.stepColumn(forward: true)
+        #expect(abs(r.view.convert(r.view.bounds, to: page).minX - panned.minX) < 0.001)
+    }
+
+    @Test func manualZoomSurvivesViewportChanges() throws {
+        let url = try book()
+        defer { try? FileManager.default.removeItem(at: url) }
+        let r = Reader()
+        try r.open(url)
+        r.toggleColumnReading()
+        r.zoom(by: 1.2)
+        let zoom = r.view.scaleFactor
+        for (width, pinned) in [(780, false), (530, true), (780, false)] {
+            r.resizeViewport(to: CGRect(x: 0, y: 0, width: width, height: 620), pinned: pinned, restoring: nil)
+            #expect(abs(r.view.scaleFactor - zoom) < 0.0001)
+            r.stepColumn(forward: true)
+            #expect(abs(r.view.scaleFactor - zoom) < 0.0001)
+        }
     }
 }

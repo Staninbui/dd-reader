@@ -166,6 +166,33 @@ extension Reader {
         max(1, view.bounds.height - 2 * max(20, view.noticeBottom + 4))
     }
 
+    /// A pinch can change PDFKit's scale before the next key press or layout pass.
+    func rememberColumnZoom(at position: ColumnPosition) -> Bool {
+        guard let applied = columns.appliedScale, abs(applied - view.scaleFactor) > 0.000001,
+              let page = view.document?.page(at: position.page) else { return false }
+        let plan = columns.plan(for: page, reader: self)
+        guard plan.regions[position.region].width < page.bounds(for: view.displayBox).width else { return false }
+        columns.manualScale = view.scaleFactor
+        columns.stepOrigin = nil
+        return true
+    }
+
+    func resizeColumnViewport(to frame: CGRect, at position: ColumnPosition) {
+        var origin: ColumnReading.StepOrigin?
+        if !rememberColumnZoom(at: position), let zoom = columns.manualScale,
+           let page = view.document?.page(at: position.page) {
+            let rect = columns.plan(for: page, reader: self).regions[position.region]
+            let visible = view.convert(view.bounds, to: page)
+            if rect.width < page.bounds(for: view.displayBox).width, visible.width < rect.width {
+                // Keep the same left edge when the sidebar changes the available width.
+                let x = visible.minX + frame.width / (2 * zoom)
+                origin = ColumnReading.StepOrigin(position: position, x: x, scale: zoom)
+            }
+        }
+        view.frame = frame
+        showColumn(position, stepOrigin: origin)
+    }
+
     private func scale(for rect: CGRect, in plan: ColumnPlan, page: PDFPage) -> CGFloat {
         if rect.width < page.bounds(for: view.displayBox).width, let manual = columns.manualScale { return manual }
         let size = page.rotation % 180 == 0 ? rect.size : CGSize(width: rect.height, height: rect.width)
@@ -209,7 +236,16 @@ extension Reader {
             pan(to: CGPoint(x: stepOrigin.x, y: y), on: page)
         } else {
             view.scaleFactor = zoom
-            pan(to: CGPoint(x: rect.midX, y: y), on: page)
+            let visibleWidth = view.bounds.width / zoom
+            var x = rect.midX
+            if columns.manualScale != nil, rect.width < page.bounds(for: view.displayBox).width,
+               visibleWidth < rect.width {
+                // Each new column starts at its leading margin. Within a column, keep
+                // the horizontal position the reader chose before stepping.
+                x = rect.minX + visibleWidth / 2
+                if let stepOrigin, anchor != nil { x = stepOrigin.x }
+            }
+            pan(to: CGPoint(x: x, y: y), on: page)
         }
         columns.position = ColumnPosition(page: position.page, region: index, y: y)
         columns.viewport = columnClip?.bounds
@@ -221,17 +257,24 @@ extension Reader {
         }
     }
 
+    // At the top of the document, centering the title and authors can produce
+    // the same viewport. Keep one stop without renumbering saved regions.
+    private func openingBandCount(_ plan: ColumnPlan, page: PDFPage) -> Int {
+        let box = page.bounds(for: view.displayBox)
+        let zoom = scale(for: plan.regions[0], in: plan, page: page)
+        let center = box.maxY - (view.bounds.height / 2 - view.pageBreakMargins.top) / zoom
+        return plan.regions.prefix {
+            $0.width == box.width && $0.midY >= center &&
+                scale(for: $0, in: plan, page: page) == zoom
+        }.count
+    }
+
     func stepColumn(forward: Bool) {
         guard let current = currentColumn(), let doc = view.document,
               let page = doc.page(at: current.page) else { return }
         let plan = columns.plan(for: page, reader: self)
         let rect = plan.regions[current.region]
-        // A menu zoom or pinch changes PDFKit's scale without moving to a new stop.
-        // Use the new visible height for the stride, and still fit wide figures.
-        if columns.appliedScale != view.scaleFactor, rect.width < page.bounds(for: view.displayBox).width {
-            columns.manualScale = view.scaleFactor
-            columns.stepOrigin = nil
-        }
+        let zoomChanged = rememberColumnZoom(at: current)
         let range = limits(rect, scale: scale(for: rect, in: plan, page: page))
         // A jump or manual scroll may start between standard stops. Use that exact
         // point as the origin even when stepping back into its column from another page.
@@ -240,7 +283,8 @@ extension Reader {
             origin = saved
         } else {
             let center = view.convert(CGPoint(x: view.bounds.midX, y: view.bounds.midY), to: page)
-            origin = ColumnReading.StepOrigin(position: current, x: center.x, scale: view.scaleFactor)
+            let x = zoomChanged ? rect.minX + view.bounds.width / (2 * view.scaleFactor) : center.x
+            origin = ColumnReading.StepOrigin(position: current, x: x, scale: view.scaleFactor)
         }
         let start = origin.matches(page: current.page, region: current.region) ? origin.position.y : range.top
         let offset = (start - current.y) / range.stride
@@ -251,6 +295,10 @@ extension Reader {
         // reachable from that stop before we leave the region in either direction.
         if forward ? current.y <= min(range.bottom, start) + 0.01 : current.y >= max(range.top, start) - 0.01 {
             index += forward ? 1 : -1
+            if number == 0 && index > 0 {
+                let opening = openingBandCount(plan, page: page)
+                if index < opening { index = forward ? opening : 0 }
+            }
             if !plan.regions.indices.contains(index) {
                 number += forward ? 1 : -1
                 guard (0..<doc.pageCount).contains(number), let other = doc.page(at: number) else { return }
