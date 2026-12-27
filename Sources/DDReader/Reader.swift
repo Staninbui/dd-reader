@@ -103,6 +103,40 @@ final class Reader: NSObject {
         currentRecordID = nil
     }
 
+    func rebindRecordAfterRestore(history: ReadingHistory, notes: NoteStore) {
+        guard view.document != nil, let fp = currentFingerprint else { return }
+        columns = ColumnReading()
+        dismissPreview()
+        finishPageItemEditing()
+        finishFormEditing()
+        pendingPageItem = nil
+        if let (recordID, outcome) = history.rebindForRestore(fingerprint: fp, to: self) {
+            currentRecordID = recordID
+            lastResumeOutcome = outcome
+        } else {
+            clearCurrentRecordAssociation()
+            lastResumeOutcome = .fresh
+        }
+        lastAssociationSummary = nil
+        if let url = currentURL {
+            refreshPendingOldVersion(url: url, currentFingerprint: fp, preferredPreviousFingerprint: nil)
+        } else {
+            pendingOldVersion = nil
+        }
+        onDocumentStateChange?()
+    }
+
+    func reloadStoredOverlays() {
+        guard let doc = view.document else { return }
+        HighlightRenderer.clearAll(from: doc)
+        PageItemRenderer.clearAll(from: doc)
+        if let notes, let fp = currentFingerprint {
+            HighlightRenderer.applyAll(notes.highlights(for: fp), store: notes, documentFingerprint: fp, to: doc)
+            drawPageItems()
+        }
+        wordMarks.wordsChanged()
+    }
+
     private func releaseSecurityScope() {
         if let scoped = securityScopedURL {
             scoped.stopAccessingSecurityScopedResource()

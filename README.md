@@ -384,6 +384,7 @@ VOICEVOX 的每个角色有各自的使用条款,公开使用生成的声音时�
 - 导出到 Obsidian 只在本机写文件,写到你选的库文件夹里,不联网。文件里有引文、想法、译文、书名和一段文件指纹(用来认出是哪本书),没有 PDF 路径。库路径保存在 `obsidian-export.json`。
 - 只有在你确认发送后,笔记内容才会写入 Notion。PDF 文件和本地路径不会发送。
 - 应用没有统计或遥测。
+- 每天第一次改动笔记、生词本、术语表、阅读进度或书库前，会把这几份数据自动备份到 `~/Library/Application Support/DDReader/backups/`（保留最近 14 天每日备份和再往前 8 周每周各 1 份，不含 API key、Notion 令牌和 PDF 原文件）。在「文件 › 备份与恢复…」里可以查看和恢复；恢复前会先为当前数据另存一份备份。
 
 ## 开发
 
@@ -415,6 +416,7 @@ swift test --filter NotionF16Tests
 | `DDREADER_ASSISTANT_PATH` | DD助手对话的文件夹 |
 | `DDREADER_ASSISTANT_MODEL_PATH` | 早期版本给 DD助手单独选的模型 |
 | `DDREADER_USER_MEMORY_PATH` | 关于你的记忆的文件 |
+| `DDREADER_BACKUP_DIR` | 每日自动备份文件夹 |
 
 ## 项目结构
 

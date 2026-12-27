@@ -3,7 +3,7 @@ import PDFKit
 import UniformTypeIdentifiers
 
 @MainActor
-final class Application: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMenuItemValidation {
+final class Application: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMenuItemValidation, NSMenuDelegate {
     private let window = ReadingWindow(contentRect: NSRect(x: 0, y: 0, width: 940, height: 740),
                                   styleMask: [.titled, .closable, .miniaturizable, .resizable],
                                   backing: .buffered, defer: false)
@@ -50,6 +50,12 @@ final class Application: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
     private var memoryWindow: UserMemoryWindowController?
     private var wordBookWindow: WordBookWindowController?
     private var glossaryWindow: GlossaryWindowController?
+    private let backupManager = BackupManager()
+    private var backupWindow: BackupWindowController?
+    private var lastBackupMenuItem: NSMenuItem?
+    private var fileMenu: NSMenu?
+    private var backupNotice: NSView?
+    private var suppressHistoryLibrarySync = false
     private lazy var welcome = WelcomeView(openTarget: self, openAction: #selector(choose), sampleAction: #selector(openSample))
     private lazy var libraryView = LibraryView(store: library, notes: notes, welcome: welcome)
     /// Holds DD助手 while the library is on screen.
@@ -63,6 +69,23 @@ final class Application: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
     func applicationDidFinishLaunching(_ notification: Notification) {
         applyFallbackIcon()
         ScanReadiness().repairIfAsked()
+        backupManager.recoverIncompleteRestoreIfNeeded()
+        let backupHook: () -> Void = { [weak self] in
+            self?.backupManager.backupIfNeededBeforeMutation()
+        }
+        notes.onBeforeWrite = backupHook
+        vocabulary.onBeforeWrite = backupHook
+        history.onBeforeWrite = backupHook
+        library.onBeforeWrite = backupHook
+        backupManager.onErrorNotice = { [weak self] message in
+            self?.showBackupNotice(message, success: false)
+        }
+        backupManager.onStateChange = { [weak self] in
+            self?.refreshLastBackupMenuItem()
+            if self?.backupWindow?.window?.isVisible == true {
+                self?.backupWindow?.reload()
+            }
+        }
         history.load()
         notes.load()
         library.load()
@@ -110,6 +133,8 @@ final class Application: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         appMenu.addItem(.separator())
         appMenu.addItem(withTitle: tr("退出 DD Reader"), action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
         let file = submenu(tr("文件"))
+        file.delegate = self
+        fileMenu = file
         file.addItem(withTitle: tr("打开…"), action: #selector(choose), keyEquivalent: "o").target = self
         let addToLibrary = file.addItem(withTitle: tr("添加到书库…"), action: #selector(chooseForLibrary), keyEquivalent: "o")
         addToLibrary.keyEquivalentModifierMask = [.command, .shift]
@@ -128,6 +153,12 @@ final class Application: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         exportWords.target = self
         file.addItem(withTitle: tr("导出本书生词卡到 Anki"), action: #selector(exportBookToAnki), keyEquivalent: "").target = self
         file.addItem(withTitle: tr("导出带批注的 PDF…"), action: #selector(exportAnnotatedPDF), keyEquivalent: "").target = self
+        file.addItem(.separator())
+        let lastBackup = file.addItem(withTitle: lastBackupMenuTitle(), action: nil, keyEquivalent: "")
+        lastBackup.isEnabled = false
+        lastBackupMenuItem = lastBackup
+        file.addItem(withTitle: tr("打开备份文件夹"), action: #selector(openBackupFolder), keyEquivalent: "").target = self
+        file.addItem(withTitle: tr("备份与恢复…"), action: #selector(openBackupWindow), keyEquivalent: "").target = self
         file.addItem(.separator())
         file.addItem(withTitle: tr("关闭"), action: #selector(NSWindow.performClose(_:)), keyEquivalent: "w")
         let edit = submenu(tr("编辑"))
@@ -275,8 +306,10 @@ final class Application: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         reader.navigation.onChange = { [weak self] in self?.refresh() }
         history.onChange = { [weak self] in
             guard let self else { return }
-            self.library.sync(with: self.history.records)
-            self.library.readNewItems()
+            if !self.suppressHistoryLibrarySync {
+                self.library.sync(with: self.history.records)
+                self.library.readNewItems()
+            }
             self.rebuildRecentUI()
         }
         setupRecentViews()
@@ -417,7 +450,17 @@ final class Application: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         return .terminateCancel
     }
 
+    func menuWillOpen(_ menu: NSMenu) {
+        if menu === fileMenu {
+            refreshLastBackupMenuItem()
+        }
+    }
+
     func validateMenuItem(_ menuItem: NSMenuItem) -> Bool {
+        if menuItem === lastBackupMenuItem {
+            refreshLastBackupMenuItem()
+            return false
+        }
         if menuItem.action == #selector(toggleColumns) {
             menuItem.state = reader.columns.position == nil ? .off : .on
             return !window.showsLibrary && reader.view.document != nil && !reader.search.isActive
@@ -437,27 +480,34 @@ final class Application: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
 
     func windowWillClose(_ notification: Notification) {
         opening.cancel()
-        workspace?.notesSidebar.flushPendingEdits()
-        history.flushCurrent()
-        notes.flushDrafts()
-        vocabulary.flush()
-        library.flush()
+        if !backupManager.hasPendingCommitTransaction {
+            workspace?.notesSidebar.flushPendingEdits()
+            history.flushCurrent()
+            notes.flushDrafts()
+            vocabulary.flush()
+            library.flush()
+            backupManager.flush()
+        }
         reader.cleanupTransientAnnotations()
     }
 
     func applicationWillTerminate(_ notification: Notification) {
         opening.cancel()
-        workspace?.notesSidebar.flushPendingEdits()
-        history.flushCurrent()
-        notes.flushDrafts()
-        vocabulary.flush()
-        library.flush()
+        if !backupManager.hasPendingCommitTransaction {
+            workspace?.notesSidebar.flushPendingEdits()
+            history.flushCurrent()
+            notes.flushDrafts()
+            vocabulary.flush()
+            library.flush()
+            backupManager.flush()
+        }
         assistantSession.flush()
         notionSendCoordinator.stopMonitoring()
         if reopens { AppReopener.reopenAfterQuit() }
     }
 
     @objc private func flushProgress() {
+        guard !backupManager.hasPendingCommitTransaction else { return }
         workspace?.notesSidebar.flushPendingEdits()
         history.flushCurrent()
         notes.flushDrafts()
@@ -1172,6 +1222,144 @@ final class Application: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
     @objc private func exportBookToAnki() {
         let title = reader.currentURL.map { NotionNoteSendPayload.strippedBookName(from: $0.lastPathComponent) }
         ankiExport.exportBook(fingerprint: reader.currentFingerprint, title: title)
+    }
+
+    // MARK: - 自动备份与恢复
+
+    private func lastBackupMenuTitle() -> String {
+        guard let date = backupManager.lastBackupDate else {
+            return tr("最近备份：尚未备份")
+        }
+        let formatter = DateFormatter()
+        formatter.calendar = backupManager.calendar
+        formatter.timeZone = backupManager.calendar.timeZone
+        formatter.locale = Locale(identifier: "en_US_POSIX")
+        formatter.dateFormat = "yyyy-MM-dd HH:mm"
+        return tr("最近备份：\(formatter.string(from: date))")
+    }
+
+    private func refreshLastBackupMenuItem() {
+        lastBackupMenuItem?.title = lastBackupMenuTitle()
+    }
+
+    @objc private func openBackupFolder() {
+        do {
+            try backupManager.ensureBackupDirectoryExists()
+            guard NSWorkspace.shared.open(backupManager.backupDirectory) else {
+                throw BackupManager.BackupError.folderOpenFailed
+            }
+        } catch {
+            showBackupNotice(tr("无法打开备份文件夹，请检查文件夹权限。"), success: false)
+        }
+    }
+
+    @objc private func openBackupWindow() {
+        if backupWindow == nil {
+            let controller = BackupWindowController(manager: backupManager)
+            controller.onOpenFolder = { [weak self] in self?.openBackupFolder() }
+            controller.onRestore = { [weak self] snapshot in
+                guard let self else { return }
+                try self.restoreFromBackup(snapshot)
+            }
+            backupWindow = controller
+        }
+        backupWindow?.showWindow(self)
+    }
+
+    private func restoreFromBackup(_ snapshot: BackupSnapshot) throws {
+        try backupManager.validateSnapshotForRestore(snapshot)
+
+        backupManager.isRestoring = true
+        defer {
+            backupManager.isRestoring = false
+            backupManager.refreshStateFromDisk()
+            refreshLastBackupMenuItem()
+        }
+
+        // 1. Flush/cancel active editors & debounced saves.
+        workspace?.notesSidebar.cancelActiveEdit()
+        reader.finishPageItemEditing()
+        reader.finishFormEditing()
+        reader.dismissPreview()
+        notes.flushDrafts()
+        history.flushCurrent()
+
+        // 2. Drain async store writers/workers.
+        vocabulary.flush()
+        vocabulary.drainWriter()
+        library.suspendAndDrainForRestore()
+        backupManager.flush()
+
+        // 3. Save pre-restore snapshot and execute crash-safe two-phase restore.
+        try backupManager.restore(snapshot: snapshot)
+
+        // 4. Reload all stores (suppressing history -> library sync during reload).
+        suppressHistoryLibrarySync = true
+        notes.load()
+        vocabulary.load()
+        history.load()
+        suppressHistoryLibrarySync = false
+        library.load()
+
+        // 5. Rebind open document & overlays.
+        if reader.view.document != nil, reader.currentFingerprint != nil {
+            reader.rebindRecordAfterRestore(history: history, notes: notes)
+            reader.reloadStoredOverlays()
+        }
+
+        // 6. Refresh all UI controllers/views.
+        window.undoManager?.removeAllActions()
+        workspace?.notesSidebar.cancelActiveEdit()
+        if let offFP = workspace?.notesSidebar.offlineFingerprint {
+            let hasOfflineData = !notes.notes(for: offFP).isEmpty || !notes.pageItems(for: offFP).isEmpty
+            if reader.view.document != nil || !hasOfflineData {
+                workspace?.notesSidebar.exitOfflineMode()
+            }
+        }
+        workspace?.notesSidebar.reload()
+        assistantSession.bookChanged()
+        assistantPanel.notesChanged()
+        libraryView.reload()
+        rebuildRecentUI()
+        refresh()
+        wordBookWindow?.reload()
+        glossaryWindow?.reload()
+        backupWindow?.reload()
+
+        let label: String
+        if snapshot.manifest.kind == .daily {
+            label = snapshot.manifest.day
+        } else {
+            let formatter = DateFormatter()
+            formatter.calendar = backupManager.calendar
+            formatter.timeZone = backupManager.calendar.timeZone
+            formatter.locale = Locale(identifier: "en_US_POSIX")
+            formatter.dateFormat = "yyyy-MM-dd HH:mm"
+            label = formatter.string(from: snapshot.manifest.createdAt)
+        }
+        showBackupNotice(tr("已恢复到「\(label)」，恢复前的数据已另存"), success: true)
+    }
+
+    private func showBackupNotice(_ message: String, success: Bool) {
+        backupNotice?.removeFromSuperview()
+        backupNotice = nil
+        if !window.showsLibrary, reader.view.document != nil {
+            reader.view.showNotice(message, success: success)
+        } else if let content = window.contentView {
+            let notice = content.addNotice(message, bottom: 24)
+            backupNotice = notice
+            DispatchQueue.main.asyncAfter(deadline: .now() + 4.0) { [weak self, weak notice] in
+                guard let notice else { return }
+                notice.fadeOutAndRemove {
+                    if self?.backupNotice === notice {
+                        self?.backupNotice = nil
+                    }
+                }
+            }
+        }
+        if backupWindow?.window?.isVisible == true {
+            backupWindow?.reload()
+        }
     }
 
     /// Prototype: a Live2D character standing on the reading window, from the sample

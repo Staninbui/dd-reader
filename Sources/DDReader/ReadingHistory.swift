@@ -147,6 +147,7 @@ final class ReadingHistory: NSObject {
     /// Where the reader was in the open book before opening it this time. Nil for a new book.
     private(set) var earlierVisit: EarlierVisit?
     var onChange: (() -> Void)?
+    var onBeforeWrite: (() -> Void)?
 
     private weak var reader: Reader?
     private weak var clip: NSClipView?
@@ -267,7 +268,31 @@ final class ReadingHistory: NSObject {
         }
     }
 
+    nonisolated static func snapshotCounts(from data: Data) -> Int? {
+        let decoder = JSONDecoder()
+        decoder.dateDecodingStrategy = .iso8601
+        guard let payload = try? decoder.decode(HistoryPayload.self, from: data),
+              payload.version == 1 else { return nil }
+        return payload.records.count
+    }
+
+    func rebindForRestore(fingerprint: String, to reader: Reader) -> (recordID: UUID, outcome: ResumeOutcome)? {
+        pendingSave?.cancel()
+        pendingSave = nil
+        guard let record = records.first(where: { $0.fingerprint == fingerprint }) else { return nil }
+        suppressTracking = true
+        defer { suppressTracking = false }
+        let outcome = Self.apply(record, contentChanged: false, to: reader)
+        if let location = Self.captureLocation(from: reader) {
+            lastPersistedByID[record.id] = location
+        } else {
+            lastPersistedByID[record.id] = record.location
+        }
+        return (record.id, outcome)
+    }
+
     func saveNow() {
+        onBeforeWrite?()
         do {
             let dir = storageURL.deletingLastPathComponent()
             try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)

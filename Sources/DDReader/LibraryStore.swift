@@ -30,6 +30,7 @@ final class LibraryStore {
     /// Files that could not be read during the last addition.
     private(set) var unreadable: [String] = []
     var onChange: (() -> Void)?
+    var onBeforeWrite: (() -> Void)?
 
     private enum Job {
         case add(LibraryFiles.Found)
@@ -74,9 +75,19 @@ final class LibraryStore {
     // MARK: Loading and saving
 
     func load() {
+        worker?.cancel()
+        worker = nil
+        jobs.removeAll()
+        pendingSave?.cancel()
+        pendingSave = nil
+        tried.removeAll()
+        triedCovers.removeAll()
+        searchFields.removeAll()
+        missing.removeAll()
         items = []
         collections = []
         tookOverNotes = false
+        defer { onChange?() }
         guard let data = try? Data(contentsOf: storageURL) else { return }
         let decoder = JSONDecoder()
         decoder.dateDecodingStrategy = .iso8601
@@ -104,6 +115,7 @@ final class LibraryStore {
             MainActor.assumeIsolated {
                 guard let self else { return }
                 self.pendingSave = nil
+                self.onBeforeWrite?()
                 let payload = self.payload, url = self.storageURL
                 self.writer.async { Self.write(payload, to: url) }
             }
@@ -120,8 +132,26 @@ final class LibraryStore {
         }
         pendingSave?.cancel()
         pendingSave = nil
+        onBeforeWrite?()
         let payload = self.payload, url = storageURL
         writer.sync { Self.write(payload, to: url) }
+    }
+
+    func suspendAndDrainForRestore() {
+        worker?.cancel()
+        worker = nil
+        jobs.removeAll()
+        pendingSave?.cancel()
+        pendingSave = nil
+        writer.sync {}
+    }
+
+    nonisolated static func snapshotCounts(from data: Data) -> Int? {
+        let decoder = JSONDecoder()
+        decoder.dateDecodingStrategy = .iso8601
+        guard let payload = try? decoder.decode(LibraryPayload.self, from: data),
+              payload.version == 1 else { return nil }
+        return payload.items.count
     }
 
     private var payload: LibraryPayload {

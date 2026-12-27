@@ -212,6 +212,7 @@ final class VocabularyStore {
     private var changeCount = 0
     private var saveCount = 0
     private var observers: [@MainActor () -> Void] = []
+    var onBeforeWrite: (() -> Void)?
 
     /// Told after a word was added, changed or removed.
     func addObserver(_ observer: @escaping @MainActor () -> Void) { observers.append(observer) }
@@ -241,10 +242,12 @@ final class VocabularyStore {
         loadWholeFile()
         // What the last run did not get to write whole, because it crashed.
         journal.mend()
-        guard journal.length > 0 else { return }
-        VocabularyChange.replay(journal.changes(), entries: &entries, terms: &terms)
-        isDirty = true
-        planWholeSave()
+        if journal.length > 0 {
+            VocabularyChange.replay(journal.changes(), entries: &entries, terms: &terms)
+            isDirty = true
+            planWholeSave()
+        }
+        observers.forEach { $0() }
     }
 
     private func loadWholeFile() {
@@ -407,6 +410,7 @@ final class VocabularyStore {
     /// Keeps a change: in the journal now, in the whole file later.
     private func keep(_ change: VocabularyChange) {
         defer { observers.forEach { $0() } }
+        onBeforeWrite?()
         isDirty = true
         changeCount += 1
         guard debounceInterval > 0 else {
@@ -434,6 +438,7 @@ final class VocabularyStore {
     private var payload: Payload { Payload(entries: entries, terms: terms.isEmpty ? nil : terms) }
 
     private func saveInBackground() {
+        onBeforeWrite?()
         pendingSave?.cancel()
         pendingSave = nil
         saveCount += 1
@@ -459,8 +464,13 @@ final class VocabularyStore {
         saveNow()
     }
 
+    func drainWriter() {
+        writer.sync {}
+    }
+
     @discardableResult
     func saveNow() -> Bool {
+        onBeforeWrite?()
         pendingSave?.cancel()
         pendingSave = nil
         saveCount += 1
@@ -484,6 +494,48 @@ final class VocabularyStore {
         } catch {
             return false
         }
+    }
+
+    nonisolated static func materializedSnapshotData(from storageURL: URL) -> (data: Data, wordCount: Int, termCount: Int)? {
+        let fm = FileManager.default
+        let wholeFileData = fm.fileExists(atPath: storageURL.path) ? try? Data(contentsOf: storageURL) : nil
+        let journalURL = VocabularyJournal(beside: storageURL).url
+        let journalData = fm.fileExists(atPath: journalURL.path) ? try? Data(contentsOf: journalURL) : nil
+        return materializedSnapshotData(wholeFileData: wholeFileData, journalData: journalData)
+    }
+
+    nonisolated static func materializedSnapshotData(wholeFileData: Data?, journalData: Data?) -> (data: Data, wordCount: Int, termCount: Int)? {
+        let hasWhole = wholeFileData != nil
+        let hasJournal = journalData != nil
+        guard hasWhole || hasJournal else { return nil }
+
+        let decoder = JSONDecoder()
+        decoder.dateDecodingStrategy = .iso8601
+
+        var entries: [VocabularyEntry] = []
+        var terms: [GlossaryTerm] = []
+        if let wholeFileData {
+            guard let payload = try? decoder.decode(Payload.self, from: wholeFileData),
+                  payload.version == currentVersion else {
+                return nil
+            }
+            entries = payload.entries
+            terms = payload.terms ?? []
+        }
+
+        if let journalData, !journalData.isEmpty {
+            let changes = journalData.split(separator: 0x0A).compactMap {
+                try? decoder.decode(VocabularyChange.self, from: Data($0))
+            }
+            VocabularyChange.replay(changes, entries: &entries, terms: &terms)
+        }
+
+        let encoder = JSONEncoder()
+        encoder.dateEncodingStrategy = .iso8601
+        encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
+        let payload = Payload(version: currentVersion, entries: entries, terms: terms.isEmpty ? nil : terms)
+        guard let data = try? encoder.encode(payload) else { return nil }
+        return (data, entries.count, terms.count)
     }
 }
 

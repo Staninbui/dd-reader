@@ -422,6 +422,7 @@ final class NoteStore {
     private(set) var lastLoadIssue: LoadIssue?
     private(set) var writeCount = 0
     var onChange: (() -> Void)?
+    var onBeforeWrite: (() -> Void)?
     var onNoteDeleted: ((ReadingNote) -> Void)?
     var onNoteRestored: ((ReadingNote) -> Void)?
     private var observers: [@MainActor () -> Void] = []
@@ -553,7 +554,16 @@ final class NoteStore {
         return backupURL
     }
 
+    nonisolated static func snapshotCounts(from data: Data) -> (noteCount: Int, highlightCount: Int)? {
+        let decoder = JSONDecoder()
+        decoder.dateDecodingStrategy = .iso8601
+        guard let payload = try? decoder.decode(NotesPayload.self, from: data),
+              payload.version == currentVersion else { return nil }
+        return (payload.notes.count, payload.highlights.count)
+    }
+
     func saveNow() {
+        onBeforeWrite?()
         pendingDraftSave?.cancel()
         pendingDraftSave = nil
         hasDirtyDrafts = false
