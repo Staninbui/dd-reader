@@ -31,11 +31,13 @@ struct ColumnReading {
         let box = page.bounds(for: reader.view.displayBox)
         let source = reader.scans.originalPage(for: page) ?? page
         var lines: [CGRect] = []
+        var captions: [CGRect] = []
         var bottom = box.minY
         if page.rotation == 0, reader.scans.status(of: page) == .ownText,
            source.numberOfCharacters < 18000, !PageReading.isUpright(source) {
             let rows = ColumnSelection.rows(of: source)
             lines = rows.map(\.box)
+            captions = rows.filter(\.isCaption).map(\.box)
             // Exclude the isolated page number from both text and ink detection.
             // Otherwise the number can join two short last lines into a false figure.
             if let last = rows.min(by: { $0.box.midY < $1.box.midY }),
@@ -50,7 +52,9 @@ struct ColumnReading {
         var plan = ColumnPlan(page: box, lines: lines)
         if plan.regions.count > 1 {
             let graphics = Self.figureBands(source, box: box, lines: lines, bottom: bottom)
-            if !graphics.isEmpty { plan = ColumnPlan(page: box, lines: lines, graphics: graphics) }
+            if !graphics.isEmpty {
+                plan = ColumnPlan(page: box, lines: lines, graphics: graphics, captions: captions)
+            }
         }
         cached = (page, plan)
         return plan

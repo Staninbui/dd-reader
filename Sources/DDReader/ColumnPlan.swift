@@ -5,7 +5,7 @@ struct ColumnPlan {
     let regions: [CGRect]
     let uncertain: Bool
 
-    init(page: CGRect, lines: [CGRect], graphics: [CGRect] = []) {
+    init(page: CGRect, lines: [CGRect], graphics: [CGRect] = [], captions: [CGRect] = []) {
         let rows = lines.map { $0.intersection(page) }.filter { !$0.isEmpty }
         let body = rows.filter { $0.width >= page.width * 0.21 && $0.width < page.width * 0.52 }
         // A centered title or copyright line can reach just inside the opposite column.
@@ -72,6 +72,18 @@ struct ColumnPlan {
                 bands[bands.count - 1] = last.union(span)
             } else {
                 bands.append(span)
+            }
+        }
+        // The last line of a multi-line caption may end before the gutter.
+        // Keep it with the figure only if it continues the preceding wide line.
+        if let band = bands.last, graphics.contains(where: { band.intersects($0) }),
+           captions.contains(where: { band.contains(CGPoint(x: $0.midX, y: $0.midY)) }) {
+            let remaining = rows.filter { $0.midY < band.minY }
+            if remaining.count == 1, let tail = remaining.first,
+               band.minY - tail.maxY < tail.height * 0.6,
+               rows.contains(where: { $0.minY == band.minY && $0.width > page.width * 0.56
+                   && abs($0.minX - tail.minX) < tail.height }) {
+                bands[bands.count - 1] = band.union(tail)
             }
         }
         var result: [CGRect] = []

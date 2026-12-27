@@ -599,3 +599,70 @@ extension ColumnReadingTests {
         #expect(r.view.scaleFactor == zoom)
     }
 }
+
+extension ColumnReadingTests {
+    @Test func shortCaptionEndingStaysWithWideFigureBeforePageNumber() throws {
+        _ = NSApplication.shared
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent("\(UUID()).pdf")
+        defer { try? FileManager.default.removeItem(at: url) }
+        var media = box
+        let c = try #require(CGContext(url as CFURL, mediaBox: &media, nil))
+        let picture = CGRect(x: 40, y: 150, width: 520, height: 460)
+        func line(_ text: String, _ x: CGFloat, _ y: CGFloat) {
+            c.textPosition = CGPoint(x: x, y: y)
+            CTLineDraw(CTLineCreateWithAttributedString(NSAttributedString(string: text,
+                attributes: [.font: NSFont.systemFont(ofSize: 10)])), c)
+        }
+        for y: CGFloat in [96, 65] {
+            c.beginPDFPage(nil)
+            for row in 0..<6 {
+                for x: CGFloat in [40, 320] { line("A column of text above the illustration.", x, 750 - CGFloat(row * 16)) }
+            }
+            c.fill(picture)
+            line("FIG. 1. Observations from two instruments during the first measurement.", 40, 120)
+            line("The curves show the measured values and their estimated uncertainties", 40, 108)
+            line("during the final observation period.", 40, y)
+            line("061102-2", 280, 35)
+            c.endPDFPage()
+        }
+        c.closePDF()
+
+        let r = Reader()
+        try r.open(url)
+        r.toggleColumnReading()
+        for i in 0...1 {
+            let page = try #require(r.view.document?.page(at: i))
+            let plan = r.columns.plan(for: page, reader: r)
+            let figure = try #require(plan.regions.firstIndex { $0.contains(picture) })
+            let tail = try #require(page.selection(for: (page.string! as NSString).range(of: "during the final")))
+            let last = tail.bounds(for: page)
+            if i == 1 {
+                // A separate line after a large gap should still get its own stop.
+                #expect(plan.regions.last?.contains(last) == true && figure < plan.regions.count - 1)
+                continue
+            }
+            #expect(plan.regions[figure].contains(last))
+            #expect(plan.regions[figure].minY > 50)
+            r.showColumn(ColumnPosition(page: i, region: figure, y: plan.regions[figure].midY))
+            let origin = r.currentColumn()
+            #expect(r.view.convert(r.view.bounds, to: page).contains(picture.union(last)))
+            r.stepColumn(forward: true)
+            #expect(r.currentColumn()?.page == 1 && r.currentColumn()?.region == 0)
+            r.stepColumn(forward: false)
+            #expect(r.currentColumn() == origin)
+        }
+    }
+}
+
+extension ColumnReadingTests {
+    @Test func captionOnFractionalFigureBoundary() {
+        let above = bodyRows.filter { $0.minY > 600 }
+        let picture = CGRect(x: 0, y: 93.45, width: 600, height: 342.5)
+        let caption = CGRect(x: 72, y: 84.9, width: 456, height: 8.55)
+        let ending = CGRect(x: 72, y: 73.9, width: 179, height: 8.55)
+        let plan = ColumnPlan(page: box, lines: above + [caption, ending], graphics: [picture], captions: [caption])
+        #expect(plan.regions.count == 3)
+        #expect(plan.regions.last?.minY == ending.minY)
+        #expect(plan.regions.last?.width == box.width)
+    }
+}
