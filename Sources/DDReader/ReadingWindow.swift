@@ -17,6 +17,8 @@ final class ReadingWindow: NSWindow {
     weak var library: LibraryView?
     /// Puts the companion's answer away. False when none is up.
     var closeAnswer: (() -> Bool)?
+    var onCopyCitationAndSource: (() -> Void)?
+    var onCopyBibTeX: (() -> Void)?
     var showsLibrary: Bool { library?.isHidden == false }
 
     private enum Lookup {
@@ -369,9 +371,27 @@ final class ReadingWindow: NSWindow {
         reader.addPageItemAtDefaultPlace(.textBox)
     }
 
+    @objc func copyCitationAndSource(_ sender: Any?) {
+        onCopyCitationAndSource?()
+    }
+
+    @objc func copyBibTeX(_ sender: Any?) {
+        onCopyBibTeX?()
+    }
+
     override func validateMenuItem(_ menuItem: NSMenuItem) -> Bool {
         // These commands work on the page, which the library covers.
         if showsLibrary, menuItem.target === self { return menuItem.action == #selector(openSearch) }
+        if menuItem.action == #selector(copyCitationAndSource(_:)) {
+            guard let doc = reader?.view.document, doc.allowsCopying,
+                  let text = reader?.view.currentSelection?.string?.trimmingCharacters(in: .whitespacesAndNewlines) else {
+                return false
+            }
+            return !text.isEmpty
+        }
+        if menuItem.action == #selector(copyBibTeX(_:)) {
+            return reader?.view.document != nil && reader?.view.document?.isLocked == false
+        }
         if menuItem.action == #selector(addStickyNote) || menuItem.action == #selector(addTextBox) {
             return reader?.view.document != nil && reader?.notes != nil
         }

@@ -23,6 +23,11 @@ final class PreviewBar: NSStackView, NSTextFieldDelegate {
     /// The one way to the AI from a selection. It explains right here; its right-click menu takes
     /// the selection to DD助手 or to the companion instead.
     let askButton = PillButton(title: tr("问 AI", "按钮"), target: nil, action: nil)
+    let copyButton = IconButton(symbol: "quote.closing", label: tr("复制引文和出处（右键可复制 BibTeX）"))
+    /// Copies the selected quote with citation metadata. Set by the app.
+    var onCopyCitation: (() -> Void)? { didSet { fillCopyMenu() } }
+    /// Copies a BibTeX entry for the current document. Set by the app.
+    var onCopyBibTeX: (() -> Void)? { didSet { fillCopyMenu() } }
     /// Opens DD助手 with the selection. Set by the app.
     var onAskAssistant: (() -> Void)? { didSet { fillAskMenu() } }
     /// Opens the companion's box about the selected text. Set by the app.
@@ -172,6 +177,9 @@ final class PreviewBar: NSStackView, NSTextFieldDelegate {
         askButton.action = #selector(askClicked)
         askButton.setAccessibilityLabel(tr("问 AI"))
         aiRow.onTip = { [weak self] in self?.askButton.toolTip = $0 }
+        copyButton.target = self
+        copyButton.action = #selector(copyClicked)
+        copyButton.isHidden = true
         edges.target = self
         edges.action = #selector(moveBoundary)
         edges.setAccessibilityLabel(tr("逐词调整范围"))
@@ -190,7 +198,7 @@ final class PreviewBar: NSStackView, NSTextFieldDelegate {
         noteActionRow.setClippingResistancePriority(.defaultLow, for: .horizontal)
         for item in [edges, preview] { rangeRow.addArrangedSubview(item) }
         rangeRow.spacing = 4
-        for item in [edges, preview, expand, highlightButton, noteButton, askButton] { item.controlSize = .small }
+        for item in [edges, preview, expand, highlightButton, noteButton, askButton, copyButton] { item.controlSize = .small }
         highlightButton.tint = Theme.statusOrange
         highlightButton.restyle(symbol: "highlighter")
         noteButton.tint = Theme.statusBlue
@@ -457,10 +465,22 @@ final class PreviewBar: NSStackView, NSTextFieldDelegate {
 
     /// Where the row is too narrow for its words, buttons go down to their pictures one after another,
     /// 问 AI last. The real widths are measured, so a longer word in any language counts.
+    private func syncCopyButtonAttachment() {
+        if copyButton.isHidden {
+            if copyButton.superview === noteActionRow {
+                noteActionRow.removeArrangedSubview(copyButton)
+                copyButton.removeFromSuperview()
+            }
+        } else if copyButton.superview !== noteActionRow {
+            noteActionRow.addArrangedSubview(copyButton)
+        }
+    }
+
     private func shortenActions() {
+        syncCopyButtonAttachment()
         let buttons = [highlightButton, noteButton, askButton].filter { !$0.isHidden }
-        guard bounds.width > 0, !buttons.isEmpty else { return }
-        let state = ActionRowState(width: bounds.width, titles: buttons.map(\.title))
+        guard bounds.width > 0, !buttons.isEmpty || !copyButton.isHidden else { return }
+        let state = ActionRowState(width: bounds.width, titles: buttons.map(\.title), copyHidden: copyButton.isHidden)
         guard state != fittedActions else { return }
         fittedActions = state
         let order = [highlightButton, noteButton, askButton].filter { !$0.isHidden }
@@ -469,8 +489,9 @@ final class PreviewBar: NSStackView, NSTextFieldDelegate {
                 button.imagePosition = index < count ? .imageOnly : .imageLeading
                 button.invalidateIntrinsicContentSize()
             }
-            // The row ends with an empty view, so there is a gap after every button.
-            let wanted: CGFloat = buttons.reduce(0) { $0 + ceil($1.intrinsicContentSize.width) + noteActionRow.spacing }
+            // The row ends with an empty view (and optional copyButton), so there is a gap after every button.
+            let copyWidth: CGFloat = copyButton.isHidden ? 0 : ceil(copyButton.intrinsicContentSize.width) + noteActionRow.spacing
+            let wanted: CGFloat = buttons.reduce(0) { $0 + ceil($1.intrinsicContentSize.width) + noteActionRow.spacing } + copyWidth
             if wanted <= bounds.width { break }
         }
     }
@@ -478,6 +499,7 @@ final class PreviewBar: NSStackView, NSTextFieldDelegate {
     private struct ActionRowState: Equatable {
         var width: CGFloat
         var titles: [String]
+        var copyHidden: Bool
     }
 
     private var fittedActions: ActionRowState?
@@ -543,6 +565,22 @@ final class PreviewBar: NSStackView, NSTextFieldDelegate {
         if onAskAssistant != nil { menu.addItem(LibraryMenuItem(tr("带去问DD助手")) { [weak self] in self?.onAskAssistant?() }) }
         if onAskCompanion != nil { menu.addItem(LibraryMenuItem(tr("带去问读书精灵")) { [weak self] in self?.onAskCompanion?() }) }
         askButton.menu = menu
+    }
+
+    @objc private func copyClicked() {
+        window?.makeFirstResponder(reader?.view)
+        onCopyCitation?()
+    }
+
+    private func fillCopyMenu() {
+        let menu = NSMenu(title: tr("复制引文和出处"))
+        if let onCopyCitation {
+            menu.addItem(LibraryMenuItem(tr("复制引文和出处")) { onCopyCitation() })
+        }
+        if let onCopyBibTeX {
+            menu.addItem(LibraryMenuItem(tr("复制 BibTeX")) { onCopyBibTeX() })
+        }
+        copyButton.menu = menu.items.isEmpty ? nil : menu
     }
 
     func openNoteComposer() {
@@ -717,10 +755,14 @@ final class PreviewBar: NSStackView, NSTextFieldDelegate {
         // With a selection, updateRows writes the hint.
         hint.isHidden = result != nil
         // 问 AI needs no notes store, so the row shows whenever something is selected.
-        noteActionRow.isHidden = result == nil || (reader?.notes == nil && onAskCompanion == nil && onAskAssistant == nil)
+        let canCopy = reader?.view.document?.allowsCopying == true && !pending
+        noteActionRow.isHidden = result == nil || (reader?.notes == nil && onAskCompanion == nil && onAskAssistant == nil && onCopyCitation == nil)
         highlightButton.isHidden = reader?.notes == nil
         noteButton.isHidden = reader?.notes == nil
         askButton.isHidden = onAskCompanion == nil && onAskAssistant == nil
+        copyButton.isHidden = onCopyCitation == nil || !canCopy
+        copyButton.isEnabled = canCopy
+        syncCopyButtonAttachment()
         // A range that still has to be confirmed is not a question yet.
         askButton.isEnabled = !pending
         if result == nil {

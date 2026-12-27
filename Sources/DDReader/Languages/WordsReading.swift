@@ -1215,5 +1215,85 @@ extension LanguageTable {
         繁 \n\n可以隨時在「DD Reader › 連網功能」裡關掉。
         en \n\nYou can turn this off at any time in DD Reader › Online Features.
         ja \n\nいつでも「DD Reader › オンライン機能」でオフにできます。
+
+        复制引文和出处
+        繁 拷貝引文和出處
+        en Copy Quote & Citation
+        ja 引用と出典をコピー
+
+        复制 BibTeX
+        繁 拷貝 BibTeX
+        en Copy BibTeX
+        ja BibTeX をコピー
+
+        复制引文和出处 / BibTeX
+        繁 拷貝引文和出處 / BibTeX
+        en Copy Quote & Citation / BibTeX
+        ja 引用と出典 / BibTeX をコピー
+
+        已复制引文和出处
+        繁 已拷貝引文和出處
+        en Quote and citation copied
+        ja 引用と出典をコピーしました
+
+        已复制 BibTeX
+        繁 已拷貝 BibTeX
+        en BibTeX copied
+        ja BibTeX をコピーしました
+
+        未能联网补全，已复制本机信息
+        繁 未能連網補全，已拷貝本機資訊
+        en Online lookup failed; copied local info
+        ja オンライン補完に失敗したため、ローカル情報をコピーしました
+
+        这个 PDF 不允许复制文字
+        繁 這個 PDF 不允許拷貝文字
+        en This PDF does not allow copying text
+        ja このPDFではテキストのコピーが許可されていません
+
+        这个文件现在打不开，无法生成 BibTeX
+        繁 這個檔案現在打不開，無法產生 BibTeX
+        en This file cannot be opened right now, so BibTeX cannot be created
+        ja このファイルは現在開けないため、BibTeX を作成できません
+
+        从 Crossref / arXiv 补全引用信息
+        繁 從 Crossref / arXiv 補全引用資訊
+        en Complete Citations via Crossref / arXiv
+        ja Crossref / arXiv から書誌情報を補完
+
+        打开后，在复制引文或 BibTeX 时，如果论文首页含有 DOI 或 arXiv 编号，会把该编号分别发送到 api.crossref.org 或 export.arxiv.org 补全作者、年份、期刊和标题。不会发送 PDF 内容、引文选区、笔记或文件路径。
+        繁 開啟後，在拷貝引文或 BibTeX 時，如果論文首頁含有 DOI 或 arXiv 編號，會把該編號分別傳送到 api.crossref.org 或 export.arxiv.org 補全作者、年份、期刊和標題。不會傳送 PDF 內容、引文選取範圍、筆記或檔案路徑。
+        en When enabled, copying a citation or BibTeX sends only the DOI or arXiv ID found on the first page to api.crossref.org or export.arxiv.org to complete authors, year, journal, and title. PDF contents, selected quotes, notes, and file paths are never sent.
+        ja オンにすると、引用や BibTeX のコピー時に最初のページにある DOI または arXiv ID だけを api.crossref.org または export.arxiv.org に送信し、著者・年・ジャーナル・タイトルを補完します。PDF の本文、選択した引用、メモ、ファイルパスは送信されません。
+
+        联网查到的标题和本机认出的不一样
+        繁 連網查到的標題和本機認出的不一樣
+        en Online title differs from local title
+        ja オンラインで取得したタイトルがローカルと異なります
+
+        本机标题：{0}\n联网标题：{1}\n\n要使用联网查到的作者、年份和标题吗？
+        繁 本機標題：{0}\n連網標題：{1}\n\n要使用連網查到的作者、年份和標題嗎？
+        en Local title: {0}\nOnline title: {1}\n\nUse the authors, year, and title found online?
+        ja ローカルのタイトル：{0}\nオンラインのタイトル：{1}\n\nオンラインで見つかった著者・年・タイトルを使いますか？
+
+        使用联网结果
+        繁 使用連網結果
+        en Use Online Info
+        ja オンライン結果を使う
+
+        仍用本机结果
+        繁 仍用本機結果
+        en Keep Local Info
+        ja ローカル情報を使う
+
+        复制引文和出处（右键可复制 BibTeX）
+        繁 拷貝引文和出處（右鍵可拷貝 BibTeX）
+        en Copy quote & citation (right-click for BibTeX)
+        ja 引用と出典をコピー（右クリックで BibTeX）
+
+        “{0}”（{1}）
+        繁 「{0}」（{1}）
+        en “{0}” ({1})
+        ja 「{0}」（{1}）
         """#
 }

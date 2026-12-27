@@ -412,6 +412,21 @@ extension NSView {
         notice.fadeIn()
         return notice
     }
+
+    /// Transient frosted pill that fades away on its own, for views such as `window.contentView`.
+    func showNotice(_ text: String, success: Bool = false, bottom: CGFloat) {
+        for child in subviews where child is PassiveNoticePill {
+            child.removeFromSuperview()
+        }
+        let notice = PassiveNoticePill(message: text, success: success)
+        notice.setAccessibilityLabel(text)
+        notice.place(in: self, bottom: bottom)
+        addSubview(notice)
+        notice.fadeIn()
+        DispatchQueue.main.asyncAfter(deadline: .now() + 1.35) { [weak notice] in
+            notice?.fadeOutAndRemove()
+        }
+    }
 }
 
 private final class ActionToastView: NoticePill {

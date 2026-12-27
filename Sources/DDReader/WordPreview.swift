@@ -202,13 +202,13 @@ struct WordPreview {
         }
     }
 
-    private static func isWordPart(_ character: Character) -> Bool {
+    static func isWordPart(_ character: Character) -> Bool {
         character.isLetter || "-‐‑".contains(character)
     }
 
-    private enum Join { case remove, keep, uncertain }
+    enum Join { case remove, keep, uncertain }
 
-    private static func join(_ left: String, _ right: String, _ mark: Character, _ context: String) -> Join {
+    static func join(_ left: String, _ right: String, _ mark: Character, _ context: String) -> Join {
         guard !left.isEmpty, !right.isEmpty else { return .uncertain }
         if mark == "\u{AD}" { return .remove }
         if mark == "‑" { return .keep }

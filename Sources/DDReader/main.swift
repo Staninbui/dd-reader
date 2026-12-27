@@ -23,6 +23,7 @@ final class Application: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
     private let vocabulary = VocabularyStore(storageURL: VocabularyStore.defaultStorageURL())
     private lazy var ankiExport = AnkiExportController(window: window, reader: reader, vocabulary: vocabulary)
     private lazy var reader = Reader(history: history, notes: notes)
+    private lazy var citationController = CitationController(reader: reader, window: window, library: library)
     private lazy var annotatedPDFExport = AnnotatedPDFExportController(window: window, reader: reader)
     private lazy var formSave = FormSaveController(window: window, reader: reader)
     /// Reads a file through before it opens, so that a long one does not hold up the window.
@@ -137,6 +138,12 @@ final class Application: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         edit.addItem(.separator())
         edit.addItem(withTitle: tr("剪切"), action: #selector(NSText.cut(_:)), keyEquivalent: "x")
         edit.addItem(withTitle: tr("复制"), action: #selector(NSText.copy(_:)), keyEquivalent: "c")
+        let copyCitation = edit.addItem(withTitle: tr("复制引文和出处"), action: #selector(ReadingWindow.copyCitationAndSource(_:)), keyEquivalent: "c")
+        copyCitation.keyEquivalentModifierMask = [.command, .option]
+        copyCitation.target = window
+        let copyBibTeX = edit.addItem(withTitle: tr("复制 BibTeX"), action: #selector(ReadingWindow.copyBibTeX(_:)), keyEquivalent: "c")
+        copyBibTeX.keyEquivalentModifierMask = [.command, .option, .shift]
+        copyBibTeX.target = window
         edit.addItem(withTitle: tr("粘贴"), action: #selector(NSText.paste(_:)), keyEquivalent: "v")
         edit.addItem(withTitle: tr("全选"), action: #selector(NSText.selectAll(_:)), keyEquivalent: "a")
         edit.addItem(.separator())
@@ -259,6 +266,13 @@ final class Application: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         view.onDrop = { [weak self] url in self?.open(url) }
         welcome.onDrop = { [weak self] url in self?.open(url) }
         welcome.onAdd = { [weak self] urls in self?.library.add(urls) }
+        window.onCopyCitationAndSource = { [weak self] in self?.citationController.copyCitationAndSource() }
+        window.onCopyBibTeX = { [weak self] in self?.citationController.copyBibTeX() }
+        view.onCopyCitationAndSource = { [weak self] in self?.citationController.copyCitationAndSource() }
+        view.onCopyBibTeX = { [weak self] in self?.citationController.copyBibTeX() }
+        workspace.panel.onCopyCitation = { [weak self] in self?.citationController.copyCitationAndSource() }
+        workspace.panel.onCopyBibTeX = { [weak self] in self?.citationController.copyBibTeX() }
+        libraryView.onCopyBibTeX = { [weak self] item in self?.citationController.copyBibTeX(for: item) }
         libraryView.onOpen = { [weak self] item in self?.open(item) }
         libraryView.onOpenURL = { [weak self] url in self?.open(url) }
         libraryView.onAdd = { [weak self] urls in self?.library.add(urls) }
@@ -844,6 +858,7 @@ final class Application: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
 
     private func showLibrary() {
         guard !window.showsLibrary else { return }
+        citationController.cancelPendingLookup()
         window.suspendLookup()
         reader.finishFormEditing()
         workspace?.notesSidebar.flushPendingEdits()
@@ -861,6 +876,7 @@ final class Application: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
     }
 
     private func hideLibrary() {
+        citationController.cancelPendingLookup()
         workspace?.isHidden = false
         libraryView.isHidden = true
         placeAssistant()

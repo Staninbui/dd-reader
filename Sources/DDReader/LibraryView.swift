@@ -22,6 +22,7 @@ final class LibraryView: NSView, NSCollectionViewDataSource, NSCollectionViewDel
     var onChooseFiles: (() -> Void)?
     var onRemove: ((Set<UUID>) -> Void)?
     var onWordBook: (() -> Void)?
+    var onCopyBibTeX: ((LibraryItem) -> Void)?
     /// How many looked-up words there are, for the count in the left column.
     var wordCount: (() -> Int)?
 
@@ -642,6 +643,9 @@ final class LibraryView: NSView, NSCollectionViewDataSource, NSCollectionViewDel
             menu.addItem(LibraryMenuItem(tr("在访达中显示")) {
                 NSWorkspace.shared.activateFileViewerSelecting([URL(fileURLWithPath: item.path)])
             })
+        }
+        if ids.count == 1 {
+            menu.addItem(LibraryMenuItem(tr("复制 BibTeX")) { [weak self] in self?.onCopyBibTeX?(item) })
         }
         menu.addItem(.separator())
         menu.addItem(LibraryMenuItem(tr("从书库移除…")) { [weak self] in self?.confirmRemoval(of: chosen) })

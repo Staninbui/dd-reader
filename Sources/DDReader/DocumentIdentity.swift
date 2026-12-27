@@ -376,7 +376,13 @@ struct DocumentIdentity: Equatable, Sendable {
     static func year(_ facts: DocumentFacts, kind: LibraryKind, fileName: String, currentYear: Int) -> Int? {
         func valid(_ year: Int?) -> Int? { year.flatMap { (1900...currentYear + 1).contains($0) ? $0 : nil } }
         let text = facts.earlyText
-        if let id = arXivID(in: fileName) ?? arXivID(in: text), let short = Int(id.prefix(2)) { return valid(2000 + short) }
+        if let id = arXivID(in: fileName) ?? arXivID(in: text) {
+            let numeric = id.split(separator: "/").last.map(String.init) ?? id
+            if let short = Int(numeric.prefix(2)) {
+                let resolved = short >= 90 ? 1900 + short : 2000 + short
+                return valid(resolved)
+            }
+        }
         guard kind != .other else { return nil }
         for pattern in [#"(?i)(?:©|\(c\)|copyright)\s*(?:\w+\s+){0,3}?(?:(?:19|20)\d{2}\s*[-–—,]\s*)*((?:19|20)\d{2})\b"#,
                         #"(?i)\b(?:published|accepted|publication date)\b[^\n]{0,40}?\b((?:19|20)\d{2})\b"#,
@@ -391,10 +397,54 @@ struct DocumentIdentity: Equatable, Sendable {
         return years.filter { $0 <= made ?? currentYear }.max() ?? made
     }
 
-    /// "2503.01234" from a file name or the stamp in the margin.
+    /// "2503.01234" or legacy "hep-th/9901001" from a file name, URL, or stamp on page 0.
     static func arXivID(in text: String) -> String? {
-        capture(#"(?i)arxiv\s*:\s*(\d{4}\.\d{4,5})"#, text)
-            ?? capture(#"^(\d{2}(?:0[1-9]|1[0-2])\.\d{4,5})(?:v\d+)?(?:\D|$)"#, text)
+        let legacyArchives = "hep-th|hep-ph|hep-ex|hep-lat|astro-ph|cond-mat|gr-qc|math-ph|nucl-ex|nucl-th|physics|quant-ph|cs|math|stat|q-bio|q-fin|nlin|econ|eess"
+        let patterns = [
+            #"(?i)\barxiv\s*:\s*(\d{2}(?:0[1-9]|1[0-2])\.\d{4,5})(?:v\d+)?(?![0-9])"#,
+            #"(?i)\barxiv\s*:\s*([a-z-]+(?:\.[a-z-]+)?/\d{2}(?:0[1-9]|1[0-2])\d{3})(?:v\d+)?(?![0-9])"#,
+            #"(?i)https?://(?:export\.)?arxiv\.org/(?:abs|pdf)/(\d{2}(?:0[1-9]|1[0-2])\.\d{4,5})(?:v\d+)?(?:\.pdf)?(?![0-9])"#,
+            #"(?i)https?://(?:export\.)?arxiv\.org/(?:abs|pdf)/([a-z-]+(?:\.[a-z-]+)?/\d{2}(?:0[1-9]|1[0-2])\d{3})(?:v\d+)?(?:\.pdf)?(?![0-9])"#,
+            #"(?i)(?:^|[^A-Za-z0-9./-])((?:"# + legacyArchives + #")(?:\.[A-Za-z-]+)?/\d{2}(?:0[1-9]|1[0-2])\d{3})(?:v\d+)?(?![0-9])"#,
+            #"^(\d{2}(?:0[1-9]|1[0-2])\.\d{4,5})(?:v\d+)?(?:\D|$)"#
+        ]
+        for pattern in patterns {
+            if let found = capture(pattern, text) {
+                return found.trimmingCharacters(in: .whitespacesAndNewlines)
+            }
+        }
+        return nil
+    }
+
+    /// Extracts a DOI from page 0 text or metadata without scanning later pages.
+    static func doi(in text: String) -> String? {
+        guard var candidate = capture(#"(?i)(?:https?://(?:dx\.)?doi\.org/|doi\s*[:=]\s*|\b)(10\.\d{4,9}/[^\s<>;"'”’]+)"#, text) else {
+            return nil
+        }
+        while let last = candidate.last {
+            if ".,;:”’>".contains(last) {
+                candidate.removeLast()
+                continue
+            }
+            if last == ")" {
+                let opens = candidate.filter { $0 == "(" }.count
+                let closes = candidate.filter { $0 == ")" }.count
+                if closes > opens {
+                    candidate.removeLast()
+                    continue
+                }
+            }
+            if last == "]" {
+                let opens = candidate.filter { $0 == "[" }.count
+                let closes = candidate.filter { $0 == "]" }.count
+                if closes > opens {
+                    candidate.removeLast()
+                    continue
+                }
+            }
+            break
+        }
+        return candidate.isEmpty ? nil : candidate
     }
 
     // MARK: Text helpers

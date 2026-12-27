@@ -1242,6 +1242,8 @@ final class ReadingView: PDFView {
     var isDimmed = false
     var undimmedAppearance: NSAppearance?
     var onPageLight: (() -> Void)?
+    var onCopyCitationAndSource: (() -> Void)?
+    var onCopyBibTeX: (() -> Void)?
 
     override init(frame frameRect: NSRect) {
         super.init(frame: frameRect)
@@ -1352,17 +1354,45 @@ final class ReadingView: PDFView {
     override func menu(for event: NSEvent) -> NSMenu? {
         if let item = pageItemContextHit(for: event) { return pageItemMenu(for: item) }
         guard let reader, let hit = highlightContextHit(for: event) else {
-            // On a bare spot of a page: offer a sticky note or text box right there.
+            // Preserve selection and scroll around PDFView.menu(for:) just like the highlight branch.
+            let savedSelection = currentSelection
+            let savedClip = documentView?.enclosingScrollView?.contentView
+            let savedOrigin = savedClip?.bounds.origin
+            reader?.suppressSelectionNotifications = true
             let base = super.menu(for: event)
-            guard reader?.notes != nil, let spot = pageSpot(for: event) else { return base }
-            let menu = (base?.copy() as? NSMenu) ?? NSMenu()
-            for idx in stride(from: menu.items.count - 1, through: 0, by: -1)
-            where Self.isPDFKitAnnotationMutationItem(menu.items[idx]) {
-                menu.removeItem(at: idx)
+            if currentSelection !== savedSelection {
+                currentSelection = savedSelection
             }
-            let adds = addPageItemMenuItems(pageIndex: spot.pageIndex, pagePoint: spot.pagePoint)
-            if !menu.items.isEmpty { menu.insertItem(.separator(), at: 0) }
-            for item in adds.reversed() { menu.insertItem(item, at: 0) }
+            if let savedClip, let savedOrigin, savedClip.bounds.origin != savedOrigin {
+                savedClip.scroll(to: savedOrigin)
+                savedClip.enclosingScrollView?.reflectScrolledClipView(savedClip)
+            }
+            reader?.suppressSelectionNotifications = false
+
+            let pageAdds = (reader?.notes != nil)
+                ? pageSpot(for: event).map { addPageItemMenuItems(pageIndex: $0.pageIndex, pagePoint: $0.pagePoint) } ?? []
+                : []
+            let citations = citationContextMenuItems()
+            guard !pageAdds.isEmpty || !citations.isEmpty else { return base }
+
+            let menu = (base?.copy() as? NSMenu) ?? NSMenu()
+            if reader?.notes != nil {
+                for idx in stride(from: menu.items.count - 1, through: 0, by: -1)
+                where Self.isPDFKitAnnotationMutationItem(menu.items[idx]) {
+                    menu.removeItem(at: idx)
+                }
+            }
+            let hasSelection = currentSelection?.string?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty == false
+            let additions: [NSMenuItem]
+            if hasSelection {
+                additions = citations + (citations.isEmpty || pageAdds.isEmpty ? [] : [NSMenuItem.separator()]) + pageAdds
+            } else {
+                additions = pageAdds + (pageAdds.isEmpty || citations.isEmpty ? [] : [NSMenuItem.separator()]) + citations
+            }
+            if !additions.isEmpty {
+                if !menu.items.isEmpty { menu.insertItem(.separator(), at: 0) }
+                for item in additions.reversed() { menu.insertItem(item, at: 0) }
+            }
             Self.normalizeSeparators(in: menu)
             return menu
         }
@@ -1398,15 +1428,51 @@ final class ReadingView: PDFView {
             current: reader.markKindAt(pageIndex: hit.pageIndex, pagePoint: hit.pagePoint),
             target: self, action: #selector(restyleMarkFromContextMenu(_:)),
             hit: ContextHighlightHit(pageIndex: hit.pageIndex, pagePoint: hit.pagePoint))
+        let citations = citationContextMenuItems()
+        var topItems: [NSMenuItem] = [restyle, item]
+        if !citations.isEmpty {
+            topItems.append(.separator())
+            topItems.append(contentsOf: citations)
+        }
         if menu.items.isEmpty {
-            menu.addItem(restyle)
-            menu.addItem(item)
+            for menuItem in topItems { menu.addItem(menuItem) }
         } else {
             menu.insertItem(NSMenuItem.separator(), at: 0)
-            menu.insertItem(item, at: 0)
-            menu.insertItem(restyle, at: 0)
+            for menuItem in topItems.reversed() { menu.insertItem(menuItem, at: 0) }
         }
+        Self.normalizeSeparators(in: menu)
         return menu
+    }
+
+    private func citationContextMenuItems() -> [NSMenuItem] {
+        guard let doc = document, !doc.isLocked else { return [] }
+        var items: [NSMenuItem] = []
+        let hasSelection = currentSelection?.string?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty == false
+        if doc.allowsCopying, hasSelection {
+            let quoteItem = NSMenuItem(title: tr("复制引文和出处"), action: #selector(copyCitationFromContextMenu(_:)), keyEquivalent: "")
+            quoteItem.target = self
+            items.append(quoteItem)
+        }
+        let bibItem = NSMenuItem(title: tr("复制 BibTeX"), action: #selector(copyBibTeXFromContextMenu(_:)), keyEquivalent: "")
+        bibItem.target = self
+        items.append(bibItem)
+        return items
+    }
+
+    @objc private func copyCitationFromContextMenu(_ sender: Any?) {
+        if let onCopyCitationAndSource {
+            onCopyCitationAndSource()
+        } else if let win = window as? ReadingWindow {
+            win.copyCitationAndSource(sender)
+        }
+    }
+
+    @objc private func copyBibTeXFromContextMenu(_ sender: Any?) {
+        if let onCopyBibTeX {
+            onCopyBibTeX()
+        } else if let win = window as? ReadingWindow {
+            win.copyBibTeX(sender)
+        }
     }
 
     /// "改为" submenu on a mark: five highlight colors, underline, strikethrough; the mark's own kind is checked.

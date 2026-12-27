@@ -102,7 +102,7 @@ struct AskAITests {
     }
 
     @Test func theWordsBeforeTheYesNameAllThree() {
-        #expect(OnlineFeature.allCases == [.wiktionaryEtymology, .ai])
+        #expect(OnlineFeature.allCases == [.wiktionaryEtymology, .ai, .citationLookup])
         for language in AppLanguage.allCases {
             AppLanguage.$forNow.withValue(language) {
                 let words = OnlineFeature.ai.consent
