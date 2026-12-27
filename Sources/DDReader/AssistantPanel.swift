@@ -9,6 +9,7 @@ final class AssistantPanel: NSView {
     var onAskConsent: (() -> Bool)?
     var onOpenMemory: (() -> Void)?
     var onReveal: ((UUID) -> Void)?
+    var onCaptureRegion: (() -> Void)?
     /// Gives the keyboard back to the page.
     var onLeave: (() -> Void)?
     /// Beside the library the panel has its own way to close; in the sidebar the tabs have it.
@@ -41,9 +42,11 @@ final class AssistantPanel: NSView {
     private let notice = NSStackView()
     private let composer = AssistantComposerBox()
     private let chips = NSStackView()
+    private let attachmentBox = NSStackView()
     let input = AssistantInputView()
     private let inputScroll = NSScrollView()
     private lazy var plusButton = IconButton(symbol: "plus", label: tr("加内容"), target: self, action: #selector(showContextMenu))
+    private lazy var captureButton = IconButton(symbol: "crop", label: tr("框选提问"), target: self, action: #selector(captureRegion))
     private(set) lazy var modelButton = AssistantMenuButton.make(label: tr("模型"), target: self, action: #selector(showModelMenu))
     private lazy var rightsButton = AssistantMenuButton.make(label: tr("DD助手可以做什么"), target: self, action: #selector(showRightsMenu))
     private(set) lazy var sendButton = AssistantSendButton.make(target: self, action: #selector(sendOrStop))
@@ -63,6 +66,7 @@ final class AssistantPanel: NSView {
     private var editing: Set<UUID> = []
     private var liveRow: AssistantLiveRow?
     private var chipsKey = ""
+    private var attachmentKey = ""
     private var noticeKey = ""
     private var quickKey = ""
     private var refreshQueued = false
@@ -238,18 +242,25 @@ final class AssistantPanel: NSView {
     private func buildComposer() {
         chips.orientation = .horizontal
         chips.spacing = 5
+        attachmentBox.orientation = .vertical
+        attachmentBox.alignment = .leading
+        attachmentBox.spacing = 5
+        attachmentBox.isHidden = true
         plusButton.setContentHuggingPriority(.required, for: .horizontal)
+        captureButton.setContentHuggingPriority(.required, for: .horizontal)
+        captureButton.setContentCompressionResistancePriority(.required, for: .horizontal)
+        captureButton.toolTip = tr("框选公式或图表提问 ⌥⌘J")
         // The model's name may be long: it gives way before anything else in the row does.
         modelButton.setContentCompressionResistancePriority(.init(200), for: .horizontal)
         rightsButton.setContentCompressionResistancePriority(.init(700), for: .horizontal)
         let filler = NSView()
         filler.setContentHuggingPriority(.init(1), for: .horizontal)
         filler.setContentCompressionResistancePriority(.init(1), for: .horizontal)
-        let row = NSStackView(views: [plusButton, modelButton, rightsButton, filler, sendButton])
+        let row = NSStackView(views: [plusButton, captureButton, modelButton, rightsButton, filler, sendButton])
         row.orientation = .horizontal
         row.distribution = .fill
         row.spacing = 3
-        composer.embed(fullWidthStack([chips, inputScroll, row], spacing: 5), insets: NSEdgeInsets(top: 8, left: 8, bottom: 7, right: 7))
+        composer.embed(fullWidthStack([chips, attachmentBox, inputScroll, row], spacing: 5), insets: NSEdgeInsets(top: 8, left: 8, bottom: 7, right: 7))
         composer.onPress = { [weak self] in self?.focus() }
     }
 
@@ -436,6 +447,16 @@ final class AssistantPanel: NSView {
 
     private func questionView(_ message: AssistantMessage) -> NSView {
         var rows: [NSView] = []
+        if let region = message.region {
+            rows.append(AssistantStyle.label(tr("第 \(region.page) 页框选区域")))
+            if region.fileName != nil {
+                if let image = session.regionImage(for: region) {
+                    rows.append(regionThumbnailView(image, maxHeight: 120))
+                } else {
+                    rows.append(AssistantStyle.label(tr("截图已不在")))
+                }
+            }
+        }
         if let quote = message.source?.rawQuote {
             rows.append(AssistantStyle.label(tr("选中：“\(AssistantCardView.short(quote, 60))”")))
         }
@@ -455,6 +476,46 @@ final class AssistantPanel: NSView {
             bubble.leadingAnchor.constraint(equalTo: row.leadingAnchor, constant: 28)
         ])
         return row
+    }
+
+    private func regionThumbnailView(_ image: NSImage, maxHeight: CGFloat) -> NSView {
+        let container = NSView()
+        container.translatesAutoresizingMaskIntoConstraints = false
+        let holder = SurfaceView(fill: .white, stroke: Theme.cardBorder, radius: 6)
+        holder.translatesAutoresizingMaskIntoConstraints = false
+        let imageView = NSImageView(image: image)
+        imageView.imageScaling = .scaleProportionallyDown
+        imageView.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+        imageView.setContentCompressionResistancePriority(.defaultLow, for: .vertical)
+        imageView.setContentHuggingPriority(.defaultLow, for: .horizontal)
+        imageView.wantsLayer = true
+        imageView.layer?.cornerRadius = 5
+        imageView.layer?.masksToBounds = true
+        imageView.translatesAutoresizingMaskIntoConstraints = false
+        let size = image.size
+        let aspect = size.height > 0 ? max(0.1, size.width / size.height) : 1.5
+        let height = min(maxHeight, max(36, size.height))
+        let width = max(48, min(220, height * aspect))
+        holder.embed(imageView, insets: NSEdgeInsets(top: 2, left: 2, bottom: 2, right: 2))
+        container.addSubview(holder)
+        let preferredWidth = imageView.widthAnchor.constraint(equalToConstant: width)
+        preferredWidth.priority = .init(400)
+        let preferredHeight = imageView.heightAnchor.constraint(equalToConstant: height)
+        preferredHeight.priority = .init(400)
+        let ratio = imageView.widthAnchor.constraint(equalTo: imageView.heightAnchor, multiplier: aspect)
+        ratio.priority = .init(450)
+        NSLayoutConstraint.activate([
+            holder.topAnchor.constraint(equalTo: container.topAnchor),
+            holder.bottomAnchor.constraint(equalTo: container.bottomAnchor),
+            holder.leadingAnchor.constraint(equalTo: container.leadingAnchor),
+            holder.trailingAnchor.constraint(lessThanOrEqualTo: container.trailingAnchor),
+            imageView.heightAnchor.constraint(lessThanOrEqualToConstant: maxHeight),
+            imageView.widthAnchor.constraint(lessThanOrEqualToConstant: width),
+            preferredWidth,
+            preferredHeight,
+            ratio
+        ])
+        return container
     }
 
     private func replyView(_ message: AssistantMessage, last: Bool, pageCount: Int) -> NSView {
@@ -479,6 +540,28 @@ final class AssistantPanel: NSView {
             rows.append(AssistantStyle.label(tr("还有 \(unread) 页扫描页没认出文字，这次没查到那里。横排的页翻到那里，等认出来再问"), color: Theme.statusOrange))
         }
         if let problem = message.problem { rows.append(AssistantStyle.label(problem, color: Theme.statusOrange, font: .systemFont(ofSize: 12))) }
+        if let retry = message.fallbackRegionRetry {
+            var actions: [NSView] = []
+            if let region = retry.region {
+                let hasNearby = !region.nearbyText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+                let textButton = AssistantPill.make(tr("只发附近文字")) { [weak self] in
+                    self?.session.retryRegionTextOnly(messageID: id)
+                }
+                textButton.isEnabled = hasNearby
+                actions.append(textButton)
+            } else if retry.omitsHistoryImages {
+                actions.append(AssistantPill.make(tr("不带历史图片重问")) { [weak self] in
+                    self?.session.retryRegionTextOnly(messageID: id)
+                })
+            }
+            actions.append(AssistantPill.make(tr("换模型"), tint: Theme.textSecondary) { [weak self] in
+                self?.showModelMenu()
+            })
+            let flow = CenteredFlow()
+            flow.items = actions
+            flow.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+            rows.append(flow)
+        }
         if !message.memories.isEmpty {
             rows.append(AssistantStyle.label(tr("带上了你的记忆：\(listed(message.memories.map { AssistantCardView.short($0, 24) }))")))
         }
@@ -648,10 +731,102 @@ final class AssistantPanel: NSView {
         modelButton.title = model.isEmpty ? tr("选模型") : model
         modelButton.look = model.isEmpty ? .calling : .framed
         modelButton.toolTip = model.isEmpty ? tr("选一个模型") : tr("模型：\(session.serviceLabel)")
+        captureButton.isEnabled = !session.inLibrary
         rightsButton.title = session.readOnly ? tr("只读") : tr("先问我")
         rightsButton.toolTip = session.readOnly ? tr("只回答和查找，不写任何东西") : tr("写、改、删和导出之前，都先给你看")
         if let modelMenu { refill(modelMenu) }
+        renderAttachment()
         renderSendLine()
+    }
+
+    private func renderAttachment() {
+        guard let pending = session.pendingRegion else {
+            attachmentBox.isHidden = true
+            if !attachmentKey.isEmpty {
+                attachmentKey = ""
+                attachmentBox.arrangedSubviews.forEach { $0.removeFromSuperview() }
+            }
+            return
+        }
+        let capability = session.pendingRegionVisionCapability
+        let modelName = session.models.model ?? ""
+        let hasText = !pending.nearbyText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        let key = "\(pending.id.uuidString)|\(pending.includeImage)|\(capability)|\(modelName)|\(hasText)"
+        attachmentBox.isHidden = false
+        guard key != attachmentKey else { return }
+        attachmentKey = key
+        attachmentBox.arrangedSubviews.forEach { $0.removeFromSuperview() }
+
+        let card = SurfaceView(fill: Theme.cardSurface, stroke: Theme.cardBorder, radius: 8)
+        let thumb = NSImageView()
+        thumb.image = NSImage(data: pending.imageData)
+        thumb.imageScaling = .scaleProportionallyDown
+        thumb.wantsLayer = true
+        thumb.layer?.cornerRadius = 4
+        thumb.layer?.masksToBounds = true
+        thumb.layer?.backgroundColor = NSColor.white.cgColor
+        thumb.translatesAutoresizingMaskIntoConstraints = false
+        NSLayoutConstraint.activate([
+            thumb.widthAnchor.constraint(equalToConstant: 44),
+            thumb.heightAnchor.constraint(equalToConstant: 36)
+        ])
+
+        let title = AssistantStyle.label(tr("第 \(pending.page) 页框选区域"), color: .labelColor, font: .systemFont(ofSize: 11.5, weight: .medium))
+        title.lineBreakMode = .byTruncatingTail
+        let detailText = pending.includeImage
+            ? "\(pending.pixelWidth)×\(pending.pixelHeight)"
+            : tr("仅文字")
+        let detail = AssistantStyle.label(detailText, color: pending.includeImage ? Theme.textSecondary : Theme.statusBlue, font: .systemFont(ofSize: 10.5))
+        let meta = NSStackView(views: [title, detail])
+        meta.orientation = .vertical
+        meta.alignment = .leading
+        meta.spacing = 1
+        meta.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+
+        let remove = IconButton(symbol: "xmark", label: tr("移除截图"), target: self, action: #selector(removePendingRegion))
+        remove.setContentHuggingPriority(.required, for: .horizontal)
+        remove.setContentCompressionResistancePriority(.required, for: .horizontal)
+
+        let cardRow = NSStackView(views: [thumb, meta, NSView(), remove])
+        cardRow.orientation = .horizontal
+        cardRow.alignment = .centerY
+        cardRow.spacing = 7
+        card.embed(cardRow, insets: NSEdgeInsets(top: 5, left: 6, bottom: 5, right: 6))
+        attachmentBox.addArrangedSubview(card)
+        card.widthAnchor.constraint(equalTo: attachmentBox.widthAnchor).isActive = true
+
+        if pending.includeImage && capability == .unsupported {
+            let warn = AssistantStyle.label(
+                tr("当前模型（\(modelName)）不支持看图，不能发送截图。"),
+                color: Theme.statusOrange,
+                font: .systemFont(ofSize: 11.5)
+            )
+            attachmentBox.addArrangedSubview(warn)
+            warn.widthAnchor.constraint(equalTo: attachmentBox.widthAnchor).isActive = true
+
+            if !hasText {
+                let emptyHint = AssistantStyle.label(
+                    tr("框选区域附近没有可提取的文字，请换用能看图的模型。"),
+                    color: Theme.statusOrange,
+                    font: .systemFont(ofSize: 11)
+                )
+                attachmentBox.addArrangedSubview(emptyHint)
+                emptyHint.widthAnchor.constraint(equalTo: attachmentBox.widthAnchor).isActive = true
+            }
+
+            let textOnlyButton = AssistantPill.make(tr("只发附近文字")) { [weak self] in
+                self?.session.useRegionTextOnly()
+            }
+            textOnlyButton.isEnabled = hasText
+            let changeModelButton = AssistantPill.make(tr("换模型"), tint: Theme.textSecondary) { [weak self] in
+                self?.showModelMenu()
+            }
+            let flow = CenteredFlow()
+            flow.items = [textOnlyButton, changeModelButton]
+            flow.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+            attachmentBox.addArrangedSubview(flow)
+            flow.widthAnchor.constraint(equalTo: attachmentBox.widthAnchor).isActive = true
+        }
     }
 
     private func renderSendLine() {
@@ -734,10 +909,36 @@ final class AssistantPanel: NSView {
         }
         add(tr("书库：书名、作者和进度"), session.usesLibrary) { session.usesLibrary = $0 }
         add(tr("我的笔记"), session.usesNotes) { session.usesNotes = $0 }
+        menu.addItem(.separator())
+        let capture = LibraryMenuItem(tr("框选页面区域…")) { [weak self] in
+            self?.dropTrigger("@")
+            self?.onCaptureRegion?()
+        }
+        capture.isEnabled = !session.inLibrary
+        menu.addItem(capture)
         return menu
     }
 
     @objc private func showContextMenu() { pop(contextMenu(), from: plusButton) }
+
+    @objc private func captureRegion() {
+        onCaptureRegion?()
+    }
+
+    @objc private func removePendingRegion() {
+        session.clearPendingRegion()
+    }
+
+    func prepareForCapturedRegion() {
+        show(page: .talk)
+        if input.string.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            input.string = tr("请解释框选的公式或图表")
+            input.didChangeText()
+            fitInput()
+            renderSendLine()
+        }
+        focus()
+    }
 
     /// `/`: things to ask for without typing them out.
     func commandMenu() -> NSMenu {

@@ -1215,5 +1215,25 @@ extension LanguageTable {
         繁 \n\n可以隨時在「DD Reader › 連網功能」裡關掉。
         en \n\nYou can turn this off at any time in DD Reader › Online Features.
         ja \n\nいつでも「DD Reader › オンライン機能」でオフにできます。
+
+        框选公式或图表提问
+        繁 框選公式或圖表提問
+        en Ask About Area…
+        ja 数式や図を囲んで質問
+
+        在页面上拖出一个框来提问，按 Esc 取消
+        繁 在頁面上拖出一個框來提問，按 Esc 取消
+        en Drag a box on the page to ask about it, or press Esc to cancel
+        ja ページ上でドラッグして範囲を囲みます（Escでキャンセル）
+
+        请在页面上拖选区域
+        繁 請在頁面上拖選區域
+        en Drag inside a page to select an area
+        ja ページの中で範囲をドラッグしてください
+
+        框选区域太小，请重新框选
+        繁 框選區域太小，請重新框選
+        en The selected area is too small. Drag a larger box.
+        ja 囲んだ範囲が小さすぎます。もう一度選び直してください
         """#
 }

@@ -371,4 +371,38 @@ final class ReferenceDrawing: @unchecked Sendable {
             return context.makeImage().map { ReferencePicture(image: $0, size: size) }
         }
     }
+
+    func regionPicture(ofPage index: Int, rect: CGRect, maxLongEdge: Int = 1600) async -> ReferencePicture? {
+        await work { document in
+            guard let page = document.page(at: index + 1), maxLongEdge > 0 else { return nil }
+            let crop = page.getBoxRect(.cropBox)
+            let target = rect.intersection(crop)
+            guard !target.isNull, target.width > 0, target.height > 0 else { return nil }
+            let sideways = page.rotationAngle % 180 != 0
+            let rotatedSize = sideways ? CGSize(width: crop.height, height: crop.width) : crop.size
+            let t = page.getDrawingTransform(.cropBox, rect: CGRect(origin: .zero, size: rotatedSize),
+                                           rotate: 0, preserveAspectRatio: true)
+            let displayRect = target.applying(t)
+            guard displayRect.width > 0, displayRect.height > 0 else { return nil }
+            let pixelScale = min(3.0, CGFloat(maxLongEdge) / max(1, max(displayRect.width, displayRect.height)))
+            let width = min(maxLongEdge, max(1, Int((displayRect.width * pixelScale).rounded())))
+            let height = min(maxLongEdge, max(1, Int((displayRect.height * pixelScale).rounded())))
+            guard let context = CGContext(
+                data: nil, width: width, height: height, bitsPerComponent: 8, bytesPerRow: 0,
+                space: CGColorSpace(name: CGColorSpace.sRGB) ?? CGColorSpaceCreateDeviceRGB(),
+                bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue
+            ) else { return nil }
+            context.setFillColor(gray: 1, alpha: 1)
+            context.fill(CGRect(x: 0, y: 0, width: width, height: height))
+            context.interpolationQuality = .high
+            context.saveGState()
+            context.scaleBy(x: CGFloat(width) / displayRect.width, y: CGFloat(height) / displayRect.height)
+            context.translateBy(x: -displayRect.minX, y: -displayRect.minY)
+            context.concatenate(t)
+            context.clip(to: crop)
+            context.drawPDFPage(page)
+            context.restoreGState()
+            return context.makeImage().map { ReferencePicture(image: $0, size: displayRect.size) }
+        }
+    }
 }

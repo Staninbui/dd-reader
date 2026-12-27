@@ -7,6 +7,7 @@ final class ReadingWorkspace: NSView {
     static let sidebarHeaderHeight: CGFloat = 38
 
     let reader: Reader
+    let regionOverlay = RegionSelectOverlay()
     let panel: PreviewBar
     let outline: OutlineSidebar
     let searchBar: SearchBar
@@ -78,6 +79,7 @@ final class ReadingWorkspace: NSView {
         notesSidebar = NotesSidebarView(reader: reader)
         super.init(frame: reader.view.frame)
         addSubview(reader.view)
+        addSubview(regionOverlay)
         addSubview(outlineBackdrop)
         addSubview(rightBackdrop)
         addSubview(outline)
@@ -480,6 +482,7 @@ final class ReadingWorkspace: NSView {
                 returnPosition = (before, clip.bounds, bounds.size, view.scaleFactor)
             }
         }
+        regionOverlay.frame = frame
         outlineBackdrop.frame = outline.frame
         outlineBackdrop.isHidden = outline.isHidden
         outlineDivider.isHidden = outline.isHidden || stacked

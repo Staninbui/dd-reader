@@ -208,6 +208,9 @@ final class Application: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         translationLanguageMenu.install(in: lookup)
         let assistantMenu = submenu(tr("DD助手"))
         assistantMenu.addItem(withTitle: tr("显示或隐藏DD助手"), action: #selector(toggleAssistant), keyEquivalent: "j").target = self
+        let captureRegion = assistantMenu.addItem(withTitle: tr("框选公式或图表提问"), action: #selector(ReadingWindow.toggleRegionSelect), keyEquivalent: "j")
+        captureRegion.keyEquivalentModifierMask = [.command, .option]
+        captureRegion.target = window
         assistantMenu.addItem(withTitle: tr("新对话"), action: #selector(newAssistantChat), keyEquivalent: "").target = self
         assistantMenu.addItem(.separator())
         assistantMenu.addItem(withTitle: tr("关于你的记忆…"), action: #selector(openMemoryWindow), keyEquivalent: "").target = self
@@ -582,6 +585,13 @@ final class Application: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         panel.onAskConsent = { OnlineConsent.ask(.ai) }
         panel.onOpenMemory = { [weak self] in self?.openMemoryWindow() }
         panel.onReveal = { [weak self] action in self?.assistantBridge.reveal(action) }
+        panel.onCaptureRegion = { [weak self] in self?.window.toggleRegionSelect() }
+        window.onRegionCaptured = { [weak self] pending in
+            guard let self else { return }
+            self.assistantSession.attachRegion(pending)
+            self.showAssistant()
+            self.assistantPanel.prepareForCapturedRegion()
+        }
         panel.onLeave = { [weak self] in
             guard let self else { return }
             self.window.makeFirstResponder(self.window.showsLibrary ? nil : self.reader.view)
@@ -692,6 +702,7 @@ final class Application: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
     }
 
     @objc private func newAssistantChat() {
+        window.cancelRegionSelect(restoreCursorAndFocus: false)
         assistantSession.startNew()
         showAssistant()
     }
@@ -844,6 +855,7 @@ final class Application: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
 
     private func showLibrary() {
         guard !window.showsLibrary else { return }
+        window.cancelRegionSelect(restoreCursorAndFocus: false)
         window.suspendLookup()
         reader.finishFormEditing()
         workspace?.notesSidebar.flushPendingEdits()

@@ -88,4 +88,32 @@ final class PageReading {
         let index = min(letter.range.length - 1, max(0, Int(share * CGFloat(letter.range.length))))
         return reading.place(of: letter.range.location + index)
     }
+
+    /// OCR text whose boxes intersect `rect`, ordered as it reads and cleaned of artificial spaces.
+    func text(intersecting rect: CGRect) -> String {
+        let raw = reading.raw as NSString
+        let pieces: [(text: String, box: CGRect)] = letters.compactMap { letter in
+            guard letter.box.intersects(rect),
+                  letter.range.location >= 0, NSMaxRange(letter.range) <= raw.length else { return nil }
+            let word = raw.substring(with: letter.range)
+            guard !word.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return nil }
+            return (word, letter.box)
+        }
+        guard !pieces.isEmpty else { return "" }
+        let boxes = pieces.map(\.box)
+        let rows = ReadingOrder.lines(boxes) { a, b in
+            ReadingOrder.reach(from: pieces[a].text.utf16.last, to: pieces[b].text.utf16.first)
+        }
+        let rowBoxes = rows.map { row in row.reduce(CGRect.null) { $0.union(boxes[$1]) } }
+        let blocks = ReadingOrder.blocks(rowBoxes)
+        var ordered: [(text: String, box: CGRect)] = []
+        for block in blocks {
+            for rowIndex in block {
+                for pieceIndex in rows[rowIndex] {
+                    ordered.append(pieces[pieceIndex])
+                }
+            }
+        }
+        return ordered.isEmpty ? "" : ReadingOrder.text(of: ordered)
+    }
 }

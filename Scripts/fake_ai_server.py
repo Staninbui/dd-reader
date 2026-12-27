@@ -10,6 +10,8 @@ sealed thought along with a tool call and refuse the next request unless it come
 It answers by keywords in the question: 搜, 笔记, 高亮, 改, 删, 导出, 慢, and in the library 读, 找. `--no-tools` refuses
 requests with tools, like a small model that has none.
 """
+import base64
+import binascii
 import json
 import re
 import sys
@@ -17,9 +19,26 @@ import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 NO_TOOLS = "--no-tools" in sys.argv
+NO_VISION = "--no-vision" in sys.argv
 PORT = int(sys.argv[sys.argv.index("--port") + 1]) if "--port" in sys.argv else 11999
-MODELS = [] if "--empty" in sys.argv else ["fake", "fake-small", "far-away:cloud"]
+MODELS = [] if "--empty" in sys.argv else ["fake", "fake-text", "fake-small", "far-away:cloud"]
 SEAL = "sealed-thought"
+
+
+def decode_base64_bytes(b64):
+    need(isinstance(b64, str) and len(b64) > 0, "empty image data")
+    try:
+        raw = base64.b64decode(b64, validate=True)
+    except (binascii.Error, ValueError):
+        raise Broken("invalid base64 image")
+    need(len(raw) > 0, "empty image bytes")
+    return len(raw)
+
+
+def decode_data_uri(uri):
+    need(isinstance(uri, str) and uri.startswith("data:image/") and ";base64," in uri, "invalid image_url data URI")
+    _, b64 = uri.split(";base64,", 1)
+    return decode_base64_bytes(b64)
 
 
 def plan(messages):
@@ -74,6 +93,10 @@ def plan(messages):
             found = re.search(r'<page n="(\d+)">', results[0])
             return (f"找到了，在这里 [[p{found.group(1)}]]。" if found else "书里没有找到。"), None
         return "", ("search_book", {"query": question.split("搜")[-1].strip(" ：:")})
+    images = asked.get("images") or []
+    if images:
+        kb = max(1, round(sum(images) / 1024))
+        return f"我看到了你框选的图（共 {len(images)} 张，{kb} KB）[[p{number}]]。", None
     return (f"**先说结论：** 这一页在讲它的开头。\n- 原文是“{quote}” [[p{number}]]\n- 这一句是编的“this sentence is nowhere in the book” [[p{number}]]\n\n"
             "网址只显示文字：https://example.com"), None
 
@@ -87,12 +110,33 @@ def need(condition, problem):
         raise Broken(problem)
 
 
+def from_chat(body):
+    messages = []
+    for message in body["messages"]:
+        content = message["content"]
+        if isinstance(content, str) or content is None:
+            messages.append({"role": message["role"], "content": content or "", "images": []})
+            continue
+        need(isinstance(content, list) and len(content) > 0, "empty content")
+        texts = []
+        images = []
+        for part in content:
+            kind = part.get("type")
+            if kind == "text":
+                texts.append(part.get("text", ""))
+            elif kind == "image_url":
+                url = (part.get("image_url") or {}).get("url")
+                images.append(decode_data_uri(url))
+        messages.append({"role": message["role"], "content": "\n".join(texts), "images": images})
+    return messages
+
+
 def from_responses(body):
     """OpenAI's Responses request as plain chat messages."""
     need(body.get("store") is False, "store must be off")
     need("temperature" not in body and "messages" not in body, "a field of the older address")
     need(all("function" not in tool and tool["name"] for tool in body.get("tools", [])), "tools are flat here")
-    messages = [{"role": "system", "content": body.get("instructions", "")}]
+    messages = [{"role": "system", "content": body.get("instructions", ""), "images": []}]
     sealed = False
     for item in body["input"]:
         kind = item.get("type", "message")
@@ -100,11 +144,24 @@ def from_responses(body):
             sealed = item.get("encrypted_content") == SEAL
         elif kind == "function_call":
             need(sealed, "the thought before a call is missing")
-            messages.append({"role": "assistant", "content": ""})
+            messages.append({"role": "assistant", "content": "", "images": []})
         elif kind == "function_call_output":
-            messages.append({"role": "tool", "content": item["output"]})
+            messages.append({"role": "tool", "content": item["output"], "images": []})
         else:
-            messages.append({"role": item["role"], "content": item["content"]})
+            content = item["content"]
+            if isinstance(content, str):
+                messages.append({"role": item["role"], "content": content, "images": []})
+            else:
+                need(isinstance(content, list) and len(content) > 0, "empty content")
+                texts = []
+                images = []
+                for part in content:
+                    pk = part.get("type")
+                    if pk == "input_text":
+                        texts.append(part.get("text", ""))
+                    elif pk == "input_image":
+                        images.append(decode_data_uri(part.get("image_url")))
+                messages.append({"role": item["role"], "content": "\n".join(texts), "images": images})
     return messages
 
 
@@ -115,19 +172,31 @@ def from_messages(body):
     need(all(message["role"] in ("user", "assistant") for message in body["messages"]), "system goes on top")
     need(body["messages"][0]["role"] == "user", "the reader speaks first")
     need(all("input_schema" in tool for tool in body.get("tools", [])), "tools need input_schema")
-    messages = [{"role": "system", "content": body.get("system", "")}]
+    messages = [{"role": "system", "content": body.get("system", ""), "images": []}]
     for message in body["messages"]:
         content = message["content"]
         need(content, "empty content")
         if isinstance(content, str):
-            messages.append({"role": message["role"], "content": content})
+            messages.append({"role": message["role"], "content": content, "images": []})
             continue
         if message["role"] == "assistant":
             need(content[0]["type"] == "thinking" and content[0]["signature"] == SEAL, "the thought before a call is missing")
-            messages.append({"role": "assistant", "content": ""})
+            messages.append({"role": "assistant", "content": "", "images": []})
+            continue
+        texts = []
+        images = []
         for block in content:
-            if block["type"] == "tool_result":
-                messages.append({"role": "tool", "content": block["content"]})
+            bk = block.get("type")
+            if bk == "tool_result":
+                messages.append({"role": "tool", "content": block["content"], "images": []})
+            elif bk == "text":
+                texts.append(block.get("text", ""))
+            elif bk == "image":
+                source = block.get("source") or {}
+                need(source.get("type") == "base64" and bool(source.get("media_type")), "invalid image block")
+                images.append(decode_base64_bytes(source.get("data")))
+        if texts or images:
+            messages.append({"role": message["role"], "content": "\n".join(texts), "images": images})
     return messages
 
 
@@ -196,14 +265,22 @@ class Handler(BaseHTTPRequestHandler):
 
     def do_POST(self):
         body = json.loads(self.rfile.read(int(self.headers.get("Content-Length", 0))))
+        if self.path.rstrip("/") == "/api/show":
+            name = body.get("name", "")
+            caps = ["completion", "tools"] if (NO_VISION or name == "fake-text") else ["completion", "vision", "tools"]
+            self.reply(200, {"capabilities": caps})
+            return
         if NO_TOOLS and body.get("tools"):
             self.reply(400, {"error": {"message": "does not support tools"}})
             return
         try:
-            messages = {"/responses": from_responses, "/messages": from_messages}.get(self.way(), lambda b: b["messages"])(body)
+            messages = {"/responses": from_responses, "/messages": from_messages}.get(self.way(), from_chat)(body)
         except Broken as problem:
             print("refused:", problem)
             self.reply(400, {"error": {"message": str(problem)}})
+            return
+        if any(m.get("images") for m in messages) and (NO_VISION or body.get("model") == "fake-text"):
+            self.reply(400, {"error": {"message": "model does not support images"}})
             return
         text, call = plan(messages)
         if call and not body.get("tools"):
@@ -261,5 +338,6 @@ class Handler(BaseHTTPRequestHandler):
 
 
 if __name__ == "__main__":
-    print(f"http://127.0.0.1:{PORT}/v1  models: {MODELS}" + ("  (no tools)" if NO_TOOLS else ""))
+    flags = ("  (no tools)" if NO_TOOLS else "") + ("  (no vision)" if NO_VISION else "")
+    print(f"http://127.0.0.1:{PORT}/v1  models: {MODELS}{flags}")
     ThreadingHTTPServer(("127.0.0.1", PORT), Handler).serve_forever()

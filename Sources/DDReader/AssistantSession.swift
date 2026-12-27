@@ -1,4 +1,18 @@
-import Foundation
+import AppKit
+
+/// A captured page region waiting in the composer before being sent.
+struct AssistantPendingRegion: Equatable, Sendable {
+    let id: UUID
+    let page: Int
+    let rect: CodableRect
+    let imageData: Data
+    let mediaType: String
+    let pixelWidth: Int
+    let pixelHeight: Int
+    var nearbyText: String
+    var recognized: Bool
+    var includeImage: Bool
+}
 
 /// What the assistant needs from the app. The panel works through this, so the whole
 /// conversation can be tested without a window.
@@ -129,6 +143,7 @@ final class AssistantSession {
     private var index: (fingerprint: String, revision: Int, index: AssistantIndex)?
     /// Services and models that turned a request with tools down.
     private var withoutTools: Set<String> = []
+    private(set) var pendingRegion: AssistantPendingRegion?
 
     /// What the reader lets it see.
     var usesPage = true { didSet { changed() } }
@@ -220,11 +235,97 @@ final class AssistantSession {
         if AssistantCommand.parse(text) != nil { return tr("由 DD Reader 直接记下，不发送给模型") }
         guard let endpoint = models.endpoint else { return "" }
         let page = usesPage ? host?.book?.currentPage : nil
+        let regionPreview = pendingRegion.map {
+            AssistantPrompt.RegionSendPreview(
+                page: $0.page,
+                pixelWidth: $0.pixelWidth,
+                pixelHeight: $0.pixelHeight,
+                nearbyTextCount: $0.nearbyText.trimmingCharacters(in: .whitespacesAndNewlines).count,
+                includeImage: $0.includeImage
+            )
+        }
         return AssistantPrompt.sendLine(page: page, pageText: page.flatMap { host?.pageText($0) } ?? "",
                                         library: usesLibrary ? libraryOverview() : nil,
                                         selection: activeSelection?.rawQuote, history: messages,
                                         memories: memory.pick(for: text, budget: .assistant).map(\.text),
-                                        endpoint: endpoint)
+                                        endpoint: endpoint, region: regionPreview)
+    }
+
+    // MARK: Region capture
+
+    var pendingRegionVisionCapability: VisionCapability {
+        models.visionCapability(for: models.baseURL, model: models.model)
+    }
+
+    func attachRegion(_ region: AssistantPendingRegion) {
+        pendingRegion = region
+        let base = models.baseURL
+        let model = models.model
+        Task { [weak self] in
+            await self?.models.probeVisionIfNeeded(for: base, model: model)
+        }
+        changed()
+    }
+
+    func clearPendingRegion() {
+        guard pendingRegion != nil else { return }
+        pendingRegion = nil
+        changed()
+    }
+
+    func useRegionTextOnly() {
+        guard let region = pendingRegion,
+              !region.nearbyText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return }
+        pendingRegion?.includeImage = false
+        changed()
+    }
+
+    func regionImage(for region: AssistantRegionAttachment) -> NSImage? {
+        let fp = place ?? host?.book?.fingerprint ?? AssistantPlace.library
+        guard let payload = store.imagePayload(for: region, fingerprint: fp) else { return nil }
+        return NSImage(data: payload.data)
+    }
+
+    func retryRegionTextOnly(messageID: UUID) {
+        guard !busy, let host,
+              let message = messages.first(where: { $0.id == messageID }),
+              let retry = message.fallbackRegionRetry else { return }
+        guard availability == .ready, let endpoint = models.endpoint, let model = models.model else {
+            changed()
+            return
+        }
+        let region: AssistantRegionAttachment? = retry.region.map {
+            AssistantRegionAttachment(id: UUID(), page: $0.page, rect: $0.rect, fileName: nil,
+                                      pixelWidth: $0.pixelWidth, pixelHeight: $0.pixelHeight,
+                                      nearbyText: $0.nearbyText, recognized: $0.recognized)
+        }
+        let key: String?
+        if AIEndpoint.isLocal(endpoint) {
+            key = nil
+        } else {
+            do {
+                key = try keys.loadKey(account: AIEndpoint.keyAccount(for: endpoint))
+            } catch {
+                fail(AssistantMessage(.user, retry.question, source: retry.source, region: region), AIError.keychain.message)
+                return
+            }
+            guard let loaded = key, !loaded.isEmpty else {
+                models.forgetWhatIsKnownAboutKeys()
+                changed()
+                return
+            }
+        }
+        let earlier = messages
+        let picked = memory.pick(for: retry.question, budget: .assistant).map(\.text)
+        append(AssistantMessage(.user, retry.question, source: retry.source, region: region))
+        busy = true
+        draft = ""
+        activity = tr("正在想…")
+        changed()
+        let ask = Ask(text: retry.question, book: host.book, selection: retry.source, earlier: earlier,
+                      memories: picked, endpoint: endpoint, model: model, key: key,
+                      region: region, newImage: nil, omitsHistoryImages: retry.omitsHistoryImages)
+        pending = Task { [weak self] in await self?.answer(ask) }
     }
 
     // MARK: Conversations
@@ -236,6 +337,7 @@ final class AssistantSession {
             changed()
             return
         }
+        pendingRegion = nil
         stop()
         persist()
         place = next
@@ -328,6 +430,7 @@ final class AssistantSession {
     }
 
     func startNew() {
+        pendingRegion = nil
         stop()
         conversations.removeAll { $0.messages.isEmpty }
         currentID = nil
@@ -427,8 +530,12 @@ final class AssistantSession {
             changed()
             return false
         }
+        if let pending = pendingRegion, pending.includeImage,
+           models.visionCapability(for: models.baseURL, model: model) == .unsupported {
+            changed()
+            return false
+        }
         let selected = activeSelection
-        let question = AssistantMessage(.user, text, source: selected)
         let key: String?
         if AIEndpoint.isLocal(endpoint) {
             key = nil
@@ -436,7 +543,13 @@ final class AssistantSession {
             do {
                 key = try keys.loadKey(account: AIEndpoint.keyAccount(for: endpoint))
             } catch {
-                fail(question, AIError.keychain.message)
+                let previewRegion = pendingRegion.map {
+                    AssistantRegionAttachment(id: $0.id, page: $0.page, rect: $0.rect, fileName: nil,
+                                              pixelWidth: $0.pixelWidth, pixelHeight: $0.pixelHeight,
+                                              nearbyText: $0.nearbyText, recognized: $0.recognized ? true : nil)
+                }
+                pendingRegion = nil
+                fail(AssistantMessage(.user, text, source: selected, region: previewRegion), AIError.keychain.message)
                 return true
             }
             guard let key, !key.isEmpty else {
@@ -446,6 +559,29 @@ final class AssistantSession {
                 return false
             }
         }
+        var attachment: AssistantRegionAttachment?
+        var newImage: AssistantImagePayload?
+        if let pending = pendingRegion {
+            let fp = place ?? book?.fingerprint ?? AssistantPlace.library
+            let fileName = pending.includeImage
+                ? store.saveImage(pending.imageData, id: pending.id, mediaType: pending.mediaType, for: fp)
+                : nil
+            if pending.includeImage {
+                newImage = AssistantImagePayload(data: pending.imageData, mediaType: pending.mediaType)
+            }
+            attachment = AssistantRegionAttachment(
+                id: pending.id,
+                page: pending.page,
+                rect: pending.rect,
+                fileName: fileName,
+                pixelWidth: pending.pixelWidth,
+                pixelHeight: pending.pixelHeight,
+                nearbyText: pending.nearbyText,
+                recognized: pending.recognized ? true : nil
+            )
+            pendingRegion = nil
+        }
+        let question = AssistantMessage(.user, text, source: selected, region: attachment)
         let earlier = messages
         let picked = memory.pick(for: text, budget: .assistant).map(\.text)
         append(question)
@@ -454,7 +590,8 @@ final class AssistantSession {
         activity = tr("正在想…")
         changed()
         let ask = Ask(text: text, book: book, selection: selected, earlier: earlier, memories: picked,
-                      endpoint: endpoint, model: model, key: key)
+                      endpoint: endpoint, model: model, key: key,
+                      region: attachment, newImage: newImage, omitsHistoryImages: false)
         pending = Task { [weak self] in await self?.answer(ask) }
         return true
     }
@@ -497,6 +634,9 @@ final class AssistantSession {
         let endpoint: URL
         let model: String
         let key: String?
+        var region: AssistantRegionAttachment? = nil
+        var newImage: AssistantImagePayload? = nil
+        var omitsHistoryImages: Bool = false
     }
 
     /// What a reply has gathered so far.
@@ -509,6 +649,8 @@ final class AssistantSession {
         var recognized = false
         /// Scanned pages without text when the last search of the book found nothing.
         var unread = 0
+        var sentImages = false
+        var sentHistoryImages = false
     }
     private var working = Working()
 
@@ -535,9 +677,29 @@ final class AssistantSession {
         } catch {
             guard !Task.isCancelled else { return }
             reply.text = draft
-            // The connection was dropped without the reader stopping it.
-            let dropped = tr("没答完就断开了，可以再问一次。")
-            reply.problem = error is CancellationError ? dropped : (error as? AIError)?.message ?? AIError.malformed.message
+            if let aiError = error as? AIError, aiError == .badRequest, working.sentImages {
+                let endpointString = ask.endpoint.absoluteString
+                if models.visionCapability(for: endpointString, model: ask.model) == .unknown {
+                    models.markVisionUnsupported(for: endpointString, model: ask.model)
+                }
+                if ask.newImage != nil {
+                    reply.problem = tr("这个模型拒绝了图片，可能不支持看图。可以改用只发附近文字，或换一个能看图的模型。")
+                    reply.fallbackRegionRetry = AssistantRegionRetry(
+                        question: ask.text, region: ask.region, source: ask.selection, omitsHistoryImages: true
+                    )
+                } else if working.sentHistoryImages {
+                    reply.problem = tr("当前模型拒绝了历史消息里的图片，可改用只发文字重问。")
+                    reply.fallbackRegionRetry = AssistantRegionRetry(
+                        question: ask.text, region: ask.region, source: ask.selection, omitsHistoryImages: true
+                    )
+                } else {
+                    reply.problem = aiError.message
+                }
+            } else {
+                // The connection was dropped without the reader stopping it.
+                let dropped = tr("没答完就断开了，可以再问一次。")
+                reply.problem = error is CancellationError ? dropped : (error as? AIError)?.message ?? AIError.malformed.message
+            }
         }
         // Stopped, or another book was opened: `stop` has already closed this reply.
         guard !Task.isCancelled, busy else { return }
@@ -561,18 +723,40 @@ final class AssistantSession {
         let sight = AssistantSight(inBook: ask.book != nil, pages: usesBook, notes: usesNotes, library: usesLibrary,
                                    selection: ask.selection != nil, writes: !readOnly)
         let offered = useTools ? AssistantTool.offered(sight) : []
-        var turns = [AssistantTurn(role: .system, content: AssistantPrompt.system(tools: useTools, book: ask.book, sight: sight))]
-        turns += AssistantPrompt.history(ask.earlier)
+        let fp = place ?? ask.book?.fingerprint ?? AssistantPlace.library
+        let allowHistoryImages = !ask.omitsHistoryImages
+            && models.visionCapability(for: ask.endpoint.absoluteString, model: ask.model) != .unsupported
+        let historyTurns = AssistantPrompt.history(ask.earlier, allowImages: allowHistoryImages, maxImageTurns: 2) { [store] region in
+            store.imagePayload(for: region, fingerprint: fp)
+        }
+        let currentImages = ask.newImage.map { [$0] } ?? []
+        let hasHistoryImages = historyTurns.contains { !$0.images.isEmpty }
+        let hasImages = hasHistoryImages || !currentImages.isEmpty
+        working.sentHistoryImages = hasHistoryImages
+        working.sentImages = hasImages
+
+        var turns = [AssistantTurn(role: .system, content: AssistantPrompt.system(tools: useTools, book: ask.book, sight: sight, hasImages: hasImages))]
+        turns += historyTurns
         var memories = ask.memories
         if !memory.paused, ask.book != nil, Self.asksAboutProgress(ask.text) { memories += host.progressLines() }
         let scannedPage = usesPage && ask.book.map { isScan($0.currentPage) } == true
         let scannedSelection = ask.selection?.isRecognized == true
         if scannedSelection { working.recognized = true }
+        let regionPrompt: AssistantPrompt.RegionQuestion? = ask.region.map {
+            if $0.recognized == true { working.recognized = true }
+            return AssistantPrompt.RegionQuestion(
+                page: $0.page,
+                nearbyText: $0.nearbyText,
+                recognized: $0.recognized == true,
+                hasImage: ask.newImage != nil
+            )
+        }
         var question = AssistantPrompt.question(ask.text, book: ask.book,
                                                 pageText: usesPage ? ask.book.map { host.pageText($0.currentPage) } : nil,
                                                 selection: ask.selection?.rawQuote,
                                                 library: usesLibrary ? libraryOverview() : nil, memories: memories,
-                                                scannedPage: scannedPage, scannedSelection: scannedSelection)
+                                                scannedPage: scannedPage, scannedSelection: scannedSelection,
+                                                region: regionPrompt)
         if !useTools, usesLibrary {
             let found = findBooks(ask.text, limit: 5)
             if !found.isEmpty { question = found.map { AssistantPrompt.item($0.book, $0.snippet) }.joined(separator: "\n") + "\n" + question }
@@ -590,7 +774,7 @@ final class AssistantSession {
                 question = pieces(found) + "\n" + question
             }
         }
-        turns.append(AssistantTurn(role: .user, content: question))
+        turns.append(AssistantTurn(role: .user, content: question, images: currentImages))
 
         var last = ""
         var retried = false, sentToSearch = false

@@ -44,6 +44,7 @@ final class Reader: NSObject {
     /// Set while the open file is one that asked for a password.
     private(set) var protection: PDFProtection?
     var fitsWidth = false
+    var regionSelectActive = false
     let history: ReadingHistory?
     let notes: NoteStore?
     private(set) var currentURL: URL?
@@ -143,6 +144,8 @@ final class Reader: NSObject {
         }
 
         (view.window as? ReadingWindow)?.cancelLookup()
+        (view.window as? ReadingWindow)?.cancelRegionSelect(restoreCursorAndFocus: false)
+        regionSelectActive = false
         self.protection = protection
         scans.reset(to: PDFProtection.document(at: url, protection))
         formSession = formDelegate.map {

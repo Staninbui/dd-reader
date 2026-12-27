@@ -17,7 +17,17 @@ final class ReadingWindow: NSWindow {
     weak var library: LibraryView?
     /// Puts the companion's answer away. False when none is up.
     var closeAnswer: (() -> Bool)?
+    /// Called after a region drag finishes and produces an image + nearby text.
+    var onRegionCaptured: ((AssistantPendingRegion) -> Void)?
     var showsLibrary: Bool { library?.isHidden == false }
+
+    private struct RegionDrag {
+        let startView: CGPoint
+        let page: PDFPage
+        let pageIndex: Int
+    }
+    private var regionDrag: RegionDrag?
+    private var regionCaptureTask: Task<Void, Never>?
 
     private enum Lookup {
         case idle
@@ -90,12 +100,49 @@ final class ReadingWindow: NSWindow {
     /// progress, but a finished selection and its preview stay, so the reader
     /// comes back to the line they were on. Esc still clears them.
     @objc func suspendLookup() {
+        if reader?.regionSelectActive == true {
+            cancelRegionSelect(restoreCursorAndFocus: false)
+        }
         if lookup.active {
             cancelLookup()
         } else if case .cancelled = lookup {
             // Keep swallowing the rest of an already interrupted mouse sequence.
         } else {
             finish()
+        }
+    }
+
+    @objc func toggleRegionSelect() {
+        if reader?.regionSelectActive == true {
+            cancelRegionSelect()
+            return
+        }
+        guard !showsLibrary, let reader, let document = reader.view.document, document.pageCount > 0 else { return }
+        reader.finishFormEditing()
+        if lookup.active { finish(.cancelled) } else { finish() }
+        cancelHover()
+        regionDrag = nil
+        reader.regionSelectActive = true
+        workspace?.regionOverlay.isActive = true
+        workspace?.regionOverlay.frame = reader.view.frame
+        reader.view.showNotice(tr("在页面上拖出一个框来提问，按 Esc 取消"))
+        invalidateCursorRects(for: reader.view)
+        if let overlay = workspace?.regionOverlay { invalidateCursorRects(for: overlay) }
+        NSCursor.crosshair.set()
+    }
+
+    func cancelRegionSelect(restoreCursorAndFocus: Bool = true) {
+        regionDrag = nil
+        regionCaptureTask?.cancel()
+        regionCaptureTask = nil
+        reader?.regionSelectActive = false
+        workspace?.regionOverlay.isActive = false
+        if restoreCursorAndFocus {
+            NSCursor.arrow.set()
+            if let view = reader?.view {
+                invalidateCursorRects(for: view)
+                makeFirstResponder(view)
+            }
         }
     }
 
@@ -370,6 +417,9 @@ final class ReadingWindow: NSWindow {
     }
 
     override func validateMenuItem(_ menuItem: NSMenuItem) -> Bool {
+        if menuItem.action == #selector(toggleRegionSelect) {
+            return !showsLibrary && reader?.view.document != nil
+        }
         // These commands work on the page, which the library covers.
         if showsLibrary, menuItem.target === self { return menuItem.action == #selector(openSearch) }
         if menuItem.action == #selector(addStickyNote) || menuItem.action == #selector(addTextBox) {
@@ -431,6 +481,7 @@ final class ReadingWindow: NSWindow {
 
     override func sendEvent(_ event: NSEvent) {
         if showsLibrary {
+            if reader?.regionSelectActive == true { cancelRegionSelect(restoreCursorAndFocus: false) }
             if event.type == .keyDown, event.keyCode == 53, !(firstResponder is NSTextView), closeAnswer?() == true { return }
             super.sendEvent(event)
             return
@@ -444,6 +495,14 @@ final class ReadingWindow: NSWindow {
                 } else {
                     workspace?.panel.noteComposer.collapse()
                 }
+                return
+            }
+            if let editor = firstResponder as? NSTextView, editor.hasMarkedText() {
+                super.sendEvent(event)
+                return
+            }
+            if reader?.regionSelectActive == true {
+                cancelRegionSelect()
                 return
             }
             if lookup.active || workspace?.panel.editingQuery == true {
@@ -478,6 +537,109 @@ final class ReadingWindow: NSWindow {
            !(firstResponder is NSTextView), (firstResponder as? NSView)?.isDescendant(of: reader.view) == true {
             reader.editFormField(after: reader.lastFormField, backwards: event.modifierFlags.contains(.shift))
             return
+        }
+        if reader?.regionSelectActive == true, let reader {
+            switch event.type {
+            case .scrollWheel:
+                cancelRegionSelect(restoreCursorAndFocus: false)
+                super.sendEvent(event)
+                return
+            case .rightMouseDown:
+                cancelRegionSelect()
+                return
+            case .mouseMoved, .flagsChanged:
+                cancelHover()
+                return
+            case .leftMouseDown:
+                let view = reader.view
+                let point = view.convert(event.locationInWindow, from: nil)
+                let hit = contentView?.hitTest(event.locationInWindow)
+                if view.document != nil, view.bounds.contains(point),
+                   hit?.isDescendant(of: view) == true, !(hit is NSScroller) {
+                    if let page = view.page(for: point, nearest: false), let doc = view.document {
+                        let pageIndex = doc.index(for: page)
+                        guard pageIndex != NSNotFound else {
+                            cancelRegionSelect()
+                            return
+                        }
+                        regionDrag = RegionDrag(startView: point, page: page, pageIndex: pageIndex)
+                        workspace?.regionOverlay.marqueeRect = CGRect(origin: point, size: .zero)
+                    } else {
+                        cancelRegionSelect()
+                        reader.view.showNotice(tr("请在页面上拖选区域"))
+                    }
+                    return
+                } else {
+                    cancelRegionSelect(restoreCursorAndFocus: false)
+                    super.sendEvent(event)
+                    return
+                }
+            case .leftMouseDragged:
+                if let drag = regionDrag {
+                    let view = reader.view
+                    let currentView = view.convert(event.locationInWindow, from: nil)
+                    let startPDF = view.convert(drag.startView, to: drag.page)
+                    let currentPDF = view.convert(currentView, to: drag.page)
+                    let rawPDF = CGRect(
+                        x: min(startPDF.x, currentPDF.x),
+                        y: min(startPDF.y, currentPDF.y),
+                        width: abs(currentPDF.x - startPDF.x),
+                        height: abs(currentPDF.y - startPDF.y)
+                    )
+                    let clamped = rawPDF.intersection(drag.page.bounds(for: view.displayBox))
+                    let overlayRect: CGRect
+                    if !clamped.isNull && !clamped.isEmpty {
+                        overlayRect = view.convert(clamped, from: drag.page).intersection(view.bounds)
+                    } else {
+                        overlayRect = CGRect(
+                            x: min(drag.startView.x, currentView.x),
+                            y: min(drag.startView.y, currentView.y),
+                            width: abs(currentView.x - drag.startView.x),
+                            height: abs(currentView.y - drag.startView.y)
+                        ).intersection(view.bounds)
+                    }
+                    workspace?.regionOverlay.marqueeRect = overlayRect.isNull ? .zero : overlayRect
+                }
+                return
+            case .leftMouseUp:
+                guard let drag = regionDrag else {
+                    cancelRegionSelect()
+                    return
+                }
+                let view = reader.view
+                let endView = view.convert(event.locationInWindow, from: nil)
+                let startPDF = view.convert(drag.startView, to: drag.page)
+                let endPDF = view.convert(endView, to: drag.page)
+                let rawPDF = CGRect(
+                    x: min(startPDF.x, endPDF.x),
+                    y: min(startPDF.y, endPDF.y),
+                    width: abs(endPDF.x - startPDF.x),
+                    height: abs(endPDF.y - startPDF.y)
+                )
+                let crop = drag.page.bounds(for: view.displayBox)
+                let clampedPDF = rawPDF.intersection(crop)
+                let tinyView = abs(endView.x - drag.startView.x) < 12 && abs(endView.y - drag.startView.y) < 12
+                let tinyPDF = clampedPDF.isNull || clampedPDF.width < 8 || clampedPDF.height < 8
+                cancelRegionSelect()
+                if tinyView || tinyPDF {
+                    reader.view.showNotice(tr("框选区域太小，请重新框选"))
+                    return
+                }
+                let page = drag.page
+                let pageIndex = drag.pageIndex
+                let onCaptured = onRegionCaptured
+                regionCaptureTask = Task { @MainActor [weak self, weak reader] in
+                    guard let reader else { return }
+                    guard let pending = await RegionCapture.capture(
+                        reader: reader, page: page, pageIndex: pageIndex, pdfRect: clampedPDF
+                    ), !Task.isCancelled else { return }
+                    self?.regionCaptureTask = nil
+                    onCaptured?(pending)
+                }
+                return
+            default:
+                break
+            }
         }
         if event.type == .scrollWheel && lookup.active { cancelLookup() }
         if event.type == .mouseMoved || event.type == .flagsChanged { hover(event) }

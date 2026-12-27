@@ -147,6 +147,15 @@ enum AIEndpoint {
         return components.url
     }
 
+    static func ollamaShowURL(for chat: URL) -> URL? {
+        var components = URLComponents()
+        components.scheme = chat.scheme
+        components.host = chat.host
+        components.port = chat.port
+        components.path = "/api/show"
+        return components.url
+    }
+
     static func isLocal(host: String) -> Bool {
         ["localhost", "127.0.0.1", "::1", "[::1]"].contains(host.lowercased())
     }
@@ -530,6 +539,12 @@ struct OpenAICompatibleExplainer: AIExplaining {
 
 // MARK: - Model list and local servers
 
+enum VisionCapability: Equatable, Sendable {
+    case supported
+    case unsupported
+    case unknown
+}
+
 struct LocalServer: Equatable, Sendable {
     let name: String
     let baseURL: String
@@ -538,6 +553,11 @@ struct LocalServer: Equatable, Sendable {
 
 /// Lists the models a service offers, and finds model servers running on this Mac.
 struct AIModelCatalog: Sendable {
+    struct ModelInfo: Equatable, Sendable {
+        let name: String
+        let vision: VisionCapability
+    }
+
     private let transport: any AIHTTPTransport
 
     init(transport: any AIHTTPTransport = URLSessionAITransport(timeout: 10)) {
@@ -545,13 +565,52 @@ struct AIModelCatalog: Sendable {
     }
 
     private struct OpenAIList: Decodable {
-        struct Model: Decodable { let id: String }
+        struct Architecture: Decodable {
+            let input_modalities: [String]?
+            let modality: String?
+
+            var visionCapability: VisionCapability {
+                if let modalities = input_modalities {
+                    return modalities.contains { $0.lowercased() == "image" } ? .supported : .unsupported
+                }
+                if let modality = modality?.lowercased() {
+                    if modality.contains("image") { return .supported }
+                    if modality == "text->text" { return .unsupported }
+                }
+                return .unknown
+            }
+        }
+        struct Model: Decodable {
+            let id: String
+            let architecture: Architecture?
+        }
         let data: [Model]
     }
 
     private struct OllamaTags: Decodable {
         struct Model: Decodable { let name: String }
         let models: [Model]
+    }
+
+    private struct OllamaShow: Decodable {
+        struct Details: Decodable {
+            let families: [String]?
+        }
+        let capabilities: [String]?
+        let details: Details?
+        let model_info: [String: JSONAny]?
+    }
+
+    private struct JSONAny: Decodable {
+        init(from decoder: Decoder) throws {
+            let container = try decoder.singleValueContainer()
+            if container.decodeNil() { return }
+            if (try? container.decode(Bool.self)) != nil { return }
+            if (try? container.decode(Double.self)) != nil { return }
+            if (try? container.decode(String.self)) != nil { return }
+            if (try? container.decode([JSONAny].self)) != nil { return }
+            _ = try? container.decode([String: JSONAny].self)
+        }
     }
 
     /// Chat models only, sorted. Embedding models cannot explain anything.
@@ -562,15 +621,26 @@ struct AIModelCatalog: Sendable {
     }
 
     func models(base: String, key: String?) async throws -> [String] {
+        try await modelsWithCapabilities(base: base, key: key).map(\.name)
+    }
+
+    func modelsWithCapabilities(base: String, key: String?) async throws -> [ModelInfo] {
         let url = try AIEndpoint.modelsURL(from: base)
         let local = AIEndpoint.isLocal(url)
         do {
             let data = try await get(url, key: key, local: local, wire: AIWire(AIEndpoint.chatURL(from: base)))
             if let list = try? JSONDecoder().decode(OpenAIList.self, from: data) {
-                var names = list.data.map(\.id)
-                // Gemini writes `models/` in front of every name.
-                if AIWire.isGemini(url) { names = names.map { $0.hasPrefix("models/") ? String($0.dropFirst(7)) : $0 } }
-                return Self.chatModels(local ? names.filter(Self.runsHere) : names)
+                var byName: [String: VisionCapability] = [:]
+                for item in list.data {
+                    var name = item.id.trimmingCharacters(in: .whitespaces)
+                    // Gemini writes `models/` in front of every name.
+                    if AIWire.isGemini(url), name.hasPrefix("models/") { name = String(name.dropFirst(7)) }
+                    guard !name.isEmpty, !(local && !Self.runsHere(name)) else { continue }
+                    let cap = item.architecture?.visionCapability ?? .unknown
+                    if let existing = byName[name], existing != .unknown { continue }
+                    byName[name] = cap
+                }
+                return Self.chatModels(Array(byName.keys)).map { ModelInfo(name: $0, vision: byName[$0] ?? .unknown) }
             }
             if !local { throw AIError.malformed }
         } catch AIError.notFound where local {
@@ -579,7 +649,34 @@ struct AIModelCatalog: Sendable {
         guard let tags = AIEndpoint.ollamaTagsURL(for: url) else { throw AIError.malformed }
         let data = try await get(tags, key: nil, local: true)
         guard let reply = try? JSONDecoder().decode(OllamaTags.self, from: data) else { throw AIError.malformed }
-        return Self.chatModels(reply.models.map(\.name).filter(Self.runsHere))
+        let names = Self.chatModels(reply.models.map(\.name).filter(Self.runsHere))
+        return names.map { ModelInfo(name: $0, vision: .unknown) }
+    }
+
+    func ollamaVisionCapability(base: String, model: String) async -> VisionCapability? {
+        guard let chat = try? AIEndpoint.chatURL(from: base), AIEndpoint.isLocal(chat),
+              let showURL = AIEndpoint.ollamaShowURL(for: chat),
+              let body = try? JSONSerialization.data(withJSONObject: ["name": model]) else { return nil }
+        var request = URLRequest(url: showURL)
+        request.httpMethod = "POST"
+        request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        request.setValue("application/json", forHTTPHeaderField: "Accept")
+        request.setValue("DDReader", forHTTPHeaderField: "User-Agent")
+        request.httpBody = body
+        guard let (data, status) = try? await transport.send(request), status == 200,
+              let show = try? JSONDecoder().decode(OllamaShow.self, from: data) else { return nil }
+        if let caps = show.capabilities {
+            return caps.contains { $0.lowercased() == "vision" } ? .supported : .unsupported
+        }
+        let families = (show.details?.families ?? []).map { $0.lowercased() }
+        let infoKeys = (show.model_info?.keys.map { $0.lowercased() }) ?? []
+        guard !families.isEmpty || !infoKeys.isEmpty else { return nil }
+        let visionFamilies: Set<String> = ["clip", "mllama", "qwen2vl", "qwen25vl", "gemma3", "gemma4", "llama4"]
+        if families.contains(where: { visionFamilies.contains($0) })
+            || infoKeys.contains(where: { $0.contains("vision") || $0.contains("mmproj") }) {
+            return .supported
+        }
+        return .unsupported
     }
 
     /// Ollama can pass some models on to its own servers. Those are not models of this Mac, and

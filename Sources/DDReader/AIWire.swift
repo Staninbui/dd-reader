@@ -90,7 +90,17 @@ enum AIWire: CaseIterable, Equatable, Sendable {
     private static func chatBody(_ ask: Ask, endpoint: URL) -> [String: Any] {
         var body: [String: Any] = ["model": ask.model, "stream": ask.stream]
         body["messages"] = ask.turns.map { turn -> [String: Any] in
-            var message: [String: Any] = ["role": turn.role.rawValue, "content": turn.content]
+            let content: Any
+            if turn.role == .user, !turn.images.isEmpty {
+                var parts: [[String: Any]] = [["type": "text", "text": turn.content]]
+                parts += turn.images.map { image in
+                    ["type": "image_url", "image_url": ["url": image.dataURI] as [String: Any]] as [String: Any]
+                }
+                content = parts
+            } else {
+                content = turn.content
+            }
+            var message: [String: Any] = ["role": turn.role.rawValue, "content": content]
             if !turn.calls.isEmpty {
                 message["tool_calls"] = turn.calls.map { call -> [String: Any] in
                     var out: [String: Any] = ["id": call.id, "type": "function",
@@ -135,7 +145,15 @@ enum AIWire: CaseIterable, Equatable, Sendable {
             case .system:
                 rules.append(turn.content)
             case .user:
-                input.append(["role": "user", "content": turn.content])
+                if turn.images.isEmpty {
+                    input.append(["role": "user", "content": turn.content])
+                } else {
+                    var parts: [[String: Any]] = [["type": "input_text", "text": turn.content]]
+                    parts += turn.images.map { image in
+                        ["type": "input_image", "image_url": image.dataURI] as [String: Any]
+                    }
+                    input.append(["role": "user", "content": parts])
+                }
             case .assistant:
                 if let native = turn.native.flatMap(object) as? [[String: Any]] {
                     // Thinking that did not come sealed cannot be handed back when nothing is stored.
@@ -174,7 +192,22 @@ enum AIWire: CaseIterable, Equatable, Sendable {
             case .system:
                 rules.append(turn.content)
             case .user:
-                messages.append(("user", turn.content))
+                if turn.images.isEmpty {
+                    messages.append(("user", turn.content))
+                } else {
+                    var blocks: [[String: Any]] = turn.images.map { image in
+                        [
+                            "type": "image",
+                            "source": [
+                                "type": "base64",
+                                "media_type": image.mediaType,
+                                "data": image.base64
+                            ] as [String: Any]
+                        ]
+                    }
+                    blocks.append(["type": "text", "text": turn.content])
+                    messages.append(("user", blocks))
+                }
             case .assistant:
                 if let native = turn.native.flatMap(object) as? [[String: Any]], !native.isEmpty {
                     messages.append(("assistant", native))

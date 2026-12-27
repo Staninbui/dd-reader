@@ -196,6 +196,24 @@ struct AssistantAction: Codable, Equatable, Identifiable, Sendable {
 
 // MARK: - Conversation
 
+struct AssistantRegionAttachment: Codable, Equatable, Sendable {
+    let id: UUID
+    let page: Int
+    let rect: CodableRect
+    let fileName: String?
+    let pixelWidth: Int
+    let pixelHeight: Int
+    var nearbyText: String
+    var recognized: Bool?
+}
+
+struct AssistantRegionRetry: Codable, Equatable, Sendable {
+    let question: String
+    let region: AssistantRegionAttachment?
+    let source: SelectionSnapshot?
+    let omitsHistoryImages: Bool
+}
+
 struct AssistantMessage: Codable, Equatable, Identifiable, Sendable {
     enum Role: String, Codable, Sendable { case user, assistant }
 
@@ -205,6 +223,8 @@ struct AssistantMessage: Codable, Equatable, Identifiable, Sendable {
     let createdAt: Date
     /// The selection a question was about, or where a reply can be pinned as a note.
     var source: SelectionSnapshot?
+    var region: AssistantRegionAttachment?
+    var fallbackRegionRetry: AssistantRegionRetry?
     /// What it looked at for this reply, such as "读了第 4 页".
     var steps: [String] = []
     /// The things about the reader that went along with the question.
@@ -219,11 +239,12 @@ struct AssistantMessage: Codable, Equatable, Identifiable, Sendable {
     var problem: String?
     var stopped = false
 
-    init(_ role: Role, _ text: String, source: SelectionSnapshot? = nil, at date: Date = Date()) {
+    init(_ role: Role, _ text: String, source: SelectionSnapshot? = nil, region: AssistantRegionAttachment? = nil, at date: Date = Date()) {
         id = UUID()
         self.role = role
         self.text = text
         self.source = source
+        self.region = region
         createdAt = date
     }
 }
@@ -481,10 +502,50 @@ final class AssistantChatStore {
         self.directory = directory
     }
 
-    private func file(_ fingerprint: String) -> URL {
+    private func placeName(_ fingerprint: String) -> String {
         // A fingerprint is a hex digest; anything else must not reach the path.
         let name = String(fingerprint.filter { $0.isASCII && ($0.isLetter || $0.isNumber) }.prefix(80))
-        return directory.appendingPathComponent((name.isEmpty ? "unknown" : name) + ".json")
+        return name.isEmpty ? "unknown" : name
+    }
+
+    private func file(_ fingerprint: String) -> URL {
+        directory.appendingPathComponent(placeName(fingerprint) + ".json")
+    }
+
+    private func imagesDirectory(for fingerprint: String) -> URL {
+        directory.appendingPathComponent("images", isDirectory: true)
+            .appendingPathComponent(placeName(fingerprint), isDirectory: true)
+    }
+
+    @discardableResult
+    func saveImage(_ data: Data, id: UUID, mediaType: String, for fingerprint: String) -> String? {
+        let ext = mediaType.lowercased().contains("jpeg") || mediaType.lowercased().contains("jpg") ? "jpg" : "png"
+        let fileName = "\(id.uuidString).\(ext)"
+        let folder = imagesDirectory(for: fingerprint)
+        do {
+            try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+            try data.write(to: folder.appendingPathComponent(fileName), options: .atomic)
+            return fileName
+        } catch {
+            return nil
+        }
+    }
+
+    func imageURL(fileName: String, for fingerprint: String) -> URL? {
+        guard !fileName.isEmpty,
+              !fileName.contains("/"),
+              !fileName.contains("\\"),
+              !fileName.contains("..") else { return nil }
+        return imagesDirectory(for: fingerprint).appendingPathComponent(fileName)
+    }
+
+    func imagePayload(for region: AssistantRegionAttachment, fingerprint: String) -> AssistantImagePayload? {
+        guard let fileName = region.fileName,
+              let url = imageURL(fileName: fileName, for: fingerprint),
+              let data = try? Data(contentsOf: url), !data.isEmpty else { return nil }
+        let ext = url.pathExtension.lowercased()
+        let mediaType = (ext == "jpg" || ext == "jpeg") ? "image/jpeg" : "image/png"
+        return AssistantImagePayload(data: data, mediaType: mediaType)
     }
 
     /// Every place that has talks, by its fingerprint.
@@ -523,8 +584,10 @@ final class AssistantChatStore {
             return open <= Self.keep
         }
         let url = file(fingerprint)
+        let imagesFolder = imagesDirectory(for: fingerprint)
         if kept.isEmpty {
             try? FileManager.default.removeItem(at: url)
+            try? FileManager.default.removeItem(at: imagesFolder)
             return
         }
         do {
@@ -533,8 +596,25 @@ final class AssistantChatStore {
             encoder.dateEncodingStrategy = .iso8601
             try encoder.encode(Payload(conversations: kept)).write(to: url, options: .atomic)
             lastSaveFailed = false
+            let liveFiles = Set(kept.flatMap(\.messages).compactMap(\.region?.fileName))
+            cleanOrphanImages(in: imagesFolder, keeping: liveFiles)
         } catch {
             lastSaveFailed = true
+        }
+    }
+
+    private func cleanOrphanImages(in folder: URL, keeping: Set<String>) {
+        guard let files = try? FileManager.default.contentsOfDirectory(at: folder, includingPropertiesForKeys: nil) else { return }
+        var remaining = 0
+        for item in files {
+            if keeping.contains(item.lastPathComponent) {
+                remaining += 1
+            } else {
+                try? FileManager.default.removeItem(at: item)
+            }
+        }
+        if remaining == 0 {
+            try? FileManager.default.removeItem(at: folder)
         }
     }
 }

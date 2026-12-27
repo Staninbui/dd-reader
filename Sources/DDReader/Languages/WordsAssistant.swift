@@ -1315,5 +1315,95 @@ extension LanguageTable {
         繁 清空
         en Clear
         ja 消去
+
+        框选提问
+        繁 框選提問
+        en Capture Area
+        ja 範囲を選択して質問
+
+        框选页面区域…
+        繁 框選頁面區域…
+        en Select Page Area…
+        ja ページの一部を囲む…
+
+        框选公式或图表提问 ⌥⌘J
+        繁 框選公式或圖表提問 ⌥⌘J
+        en Ask About Selected Area ⌥⌘J
+        ja 数式や図を囲んで質問 ⌥⌘J
+
+        请解释框选的公式或图表
+        繁 請解釋框選的公式或圖表
+        en Explain this selected formula or figure
+        ja 囲んだ数式や図を説明して
+
+        移除截图
+        繁 移除截圖
+        en Remove Image
+        ja 画像を削除
+
+        框选截图（{0}×{1}）
+        繁 框選截圖（{0}×{1}）
+        en captured area ({0}×{1})
+        ja 選択した画像（{0}×{1}）
+
+        第 {0} 页框选区域
+        繁 第 {0} 頁框選區域
+        en Selected area on page {0}
+        ja {0}ページの選択範囲
+
+        第 {0} 页附近文字
+        繁 第 {0} 頁附近文字
+        en nearby text on page {0}
+        ja {0}ページの周辺のテキスト
+
+        当前模型（{0}）不支持看图，不能发送截图。
+        繁 目前模型（{0}）不支援看圖，不能傳送截圖。
+        en This model ({0}) can't view images, so the screenshot can't be sent.
+        ja 現在のモデル（{0}）は画像に対応していないため、画像を送信できません。
+
+        这个模型拒绝了图片，可能不支持看图。可以改用只发附近文字，或换一个能看图的模型。
+        繁 這個模型拒絕了圖片，可能不支援看圖。可以改用只傳附近文字，或換一個能看圖的模型。
+        en This model rejected the image and may not support vision. Send only the nearby text instead, or switch to a vision model.
+        ja このモデルが画像を拒否しました。画像に対応していない可能性があります。周辺のテキストだけ送るか、別のモデルに切り替えてください。
+
+        只发附近文字
+        繁 只傳附近文字
+        en Send Nearby Text Only
+        ja 周辺のテキストだけ送る
+
+        换模型
+        繁 換模型
+        en Change Model
+        ja モデルを変更
+
+        只发附近文字（不发截图）
+        繁 只傳附近文字（不傳截圖）
+        en nearby text only (no image)
+        ja 周辺のテキストのみ（画像なし）
+
+        仅文字
+        繁 僅文字
+        en Text Only
+        ja テキストのみ
+
+        框选区域附近没有可提取的文字，请换用能看图的模型。
+        繁 框選區域附近沒有可提取的文字，請換用能看圖的模型。
+        en No text could be extracted near the selected area. Switch to a model that supports images.
+        ja 囲んだ範囲の近くに抽出できるテキストがありません。画像に対応したモデルに切り替えてください。
+
+        当前模型拒绝了历史消息里的图片，可改用只发文字重问。
+        繁 目前模型拒絕了歷史訊息裡的圖片，可改用只傳文字重問。
+        en This model rejected an image from earlier in the chat. Retry without earlier images or switch models.
+        ja 現在のモデルが過去の画像を受け付けませんでした。画像なしで聞き直すか、モデルを切り替えてください。
+
+        不带历史图片重问
+        繁 不帶歷史圖片重問
+        en Ask Without Earlier Images
+        ja 過去の画像なしで聞く
+
+        截图已不在
+        繁 截圖已不在
+        en Image no longer available
+        ja 画像はもうありません
         """#
 }

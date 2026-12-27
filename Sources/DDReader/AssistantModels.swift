@@ -62,6 +62,9 @@ final class AssistantModels {
     private let catalog: AIModelCatalog
     private let probe: AIModelCatalog
     private var listings: [String: Listing] = [:]
+    private var catalogVision: [String: VisionCapability] = [:]
+    private var probedVision: [String: VisionCapability] = [:]
+    private var withoutVision: Set<String> = []
     private(set) var localServers: [LocalServer] = []
     private(set) var searchedLocal = false
     /// Whether a host has a key, remembered so that drawing the panel does not ask the Keychain.
@@ -180,6 +183,89 @@ final class AssistantModels {
         if let mine = own.settings { shared.remember(mine) }
         shared.save(AIServiceSettings(baseURL: base, model: model))
         if own.settings != nil { own.clear() }
+        Task { [weak self] in await self?.probeVisionIfNeeded(for: base, model: model) }
+    }
+
+    // MARK: Vision capability
+
+    static func normalizedServiceID(baseURL: String?, model: String?) -> String? {
+        guard let baseURL = baseURL?.trimmingCharacters(in: .whitespacesAndNewlines), !baseURL.isEmpty,
+              let model = model?.trimmingCharacters(in: .whitespacesAndNewlines), !model.isEmpty else { return nil }
+        let chat = (try? AIEndpoint.chatURL(from: baseURL))?.absoluteString
+            .replacingOccurrences(of: "//localhost:", with: "//127.0.0.1:") ?? baseURL
+        return "\(chat)|\(model)"
+    }
+
+    func visionCapability(for baseURL: String?, model: String?) -> VisionCapability {
+        guard let model = model?.trimmingCharacters(in: .whitespacesAndNewlines), !model.isEmpty else { return .unknown }
+        if let key = Self.normalizedServiceID(baseURL: baseURL, model: model) {
+            if withoutVision.contains(key) { return .unsupported }
+            if let probed = probedVision[key], probed != .unknown { return probed }
+            if let listed = catalogVision[key], listed != .unknown { return listed }
+        }
+        return Self.classifiedVisionCapability(for: model)
+    }
+
+    func probeVisionIfNeeded(for baseURL: String?, model: String?) async {
+        guard let baseURL, let model,
+              let key = Self.normalizedServiceID(baseURL: baseURL, model: model),
+              let chat = try? AIEndpoint.chatURL(from: baseURL), AIEndpoint.isLocal(chat),
+              probedVision[key] == nil else { return }
+        if let result = await probe.ollamaVisionCapability(base: baseURL, model: model) {
+            probedVision[key] = result
+            onChange?()
+        }
+    }
+
+    func markVisionUnsupported(for baseURL: String?, model: String?) {
+        guard let key = Self.normalizedServiceID(baseURL: baseURL, model: model) else { return }
+        withoutVision.insert(key)
+        onChange?()
+    }
+
+    private static func classifiedVisionCapability(for rawModel: String) -> VisionCapability {
+        let lower = rawModel.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        let bare = lower.split(separator: "/").last.map(String.init) ?? lower
+        let tagFree = bare.split(separator: ":").first.map(String.init) ?? bare
+
+        // 3. Explicit non-vision suffixes & legacy text models
+        if tagFree == "fake-text"
+            || tagFree.hasPrefix("o1-mini") || tagFree.hasPrefix("o3-mini") || tagFree.hasPrefix("o4-mini")
+            || tagFree.hasPrefix("gpt-3.5")
+            || tagFree.hasPrefix("text-")
+            || tagFree.hasPrefix("claude-2")
+            || tagFree.hasPrefix("claude-instant")
+            || (tagFree.hasPrefix("gemini-1.0-pro") && !tagFree.contains("vision"))
+            || (tagFree.hasPrefix("deepseek-") && !tagFree.contains("-vl") && !tagFree.contains("_vl") && !tagFree.contains("vision")) {
+            return .unsupported
+        }
+
+        // 4. Explicit vision markers & vision families
+        let visionMarkers = ["-vl", "_vl", "vision", "llava", "pixtral", "minicpm-v", "internvl", "molmo",
+                             "gemma3", "gemma4", "llama-4", "llama4", "small-3.1", "ministral-3", "omni"]
+        if visionMarkers.contains(where: { bare.contains($0) })
+            || tagFree.hasPrefix("claude-3") || tagFree.hasPrefix("claude-4") || tagFree.hasPrefix("claude-5")
+            || tagFree.hasPrefix("claude-sonnet-") || tagFree.hasPrefix("claude-opus-") || tagFree.hasPrefix("claude-haiku-")
+            || tagFree.hasPrefix("gpt-4o") || tagFree.hasPrefix("gpt-4.1") || tagFree.hasPrefix("gpt-4.5")
+            || tagFree.hasPrefix("gpt-5") || tagFree.hasPrefix("gpt-6")
+            || tagFree.hasPrefix("gpt-4-turbo") || tagFree.hasPrefix("gpt-4-vision") || tagFree.hasPrefix("chatgpt-4o")
+            || tagFree == "o1" || tagFree.hasPrefix("o1-")
+            || tagFree == "o3" || tagFree.hasPrefix("o3-")
+            || tagFree.hasPrefix("o4")
+            || tagFree.hasPrefix("gemini-1.5") || tagFree.hasPrefix("gemini-2") || tagFree.hasPrefix("gemini-3")
+            || tagFree.hasPrefix("gemini-pro-vision") {
+            return .supported
+        }
+
+        // 5. Remaining known text-only families & generic -mini variants
+        let textFamilies = ["qwen2.5", "qwen2", "qwen3", "llama3.2", "llama3.1", "llama3", "mistral", "codellama", "phi3", "gemma2"]
+        if tagFree.hasSuffix("-mini") || tagFree.contains("-mini-")
+            || textFamilies.contains(where: { tagFree == $0 || tagFree.hasPrefix("\($0)-") || tagFree.hasPrefix("\($0).") || tagFree.hasPrefix("\($0)_") }) {
+            return .unsupported
+        }
+
+        // 6. Anything else
+        return .unknown
     }
 
     // MARK: Looking
@@ -204,6 +290,7 @@ final class AssistantModels {
         localServers = await probe.detectLocalServers()
         searchedLocal = true
         onChange?()
+        await probeVisionIfNeeded(for: baseURL, model: model)
     }
 
     /// Reads the models of a service once; `ready` lists are kept until the app quits.
@@ -218,7 +305,13 @@ final class AssistantModels {
             if !service.isLocal {
                 key = try keys.loadKey(account: AIEndpoint.keyAccount(for: AIEndpoint.chatURL(from: service.baseURL)))
             }
-            listings[service.baseURL] = .ready(Self.chatOnly(try await catalog.models(base: service.baseURL, key: key)))
+            let infos = try await catalog.modelsWithCapabilities(base: service.baseURL, key: key)
+            for info in infos where info.vision != .unknown {
+                if let id = Self.normalizedServiceID(baseURL: service.baseURL, model: info.name) {
+                    catalogVision[id] = info.vision
+                }
+            }
+            listings[service.baseURL] = .ready(Self.chatOnly(infos.map(\.name)))
         } catch {
             listings[service.baseURL] = .failed((error as? AIError)?.message ?? AIError.keychain.message)
         }
