@@ -433,3 +433,76 @@ extension ColumnReadingTests {
         }
     }
 }
+
+extension ColumnReadingTests {
+    @Test func manualFigureViewportSurvivesRoundTripAndReopen() throws {
+        let url = try book(figure: true), store = url.appendingPathExtension("json")
+        defer { for file in [url, store] { try? FileManager.default.removeItem(at: file) } }
+        let r = Reader(history: ReadingHistory(storageURL: store))
+        try r.open(url)
+        r.toggleColumnReading()
+        let page = try #require(r.view.document?.page(at: 1))
+        let clip = try #require(r.view.documentView?.enclosingScrollView?.contentView)
+        let figure = r.columns.plan(for: page, reader: r).regions[2]
+        for y: CGFloat in [385, 465, figure.midY - 0.005, figure.midY + 0.005] {
+            r.navigation.visit(PDFDestination(page: page, at: CGPoint(x: 400, y: 200)))
+            let point = clip.convert(r.view.convert(CGPoint(x: 400, y: y), from: page), from: r.view)
+            clip.scroll(to: clip.bounds.offsetBy(dx: 0, dy: point.y - clip.bounds.midY).origin)
+            clip.enclosingScrollView?.reflectScrolledClipView(clip)
+            let origin = try #require(r.currentColumn())
+            let viewport = r.view.convert(r.view.bounds, to: page)
+            let zoom = r.view.scaleFactor
+            try #require(origin.region == 2 && abs(viewport.midY - y) < 1e-6 && viewport.midX > 400)
+            r.history?.flushCurrent()
+
+            func verify(_ reader: Reader, on page: PDFPage) {
+                let visible = reader.view.convert(reader.view.bounds, to: page)
+                #expect(reader.currentColumn() == origin)
+                #expect(reader.view.scaleFactor == zoom)
+                #expect(abs(visible.midX - viewport.midX) < 1e-6)
+                #expect(abs(visible.midY - viewport.midY) < 1e-6)
+                #expect(abs(visible.width - viewport.width) < 1e-6)
+                #expect(abs(visible.height - viewport.height) < 1e-6)
+            }
+
+            let history = ReadingHistory(storageURL: store)
+            history.load()
+            let reopened = Reader(history: history)
+            try reopened.open(url)
+            for reader in [r, reopened] {
+                let p = try #require(reader.view.document?.page(at: 1))
+                verify(reader, on: p)
+                for forward in [false, true] {
+                    reader.stepColumn(forward: forward)
+                    #expect(reader.currentColumn() != origin)
+                    reader.stepColumn(forward: !forward)
+                    verify(reader, on: p)
+                }
+            }
+        }
+    }
+
+    @Test func staleRegionNumberUsesSavedPageCoordinates() throws {
+        let url = try book(figure: true), store = url.appendingPathExtension("json")
+        defer { for file in [url, store] { try? FileManager.default.removeItem(at: file) } }
+        let history = ReadingHistory(storageURL: store)
+        let r = Reader(history: history)
+        try r.open(url)
+        r.toggleColumnReading()
+        let page = try #require(r.view.document?.page(at: 1))
+        let target = CGPoint(x: 400, y: 650)
+        r.navigation.visit(PDFDestination(page: page, at: target))
+        r.history?.flushCurrent()
+        var record = try #require(history.records.first)
+        let origin = try #require(record.location.column)
+        try #require(origin.region == 1)
+        // Old indices may be out of bounds, or still valid but now identify a different band.
+        for stale in [11, 0, 2, 4] {
+            record.location.column = ColumnPosition(page: 1, region: stale, y: origin.y)
+            r.jump("3")
+            #expect(ReadingHistory.apply(record, contentChanged: false, to: r) == .restored)
+            #expect(r.currentColumn() == origin)
+            #expect(r.view.bounds.contains(r.view.convert(target, from: page)))
+        }
+    }
+}

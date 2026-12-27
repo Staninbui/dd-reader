@@ -536,8 +536,16 @@ final class ReadingHistory: NSObject {
               let page = doc.page(at: loc.pageIndex) else {
             return .fresh
         }
-        if let column = loc.column, column.page >= 0, column.page < doc.pageCount {
-            reader.showColumn(column, stepOrigin: column)
+        if let column = loc.column {
+            // Layout detection may change between releases. An old index can still
+            // exist but now refer to the opposite column or the footer.
+            let plan = reader.columns.plan(for: page, reader: reader)
+            let point = CGPoint(x: loc.pointX, y: column.y)
+            let valid = plan.regions.indices.contains(column.region) && plan.regions[column.region].contains(point)
+            let region = valid ? column.region : plan.nearest(point)
+            let position = ColumnPosition(page: loc.pageIndex, region: region, y: point.y)
+            let origin = ColumnReading.StepOrigin(position: position, x: point.x, scale: CGFloat(loc.scale))
+            reader.showColumn(position, stepOrigin: origin)
             reader.navigation.syncLocation(page: page, chapterY: loc.chapterY.map { CGFloat($0) })
             return .restored
         }

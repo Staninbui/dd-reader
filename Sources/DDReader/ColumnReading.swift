@@ -8,9 +8,19 @@ struct ColumnPosition: Codable, Equatable, Sendable {
 
 @MainActor
 struct ColumnReading {
+    struct StepOrigin {
+        let position: ColumnPosition
+        let x: CGFloat
+        let scale: CGFloat
+
+        func matches(page: Int, region: Int) -> Bool {
+            position.page == page && position.region == region
+        }
+    }
+
     var position: ColumnPosition?
     var viewport: CGRect?
-    var stepOrigin: ColumnPosition?
+    var stepOrigin: StepOrigin?
     private var cached: (page: PDFPage, plan: ColumnPlan)?
 
     mutating func plan(for page: PDFPage, reader: Reader) -> ColumnPlan {
@@ -152,7 +162,7 @@ extension Reader {
         return (rect.midY + distance / 2, rect.midY - distance / 2, steps > 0 ? distance / steps : screen)
     }
 
-    func showColumn(_ position: ColumnPosition, stepOrigin: ColumnPosition? = nil) {
+    func showColumn(_ position: ColumnPosition, stepOrigin: ColumnReading.StepOrigin? = nil) {
         guard let page = view.document?.page(at: position.page) else { return }
         let plan = columns.plan(for: page, reader: self)
         let index = min(max(0, position.region), plan.regions.count - 1)
@@ -161,14 +171,25 @@ extension Reader {
         let range = limits(rect, scale: zoom)
         // A manually scrolled center can be closer to an edge than the first or
         // last fitted screen. Include it only in the region where the walk began.
-        let anchor = stepOrigin.flatMap { $0.page == position.page && $0.region == index ? $0.y : nil }
+        let anchor = stepOrigin.flatMap { $0.matches(page: position.page, region: index) ? $0.position.y : nil }
         let top = max(range.top, anchor ?? range.top)
         let bottom = min(range.bottom, anchor ?? range.bottom)
-        let y = min(top, max(bottom, position.y))
+        let stop = min(top, max(bottom, position.y))
+        // Stops within the stepping tolerance are one stop. Prefer the saved viewport.
+        let y = anchor.flatMap { abs($0 - stop) <= 0.01 ? $0 : nil } ?? stop
         fitsWidth = false
         if view.currentPage !== page { view.go(to: page) }
-        view.scaleFactor = zoom
-        pan(to: CGPoint(x: rect.midX, y: y), on: page)
+        // Scrolling from a column into a wide figure keeps the column's pan and zoom.
+        // Restore that viewport only at the original stop, fitting the figure elsewhere.
+        if let stepOrigin, anchor == y, plan.regions.count > 1,
+           rect.width == page.bounds(for: view.displayBox).width,
+           abs(stepOrigin.x - rect.midX) > 1 || y != rect.midY {
+            view.scaleFactor = min(view.maxScaleFactor, max(view.minScaleFactor, stepOrigin.scale))
+            pan(to: CGPoint(x: stepOrigin.x, y: y), on: page)
+        } else {
+            view.scaleFactor = zoom
+            pan(to: CGPoint(x: rect.midX, y: y), on: page)
+        }
         columns.position = ColumnPosition(page: position.page, region: index, y: y)
         columns.viewport = columnClip?.bounds
         columns.stepOrigin = stepOrigin
@@ -183,13 +204,21 @@ extension Reader {
         let range = limits(rect, scale: scale(for: rect, in: plan, page: page))
         // A jump or manual scroll may start between standard stops. Use that exact
         // point as the origin even when stepping back into its column from another page.
-        let origin = columns.viewport == columnClip?.bounds ? columns.stepOrigin ?? current : current
-        let start = origin.page == current.page && origin.region == current.region ? origin.y : range.top
+        let origin: ColumnReading.StepOrigin
+        if columns.viewport == columnClip?.bounds, let saved = columns.stepOrigin {
+            origin = saved
+        } else {
+            let center = view.convert(CGPoint(x: view.bounds.midX, y: view.bounds.midY), to: page)
+            origin = ColumnReading.StepOrigin(position: current, x: center.x, scale: view.scaleFactor)
+        }
+        let start = origin.matches(page: current.page, region: current.region) ? origin.position.y : range.top
         let offset = (start - current.y) / range.stride
         let next = forward ? floor(offset + 0.001) + 1 : ceil(offset - 0.001) - 1
         var index = current.region, number = current.page
         var y = start - next * range.stride
-        if forward ? current.y <= range.bottom + 0.01 : current.y >= range.top - 0.01 {
+        // A fitted figure has just one standard stop. Its manual origin is also
+        // reachable from that stop before we leave the region in either direction.
+        if forward ? current.y <= min(range.bottom, start) + 0.01 : current.y >= max(range.top, start) - 0.01 {
             index += forward ? 1 : -1
             if !plan.regions.indices.contains(index) {
                 number += forward ? 1 : -1
