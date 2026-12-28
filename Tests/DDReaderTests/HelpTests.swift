@@ -29,5 +29,7 @@ struct HelpTests {
         let text = HelpCenter.quickStartText
         for word in ["双击", "拖选", "高亮", "Obsidian", "Anki"] { #expect(text.contains(word)) }
         #expect(HelpCenter.shortcutText.contains("⇧⌘H"))
+        #expect(HelpCenter.shortcutText.contains("⌥⌘L"))
+        #expect(HelpCenter.shortcuts.contains { $0.0 == tr("稍后弄懂") && $0.1 == "⌥⌘L" })
     }
 }

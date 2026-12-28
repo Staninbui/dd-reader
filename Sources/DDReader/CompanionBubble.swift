@@ -542,29 +542,33 @@ final class CompanionBubble: NSObject, NSTextFieldDelegate {
         if frame(.right).minX >= screen.minX + 4 { sides.append(.right) }
         if frame(.left).maxX <= screen.maxX - 4 { sides.append(.left) }
         if let keeping, sides.contains(keeping) { sides = [keeping] + sides.filter { $0 != keeping } }
-        func isFree(_ frame: CGRect) -> Bool { !avoiding.contains { $0.intersects(frame) } }
-        if let side = sides.first(where: { isFree(frame($0)) }) { return (frame(side), side) }
         let gap = CompanionPlacement.gap
-        let heights: [CGFloat] = avoiding.flatMap { block -> [CGFloat] in [block.maxY + gap, block.minY - gap - size.height] }
-        let beside: [CGFloat] = avoiding.flatMap { block -> [CGFloat] in [block.minX - gap - size.width, block.maxX + gap] }
-        var best: (frame: CGRect, tail: ComicBubbleView.Tail, cost: CGFloat)?
-        for side in sides {
-            let usual = frame(side)
-            let room = screen == .infinite ? screen : screen.insetBy(dx: 4, dy: 4).union(usual)
-            // Away from her head to one side only when no height is free.
-            for (xs, ys) in [([usual.minX], heights), (beside, [usual.minY] + heights)] where best == nil {
-                for x in xs {
-                    for y in ys {
-                        let moved = CGRect(x: x, y: y, width: size.width, height: size.height)
-                        guard room == .infinite || room.contains(moved), isFree(moved) else { continue }
-                        // Lower down it hides some of her, so higher is better even when it is a longer way.
-                        let cost: CGFloat = abs(x - usual.minX) + (y > usual.minY ? y - usual.minY : 3 * (usual.minY - y))
-                        if cost < (best?.cost ?? .infinity) { best = (moved, side, cost) }
+        for count in stride(from: avoiding.count, through: 0, by: -1) {
+            let wanted = Array(avoiding.prefix(count))
+            func isFree(_ rect: CGRect) -> Bool { !wanted.contains { $0.intersects(rect) } }
+            if let side = sides.first(where: { isFree(frame($0)) }) { return (frame(side), side) }
+            guard !wanted.isEmpty else { break }
+            let heights: [CGFloat] = wanted.flatMap { block -> [CGFloat] in [block.maxY + gap, block.minY - gap - size.height] }
+            let beside: [CGFloat] = wanted.flatMap { block -> [CGFloat] in [block.minX - gap - size.width, block.maxX + gap] }
+            var best: (frame: CGRect, tail: ComicBubbleView.Tail, cost: CGFloat)?
+            for side in sides {
+                let usual = frame(side)
+                let room = screen == .infinite ? screen : screen.insetBy(dx: 4, dy: 4).union(usual)
+                // Away from her head to one side only when no height is free.
+                for (xs, ys) in [([usual.minX], heights), (beside, [usual.minY] + heights)] where best == nil {
+                    for x in xs {
+                        for y in ys {
+                            let moved = CGRect(x: x, y: y, width: size.width, height: size.height)
+                            guard room == .infinite || room.contains(moved), isFree(moved) else { continue }
+                            // Lower down it hides some of her, so higher is better even when it is a longer way.
+                            let cost: CGFloat = abs(x - usual.minX) + (y > usual.minY ? y - usual.minY : 3 * (usual.minY - y))
+                            if cost < (best?.cost ?? .infinity) { best = (moved, side, cost) }
+                        }
                     }
                 }
             }
+            if let best { return (best.frame, best.tail) }
         }
-        if let best { return (best.frame, best.tail) }
         let tail = sides.first ?? .left
         return (frame(tail), tail)
     }

@@ -290,6 +290,17 @@ struct NotionNoteRecord: Codable, Equatable, Sendable {
     }
 }
 
+enum LaterUnderstandingStatus: String, Codable, Equatable, Sendable {
+    case pending
+    case resolved
+}
+
+enum LaterMarkAction: Equatable, Sendable {
+    case created
+    case reopened(previousUpdatedAt: Date)
+    case alreadyPending
+}
+
 struct ReadingNote: Codable, Equatable, Identifiable, Sendable {
     /// Stored as `translationSource`, the same in every language of the app.
     static let appleTranslation = "Apple 设备端翻译" // kept: stored; shown through `tr(stored:)`
@@ -306,6 +317,8 @@ struct ReadingNote: Codable, Equatable, Identifiable, Sendable {
     let createdAt: Date
     var updatedAt: Date
     var notionRecord: NotionNoteRecord?
+    var laterStatus: LaterUnderstandingStatus?
+    var laterAnswer: String?
 
     init(id: UUID,
          documentFingerprint: String,
@@ -317,7 +330,9 @@ struct ReadingNote: Codable, Equatable, Identifiable, Sendable {
          translationSource: String?,
          createdAt: Date,
          updatedAt: Date,
-         notionRecord: NotionNoteRecord? = nil) {
+         notionRecord: NotionNoteRecord? = nil,
+         laterStatus: LaterUnderstandingStatus? = nil,
+         laterAnswer: String? = nil) {
         self.id = id
         self.documentFingerprint = documentFingerprint
         self.documentTitle = documentTitle
@@ -329,6 +344,8 @@ struct ReadingNote: Codable, Equatable, Identifiable, Sendable {
         self.createdAt = createdAt
         self.updatedAt = updatedAt
         self.notionRecord = notionRecord
+        self.laterStatus = laterStatus
+        self.laterAnswer = laterAnswer
     }
 }
 
@@ -879,6 +896,80 @@ final class NoteStore {
         guard let idx = notes.firstIndex(where: { $0.id == id }) else { return nil }
         let prev = (notes[idx].thought, notes[idx].updatedAt)
         notes[idx].thought = thought
+        notes[idx].updatedAt = updatedAt
+        saveNow()
+        notifyChange()
+        return prev
+    }
+
+    @discardableResult
+    func markLaterToUnderstand(documentFingerprint: String,
+                               documentTitle: String,
+                               pageCount: Int,
+                               lastPath: String,
+                               source: SelectionSnapshot,
+                               thought: String = "") -> (note: ReadingNote, action: LaterMarkAction) {
+        let existingMatches = notes(for: documentFingerprint).filter {
+            $0.laterStatus != nil && $0.source.anchorKey == source.anchorKey
+        }
+        if let pending = existingMatches.first(where: { $0.laterStatus == .pending }) {
+            return (pending, .alreadyPending)
+        }
+        if let resolved = existingMatches.first(where: { $0.laterStatus == .resolved }),
+           let idx = notes.firstIndex(where: { $0.id == resolved.id }) {
+            let prevUpdatedAt = notes[idx].updatedAt
+            notes[idx].laterStatus = .pending
+            notes[idx].updatedAt = Date()
+            saveNow()
+            notifyChange()
+            return (notes[idx], .reopened(previousUpdatedAt: prevUpdatedAt))
+        }
+        let now = Date()
+        let note = ReadingNote(
+            id: UUID(),
+            documentFingerprint: documentFingerprint,
+            documentTitle: documentTitle,
+            pageCount: pageCount,
+            source: source,
+            thought: thought,
+            translation: nil,
+            translationSource: nil,
+            createdAt: now,
+            updatedAt: now,
+            notionRecord: nil,
+            laterStatus: .pending,
+            laterAnswer: nil
+        )
+        notes.append(note)
+        touchMeta(fingerprint: documentFingerprint, displayName: documentTitle,
+                  pageCount: pageCount, lastPath: lastPath)
+        saveNow()
+        notifyChange()
+        return (note, .created)
+    }
+
+    @discardableResult
+    func setLaterStatus(id: UUID, status: LaterUnderstandingStatus?, updatedAt: Date = Date()) -> (previousStatus: LaterUnderstandingStatus?, previousUpdatedAt: Date)? {
+        guard let idx = notes.firstIndex(where: { $0.id == id }) else { return nil }
+        guard notes[idx].laterStatus != status else { return nil }
+        let prev = (notes[idx].laterStatus, notes[idx].updatedAt)
+        notes[idx].laterStatus = status
+        notes[idx].updatedAt = updatedAt
+        saveNow()
+        notifyChange()
+        return prev
+    }
+
+    @discardableResult
+    func updateLaterAnswer(id: UUID, answer: String?, updatedAt: Date = Date()) -> (previousAnswer: String?, previousUpdatedAt: Date)? {
+        guard let idx = notes.firstIndex(where: { $0.id == id }) else { return nil }
+        let trimmedNew = answer?.trimmingCharacters(in: .whitespacesAndNewlines)
+        let normalizedNew: String? = (trimmedNew?.isEmpty == false) ? trimmedNew : nil
+        let trimmedCurrent = notes[idx].laterAnswer?.trimmingCharacters(in: .whitespacesAndNewlines)
+        let normalizedCurrent: String? = (trimmedCurrent?.isEmpty == false) ? trimmedCurrent : nil
+        guard normalizedNew != normalizedCurrent else { return nil }
+        let prev = (notes[idx].laterAnswer, notes[idx].updatedAt)
+        notes[idx].laterAnswer = normalizedNew
         notes[idx].updatedAt = updatedAt
         saveNow()
         notifyChange()

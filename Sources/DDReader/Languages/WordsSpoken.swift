@@ -187,5 +187,8 @@ extension LanguageTable {
 
         这一页
         繁 這一頁
+
+        这章还有 {count} 处没弄懂。
+        繁 這章還有 {count} 處沒弄懂。
         """#
 }

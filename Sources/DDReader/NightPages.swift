@@ -169,6 +169,7 @@ extension ReadingView {
             reader?.formEditor?.matchPage()
             reader?.search.pageLightChanged()
             reader?.wordMarks.pageLightChanged()
+            reader?.laterMarks.pageLightChanged()
         }
         visiblePages.forEach { annotationsChanged(on: $0) }
     }

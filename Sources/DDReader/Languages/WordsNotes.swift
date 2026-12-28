@@ -1080,5 +1080,120 @@ extension LanguageTable {
         繁 PDF 第 {0} 頁
         en PDF page {0}
         ja PDF {0}ページ
+
+        稍后弄懂
+        繁 稍後弄懂
+        en Review Later
+        ja あとで理解する
+
+        已弄懂
+        繁 已弄懂
+        en Resolved
+        ja 理解済み
+
+        稍后弄懂 ({0})
+        繁 稍後弄懂 ({0})
+        en Review Later ({0})
+        ja あとで理解する ({0})
+
+        第 {0} 页 · 印刷页 {1}
+        繁 第 {0} 頁 · 印刷頁 {1}
+        en Page {0} · Printed page {1}
+        ja {0}ページ · 印刷ページ {1}
+
+        已标为「稍后弄懂」
+        繁 已標為「稍後弄懂」
+        en Marked for later review
+        ja 「あとで理解する」に追加しました
+
+        此处已标为「稍后弄懂」
+        繁 此處已標為「稍後弄懂」
+        en Already marked for later review
+        ja ここはすでに「あとで理解する」に追加済みです
+
+        标为稍后弄懂
+        繁 標為稍後弄懂
+        en Mark for Later Review
+        ja 「あとで理解する」に追加
+
+        标成已弄懂
+        繁 標成已弄懂
+        en Mark as Resolved
+        ja 理解済みにする
+
+        重新打开「稍后弄懂」
+        繁 重新開啟「稍後弄懂」
+        en Reopen for Review
+        ja 未解決に戻す
+
+        重新打开
+        繁 重新開啟
+        en Reopen
+        ja もう一度確認
+
+        写答案
+        繁 寫答案
+        en Write Answer
+        ja 答えを書く
+
+        改答案
+        繁 改答案
+        en Edit Answer
+        ja 答えを編集
+
+        写下答案
+        繁 寫下答案
+        en Write Answer
+        ja 答えを書く
+
+        写下答案（⌘↩ 或失焦保存，Esc 取消）
+        繁 寫下答案（⌘↩ 或按其他地方儲存，Esc 取消）
+        en Write your answer (⌘↩ or click away to save, Esc to cancel)
+        ja 答えを書く（⌘↩か欄外クリックで保存、Escで取り消し）
+
+        写下弄懂后的答案… ⌘↩ 保存
+        繁 寫下弄懂後的答案… ⌘↩ 儲存
+        en Write what you learned… ⌘↩ to save
+        ja 分かった答えを書く… ⌘↩で保存
+
+        答：{0}
+        繁 答：{0}
+        en Answer: {0}
+        ja 答え：{0}
+
+        未分章
+        繁 未分章
+        en Unsectioned
+        ja 章なし
+
+        暂无待弄懂的内容。选中文字按 ⌥⌘L 即可先留个记号。
+        繁 尚無待弄懂的內容。選取文字按 ⌥⌘L 即可先留個記號。
+        en Nothing marked for later review yet. Select text and press ⌥⌘L to mark it quietly.
+        ja あとで理解する項目はまだありません。文字を選んで⌥⌘Lを押すと印を付けられます。
+
+        还没有标为已弄懂的内容。
+        繁 還沒有標為已弄懂的內容。
+        en No resolved items yet.
+        ja 理解済みの項目はまだありません。
+
+        - [ ] **稍后弄懂**
+        繁 - [ ] **稍後弄懂**
+        en - [ ] **Review Later**
+        ja - [ ] **あとで理解する**
+
+        - [x] **已弄懂**
+        繁 - [x] **已弄懂**
+        en - [x] **Resolved**
+        ja - [x] **理解済み**
+
+        **解答**：{0}
+        繁 **解答**：{0}
+        en **Answer**: {0}
+        ja **答え**：{0}
+
+        筛选笔记
+        繁 篩選筆記
+        en Filter Notes
+        ja メモを絞り込む
         """#
 }

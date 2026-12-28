@@ -255,6 +255,10 @@ enum ObsidianMarkdown {
         let chapter = oneLine(note.source.chapterTitle ?? "")
         lines.append(chapter.isEmpty ? "### \(page)" : "### \(page) · \(chapter)")
         lines.append("")
+        if let status = note.laterStatus {
+            lines.append(status == .pending ? tr("- [ ] **稍后弄懂**") : tr("- [x] **已弄懂**"))
+            lines.append("")
+        }
         let quote = note.source.normalizedQuote.trimmingCharacters(in: .whitespacesAndNewlines)
         if !quote.isEmpty {
             for line in quote.components(separatedBy: .newlines) {
@@ -265,6 +269,11 @@ enum ObsidianMarkdown {
         let thought = note.thought.trimmingCharacters(in: .whitespacesAndNewlines)
         if !thought.isEmpty {
             lines.append(contentsOf: thought.components(separatedBy: .newlines))
+            lines.append("")
+        }
+        if note.laterStatus != nil,
+           let answer = note.laterAnswer?.trimmingCharacters(in: .whitespacesAndNewlines), !answer.isEmpty {
+            lines.append(tr("**解答**：\(oneLine(answer))"))
             lines.append("")
         }
         if includeTranslation,
@@ -360,7 +369,7 @@ struct ObsidianExporter: NoteExportTarget {
             if let text = try? String(contentsOf: file, encoding: .utf8),
                ObsidianMarkdown.ownerFingerprint(of: text) == book.fingerprint,
                ObsidianMarkdown.ownedRange(in: text) != nil {
-                return (file, text)
+                return (folder.appendingPathComponent(file.lastPathComponent), text)
             }
         }
         for attempt in 1...50 {

@@ -283,3 +283,107 @@ private func tempDir() throws -> URL {
         #expect(text.contains("- PDF 第 3 页 · 便签：only this"))
     }
 }
+
+@MainActor
+@Suite struct ObsidianLaterToUnderstandTests {
+    @Test func obsidianExportDistinguishesUnresolvedVsResolvedAndReExportsWithoutDuplicates() throws {
+        let vault = try tempDir()
+        defer { try? FileManager.default.removeItem(at: vault) }
+        let exporter = ObsidianExporter(settings: ObsidianExportSettings(vaultPath: vault.path))
+
+        let pendingID = UUID(uuidString: "11111111-0000-0000-0000-000000000001")!
+        let resolvedID = UUID(uuidString: "22222222-0000-0000-0000-000000000002")!
+        let regularID = UUID(uuidString: "33333333-0000-0000-0000-000000000003")!
+        let now = Date(timeIntervalSince1970: 1_800_000_000)
+
+        let pendingNote = ReadingNote(
+            id: pendingID, documentFingerprint: "fp-later", documentTitle: "Deep Learning.pdf", pageCount: 300,
+            source: snapshot("Vanishing gradients stall deep networks.", page: 1, chapter: "Chapter 2", y: 650),
+            thought: "", translation: nil, translationSource: nil,
+            createdAt: now, updatedAt: now, laterStatus: .pending, laterAnswer: nil
+        )
+        let resolvedNote = ReadingNote(
+            id: resolvedID, documentFingerprint: "fp-later", documentTitle: "Deep Learning.pdf", pageCount: 300,
+            source: snapshot("Residual skip connections preserve gradient flow.", page: 4, chapter: "Chapter 5", y: 600),
+            thought: "为什么跳跃连接有效？", translation: nil, translationSource: nil,
+            createdAt: now, updatedAt: now, laterStatus: .resolved, laterAnswer: "恒等映射让梯度直接回传。"
+        )
+        let regularNote = note("Regular highlight note.", thought: "普通笔记", page: 6, chapter: "Chapter 7",
+                               fingerprint: "fp-later", id: regularID)
+
+        let first = try exporter.export(book([pendingNote, resolvedNote, regularNote], fingerprint: "fp-later"))
+        #expect(first.created)
+        let initialText = try String(contentsOf: first.fileURL, encoding: .utf8)
+
+        #expect(initialText.contains("- [ ] **稍后弄懂**"))
+        #expect(initialText.contains("- [x] **已弄懂**"))
+        #expect(initialText.contains("**解答**：恒等映射让梯度直接回传。"))
+        #expect(initialText.contains("^ddr-11111111"))
+        #expect(initialText.contains("^ddr-22222222"))
+        #expect(initialText.contains("^ddr-33333333"))
+        // Regular note keeps exact 1.8.0 structure (no task checkbox line before its quote).
+        #expect(!initialText.contains("### PDF 第 7 页 · Chapter 7\n\n- ["))
+
+        // User edits outside the DD Reader owned block in Obsidian.
+        let userEdited = initialText
+            .replacingOccurrences(of: "  - dd-reader\n", with: "  - dd-reader\n  - review\n")
+            .replacingOccurrences(of: "# Deep Learning\n\n", with: "# Deep Learning\n\n阅读前序言。\n\n")
+            + "\n## 读后总结\n这里保留手写笔记。\n"
+        try Data(userEdited.utf8).write(to: first.fileURL, options: .atomic)
+
+        // Resolve the first item with an answer and re-export.
+        var updatedPending = pendingNote
+        updatedPending.laterStatus = .resolved
+        updatedPending.laterAnswer = "使用残差或归一化即可缓解。"
+        let second = try exporter.export(book([updatedPending, resolvedNote, regularNote], fingerprint: "fp-later"))
+        #expect(!second.created)
+        #expect(second.fileURL == first.fileURL)
+
+        let files = try FileManager.default.contentsOfDirectory(atPath: vault.appendingPathComponent("DD Reader").path)
+        #expect(files == ["Deep Learning.md"])
+
+        let finalText = try String(contentsOf: second.fileURL, encoding: .utf8)
+        #expect(finalText.contains("  - review\n"))
+        #expect(finalText.contains("阅读前序言。"))
+        #expect(finalText.contains("## 读后总结\n这里保留手写笔记。"))
+        #expect(!finalText.contains("- [ ] **稍后弄懂**"))
+        #expect(finalText.contains("- [x] **已弄懂**"))
+        #expect(finalText.contains("**解答**：使用残差或归一化即可缓解。"))
+        #expect(finalText.components(separatedBy: "dd-reader:start").count == 2)
+        #expect(finalText.components(separatedBy: "^ddr-11111111").count == 2)
+        #expect(finalText.components(separatedBy: "^ddr-22222222").count == 2)
+        #expect(finalText.components(separatedBy: "^ddr-33333333").count == 2)
+    }
+
+    @Test func obsidianExportLocalizesLaterMarkersAndReadsFromNoteStore() throws {
+        let dir = try tempDir()
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let store = NoteStore(storageURL: dir.appendingPathComponent("notes.json"))
+
+        let (pending, _) = store.markLaterToUnderstand(
+            documentFingerprint: "fp-store",
+            documentTitle: "Book.pdf",
+            pageCount: 10,
+            lastPath: "/tmp/Book.pdf",
+            source: snapshot("First confusing passage.", page: 0, y: 700)
+        )
+        let (resolved, _) = store.markLaterToUnderstand(
+            documentFingerprint: "fp-store",
+            documentTitle: "Book.pdf",
+            pageCount: 10,
+            lastPath: "/tmp/Book.pdf",
+            source: snapshot("Second confusing passage.", page: 1, y: 600)
+        )
+        _ = store.updateLaterAnswer(id: resolved.id, answer: "Now understood")
+        _ = store.setLaterStatus(id: resolved.id, status: .resolved)
+        _ = pending
+
+        let exportedBook = try #require(store.exportBook(for: "fp-store", pageLayouts: [:]))
+        let english = AppLanguage.$forNow.withValue(.english) {
+            ObsidianMarkdown.document(existing: nil, book: exportedBook, includeTranslation: true)
+        }
+        #expect(english.contains("- [ ] **Review Later**"))
+        #expect(english.contains("- [x] **Resolved**"))
+        #expect(english.contains("**Answer**: Now understood"))
+    }
+}

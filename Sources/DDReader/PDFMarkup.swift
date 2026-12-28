@@ -258,8 +258,8 @@ extension Reader {
     func annotatedExportPlan() -> (marks: [ExportMark], skippedNotes: Int) {
         guard let notes, let fp = currentFingerprint, let doc = view.document else { return ([], 0) }
         let marks = notes.highlights(for: fp).map { ($0, notes.effectiveRegions(for: $0, inDocument: fp)) }
-        let direct = notes.directNotes(for: fp)
-        let skipped = notes.notes(for: fp).count - direct.count
+        let direct = notes.directNotes(for: fp).filter { $0.laterStatus == nil }
+        let skipped = notes.notes(for: fp).filter { $0.laterStatus == nil }.count - direct.count
         return (AnnotatedPDFExport.plan(marks: marks, notes: direct, pageItems: notes.pageItems(for: fp),
                                         pageCount: doc.pageCount), skipped)
     }

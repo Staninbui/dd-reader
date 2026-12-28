@@ -10,6 +10,11 @@ struct PageColumnLayout: Equatable, Sendable {
     }
 }
 
+struct LaterNoteSection: Equatable, Sendable {
+    let title: String
+    let entries: [NotebookEntry]
+}
+
 enum NoteOrdering {
     /// Pure function that detects whether a page actually uses a two-column layout
     /// using line geometry from F03's ColumnSelection, avoiding false positives on
@@ -102,6 +107,7 @@ enum NoteOrdering {
         let pageNumberText = tr("第 \(note.source.pageIndex + 1) 页")
         let fields: [String?] = [
             note.thought,
+            note.laterAnswer,
             note.source.rawQuote,
             note.source.normalizedQuote,
             note.translation,
@@ -111,6 +117,57 @@ enum NoteOrdering {
             String(note.source.pageIndex + 1)
         ]
         return matches(fields, query: query)
+    }
+
+    static func groupLaterNotes(
+        _ notes: [ReadingNote],
+        hasOutline: Bool,
+        chapterKey: (ReadingNote) -> (key: String, title: String)? = { _ in nil }
+    ) -> [LaterNoteSection] {
+        guard !notes.isEmpty else { return [] }
+        if hasOutline {
+            var sections: [LaterNoteSection] = []
+            var currentKey: String?
+            var currentTitle = ""
+            var currentEntries: [NotebookEntry] = []
+
+            for note in notes {
+                let resolved: (key: String, title: String)
+                if let custom = chapterKey(note) {
+                    let cleanTitle = custom.title.trimmingCharacters(in: .whitespacesAndNewlines)
+                    resolved = (custom.key, cleanTitle.isEmpty ? tr("未分章") : cleanTitle)
+                } else if let stored = note.source.chapterTitle?.trimmingCharacters(in: .whitespacesAndNewlines),
+                          !stored.isEmpty {
+                    resolved = (stored, stored)
+                } else {
+                    resolved = ("__unsectioned__", tr("未分章"))
+                }
+                if let currentKey, currentKey == resolved.key {
+                    currentEntries.append(.note(note))
+                } else {
+                    if !currentEntries.isEmpty {
+                        sections.append(LaterNoteSection(title: currentTitle, entries: currentEntries))
+                    }
+                    currentKey = resolved.key
+                    currentTitle = resolved.title
+                    currentEntries = [.note(note)]
+                }
+            }
+            if !currentEntries.isEmpty {
+                sections.append(LaterNoteSection(title: currentTitle, entries: currentEntries))
+            }
+            return sections
+        }
+
+        let grouped = Dictionary(grouping: notes, by: \.source.pageIndex)
+        return grouped.keys.sorted().map { pageIndex in
+            let pageNotes = grouped[pageIndex] ?? []
+            let printed = pageNotes.lazy
+                .compactMap { $0.source.printedPageLabel?.trimmingCharacters(in: .whitespacesAndNewlines) }
+                .first { !$0.isEmpty }
+            let title = printed.map { tr("第 \(pageIndex + 1) 页 · 印刷页 \($0)") } ?? tr("第 \(pageIndex + 1) 页")
+            return LaterNoteSection(title: title, entries: pageNotes.map(NotebookEntry.note))
+        }
     }
 
     static func matches(_ fields: [String?], query: String) -> Bool {

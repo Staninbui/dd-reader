@@ -49,10 +49,20 @@ struct CompanionLine: Sendable {
                                         english: "I'm {name}. Let's read together today!")
     static let returning = CompanionLine(chinese: "你回来啦！上次读到第 {page} 页，接着看吧！", japanese: "おかえり！前は{page}ページまで読んだね。続きを読もう！",
                                          english: "Welcome back! You were on page {page}. Let's pick it up there!")
+    static let laterReminder = CompanionLine(chinese: "这章还有 {count} 处没弄懂。",
+                                             japanese: "この章にはまだわからないところが{count}か所あるよ。",
+                                             english: "There are {count} things left to review in this chapter.")
 
     static let everyLine = [remembered, known, notWritten, again, noBooks, reading, memoryPaused, memoryEmpty, memoryCount,
-                            lingering, lingeringSomewhere, selection, fastReading, greeting, returning]
+                            lingering, lingeringSomewhere, selection, fastReading, greeting, returning, laterReminder]
     // kept: end
+
+    static func laterReminderText(count: Int, language: CompanionLanguage) -> String {
+        if language == .english && count == 1 {
+            return "There is 1 thing left to review in this chapter."
+        }
+        return laterReminder.words(in: language).replacingOccurrences(of: "{count}", with: String(count))
+    }
 }
 
 /// The two ways of writing Chinese.

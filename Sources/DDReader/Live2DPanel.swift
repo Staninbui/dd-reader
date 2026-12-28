@@ -215,7 +215,15 @@ final class Live2DPanelController: NSWindowController, NSWindowDelegate {
     var onAskConsent: (() -> Bool)?
     /// The book and its notes, for saving what she said. Set by the app.
     weak var reader: Reader? {
-        didSet { reader?.noteSaved = { [weak self] in self?.noteSaved() } }
+        didSet {
+            reader?.noteSaved = { [weak self] in self?.noteSaved() }
+            reader?.onDocumentOpened = { [weak self] in
+                self?.observeScroll()
+                self?.seedLaterReminder()
+            }
+            observeScroll()
+            seedLaterReminder()
+        }
     }
     /// Recent books and how far the reader is in them. Set by the app.
     var progressLines: () -> [String] = { [] }
@@ -252,6 +260,9 @@ final class Live2DPanelController: NSWindowController, NSWindowDelegate {
     private var openedAt = Date()
     /// The last page was reached and cheered for, in this book.
     private var cheered = false
+    /// Chapter-end reminder state for "稍后弄懂" items.
+    private var laterReminder = LaterChapterReminder()
+    private weak var scrollClip: NSClipView?
     /// Languages she has already said she has no system voice for, this run.
     private var missingVoiceNoted: Set<String> = []
 
@@ -352,11 +363,16 @@ final class Live2DPanelController: NSWindowController, NSWindowDelegate {
                                                    name: .PDFViewPageChanged, object: pdfView)
             NotificationCenter.default.addObserver(self, selector: #selector(selectionChanged),
                                                    name: .PDFViewSelectionChanged, object: pdfView)
+            observeScroll()
         }
         if let host {
             NotificationCenter.default.addObserver(self, selector: #selector(hostResized),
                                                    name: NSWindow.didResizeNotification, object: host)
         }
+    }
+
+    deinit {
+        NotificationCenter.default.removeObserver(self)
     }
 
     required init?(coder: NSCoder) { fatalError("Programmatic window controller") }
@@ -379,6 +395,7 @@ final class Live2DPanelController: NSWindowController, NSWindowDelegate {
         panel.orderFront(nil)
         if initiative.pageSince == .distantPast { initiative.pageSince = Date() }
         refresh()
+        if laterReminder.currentChapter == nil { seedLaterReminder() }
         startTimers()
     }
 
@@ -509,6 +526,8 @@ final class Live2DPanelController: NSWindowController, NSWindowDelegate {
 
     /// What must stay free, on the screen, the most important first. Set by the app.
     var obstacles: () -> [CGRect] = { [] }
+    /// Visible reading text bounds on screen, lower priority than `obstacles` / `floating`.
+    var readingObstacles: () -> [CGRect] = { [] }
     /// She walks to where she stands instead of being there at once.
     var glides = true
     /// How far she stands from her own place. Only the reader's hand changes that place itself.
@@ -529,10 +548,14 @@ final class Live2DPanelController: NSWindowController, NSWindowDelegate {
         return window.convertToScreen(pixelStage.convert(pixelStage.drawnRect, to: nil))
     }
 
-    /// Her balloon keeps off DD助手 as well.
+    /// Her balloon keeps off DD助手 and visible reading text as well.
     private var balloonStaysOff: [CGRect] {
-        guard let host, hostInset > 0 else { return obstacles() }
-        return obstacles() + [CGRect(x: host.frame.maxX - hostInset, y: host.frame.minY, width: hostInset, height: host.frame.height)]
+        var list = obstacles()
+        if let host, hostInset > 0 {
+            list.append(CGRect(x: host.frame.maxX - hostInset, y: host.frame.minY, width: hostInset, height: host.frame.height))
+        }
+        list.append(contentsOf: readingObstacles())
+        return list
     }
 
     /// Looks at what is in the way once the current work is done: a sidebar that opens moves the
@@ -1139,8 +1162,114 @@ final class Live2DPanelController: NSWindowController, NSWindowDelegate {
 
     // MARK: Reacting to the reader
 
+    private func observeScroll() {
+        guard let current = pdfView?.documentView?.enclosingScrollView?.contentView, current !== scrollClip else { return }
+        let center = NotificationCenter.default
+        if let scrollClip { center.removeObserver(self, name: NSView.boundsDidChangeNotification, object: scrollClip) }
+        scrollClip = current
+        current.postsBoundsChangedNotifications = true
+        center.addObserver(self, selector: #selector(scrollChanged), name: NSView.boundsDidChangeNotification, object: current)
+    }
+
+    private func resolvedChapterIndex(
+        in entries: [OutlineChapterEntry],
+        pdfView: PDFView,
+        page: PDFPage,
+        pageIndex: Int,
+        allowBottomClampedScroll: Bool = false
+    ) -> Int? {
+        let topY = reader?.navigation.chapterY ?? pdfView.convert(CGPoint(x: pdfView.bounds.midX, y: pdfView.bounds.maxY - 12), to: page).y
+        let matched = ChapterMatcher.currentChapterIndex(in: entries, pageIndex: pageIndex, y: topY)
+        let pageTop = page.bounds(for: pdfView.displayBox).maxY
+        if topY <= pageTop,
+           let firstOnPage = entries.firstIndex(where: { $0.pageIndex == pageIndex }),
+           pageTop - entries[firstOnPage].y <= 56,
+           matched.map({ entries[$0].pageIndex < pageIndex }) ?? true {
+            return firstOnPage
+        }
+        if allowBottomClampedScroll,
+           reader?.navigation.chapterY == nil,
+           let docView = pdfView.documentView,
+           let clip = docView.enclosingScrollView?.contentView,
+           clip.bounds.minY > docView.frame.minY + 1,
+           clip.bounds.maxY >= docView.frame.maxY - 2 {
+            let midY = pdfView.convert(CGPoint(x: pdfView.bounds.midX, y: pdfView.bounds.midY), to: page).y
+            return ChapterMatcher.currentChapterIndex(in: entries, pageIndex: pageIndex, y: midY)
+        }
+        return matched
+    }
+
+    func seedLaterReminder() {
+        guard let pdfView, let doc = pdfView.document, let page = pdfView.currentPage,
+              reader?.isOpeningDocument != true else {
+            laterReminder.reset()
+            return
+        }
+        let entries = ChapterMatcher.entries(in: doc)
+        guard !entries.isEmpty else {
+            laterReminder.reset()
+            return
+        }
+        let pageIndex = doc.index(for: page)
+        guard pageIndex != NSNotFound else { return }
+        let currentIndex = resolvedChapterIndex(in: entries, pdfView: pdfView, page: page, pageIndex: pageIndex)
+        laterReminder.seed(chapter: currentIndex, title: currentIndex.map { entries[$0].title }, pageIndex: pageIndex)
+    }
+
+    private func evaluateChapterReminder(allowBottomClampedScroll: Bool = false) {
+        guard isShown, characterReady, !setupBoxVisible, readingBox.state == .on,
+              !bubble.isBusy, pending == nil, voiceTask == nil, !wantsListening,
+              reader?.isOpeningDocument != true else { return }
+        guard let pdfView, let doc = pdfView.document, let page = pdfView.currentPage,
+              let notes = reader?.notes, let fp = reader?.currentFingerprint else { return }
+        let entries = ChapterMatcher.entries(in: doc)
+        guard !entries.isEmpty else { return }
+        let pageIndex = doc.index(for: page)
+        guard pageIndex != NSNotFound else { return }
+        let currentIndex = resolvedChapterIndex(
+            in: entries,
+            pdfView: pdfView,
+            page: page,
+            pageIndex: pageIndex,
+            allowBottomClampedScroll: allowBottomClampedScroll
+        )
+        let currentTitle = currentIndex.map { entries[$0].title }
+        if laterReminder.currentChapter == nil {
+            laterReminder.seed(chapter: currentIndex, title: currentTitle, pageIndex: pageIndex)
+            return
+        }
+        let directNotes = notes.directNotes(for: fp)
+        func unresolvedCount(inChapter targetIdx: Int) -> Int {
+            directNotes.filter { note in
+                guard note.laterStatus == .pending else { return false }
+                let y = note.source.allPageRegions.first?.lineRects.first?.cgRect.maxY ?? .greatestFiniteMagnitude
+                return ChapterMatcher.currentChapterIndex(in: entries, pageIndex: note.source.pageIndex, y: y) == targetIdx
+            }.count
+        }
+        let reminder = laterReminder.checkPageOrScroll(
+            toChapter: currentIndex,
+            title: currentTitle,
+            pageIndex: pageIndex,
+            pageCount: doc.pageCount
+        ) { targetIdx, _ in
+            unresolvedCount(inChapter: targetIdx)
+        }
+        if let reminder {
+            let line = CompanionLine.laterReminderText(count: reminder.unresolvedCount, language: language)
+            say(line, typed: true, stays: false)
+        }
+    }
+
+    @objc private func scrollChanged() {
+        evaluateChapterReminder(allowBottomClampedScroll: true)
+        clearSoon()
+        if bubble.isBusy { bubble.follow() }
+    }
+
     @objc private func pageTurned() {
+        observeScroll()
         initiative.pageTurned(at: Date())
+        evaluateChapterReminder()
         guard isShown, readingBox.state == .on, let pdfView, let host else { return }
         if reachedTheEnd(of: pdfView) { return }
         let page = host.convertToScreen(pdfView.convert(pdfView.bounds, to: nil))
@@ -1169,6 +1298,8 @@ final class Live2DPanelController: NSWindowController, NSWindowDelegate {
     @objc private func selectionChanged() {
         let selected = !(pdfView?.currentSelection?.string ?? "").trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
         if selected { initiative.selected(at: Date()) } else { initiative.selectionAt = nil }
+        clearSoon()
+        if bubble.isBusy { bubble.follow() }
         guard isShown, readingBox.state == .on, let pdfView, let host,
               let selection = pdfView.currentSelection, let page = selection.pages.first else { return }
         let bounds = selection.bounds(for: page)
@@ -1546,6 +1677,8 @@ final class Live2DPanelController: NSWindowController, NSWindowDelegate {
         topic = nil
         openedAt = Date()
         cheered = false
+        laterReminder.reset()
+        observeScroll()
         initiative.greeted = false
         initiative.pageTurned(at: Date())
     }

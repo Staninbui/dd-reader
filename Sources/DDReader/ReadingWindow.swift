@@ -357,6 +357,11 @@ final class ReadingWindow: NSWindow {
         workspace?.panel.openNoteComposer()
     }
 
+    @objc func markLaterToUnderstand() {
+        guard let reader, reader.view.document != nil, reader.notes != nil else { return }
+        _ = reader.markSelectionLater(undoManager: undoManager)
+    }
+
     /// 查询 › 加便签 (⌥⌘N): beside the selection, or in the middle of the page on screen.
     @objc func addStickyNote() {
         guard let reader, reader.view.document != nil else { return }
@@ -385,6 +390,10 @@ final class ReadingWindow: NSWindow {
         }
         if menuItem.action == #selector(highlightSelection) || menuItem.action == #selector(composeNote) {
             return reader?.view.document != nil && reader?.view.currentSelection != nil
+        }
+        if menuItem.action == #selector(markLaterToUnderstand) {
+            let text = reader?.view.currentSelection?.string?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+            return reader?.notes != nil && reader?.view.document != nil && !text.isEmpty
         }
         return super.validateMenuItem(menuItem)
     }

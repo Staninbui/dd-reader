@@ -58,13 +58,32 @@ private final class IsolatedUndoTextFieldCell: NSTextFieldCell {
 }
 
 final class NotesSidebarView: NSView, NSTableViewDataSource, NSTableViewDelegate, NSTextFieldDelegate, NSTextViewDelegate {
+    enum SidebarFilter: Int, CaseIterable {
+        case all = 0
+        case pendingLater = 1
+        case resolvedLater = 2
+    }
+
+    enum InlineEditMode {
+        case thought
+        case answer
+    }
+
+    private enum SidebarRow: Equatable {
+        case sectionHeader(title: String, count: Int)
+        case entry(NotebookEntry)
+    }
+
     private static let rowID = NSUserInterfaceItemIdentifier("DDReaderNoteRow")
     private static let itemRowID = NSUserInterfaceItemIdentifier("DDReaderPageItemRow")
+    private static let sectionRowID = NSUserInterfaceItemIdentifier("DDReaderLaterSectionRow")
 
     let reader: Reader
     let searchField = IsolatedUndoSearchField(frame: .zero)
     let clearSearchButton = IconButton(symbol: "xmark.circle.fill", label: tr("清除"))
     let exportButton = IconButton(symbol: "square.and.arrow.up", label: tr("导出到 Obsidian"))
+    let filterControl = NSSegmentedControl(labels: [tr("全部"), tr("稍后弄懂"), tr("已弄懂")],
+                                           trackingMode: .selectOne, target: nil, action: nil)
     let tableView = NSTableView()
     let scrollView = NSScrollView()
     let emptyLabel = NSTextField(wrappingLabelWithString: tr("暂无笔记"))
@@ -103,11 +122,14 @@ final class NotesSidebarView: NSView, NSTableViewDataSource, NSTableViewDelegate
 
     private let mainStack = NSStackView()
     private(set) var offlineFingerprint: String?
+    private(set) var activeFilter: SidebarFilter = .all
+    private var sidebarRows: [SidebarRow] = []
     /// Notes, sticky notes and text boxes, in reading order.
     private(set) var displayedEntries: [NotebookEntry] = []
     var displayedNotes: [ReadingNote] { displayedEntries.compactMap(\.readingNote) }
     private(set) var editingNoteID: UUID?
-    private var editingOriginalThought: String = ""
+    private var editingMode: InlineEditMode = .thought
+    private var editingOriginalText: String = ""
     private var currentCandidates: [AnchorCandidate] = []
     private var activeJumpTask: Task<Void, Never>?
     private var savedScrollOrigin: CGPoint?
@@ -243,6 +265,14 @@ final class NotesSidebarView: NSView, NSTableViewDataSource, NSTableViewDelegate
         searchLine.alignment = .centerY
         searchLine.spacing = 4
 
+        filterControl.controlSize = .small
+        filterControl.segmentDistribution = .fillProportionally
+        filterControl.selectedSegment = SidebarFilter.all.rawValue
+        filterControl.target = self
+        filterControl.action = #selector(filterChanged)
+        filterControl.setAccessibilityLabel(tr("筛选笔记"))
+        filterControl.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+
         // 5. Ambiguous candidate picker (Constraint #1)
         candidatePanel.orientation = .vertical
         candidatePanel.alignment = .leading
@@ -363,7 +393,7 @@ final class NotesSidebarView: NSView, NSTableViewDataSource, NSTableViewDelegate
         mainStack.spacing = 6
         mainStack.translatesAutoresizingMaskIntoConstraints = false
         for view in [loadIssueBanner, oldVersionBanner, offlineBanner, notionTargetBanner, searchLine,
-                     candidatePanel, inlineEditorContainer, scrollView] {
+                     filterControl, candidatePanel, inlineEditorContainer, scrollView] {
             mainStack.addArrangedSubview(view)
             view.widthAnchor.constraint(equalTo: mainStack.widthAnchor).isActive = true
         }
@@ -440,6 +470,8 @@ final class NotesSidebarView: NSView, NSTableViewDataSource, NSTableViewDelegate
     func reload() {
         guard let store = reader.notes else {
             exportButton.isEnabled = false
+            filterControl.setLabel(tr("稍后弄懂"), forSegment: SidebarFilter.pendingLater.rawValue)
+            sidebarRows = []
             displayedEntries = []
             tableView.reloadData()
             onNotesCountChange?(0)
@@ -537,6 +569,8 @@ final class NotesSidebarView: NSView, NSTableViewDataSource, NSTableViewDelegate
 
         guard let fp = activeFingerprint else {
             exportButton.isEnabled = false
+            filterControl.setLabel(tr("稍后弄懂"), forSegment: SidebarFilter.pendingLater.rawValue)
+            sidebarRows = []
             displayedEntries = []
             emptyLabel.stringValue = tr("打开 PDF 后即可浏览和管理本书笔记")
             emptyLabel.isHidden = false
@@ -545,7 +579,14 @@ final class NotesSidebarView: NSView, NSTableViewDataSource, NSTableViewDelegate
             return
         }
 
-        let everything = store.notes(for: fp).map(NotebookEntry.note)
+        let bookNotes = store.notes(for: fp)
+        let pendingLaterCount = bookNotes.filter { $0.laterStatus == .pending }.count
+        filterControl.setLabel(
+            pendingLaterCount > 0 ? tr("稍后弄懂 (\(pendingLaterCount))") : tr("稍后弄懂"),
+            forSegment: SidebarFilter.pendingLater.rawValue
+        )
+
+        let everything = bookNotes.map(NotebookEntry.note)
             + store.pageItems(for: fp).filter(\.isWritten).map(NotebookEntry.item)
         onNotesCountChange?(everything.count)
         exportButton.isEnabled = !everything.isEmpty
@@ -556,10 +597,60 @@ final class NotesSidebarView: NSView, NSTableViewDataSource, NSTableViewDelegate
         let sorted = NoteOrdering.sortEntries(everything, pageLayouts: layouts)
 
         let query = activeQuery.trimmingCharacters(in: .whitespacesAndNewlines)
-        displayedEntries = query.isEmpty ? sorted : sorted.filter { $0.matches(query) }
+        switch activeFilter {
+        case .all:
+            let filtered = query.isEmpty ? sorted : sorted.filter { $0.matches(query) }
+            sidebarRows = filtered.map(SidebarRow.entry)
+        case .pendingLater, .resolvedLater:
+            let targetStatus: LaterUnderstandingStatus = activeFilter == .pendingLater ? .pending : .resolved
+            let filteredNotes = sorted.compactMap(\.readingNote).filter {
+                $0.laterStatus == targetStatus && (query.isEmpty || NoteOrdering.matchesQuery($0, query: query))
+            }
+            let hasOutline: Bool
+            let chapterResolver: (ReadingNote) -> (key: String, title: String)?
+            if offlineFingerprint == nil, reader.currentFingerprint == fp, let doc = reader.view.document {
+                let outlineEntries = ChapterMatcher.entries(in: doc)
+                hasOutline = !outlineEntries.isEmpty
+                chapterResolver = { note in
+                    guard note.documentFingerprint == fp else { return nil }
+                    let y = note.source.allPageRegions.first?.lineRects.first?.cgRect.maxY ?? .greatestFiniteMagnitude
+                    guard let idx = ChapterMatcher.currentChapterIndex(in: outlineEntries,
+                                                                       pageIndex: note.source.pageIndex,
+                                                                       y: y) else {
+                        return nil
+                    }
+                    return ("\(idx)|\(outlineEntries[idx].title)", outlineEntries[idx].title)
+                }
+            } else {
+                hasOutline = filteredNotes.contains {
+                    !($0.source.chapterTitle?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ?? true)
+                }
+                chapterResolver = { _ in nil }
+            }
+            let sections = NoteOrdering.groupLaterNotes(filteredNotes, hasOutline: hasOutline, chapterKey: chapterResolver)
+            sidebarRows = sections.flatMap { section in
+                [.sectionHeader(title: section.title, count: section.entries.count)] + section.entries.map(SidebarRow.entry)
+            }
+        }
 
-        if displayedEntries.isEmpty {
-            emptyLabel.stringValue = query.isEmpty ? tr("本书暂无笔记。选中正文后点「记一笔」即可保存摘录与想法。") : tr("未找到匹配「\(query)」的笔记")
+        displayedEntries = sidebarRows.compactMap {
+            if case let .entry(entry) = $0 { return entry }
+            return nil
+        }
+
+        if sidebarRows.isEmpty {
+            if !query.isEmpty {
+                emptyLabel.stringValue = tr("未找到匹配「\(query)」的笔记")
+            } else {
+                switch activeFilter {
+                case .all:
+                    emptyLabel.stringValue = tr("本书暂无笔记。选中正文后点「记一笔」即可保存摘录与想法。")
+                case .pendingLater:
+                    emptyLabel.stringValue = tr("暂无待弄懂的内容。选中文字按 ⌥⌘L 即可先留个记号。")
+                case .resolvedLater:
+                    emptyLabel.stringValue = tr("还没有标为已弄懂的内容。")
+                }
+            }
             emptyLabel.isHidden = false
         } else {
             emptyLabel.isHidden = true
@@ -567,15 +658,32 @@ final class NotesSidebarView: NSView, NSTableViewDataSource, NSTableViewDelegate
         tableView.reloadData()
     }
 
+    @objc private func filterChanged() {
+        let next = SidebarFilter(rawValue: filterControl.selectedSegment) ?? .all
+        guard next != activeFilter else { return }
+        flushPendingEdits()
+        activeFilter = next
+        reload()
+    }
+
     // MARK: - Inline Editing (Constraint #6)
 
-    func beginEditing(noteID: UUID) {
+    func beginEditing(noteID: UUID, mode: InlineEditMode = .thought) {
         flushPendingEdits()
         guard let store = reader.notes,
               let note = store.notes.first(where: { $0.id == noteID }) else { return }
         editingNoteID = noteID
-        editingOriginalThought = note.thought
-        inlineTextView.string = note.thought
+        editingMode = mode
+        let initialText = mode == .thought ? note.thought : (note.laterAnswer ?? "")
+        editingOriginalText = initialText
+        inlineEditorTitle.stringValue = mode == .thought
+            ? tr("编辑想法（⌘↩ 或失焦保存，Esc 取消）")
+            : tr("写下答案（⌘↩ 或失焦保存，Esc 取消）")
+        inlineTextView.placeholderText = mode == .thought
+            ? tr("输入想法（留空可仅摘录）… ⌘↩ 保存")
+            : tr("写下弄懂后的答案… ⌘↩ 保存")
+        inlineTextView.setAccessibilityLabel(mode == .thought ? tr("编辑笔记想法") : tr("写下答案"))
+        inlineTextView.string = initialText
         editorUndoManager.removeAllActions()
         inlineEditorContainer.isHidden = false
         window?.makeFirstResponder(inlineTextView)
@@ -584,13 +692,14 @@ final class NotesSidebarView: NSView, NSTableViewDataSource, NSTableViewDelegate
     func commitActiveEdit() {
         guard let id = editingNoteID else { return }
         if inlineTextView.hasMarkedText() { return }
-        let newThought = inlineTextView.string
+        let mode = editingMode
+        let original = editingOriginalText
+        let newText = inlineTextView.string
         editingNoteID = nil
+        editingMode = .thought
         inlineEditorContainer.isHidden = true
         editorUndoManager.removeAllActions()
-        if newThought != editingOriginalThought {
-            reader.updateNoteThought(id: id, thought: newThought, undoManager: window?.undoManager)
-        }
+        applyInlineEdit(id: id, mode: mode, original: original, newText: newText)
         if reader.view.document != nil {
             window?.makeFirstResponder(reader.view)
         }
@@ -600,6 +709,7 @@ final class NotesSidebarView: NSView, NSTableViewDataSource, NSTableViewDelegate
         guard editingNoteID != nil else { return }
         if inlineTextView.hasMarkedText() { return }
         editingNoteID = nil
+        editingMode = .thought
         inlineEditorContainer.isHidden = true
         inlineTextView.string = ""
         editorUndoManager.removeAllActions()
@@ -610,12 +720,28 @@ final class NotesSidebarView: NSView, NSTableViewDataSource, NSTableViewDelegate
 
     func flushPendingEdits() {
         guard let id = editingNoteID else { return }
-        let newThought = inlineTextView.string
+        let mode = editingMode
+        let original = editingOriginalText
+        let newText = inlineTextView.string
         editingNoteID = nil
+        editingMode = .thought
         inlineEditorContainer.isHidden = true
         editorUndoManager.removeAllActions()
-        if newThought != editingOriginalThought {
-            reader.updateNoteThought(id: id, thought: newThought, undoManager: window?.undoManager)
+        applyInlineEdit(id: id, mode: mode, original: original, newText: newText)
+    }
+
+    private func applyInlineEdit(id: UUID, mode: InlineEditMode, original: String, newText: String) {
+        switch mode {
+        case .thought:
+            if newText != original {
+                reader.updateNoteThought(id: id, thought: newText, undoManager: window?.undoManager)
+            }
+        case .answer:
+            let normNew = newText.trimmingCharacters(in: .whitespacesAndNewlines)
+            let normOrig = original.trimmingCharacters(in: .whitespacesAndNewlines)
+            if normNew != normOrig {
+                reader.updateLaterAnswer(id: id, answer: newText, undoManager: window?.undoManager)
+            }
         }
     }
 
@@ -668,10 +794,11 @@ final class NotesSidebarView: NSView, NSTableViewDataSource, NSTableViewDelegate
     /// A click anywhere on a card goes to its place. Without the file there is nowhere to go; only
     /// the button says so, a click for reading does not.
     func open(row: Int) {
-        guard canJump, displayedEntries.indices.contains(row) else { return }
-        switch displayedEntries[row] {
-        case let .note(note): jumpTo(noteID: note.id)
-        case let .item(item): jumpTo(itemID: item.id)
+        guard canJump, sidebarRows.indices.contains(row) else { return }
+        switch sidebarRows[row] {
+        case .sectionHeader: return
+        case let .entry(.note(note)): jumpTo(noteID: note.id)
+        case let .entry(.item(item)): jumpTo(itemID: item.id)
         }
     }
 
@@ -802,20 +929,22 @@ final class NotesSidebarView: NSView, NSTableViewDataSource, NSTableViewDelegate
     // MARK: - NSTableViewDataSource & Delegate (Reusable Rows)
 
     func numberOfRows(in tableView: NSTableView) -> Int {
-        displayedEntries.count
+        sidebarRows.count
     }
 
     func tableView(_ tableView: NSTableView, heightOfRow row: Int) -> CGFloat {
-        guard displayedEntries.indices.contains(row) else { return 86 }
+        guard sidebarRows.indices.contains(row) else { return 86 }
         let note: ReadingNote
-        switch displayedEntries[row] {
-        case let .item(item): return itemHeight(item)
-        case let .note(found): note = found
+        switch sidebarRows[row] {
+        case .sectionHeader: return 26
+        case let .entry(.item(item)): return itemHeight(item)
+        case let .entry(.note(found)): note = found
         }
         let showNotion = notionSendCoordinator != nil || note.notionRecord != nil
         let width = columnWidth
         let key = "\(note.id.uuidString)|\(Int(width))|\(showNotion)|\(note.thought.hashValue)|" +
-            "\(note.source.normalizedQuote.hashValue)|\(note.translation?.isEmpty == false)"
+            "\(note.source.normalizedQuote.hashValue)|\(note.translation?.isEmpty == false)|" +
+            "\(note.laterStatus?.rawValue ?? "")|\(note.laterAnswer?.hashValue ?? 0)"
         if let cached = heightCache[key] { return cached }
         let height = NoteRowCellView.height(for: note, width: width, showNotionControls: showNotion)
         heightCache[key] = height
@@ -843,7 +972,7 @@ final class NotesSidebarView: NSView, NSTableViewDataSource, NSTableViewDelegate
         guard width != measuredWidth else { return }
         measuredWidth = width
         heightCache.removeAll()
-        if !displayedEntries.isEmpty { tableView.reloadData() }
+        if !sidebarRows.isEmpty { tableView.reloadData() }
     }
 
     static func localDeleteConfirmationText(for note: ReadingNote, activeTask: NotionSendTask? = nil) -> (title: String, message: String) {
@@ -926,11 +1055,12 @@ final class NotesSidebarView: NSView, NSTableViewDataSource, NSTableViewDelegate
     }
 
     func tableView(_ tableView: NSTableView, viewFor tableColumn: NSTableColumn?, row: Int) -> NSView? {
-        guard displayedEntries.indices.contains(row) else { return nil }
+        guard sidebarRows.indices.contains(row) else { return nil }
         let note: ReadingNote
-        switch displayedEntries[row] {
-        case let .item(item): return itemRow(item)
-        case let .note(found): note = found
+        switch sidebarRows[row] {
+        case let .sectionHeader(title, count): return sectionHeaderRow(title: title, count: count)
+        case let .entry(.item(item)): return itemRow(item)
+        case let .entry(.note(found)): note = found
         }
         let cell: NoteRowCellView
         // Text wraps to this width, matching what heightOfRow measured.
@@ -981,11 +1111,28 @@ final class NotesSidebarView: NSView, NSTableViewDataSource, NSTableViewDelegate
                     self?.reload()
                 }
             },
-            onEdit: { [weak self] id in self?.beginEditing(noteID: id) },
+            onEdit: { [weak self] id in self?.beginEditing(noteID: id, mode: .thought) },
+            onWriteAnswer: { [weak self] id in self?.beginEditing(noteID: id, mode: .answer) },
+            onResolveLater: { [weak self] id in
+                guard let self else { return }
+                self.reader.setLaterStatus(id: id, status: .resolved, undoManager: self.window?.undoManager)
+            },
+            onReopenLater: { [weak self] id in
+                guard let self else { return }
+                self.reader.setLaterStatus(id: id, status: .pending, undoManager: self.window?.undoManager)
+            },
             onDelete: { [weak self] noteToDelete in
                 self?.handleDeleteButton(for: noteToDelete)
             }
         )
+        return cell
+    }
+
+    private func sectionHeaderRow(title: String, count: Int) -> LaterSectionHeaderCellView {
+        let cell = tableView.makeView(withIdentifier: Self.sectionRowID, owner: self) as? LaterSectionHeaderCellView
+            ?? LaterSectionHeaderCellView()
+        cell.identifier = Self.sectionRowID
+        cell.configure(title: title, count: count)
         return cell
     }
 
@@ -1023,6 +1170,37 @@ private final class NoteRowCellView: NSTableCellView {
 
     private static func quoteText(_ note: ReadingNote) -> String { tr("「\(note.source.normalizedQuote)」") }
 
+    private static let measureBadge: NSTextField = {
+        let field = NSTextField(labelWithString: "")
+        field.font = .systemFont(ofSize: 10.5, weight: .semibold)
+        return field
+    }()
+    private static let measurePill: PillButton = {
+        let btn = PillButton(title: "", target: nil, action: nil)
+        btn.controlSize = .small
+        btn.restyle()
+        return btn
+    }()
+
+    private static func laterBadgeTitle(for status: LaterUnderstandingStatus) -> String {
+        status == .pending ? tr("稍后弄懂") : tr("已弄懂")
+    }
+
+    private static func laterItemSizes(for status: LaterUnderstandingStatus, hasAnswer: Bool) -> [CGSize] {
+        measureBadge.stringValue = laterBadgeTitle(for: status)
+        let badgeSize = measureBadge.intrinsicContentSize
+
+        measurePill.title = hasAnswer ? tr("改答案") : tr("写答案")
+        measurePill.invalidateIntrinsicContentSize()
+        let answerSize = measurePill.intrinsicContentSize
+
+        measurePill.title = status == .pending ? tr("已弄懂") : tr("重新打开")
+        measurePill.invalidateIntrinsicContentSize()
+        let toggleSize = measurePill.intrinsicContentSize
+
+        return [badgeSize, answerSize, toggleSize]
+    }
+
     /// Mirrors the constraints below: 1pt card inset + 8pt padding top and bottom, 4pt between blocks.
     static func height(for note: ReadingNote, width: CGFloat, showNotionControls: Bool) -> CGFloat {
         let textWidth = width - horizontalChrome
@@ -1030,6 +1208,15 @@ private final class NoteRowCellView: NSTableCellView {
         let thought = note.thought.trimmingCharacters(in: .whitespacesAndNewlines)
         if !thought.isEmpty { height += 4 + textHeight(thought, font: thoughtFont, width: textWidth) }
         if note.translation?.isEmpty == false { height += 4 + 15 }
+        let trimmedAnswer = note.laterAnswer?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        if !trimmedAnswer.isEmpty {
+            height += 4 + textHeight(tr("答：\(trimmedAnswer)"), font: thoughtFont, width: textWidth)
+        }
+        if let status = note.laterStatus {
+            let sizes = laterItemSizes(for: status, hasAnswer: !trimmedAnswer.isEmpty)
+            let rowHeight = LeadingFlowView.layout(sizes: sizes, in: textWidth).height
+            height += 4 + rowHeight
+        }
         if showNotionControls { height += 4 + 24 }
         return height
     }
@@ -1040,11 +1227,19 @@ private final class NoteRowCellView: NSTableCellView {
     private let moreButton = IconButton(symbol: "ellipsis.circle", label: tr("更多操作"))
     private lazy var quoteHeight = quoteLabel.heightAnchor.constraint(equalToConstant: 16)
     private lazy var thoughtHeight = thoughtLabel.heightAnchor.constraint(equalToConstant: 16)
+    private lazy var laterAnswerHeight = laterAnswerLabel.heightAnchor.constraint(equalToConstant: 16)
+    private lazy var laterRowHeight = laterActionRow.heightAnchor.constraint(equalToConstant: 24)
     private var hoverControls: [NSView] = []
     private let metaLabel = NSTextField(labelWithString: "")
     private let quoteLabel = NSTextField(wrappingLabelWithString: "")
     private let thoughtLabel = NSTextField(wrappingLabelWithString: "")
+    private let laterAnswerLabel = NSTextField(wrappingLabelWithString: "")
     private let translationLabel = NSTextField(labelWithString: "")
+    private let laterActionRow = LeadingFlowView()
+    private let laterStatusBadge = NSTextField(labelWithString: "")
+    private let answerButton = PillButton(title: tr("写答案"), target: nil, action: nil)
+    private let resolveButton = PillButton(title: tr("已弄懂"), target: nil, action: nil)
+    private let reopenButton = PillButton(title: tr("重新打开"), target: nil, action: nil)
     private let notionStatusLabel = NSTextField(labelWithString: "")
     private let sendButton = PillButton(title: tr("发送到 Notion…"), target: nil, action: nil)
     private let cancelSendButton = PillButton(title: tr("取消"), target: nil, action: nil)
@@ -1071,6 +1266,9 @@ private final class NoteRowCellView: NSTableCellView {
     private var onRetryTask: ((UUID) -> Void)?
     private var onReconcileTask: ((UUID) -> Void)?
     private var onEdit: ((UUID) -> Void)?
+    private var onWriteAnswer: ((UUID) -> Void)?
+    private var onResolveLater: ((UUID) -> Void)?
+    private var onReopenLater: ((UUID) -> Void)?
     private var onDelete: ((ReadingNote) -> Void)?
 
     override init(frame frameRect: NSRect) {
@@ -1085,13 +1283,18 @@ private final class NoteRowCellView: NSTableCellView {
         quoteLabel.font = Self.quoteFont
         thoughtLabel.font = Self.thoughtFont
         thoughtLabel.textColor = .labelColor
-        for label in [quoteLabel, thoughtLabel] {
+        laterAnswerLabel.font = Self.thoughtFont
+        laterAnswerLabel.textColor = Theme.textSecondary
+        for label in [quoteLabel, thoughtLabel, laterAnswerLabel] {
             label.isSelectable = false
             label.maximumNumberOfLines = 2
             label.cell?.truncatesLastVisibleLine = true
             label.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
             label.setContentCompressionResistancePriority(.defaultLow, for: .vertical)
         }
+
+        laterStatusBadge.font = .systemFont(ofSize: 10.5, weight: .semibold)
+        laterStatusBadge.lineBreakMode = .byTruncatingTail
 
         translationLabel.font = .systemFont(ofSize: 11)
         translationLabel.textColor = Theme.textSecondary
@@ -1107,6 +1310,9 @@ private final class NoteRowCellView: NSTableCellView {
                                   (previewButton, #selector(previewClicked), tr("Notion 发送预览")),
                                   (editButton, #selector(editClicked), tr("编辑笔记")),
                                   (deleteButton, #selector(deleteClicked), tr("删除笔记")),
+                                  (answerButton, #selector(answerClicked), tr("写答案")),
+                                  (resolveButton, #selector(resolveClicked), tr("已弄懂")),
+                                  (reopenButton, #selector(reopenClicked), tr("重新打开")),
                                   (sendButton, #selector(sendClicked), tr("发送到 Notion")),
                                   (cancelSendButton, #selector(cancelSendClicked), tr("取消发送任务")),
                                   (retrySendButton, #selector(retrySendClicked), tr("手动重试发送")),
@@ -1118,11 +1324,16 @@ private final class NoteRowCellView: NSTableCellView {
             btn.action = sel
             btn.setAccessibilityLabel(label)
         }
-        for pill in [sendButton, cancelSendButton, retrySendButton, reconcileRemoteButton,
+        for pill in [answerButton, resolveButton, reopenButton,
+                     sendButton, cancelSendButton, retrySendButton, reconcileRemoteButton,
                      resolveUnconfirmedButton, openNotionButton, checkRemoteButton] {
             pill.controlSize = .small
             pill.restyle()
         }
+        let teal = Theme.dynamic(Theme.hex(0x0F766E), Theme.hex(0x5EEAD4))
+        answerButton.tint = teal
+        resolveButton.tint = Theme.statusGreen
+        reopenButton.tint = teal
         cancelSendButton.tint = Theme.textSecondary
         resolveUnconfirmedButton.tint = Theme.statusOrange
         moreButton.target = self
@@ -1145,12 +1356,13 @@ private final class NoteRowCellView: NSTableCellView {
         notionRow.alignment = .centerY
         notionRow.spacing = 5
 
-        let stack = NSStackView(views: [header, quoteLabel, thoughtLabel, translationLabel, notionRow])
+        let stack = NSStackView(views: [header, quoteLabel, thoughtLabel, translationLabel,
+                                        laterAnswerLabel, laterActionRow, notionRow])
         stack.orientation = .vertical
         stack.alignment = .leading
         stack.spacing = 4
         stack.translatesAutoresizingMaskIntoConstraints = false
-        for v in [header, quoteLabel, thoughtLabel, translationLabel, notionRow] {
+        for v in [header, quoteLabel, thoughtLabel, translationLabel, laterAnswerLabel, laterActionRow, notionRow] {
             v.widthAnchor.constraint(equalTo: stack.widthAnchor).isActive = true
         }
 
@@ -1179,7 +1391,9 @@ private final class NoteRowCellView: NSTableCellView {
             statusDot.widthAnchor.constraint(equalToConstant: 6),
             statusDot.heightAnchor.constraint(equalToConstant: 6),
             quoteHeight,
-            thoughtHeight
+            thoughtHeight,
+            laterAnswerHeight,
+            laterRowHeight
         ])
         setHovering(false)
     }
@@ -1200,6 +1414,9 @@ private final class NoteRowCellView: NSTableCellView {
                    onRetryTask: @escaping (UUID) -> Void,
                    onReconcileTask: @escaping (UUID) -> Void,
                    onEdit: @escaping (UUID) -> Void,
+                   onWriteAnswer: @escaping (UUID) -> Void,
+                   onResolveLater: @escaping (UUID) -> Void,
+                   onReopenLater: @escaping (UUID) -> Void,
                    onDelete: @escaping (ReadingNote) -> Void) {
         self.note = note
         self.noteID = note.id
@@ -1212,6 +1429,9 @@ private final class NoteRowCellView: NSTableCellView {
         self.onRetryTask = onRetryTask
         self.onReconcileTask = onReconcileTask
         self.onEdit = onEdit
+        self.onWriteAnswer = onWriteAnswer
+        self.onResolveLater = onResolveLater
+        self.onReopenLater = onReopenLater
         self.onDelete = onDelete
 
         var metaParts: [String] = []
@@ -1249,9 +1469,67 @@ private final class NoteRowCellView: NSTableCellView {
             translationLabel.isHidden = true
         }
 
+        let trimmedAnswer = note.laterAnswer?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        let hasAnswer = !trimmedAnswer.isEmpty
+        laterAnswerLabel.isHidden = !hasAnswer
+        laterAnswerHeight.isActive = hasAnswer
+        if hasAnswer {
+            let answerText = tr("答：\(trimmedAnswer)")
+            laterAnswerLabel.stringValue = answerText
+            laterAnswerLabel.preferredMaxLayoutWidth = textWidth
+            laterAnswerHeight.constant = Self.textHeight(answerText, font: Self.thoughtFont, width: textWidth)
+        } else {
+            laterAnswerLabel.stringValue = ""
+        }
+
+        let teal = Theme.dynamic(Theme.hex(0x0F766E), Theme.hex(0x5EEAD4))
+        if let status = note.laterStatus {
+            laterActionRow.isHidden = false
+            laterRowHeight.isActive = true
+            laterStatusBadge.stringValue = Self.laterBadgeTitle(for: status)
+            laterStatusBadge.textColor = status == .pending ? teal : Theme.statusGreen
+            let answerTitle = hasAnswer ? tr("改答案") : tr("写答案")
+            answerButton.title = answerTitle
+            answerButton.setAccessibilityLabel(answerTitle)
+            answerButton.restyle()
+
+            let resolveTitle = tr("已弄懂")
+            resolveButton.title = resolveTitle
+            resolveButton.setAccessibilityLabel(resolveTitle)
+            resolveButton.restyle()
+
+            let reopenTitle = tr("重新打开")
+            reopenButton.title = reopenTitle
+            reopenButton.setAccessibilityLabel(reopenTitle)
+            reopenButton.restyle()
+
+            resolveButton.isHidden = status != .pending
+            reopenButton.isHidden = status != .resolved
+            let activeToggle: NSView = status == .pending ? resolveButton : reopenButton
+            laterActionRow.preferredWidth = textWidth
+            laterActionRow.items = [laterStatusBadge, answerButton, activeToggle]
+            laterRowHeight.constant = LeadingFlowView.layout(
+                sizes: Self.laterItemSizes(for: status, hasAnswer: hasAnswer),
+                in: textWidth
+            ).height
+        } else {
+            laterActionRow.isHidden = true
+            laterRowHeight.isActive = false
+            laterActionRow.items = []
+        }
+
         notionRow.isHidden = !showNotionControls
+        for view in [statusDot, notionStatusLabel, sendButton, cancelSendButton, retrySendButton,
+                     reconcileRemoteButton, resolveUnconfirmedButton, openNotionButton,
+                     checkRemoteButton, moreButton] as [NSView] {
+            view.isHidden = !showNotionControls
+        }
         previewButton.isHidden = showNotionControls  // lives in the ⋯ menu when the Notion row exists
-        applyStatusColor(Theme.accentAmber)
+        if let status = note.laterStatus {
+            applyStatusColor(status == .pending ? teal : Theme.statusGreen)
+        } else {
+            applyStatusColor(Theme.accentAmber)
+        }
         setHovering(isPointerInside)
         if showNotionControls {
             let status: NotionNoteSyncStatus
@@ -1397,7 +1675,115 @@ private final class NoteRowCellView: NSTableCellView {
     @objc private func openNotionClicked() { if let note { onOpenInNotion?(note) } }
     @objc private func checkRemoteClicked() { if let id = noteID { onCheckRemote?(id) } }
     @objc private func editClicked() { if let id = noteID { onEdit?(id) } }
+    @objc private func answerClicked() { if let id = noteID { onWriteAnswer?(id) } }
+    @objc private func resolveClicked() { if let id = noteID { onResolveLater?(id) } }
+    @objc private func reopenClicked() { if let id = noteID { onReopenLater?(id) } }
     @objc private func deleteClicked() { if let note { onDelete?(note) } }
+}
+
+private final class LaterSectionHeaderCellView: NSTableCellView {
+    private let titleLabel = NSTextField(labelWithString: "")
+    private let countLabel = NSTextField(labelWithString: "")
+
+    override init(frame frameRect: NSRect) {
+        super.init(frame: frameRect)
+        titleLabel.font = .systemFont(ofSize: 11.5, weight: .semibold)
+        titleLabel.textColor = .labelColor
+        titleLabel.lineBreakMode = .byTruncatingTail
+        titleLabel.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+
+        countLabel.font = .monospacedDigitSystemFont(ofSize: 11, weight: .medium)
+        countLabel.textColor = Theme.textSecondary
+        countLabel.setContentHuggingPriority(.required, for: .horizontal)
+        countLabel.setContentCompressionResistancePriority(.required, for: .horizontal)
+
+        let row = NSStackView(views: [titleLabel, NSView(), countLabel])
+        row.orientation = .horizontal
+        row.alignment = .centerY
+        row.spacing = 6
+        row.translatesAutoresizingMaskIntoConstraints = false
+        addSubview(row)
+        NSLayoutConstraint.activate([
+            row.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 4),
+            row.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -4),
+            row.topAnchor.constraint(equalTo: topAnchor, constant: 4),
+            row.bottomAnchor.constraint(equalTo: bottomAnchor, constant: -2)
+        ])
+    }
+
+    required init?(coder: NSCoder) { fatalError("Programmatic view") }
+
+    func configure(title: String, count: Int) {
+        titleLabel.stringValue = title
+        titleLabel.toolTip = title
+        countLabel.stringValue = "\(count)"
+    }
+}
+
+private final class LeadingFlowView: NSView {
+    var preferredWidth: CGFloat = 240
+    var items: [NSView] = [] {
+        didSet {
+            guard oldValue.count != items.count || !zip(oldValue, items).allSatisfy({ $0 === $1 }) else {
+                needsLayout = true
+                return
+            }
+            oldValue.forEach { $0.removeFromSuperview() }
+            items.forEach { addSubview($0) }
+            needsLayout = true
+        }
+    }
+
+    override var isFlipped: Bool { true }
+
+    override var intrinsicContentSize: NSSize {
+        let width = bounds.width > 0 ? bounds.width : preferredWidth
+        let height = Self.layout(sizes: items.map(\.intrinsicContentSize), in: width).height
+        return NSSize(width: NSView.noIntrinsicMetric, height: height)
+    }
+
+    static func layout(sizes: [CGSize], in width: CGFloat, spacing: CGFloat = 5, lineSpacing: CGFloat = 4) -> (frames: [CGRect], height: CGFloat) {
+        let maxWidth = max(1, width)
+        var frames: [CGRect] = []
+        var x: CGFloat = 0
+        var y: CGFloat = 0
+        var rowHeight: CGFloat = 0
+        var rowStart = 0
+
+        func alignRow(end: Int, height: CGFloat) {
+            for idx in rowStart..<end {
+                let f = frames[idx]
+                frames[idx].origin.y = y + floor((height - f.height) / 2)
+            }
+        }
+
+        for own in sizes {
+            let size = CGSize(width: min(ceil(own.width), maxWidth), height: ceil(own.height))
+            if x > 0, x + spacing + size.width > maxWidth {
+                alignRow(end: frames.count, height: rowHeight)
+                y += rowHeight + lineSpacing
+                x = 0
+                rowHeight = 0
+                rowStart = frames.count
+            }
+            let originX = x > 0 ? x + spacing : 0
+            frames.append(CGRect(x: originX, y: y, width: size.width, height: size.height))
+            x = originX + size.width
+            rowHeight = max(rowHeight, size.height)
+        }
+        alignRow(end: frames.count, height: rowHeight)
+        return (frames, max(22, y + rowHeight))
+    }
+
+    override func layout() {
+        super.layout()
+        let width = bounds.width > 0 ? bounds.width : preferredWidth
+        guard width > 0 else { return }
+        let result = Self.layout(sizes: items.map(\.intrinsicContentSize), in: width)
+        for (item, frame) in zip(items, result.frames) {
+            item.frame = frame
+        }
+    }
 }
 
 private final class CandidateStackView: NSStackView {

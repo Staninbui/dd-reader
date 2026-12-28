@@ -53,12 +53,15 @@ final class Reader: NSObject {
     private(set) var pendingOldVersion: PendingOldVersion?
     private(set) var lastAssociationSummary: VersionAssociationSummary?
     var onDocumentStateChange: (() -> Void)?
+    var onDocumentOpened: (() -> Void)?
+    private(set) var isOpeningDocument = false
     private var columnLayoutCache: [Int: PageColumnLayout] = [:]
     private var securityScopedURL: URL?
     var columns = ColumnReading()
     lazy var navigation = Navigation(self)
     lazy var search = DocumentSearch(self)
     lazy var wordMarks = WordMarks(self)
+    lazy var laterMarks = LaterMarks(self)
 
     enum Mode: Int { case normal, column, free }
     var mode: Mode = .normal {
@@ -92,6 +95,9 @@ final class Reader: NSObject {
         view.minScaleFactor = 0.05
         view.maxScaleFactor = 10
         history?.attach(to: self)
+        if let notes {
+            laterMarks.start(with: notes)
+        }
     }
 
     var pageNumber: Int {
@@ -142,6 +148,9 @@ final class Reader: NSObject {
             securityScopedURL = url
         }
 
+        isOpeningDocument = true
+        defer { isOpeningDocument = false }
+
         (view.window as? ReadingWindow)?.cancelLookup()
         self.protection = protection
         scans.reset(to: PDFProtection.document(at: url, protection))
@@ -161,6 +170,7 @@ final class Reader: NSObject {
         columnLayoutCache.removeAll()
         search.reset()
         wordMarks.reset()
+        laterMarks.reset()
         navigation.reset()
         fitWidth()
         view.go(to: first)
@@ -185,7 +195,9 @@ final class Reader: NSObject {
             refreshPendingOldVersion(url: url, currentFingerprint: fingerprint,
                                      preferredPreviousFingerprint: previousFingerprint)
         }
+        isOpeningDocument = false
         onDocumentStateChange?()
+        onDocumentOpened?()
         return lastResumeOutcome
     }
 
@@ -1020,6 +1032,194 @@ final class Reader: NSObject {
         if undoManager?.isUndoing != true && undoManager?.isRedoing != true {
             undoManager?.setActionName(tr("删除笔记"))
         }
+    }
+
+    // MARK: - Later to Understand (P5)
+
+    @discardableResult
+    func markSelectionLater(undoManager: UndoManager?) -> ReadingNote? {
+        guard let notes, let fingerprint = currentFingerprint, let doc = view.document,
+              let selection = view.currentSelection,
+              !(selection.string ?? "").trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
+              let snapshot = currentSelectionSnapshot() else { return nil }
+        let (note, action) = notes.markLaterToUnderstand(
+            documentFingerprint: fingerprint,
+            documentTitle: currentDisplayName,
+            pageCount: doc.pageCount,
+            lastPath: currentURL?.standardizedFileURL.path ?? "",
+            source: snapshot
+        )
+        switch action {
+        case .created:
+            view.showNotice(tr("已标为「稍后弄懂」"), success: true)
+            withDiscreteUndoGroup(undoManager) {
+                registerUndoCreateLaterNote(note, undoManager: undoManager)
+            }
+        case let .reopened(previousUpdatedAt):
+            view.showNotice(tr("已标为「稍后弄懂」"), success: true)
+            withDiscreteUndoGroup(undoManager) {
+                undoManager?.registerUndo(withTarget: self) { target in
+                    target.restoreLaterStatus(id: note.id, status: .resolved, updatedAt: previousUpdatedAt,
+                                              actionName: tr("标为稍后弄懂"), undoManager: undoManager)
+                }
+                if undoManager?.isUndoing != true && undoManager?.isRedoing != true {
+                    undoManager?.setActionName(tr("标为稍后弄懂"))
+                }
+            }
+        case .alreadyPending:
+            view.showNotice(tr("此处已标为「稍后弄懂」"))
+        }
+        return note
+    }
+
+    private func withDiscreteUndoGroup(_ undoManager: UndoManager?, _ body: () -> Void) {
+        guard let undoManager,
+              undoManager.groupsByEvent,
+              !undoManager.isUndoing,
+              !undoManager.isRedoing,
+              undoManager.groupingLevel == 0 else {
+            body()
+            return
+        }
+        undoManager.groupsByEvent = false
+        undoManager.beginUndoGrouping()
+        body()
+        undoManager.endUndoGrouping()
+        undoManager.groupsByEvent = true
+    }
+
+    private func deleteCreatedLaterNote(id: UUID, undoManager: UndoManager?) {
+        guard let notes, let removed = notes.deleteNote(id: id) else { return }
+        undoManager?.registerUndo(withTarget: self) { target in
+            target.restoreCreatedLaterNote(removed.note, at: removed.index, undoManager: undoManager)
+        }
+        if undoManager?.isUndoing != true && undoManager?.isRedoing != true {
+            undoManager?.setActionName(tr("标为稍后弄懂"))
+        }
+    }
+
+    private func restoreCreatedLaterNote(_ note: ReadingNote, at index: Int, undoManager: UndoManager?) {
+        guard let notes else { return }
+        notes.restoreNote(note, at: index)
+        registerUndoCreateLaterNote(note, undoManager: undoManager)
+    }
+
+    private func registerUndoCreateLaterNote(_ note: ReadingNote, undoManager: UndoManager?) {
+        undoManager?.registerUndo(withTarget: self) { target in
+            target.deleteCreatedLaterNote(id: note.id, undoManager: undoManager)
+        }
+        if undoManager?.isUndoing != true && undoManager?.isRedoing != true {
+            undoManager?.setActionName(tr("标为稍后弄懂"))
+        }
+    }
+
+    func setLaterStatus(id: UUID, status: LaterUnderstandingStatus?, undoManager: UndoManager?) {
+        guard let notes, let prev = notes.setLaterStatus(id: id, status: status) else { return }
+        let actionName: String
+        switch status {
+        case .resolved: actionName = tr("标成已弄懂")
+        case .pending: actionName = tr("重新打开「稍后弄懂」")
+        case nil: actionName = tr("编辑笔记")
+        }
+        withDiscreteUndoGroup(undoManager) {
+            undoManager?.registerUndo(withTarget: self) { target in
+                target.restoreLaterStatus(id: id, status: prev.previousStatus, updatedAt: prev.previousUpdatedAt,
+                                          actionName: actionName, undoManager: undoManager)
+            }
+            if undoManager?.isUndoing != true && undoManager?.isRedoing != true {
+                undoManager?.setActionName(actionName)
+            }
+        }
+    }
+
+    private func restoreLaterStatus(id: UUID, status: LaterUnderstandingStatus?, updatedAt: Date,
+                                    actionName: String, undoManager: UndoManager?) {
+        guard let notes, let prev = notes.setLaterStatus(id: id, status: status, updatedAt: updatedAt) else { return }
+        undoManager?.registerUndo(withTarget: self) { target in
+            target.restoreLaterStatus(id: id, status: prev.previousStatus, updatedAt: prev.previousUpdatedAt,
+                                      actionName: actionName, undoManager: undoManager)
+        }
+        if undoManager?.isUndoing != true && undoManager?.isRedoing != true {
+            undoManager?.setActionName(actionName)
+        }
+    }
+
+    func updateLaterAnswer(id: UUID, answer: String?, undoManager: UndoManager?) {
+        guard let notes, let prev = notes.updateLaterAnswer(id: id, answer: answer) else { return }
+        withDiscreteUndoGroup(undoManager) {
+            undoManager?.registerUndo(withTarget: self) { target in
+                target.restoreLaterAnswer(id: id, answer: prev.previousAnswer, updatedAt: prev.previousUpdatedAt, undoManager: undoManager)
+            }
+            if undoManager?.isUndoing != true && undoManager?.isRedoing != true {
+                undoManager?.setActionName(tr("写下答案"))
+            }
+        }
+    }
+
+    private func restoreLaterAnswer(id: UUID, answer: String?, updatedAt: Date, undoManager: UndoManager?) {
+        guard let notes, let prev = notes.updateLaterAnswer(id: id, answer: answer, updatedAt: updatedAt) else { return }
+        undoManager?.registerUndo(withTarget: self) { target in
+            target.restoreLaterAnswer(id: id, answer: prev.previousAnswer, updatedAt: prev.previousUpdatedAt, undoManager: undoManager)
+        }
+        if undoManager?.isUndoing != true && undoManager?.isRedoing != true {
+            undoManager?.setActionName(tr("写下答案"))
+        }
+    }
+
+    // MARK: - Companion Obstacle Helpers
+
+    func activeSelectionWindowRect() -> CGRect? {
+        guard let doc = view.document, let sel = view.currentSelection else { return nil }
+        var unionInView = CGRect.null
+        for line in sel.selectionsByLine() {
+            guard let page = line.pages.first, page.document === doc else { continue }
+            let box = line.bounds(for: page)
+            guard !box.isNull && !box.isEmpty else { continue }
+            let inView = view.convert(box, from: page).intersection(view.bounds)
+            if !inView.isNull && !inView.isEmpty {
+                unionInView = unionInView.union(inView)
+            }
+        }
+        if unionInView.isNull || unionInView.isEmpty {
+            for page in sel.pages where page.document === doc {
+                let box = sel.bounds(for: page)
+                guard !box.isNull && !box.isEmpty else { continue }
+                let inView = view.convert(box, from: page).intersection(view.bounds)
+                if !inView.isNull && !inView.isEmpty {
+                    unionInView = unionInView.union(inView)
+                }
+            }
+        }
+        guard !unionInView.isNull && !unionInView.isEmpty else { return nil }
+        return view.convert(unionInView, to: nil)
+    }
+
+    func visibleReadingWindowRects() -> [CGRect] {
+        guard let doc = view.document else { return [] }
+        let pages = view.visiblePages.isEmpty ? [view.currentPage].compactMap { $0 } : view.visiblePages
+        var upper: [CGRect] = []
+        var lower: [CGRect] = []
+        for page in pages where page.document === doc {
+            let pageInView = view.convert(page.bounds(for: view.displayBox), from: page)
+            let visibleInView = pageInView.intersection(view.bounds)
+            guard !visibleInView.isNull, !visibleInView.isEmpty else { continue }
+
+            let splitY = visibleInView.minY + visibleInView.height * 0.55
+            let upperBand = CGRect(x: visibleInView.minX, y: splitY, width: visibleInView.width, height: max(0, visibleInView.maxY - splitY))
+            let lowerBand = CGRect(x: visibleInView.minX, y: visibleInView.minY, width: visibleInView.width, height: max(0, splitY - visibleInView.minY))
+
+            for (band, isUpper) in [(upperBand, true), (lowerBand, false)] where !band.isEmpty {
+                let pageBand = view.convert(band, to: page)
+                guard let sel = page.selection(for: pageBand) else { continue }
+                let selBounds = sel.bounds(for: page)
+                guard !selBounds.isNull, !selBounds.isEmpty else { continue }
+                let inView = view.convert(selBounds, from: page).intersection(view.bounds)
+                guard !inView.isNull, !inView.isEmpty else { continue }
+                let inWindow = view.convert(inView, to: nil)
+                if isUpper { upper.append(inWindow) } else { lower.append(inWindow) }
+            }
+        }
+        return upper + lower
     }
 
     // MARK: - Jump to Note Source & Old-Version Migration

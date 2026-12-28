@@ -188,6 +188,9 @@ final class Application: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         let removeHL = lookup.addItem(withTitle: tr("移除选区内的高亮"), action: #selector(ReadingWindow.removeHighlightsInSelection), keyEquivalent: "")
         removeHL.target = window
         action(tr("记一笔"), #selector(ReadingWindow.composeNote), "n", shift: true)
+        let markLater = lookup.addItem(withTitle: tr("稍后弄懂"), action: #selector(ReadingWindow.markLaterToUnderstand), keyEquivalent: "l")
+        markLater.target = window
+        markLater.keyEquivalentModifierMask = [.command, .option]
         for (title, selector, key) in [(tr("加便签"), #selector(ReadingWindow.addStickyNote), "n"),
                                        (tr("加文本框"), #selector(ReadingWindow.addTextBox), "t")] {
             let item = lookup.addItem(withTitle: title, action: selector, keyEquivalent: key)
@@ -1040,6 +1043,7 @@ final class Application: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
                     hideLibrary()
                     if !known, outcome == .fresh, record.location.pageIndex > 0 {
                         reader.jump("\(record.location.pageIndex + 1)")
+                        live2DPanel?.seedLaterReminder()
                     }
                     rebuildRecentUI()
                 case let .needsRelink(staleRecord, reason):
@@ -1210,8 +1214,18 @@ final class Application: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         }
         panel.onAskConsent = { OnlineConsent.ask(.ai) }
         panel.obstacles = { [weak self] in
-            guard let self, let workspace = self.workspace else { return [] }
-            return workspace.floating.map { self.window.convertToScreen($0) }
+            guard let self, let workspace = self.workspace,
+                  !self.window.showsLibrary, !workspace.isHiddenOrHasHiddenAncestor else { return [] }
+            var rects = workspace.floating.map { self.window.convertToScreen($0) }
+            if let selectionRect = self.reader.activeSelectionWindowRect() {
+                rects.append(self.window.convertToScreen(selectionRect))
+            }
+            return rects
+        }
+        panel.readingObstacles = { [weak self] in
+            guard let self, let workspace = self.workspace,
+                  !self.window.showsLibrary, !workspace.isHiddenOrHasHiddenAncestor else { return [] }
+            return self.reader.visibleReadingWindowRects().map { self.window.convertToScreen($0) }
         }
         panel.progressLines = { [weak self] in self?.assistantBridge.progressLines() ?? [] }
         panel.earlierVisit = { [weak self] in self?.history.earlierVisit }
