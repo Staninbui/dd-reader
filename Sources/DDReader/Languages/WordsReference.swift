@@ -130,5 +130,45 @@ extension LanguageTable {
         繁 沒認出這處引用指的內容，可以點它翻過去看
         en Couldn’t make out what this link points to. Click it to go there.
         ja このリンクの参照先を読み取れませんでした。クリックすると移動できます
+
+        按编号找到
+        繁 按編號找到
+        en By number
+        ja 番号で一致
+
+        按编号找到 · 第 {0} 页
+        繁 按編號找到 · 第 {0} 頁
+        en By number · Page {0}
+        ja 番号で一致 · {0}ページ
+
+        按编号找到 · {0}/{1}
+        繁 按編號找到 · {0}/{1}
+        en By number · {0}/{1}
+        ja 番号で一致 · {0}/{1}
+
+        按编号找到 · {0}/{1} · 第 {2} 页
+        繁 按編號找到 · {0}/{1} · 第 {2} 頁
+        en By number · {0}/{1} · Page {2}
+        ja 番号で一致 · {0}/{1} · {2}ページ
+
+        按编号找到，请对照原文核对
+        繁 按編號找到，請對照原文核對
+        en Matched by number; verify against the text
+        ja 番号で一致しました。本文と照合してご確認ください
+
+        预览：{0}（按编号找到）
+        繁 預覽：{0}（按編號找到）
+        en Preview: {0} (by number)
+        ja プレビュー：{0}（番号で一致）
+
+        上一条引用
+        繁 上一條引用
+        en Previous reference
+        ja 前の文献
+
+        下一条引用
+        繁 下一條引用
+        en Next reference
+        ja 次の文献
         """#
 }

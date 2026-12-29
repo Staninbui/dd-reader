@@ -28,7 +28,7 @@ enum ReferencePlacement {
     ///   - link: the link; `line` is the height of its line.
     ///   - avoiding: what stands over the page already, the most important first.
     static func place(content: CGSize, pageScale: CGFloat, shrinks: Bool, link: CGRect, line: CGFloat,
-                      in bounds: CGRect, avoiding: [CGRect] = []) -> Choice {
+                      in bounds: CGRect, avoiding: [CGRect] = [], header: CGFloat = Self.header) -> Choice {
         let safe = bounds.insetBy(dx: 8, dy: 8)
         let content = CGSize(width: max(1, content.width), height: max(1, content.height))
         let room = max(1, min(safe.width, widest) - 2 * inset)
@@ -90,8 +90,16 @@ enum ReferencePlacement {
     /// reader left them; `scale` is what is left of their size. A card that is too wide becomes smaller as a
     /// whole, and once cards had to move, a newer one never covers the buttons of an older one.
     static func arranged(_ homes: [CGRect], in bounds: CGRect) -> [Choice] {
+        arranged(homes, headers: Array(repeating: Self.header, count: homes.count), in: bounds)
+    }
+
+    static func arranged(_ homes: [CGRect], headers: [CGFloat], in bounds: CGRect) -> [Choice] {
         let safe = bounds.insetBy(dx: 8, dy: 8)
-        var cards = homes.map { home -> Choice in
+        func cardHeader(at index: Int) -> CGFloat {
+            headers.indices.contains(index) ? headers[index] : Self.header
+        }
+        var cards = homes.enumerated().map { index, home -> Choice in
+            let header = cardHeader(at: index)
             let inner = max(1, home.width - 2 * inset)
             let scale = min(1, max(1, safe.width - 2 * inset) / inner)
             guard scale < 1 else { return Choice(frame: kept(home, in: bounds), scale: 1) }
@@ -102,6 +110,7 @@ enum ReferencePlacement {
         }
         guard cards.map(\.frame) != homes else { return cards }
         for index in cards.indices.dropLast().reversed() {
+            let header = cardHeader(at: index)
             let card = cards[index].frame
             let above = cards[(index + 1)...].map(\.frame)
             func isClear(_ card: CGRect) -> Bool {
@@ -116,19 +125,23 @@ enum ReferencePlacement {
             }
             guard let place = places.filter(isClear).min(by: {
                 hypot($0.minX - card.minX, $0.minY - card.minY) < hypot($1.minX - card.minX, $1.minY - card.minY)
-            }) else { return stepped(cards, in: safe) }
+            }) else { return stepped(cards, headers: headers, in: safe) }
             cards[index].frame = place
         }
         return cards
     }
 
     /// With no room beside each other: each newer card hangs below the header of the one before it.
-    private static func stepped(_ cards: [Choice], in safe: CGRect) -> [Choice] {
+    private static func stepped(_ cards: [Choice], headers: [CGFloat], in safe: CGRect) -> [Choice] {
         var cards = cards, limit = safe.maxY
         for index in cards.indices {
+            let header = headers.indices.contains(index) ? headers[index] : Self.header
+            let remaining = ((index + 1)..<cards.count).reduce(CGFloat(0)) { sum, idx in
+                sum + (headers.indices.contains(idx) ? headers[idx] : Self.header) + 4
+            }
             let card = cards[index].frame
             // Room for the headers still to come, and for something to see in the last one.
-            let lowest = min(limit, safe.minY + 120 + (header + 4) * CGFloat(cards.count - 1 - index))
+            let lowest = min(limit, safe.minY + 120 + remaining)
             let top = max(min(card.maxY, limit), lowest)
             let height = min(card.height, max(header, top - safe.minY))
             cards[index].frame = CGRect(x: card.minX, y: top - height, width: card.width, height: height)

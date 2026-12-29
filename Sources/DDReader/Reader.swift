@@ -53,6 +53,7 @@ final class Reader: NSObject {
     private(set) var pendingOldVersion: PendingOldVersion?
     private(set) var lastAssociationSummary: VersionAssociationSummary?
     var onDocumentStateChange: (() -> Void)?
+    var onTextArrived: ((PDFPage, Int) -> Void)?
     private var columnLayoutCache: [Int: PageColumnLayout] = [:]
     private var securityScopedURL: URL?
     var columns = ColumnReading()
@@ -232,6 +233,7 @@ final class Reader: NSObject {
         columnLayoutCache[index] = nil
         DocumentLanguageCache.shared.learned(from: page)
         wordMarks.textArrived(onPage: index)
+        onTextArrived?(page, index)
     }
 
     func openRecent(_ record: ReadingRecord, password: String? = nil) throws -> OpenRecordOutcome {

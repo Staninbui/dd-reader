@@ -32,10 +32,12 @@ final class ReferencePreview: NSObject {
     /// Opened with the keyboard: it does not depend on where the pointer is.
     private var byKeyboard = false
     private var outline: ReferenceOutline?
-    /// The link the keyboard was on last.
-    private weak var stepped: PDFAnnotation?
-    /// The link the pointer rests on, whether or not its preview is open yet.
-    private weak var resting: PDFAnnotation?
+    /// The reference the keyboard was on last.
+    private var stepped: ReferenceSpot?
+    /// The reference the pointer rests on, whether or not its preview is open yet.
+    private var resting: ReferenceSpot?
+    /// The source spot associated with `current` (keeps hover cluster stable during in-card `<` / `>` stepping).
+    private var currentSourceSpot: ReferenceSpot?
     private var waiting: DispatchWorkItem?
     private(set) var opening: Task<Void, Never>?
     private var watch: Timer?
@@ -54,8 +56,16 @@ final class ReferencePreview: NSObject {
         self.workspace = workspace
         finder = ReferenceFinder(workspace.reader)
         super.init()
+        finder.onIndexUpdated = { [weak self] in
+            guard let self, self.opening == nil, self.current == nil else { return }
+            self.resting = nil
+        }
         NotificationCenter.default.addObserver(self, selector: #selector(documentChanged),
                                                name: .PDFViewDocumentChanged, object: workspace.reader.view)
+    }
+
+    func scheduleIndexingIfNeeded() {
+        finder.scheduleIndexingIfNeeded()
     }
 
     // MARK: Pointer
@@ -66,22 +76,44 @@ final class ReferencePreview: NSObject {
         // With a key held, resting looks up words.
         guard choice.isOn, flags.intersection([.command, .option, .control, .shift]).isEmpty,
               NSEvent.pressedMouseButtons == 0, hit?.isDescendant(of: view) == true, !(hit is NSScroller) else {
-            rest(on: nil)
+            rest(on: nil, link: nil, mention: nil)
             return
         }
-        rest(on: finder.link(at: view.convert(location, from: nil)))
+        let viewPoint = view.convert(location, from: nil)
+        if let link = finder.link(at: viewPoint) {
+            rest(on: .link(WeakAnnotation(link)), link: link, mention: nil)
+            return
+        }
+        if let mention = finder.linklessMention(at: viewPoint) {
+            let spot = ReferenceSpot.number(
+                pageIndex: mention.pageIndex,
+                bounds: mention.bounds,
+                kind: mention.kind,
+                number: mention.clusterKey,
+                subIndex: 0
+            )
+            rest(on: spot, link: nil, mention: mention)
+            return
+        }
+        rest(on: nil, link: nil, mention: nil)
     }
 
-    private func rest(on link: PDFAnnotation?) {
-        guard link !== resting else { return }
-        resting = link
+    private func rest(on spot: ReferenceSpot?, link: PDFAnnotation?, mention: ReferenceMention?) {
+        guard spot != resting else { return }
+        resting = spot
         waiting?.cancel()
         waiting = nil
-        guard let link, link !== current?.reading.target.link else { return }
+        guard let spot else { return }
+        if let currentSourceSpot, spot == currentSourceSpot, current != nil { return }
+        if let link, finder.target(of: link) == nil { return }
         let work = DispatchWorkItem { [weak self] in
             MainActor.assumeIsolated {
-                guard let self, self.resting === link else { return }
-                self.open(link, byKeyboard: false)
+                guard let self, self.resting == spot else { return }
+                if let link {
+                    self.open(link, byKeyboard: false)
+                } else if let mention {
+                    self.open(mention: mention, byKeyboard: false, sourceSpot: spot)
+                }
             }
         }
         waiting = work
@@ -111,7 +143,7 @@ final class ReferencePreview: NSObject {
 
     /// The page moved under the preview, so it no longer stands beside its link.
     func pageMoved() {
-        guard let current, let frame = frame(of: current.reading.target.link) else { return }
+        guard let current, let frame = frame(of: current.reading.target) else { return }
         if abs(frame.minX - current.link.minX) > 1 || abs(frame.minY - current.link.minY) > 1 { closeCurrent() }
     }
 
@@ -156,30 +188,68 @@ final class ReferencePreview: NSObject {
 
     // MARK: Keyboard
 
-    /// The next or previous link on screen that has something to show.
+    private func chooseStepIndex(in entries: [ReferenceSteppedEntry], by: Int, selectionCenter: CGPoint?) -> Int {
+        if let stepped, let at = entries.firstIndex(where: { $0.target.spot == stepped }) {
+            return (at + by + entries.count) % entries.count
+        }
+        if let selectionCenter {
+            // The reader is at the selection: begin with the link closest to it.
+            return entries.indices.min {
+                hypot(entries[$0].frame.midX - selectionCenter.x, entries[$0].frame.midY - selectionCenter.y)
+                    < hypot(entries[$1].frame.midX - selectionCenter.x, entries[$1].frame.midY - selectionCenter.y)
+            } ?? 0
+        }
+        return by > 0 ? 0 : entries.count - 1
+    }
+
+    /// The next or previous reference on screen that has something to show.
     func step(_ by: Int) {
         guard reader.view.document != nil else { return }
+        opening?.cancel()
         let area = reader.view.bounds.insetBy(dx: 4, dy: 4)
-        let targets = finder.visibleTargets(in: CGRect(x: area.minX, y: area.minY, width: area.width,
-                                                       height: area.height - workspace.referenceInset))
-        guard !targets.isEmpty else {
+        let clipped = CGRect(x: area.minX, y: area.minY, width: area.width,
+                             height: area.height - workspace.referenceInset)
+        let selectionCenter = selected()
+
+        if finder.isIndexReady {
+            let entries = finder.visibleSteppedTargets(in: clipped)
+            guard !entries.isEmpty else {
+                reader.view.showNotice(tr("这一屏没有可以预览的引用"))
+                return
+            }
+            let index = chooseStepIndex(in: entries, by: by, selectionCenter: selectionCenter)
+            let entry = entries[index]
+            stepped = entry.target.spot
+            open(entry.cluster, byKeyboard: true, initialIndex: entry.clusterIndex, sourceSpot: entry.target.spot)
+            return
+        }
+
+        // Synchronous empty check before async indexing so pages with no candidates show notice immediately.
+        let hasLinked = !finder.visibleLinkedTargets(in: clipped).isEmpty
+        let hasMentions = !finder.visibleMentions(in: clipped).isEmpty
+        guard hasLinked || hasMentions else {
             reader.view.showNotice(tr("这一屏没有可以预览的引用"))
             return
         }
-        let index: Int
-        if let stepped, let at = targets.firstIndex(where: { $0.target.link === stepped }) {
-            index = (at + by + targets.count) % targets.count
-        } else if let start = selected() {
-            // The reader is at the selection: begin with the link closest to it.
-            index = targets.indices.min {
-                hypot(targets[$0].frame.midX - start.x, targets[$0].frame.midY - start.y)
-                    < hypot(targets[$1].frame.midX - start.x, targets[$1].frame.midY - start.y)
-            } ?? 0
-        } else {
-            index = by > 0 ? 0 : targets.count - 1
+
+        opening = Task { [weak self] in
+            guard let self else { return }
+            await self.finder.ensureIndexed()
+            guard !Task.isCancelled, self.reader.view.document != nil else { return }
+            let entries = self.finder.visibleSteppedTargets(in: clipped)
+            guard !entries.isEmpty else {
+                self.reader.view.showNotice(tr("这一屏没有可以预览的引用"))
+                return
+            }
+            let index = self.chooseStepIndex(in: entries, by: by, selectionCenter: selectionCenter)
+            let entry = entries[index]
+            self.stepped = entry.target.spot
+            let shown = await self.show(entry.cluster, byKeyboard: true, initialIndex: entry.clusterIndex, sourceSpot: entry.target.spot)
+            if !shown, !Task.isCancelled {
+                self.closeCurrent()
+                self.reader.view.showNotice(tr("没认出这处引用指的内容，可以点它翻过去看"))
+            }
         }
-        stepped = targets[index].target.link
-        open(targets[index].target.link, byKeyboard: true)
     }
 
     private func selected() -> CGPoint? {
@@ -196,21 +266,28 @@ final class ReferencePreview: NSObject {
 
     // MARK: Opening
 
-    /// The link's place in the workspace.
-    private func frame(of link: PDFAnnotation) -> CGRect? {
-        guard let page = link.page, page.document === reader.view.document else { return nil }
-        return workspace.convert(reader.view.convert(link.bounds, from: page), from: reader.view)
+    /// The reference's place in the workspace.
+    private func frame(of target: ReferenceTarget) -> CGRect? {
+        guard target.sourcePage.document === reader.view.document else { return nil }
+        return workspace.convert(reader.view.convert(target.sourceBounds, from: target.sourcePage), from: reader.view)
     }
 
+    /// Compatibility wrapper retaining the 1.8.0 `PDFAnnotation` entry point.
     func open(_ link: PDFAnnotation, byKeyboard: Bool) {
+        let targets = finder.target(of: link).map { [$0] } ?? []
+        open(targets, byKeyboard: byKeyboard)
+    }
+
+    func open(_ targets: [ReferenceTarget], byKeyboard: Bool, initialIndex: Int = 0, sourceSpot: ReferenceSpot? = nil) {
         opening?.cancel()
         waiting?.cancel()
-        guard let target = finder.target(of: link) else { return }
+        guard targets.indices.contains(initialIndex) else { return }
+        let target = targets[initialIndex]
         // It is on screen already.
         if !byKeyboard, pinned.contains(where: { $0.reading.target.leadsWhere(target) }) { return }
         opening = Task { [weak self] in
             guard let self else { return }
-            let shown = await self.show(target, byKeyboard: byKeyboard)
+            let shown = await self.show(targets, byKeyboard: byKeyboard, initialIndex: initialIndex, sourceSpot: sourceSpot)
             if !shown, byKeyboard, !Task.isCancelled {
                 self.closeCurrent()
                 self.reader.view.showNotice(tr("没认出这处引用指的内容，可以点它翻过去看"))
@@ -218,32 +295,58 @@ final class ReferencePreview: NSObject {
         }
     }
 
-    private func show(_ target: ReferenceTarget, byKeyboard: Bool) async -> Bool {
+    private func open(mention: ReferenceMention, byKeyboard: Bool, sourceSpot: ReferenceSpot) {
+        opening?.cancel()
+        waiting?.cancel()
+        opening = Task { [weak self] in
+            guard let self else { return }
+            await self.finder.ensureIndexed()
+            guard !Task.isCancelled, self.byKeyboard || self.resting == sourceSpot else { return }
+            let targets = self.finder.resolveTargets(for: mention)
+            guard !targets.isEmpty else {
+                if self.resting == sourceSpot { self.resting = nil }
+                return
+            }
+            if !byKeyboard, self.pinned.contains(where: { $0.reading.target.leadsWhere(targets[0]) }) { return }
+            _ = await self.show(targets, byKeyboard: byKeyboard, initialIndex: 0, sourceSpot: sourceSpot)
+        }
+    }
+
+    private func show(_ targets: [ReferenceTarget], byKeyboard: Bool, initialIndex: Int = 0,
+                      sourceSpot: ReferenceSpot? = nil) async -> Bool {
+        guard targets.indices.contains(initialIndex) else { return false }
+        let target = targets[initialIndex]
+        let expectedSpot = sourceSpot ?? target.spot
         guard let reading = await finder.reading(of: target), !Task.isCancelled,
-              let link = frame(of: target.link), let window = workspace.window else { return false }
+              let link = frame(of: target), let window = workspace.window else { return false }
         let own = current?.frame
         let canvas = reader.view.frame
         let area = CGRect(x: canvas.minX, y: canvas.minY, width: canvas.width, height: canvas.height - workspace.referenceInset)
         let taken = workspace.floating.map { workspace.convert($0, from: nil) }.filter { $0 != own }
             + (workspace.obstacles?() ?? []).map { workspace.convert($0, from: reader.view) }
+        let header = reading.isByNumber ? ReferenceCard.byNumberHeader : ReferencePlacement.header
         let choice = ReferencePlacement.place(content: reading.size, pageScale: reader.view.scaleFactor, shrinks: reading.shrinks,
-                                              link: link, line: link.height, in: area, avoiding: taken)
+                                              link: link, line: link.height, in: area, avoiding: taken, header: header)
         let pictures = await finder.pictures(of: reading, scale: choice.scale * window.backingScaleFactor)
         guard let pictures, !pictures.isEmpty, !Task.isCancelled,
-              byKeyboard || resting === target.link, let now = frame(of: target.link),
+              byKeyboard || resting == expectedSpot, let now = frame(of: target),
               abs(now.minX - link.minX) < 1, abs(now.minY - link.minY) < 1 else { return false }
 
         closeCurrent(quietly: true)
-        let card = ReferenceCard(reading: reading, pictures: pictures, scale: choice.scale, link: link, dimmed: reader.view.isDimmed)
+        let card = ReferenceCard(reading: reading, pictures: pictures, scale: choice.scale, link: link,
+                                 dimmed: reader.view.isDimmed, alternatives: targets, currentIndex: initialIndex)
         card.frame = choice.frame
         card.onPin = { [weak self] in self?.pin($0) }
         card.onClose = { [weak self] in self?.remove($0) }
         card.onVisit = { [weak self] in self?.visit($0) }
+        card.onStep = { [weak self] card, newIndex in self?.stepAlternative(on: card, to: newIndex) }
         card.onMove = { [weak self] card, origin in self?.move(card, to: origin) }
         card.onRaise = { [weak self] in self?.raise($0) }
         workspace.addReference(card)
+        card.needsLayout = true
         card.fadeIn(duration: 0.12)
         current = card
+        currentSourceSpot = expectedSpot
         self.byKeyboard = byKeyboard
         if byKeyboard {
             let outline = ReferenceOutline()
@@ -259,6 +362,62 @@ final class ReferencePreview: NSObject {
         return true
     }
 
+    private func stepAlternative(on card: ReferenceCard, to newIndex: Int) {
+        guard card.alternatives.indices.contains(newIndex) else { return }
+        let newTarget = card.alternatives[newIndex]
+        opening?.cancel()
+        opening = Task { [weak self, weak card] in
+            guard let self, let card, card.superview != nil, let window = self.workspace.window else { return }
+            guard let reading = await self.finder.reading(of: newTarget), !Task.isCancelled,
+                  card.superview != nil else { return }
+
+            let canvas = self.reader.view.frame
+            let area = CGRect(x: canvas.minX, y: canvas.minY, width: canvas.width, height: canvas.height - self.workspace.referenceInset)
+            let safe = area.insetBy(dx: 8, dy: 8)
+            let header = card.headerHeight
+            let oldFrame = card.frame
+
+            let newFrame: CGRect?
+            let newScale: CGFloat
+            if !card.isPinned {
+                // Resize in place anchored at current top-right so right-aligned header/stepper buttons stay under the pointer.
+                let content = CGSize(width: max(1, reading.size.width), height: max(1, reading.size.height))
+                let room = max(1, min(safe.width, ReferencePlacement.widest) - 2 * ReferencePlacement.inset)
+                var scale = min(min(max(self.reader.view.scaleFactor, 1), 2), room / content.width)
+                let maxSpace = max(min(safe.height, 120), min(safe.height, oldFrame.maxY - safe.minY))
+                let full = content.height * scale + header + ReferencePlacement.inset
+                if reading.shrinks, full > maxSpace {
+                    scale = max(min(scale, 0.6), (maxSpace - header - ReferencePlacement.inset) / content.height)
+                }
+                let wanted = content.height * scale + header + ReferencePlacement.inset
+                let height = min(wanted, maxSpace).rounded(.down)
+                let scrolls = wanted > maxSpace + 1
+                let width = min(safe.width, max(ReferencePlacement.narrowest,
+                                                content.width * scale + 2 * ReferencePlacement.inset + (scrolls ? ReferencePlacement.scroller : 0))).rounded(.up)
+                let candidate = CGRect(x: oldFrame.maxX - width, y: oldFrame.maxY - height, width: width, height: height)
+                newFrame = ReferencePlacement.kept(candidate, in: area)
+                newScale = scale
+            } else {
+                let innerWidth = max(1, oldFrame.width - 2 * ReferencePlacement.inset - ReferencePlacement.scroller)
+                newScale = min(min(max(self.reader.view.scaleFactor, 1), 2), innerWidth / max(1, reading.size.width))
+                newFrame = ReferencePlacement.kept(oldFrame, in: area)
+            }
+
+            guard let pictures = await self.finder.pictures(of: reading, scale: newScale * window.backingScaleFactor),
+                  !pictures.isEmpty, !Task.isCancelled, card.superview != nil else { return }
+
+            card.update(reading: reading, pictures: pictures, scale: newScale, frame: newFrame, index: newIndex)
+            if card === self.current && self.byKeyboard {
+                self.stepped = newTarget.spot
+                self.currentSourceSpot = newTarget.spot
+                NSAccessibility.post(element: window, notification: .announcementRequested, userInfo: [
+                    .announcement: "\(reading.title). \(reading.text)", .priority: NSAccessibilityPriorityLevel.high.rawValue
+                ])
+            }
+            self.workspace.onFloating?()
+        }
+    }
+
     // MARK: Cards
 
     /// What stands over the page, the one just opened first. In the workspace's coordinates.
@@ -270,6 +429,7 @@ final class ReferencePreview: NSObject {
         stopWatching()
         guard let card = current else { return }
         current = nil
+        currentSourceSpot = nil
         byKeyboard = false
         card.removeFromSuperview()
         if !quietly { workspace.onFloating?() }
@@ -281,6 +441,7 @@ final class ReferencePreview: NSObject {
         outline = nil
         stopWatching()
         current = nil
+        currentSourceSpot = nil
         byKeyboard = false
         card.markPinned()
         pinned.append(card)
@@ -318,7 +479,16 @@ final class ReferencePreview: NSObject {
         if card === current { closeCurrent() }
         guard target.page.document === reader.view.document else { return }
         if card.reading.isTurned {
-            reader.navigation.visit(target.link.destination ?? (target.link.action as? PDFActionGoTo)?.destination)
+            if let link = target.link {
+                reader.navigation.visit(link.destination ?? (link.action as? PDFActionGoTo)?.destination)
+            } else {
+                let fallback = card.reading.pieces.first?.rect
+                let dest = PDFDestination(page: target.page, at: CGPoint(
+                    x: target.x ?? fallback?.minX ?? 0,
+                    y: target.y ?? fallback?.maxY ?? 0
+                ))
+                reader.navigation.visit(dest)
+            }
         } else if let piece = card.reading.pieces.first, let page = reader.view.document?.page(at: piece.pageIndex) {
             reader.navigation.visitRegion(page: page, rect: piece.rect, emphasisRegions: [])
         }
@@ -327,7 +497,12 @@ final class ReferencePreview: NSObject {
 
     /// The window or a side panel changed the room for the page.
     func arrange() {
-        for (card, place) in zip(pinned, ReferencePlacement.arranged(pinned.map(\.home), in: reader.view.frame)) {
+        let places = ReferencePlacement.arranged(
+            pinned.map(\.home),
+            headers: pinned.map(\.headerHeight),
+            in: reader.view.frame
+        )
+        for (card, place) in zip(pinned, places) {
             card.stand(at: place.frame, factor: place.scale)
         }
         pageMoved()
@@ -342,6 +517,7 @@ final class ReferencePreview: NSObject {
         waiting?.cancel()
         resting = nil
         stepped = nil
+        currentSourceSpot = nil
         closeCurrent()
         for card in pinned { card.removeFromSuperview() }
         pinned = []

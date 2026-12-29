@@ -157,6 +157,10 @@ final class ReadingWorkspace: NSView {
             } else {
                 self.notesSidebar.reload()
             }
+            self.references.scheduleIndexingIfNeeded()
+        }
+        reader.onTextArrived = { [weak self] page, index in
+            self?.references.finder.textArrived(on: page, at: index)
         }
         body.frame.size = CGSize(width: 360, height: 190)
         card.documentView = body

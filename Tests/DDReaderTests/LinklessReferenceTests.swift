@@ -1,0 +1,1101 @@
+import AppKit
+import PDFKit
+import Testing
+@testable import DDReader
+
+// MARK: - Synthetic PDF Builder
+
+private struct LinklessPDFBuilder {
+    struct DrawnLink {
+        let text: String
+        let name: String
+        let pageIndex: Int
+        let x: CGFloat
+        let y: CGFloat
+        let width: CGFloat
+    }
+
+    struct DrawnDestination {
+        let name: String
+        let pageIndex: Int
+        let x: CGFloat
+        let y: CGFloat
+    }
+
+    struct PageSpec {
+        var draw: (CGContext, Int, inout [DrawnLink], inout [DrawnDestination]) -> Void
+    }
+
+    static let pageSize = CGRect(x: 0, y: 0, width: 612, height: 792)
+    static let bodyLine = "This is an ordinary line of the running text that goes across the whole column of the page."
+    static let leftColLine = "Ordinary left column text line long enough to measure."
+    static let rightColLine = "Ordinary right column text line long enough to measure."
+
+    static func drawText(_ text: String, x: CGFloat, y: CGFloat, size: CGFloat = 10, bold: Bool = false, in context: CGContext) {
+        let font = bold ? NSFont.boldSystemFont(ofSize: size) : (NSFont(name: "Helvetica", size: size) ?? .systemFont(ofSize: size))
+        let attr = NSAttributedString(string: text, attributes: [.font: font])
+        context.textPosition = CGPoint(x: x, y: y)
+        CTLineDraw(CTLineCreateWithAttributedString(attr), context)
+    }
+
+    static func build(pages: [PageSpec]) -> Data {
+        let data = NSMutableData()
+        var box = pageSize
+        let context = CGContext(consumer: CGDataConsumer(data: data)!, mediaBox: &box, nil)!
+        var links: [DrawnLink] = []
+        var destinations: [DrawnDestination] = []
+
+        for (index, page) in pages.enumerated() {
+            context.beginPDFPage(nil)
+            context.setFillColor(gray: 0, alpha: 1)
+            page.draw(context, index, &links, &destinations)
+            context.endPDFPage()
+        }
+        context.closePDF()
+
+        guard !links.isEmpty else { return data as Data }
+        return attachNamedDestinations(to: data as Data, links: links)
+    }
+
+    private static func attachNamedDestinations(to data: Data, links: [DrawnLink]) -> Data {
+        var file = String(data: data, encoding: .isoLatin1)!
+        func groups(_ pattern: String) -> [[String]] {
+            let regex = try! NSRegularExpression(pattern: pattern, options: .dotMatchesLineSeparators)
+            return regex.matches(in: file, range: NSRange(location: 0, length: (file as NSString).length)).map { match in
+                (1..<match.numberOfRanges).map { (file as NSString).substring(with: match.range(at: $0)) }
+            }
+        }
+        let catalog = groups(#"(\d+) 0 obj\s*<<( /Type /Catalog.*?)>>\s*endobj"#)[0]
+        let previous = groups(#"startxref\s+(\d+)"#).last![0]
+        let size = groups(#"/Size (\d+)"#).last![0]
+        var places: [String: String] = [:]
+        var objects: [(number: Int, body: String)] = []
+        for found in groups(#"(\d+) 0 obj\s*<< /Dest (\d+) 0 R ((?:(?!endobj).)*?)>>\s*endobj"#) {
+            let corner = found[2].components(separatedBy: "/Rect [")[1].split(separator: " ").prefix(2).compactMap { Double($0) }
+            guard let link = links.first(where: { abs($0.x - 1 - corner[0]) < 0.5 && abs($0.y - 3 - corner[1]) < 0.5 }) else { continue }
+            places[link.name] = "\(found[1]) 0 R"
+            objects.append((Int(found[0])!, "<< /Dest (\(link.name)) \(found[2])>>"))
+        }
+        let list = places.keys.sorted().map { "(\($0)) \(places[$0]!)" }.joined(separator: " ")
+        objects.append((Int(catalog[0])!, "<<\(catalog[1]) /Names << /Dests << /Names [\(list)] >> >> >>"))
+        var table = ""
+        file += "\n"
+        for object in objects {
+            table += "\(object.number) 1\n" + String(format: "%010d 00000 n \n", file.data(using: .isoLatin1)!.count)
+            file += "\(object.number) 0 obj\n\(object.body)\nendobj\n"
+        }
+        let start = file.data(using: .isoLatin1)!.count
+        file += "xref\n\(table)trailer\n<< /Size \(size) /Root \(catalog[0]) 0 R /Prev \(previous) >>\nstartxref\n\(start)\n%%EOF\n"
+        return file.data(using: .isoLatin1)!
+    }
+
+    static func drawFigure(caption: String, x: CGFloat = 150, y: CGFloat = 460, in context: CGContext) {
+        context.setFillColor(red: 0.2, green: 0.45, blue: 0.85, alpha: 1)
+        context.fill(CGRect(x: x + 20, y: y + 20, width: 220, height: 110))
+        context.setFillColor(gray: 0, alpha: 1)
+        drawText(caption, x: x, y: y, in: context)
+    }
+
+    static func drawTable(caption: String, x: CGFloat = 140, y: CGFloat = 680, in context: CGContext) {
+        drawText(caption, x: x, y: y, in: context)
+        context.setFillColor(gray: 0, alpha: 1)
+        context.fill(CGRect(x: x, y: y - 16, width: 280, height: 1))
+        drawText("Metric A        0.91        0.94", x: x + 10, y: y - 32, in: context)
+        drawText("Metric B        0.85        0.89", x: x + 10, y: y - 46, in: context)
+        context.fill(CGRect(x: x, y: y - 56, width: 280, height: 1))
+    }
+
+    static func drawEquation(_ expr: String, tag: String, y: CGFloat, left: CGFloat = 200, tagX: CGFloat = 505, in context: CGContext) {
+        drawText(expr, x: left, y: y, in: context)
+        drawText(tag, x: tagX, y: y, in: context)
+    }
+}
+
+// MARK: - Test Harness
+
+@MainActor
+private struct LinklessStage {
+    let url: URL
+    let window: ReadingWindow
+    let workspace: ReadingWorkspace
+    let reader: Reader
+    var previews: ReferencePreview { workspace.references }
+    var finder: ReferenceFinder { previews.finder }
+
+    static func open(pdfData: Data, immediateIndex: Bool = true) async throws -> LinklessStage {
+        _ = NSApplication.shared
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent("linkless-\(UUID().uuidString).pdf")
+        try pdfData.write(to: url)
+        let reader = Reader()
+        let window = ReadingWindow(contentRect: CGRect(x: 0, y: 0, width: 900, height: 800),
+                                   styleMask: .titled, backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        window.reader = reader
+        let workspace = ReadingWorkspace(reader: reader)
+        window.contentView = workspace
+        window.contentView?.layoutSubtreeIfNeeded()
+        if immediateIndex {
+            workspace.references.finder.indexStartDelay = .zero
+        }
+        let defaults = try #require(UserDefaults(suiteName: "linkless-\(UUID().uuidString)"))
+        workspace.references.choice = ReferenceHoverChoice(defaults: defaults)
+        workspace.references.schedule = { _, work in work.perform() }
+        try reader.open(url)
+        reader.view.layoutSubtreeIfNeeded()
+        if immediateIndex {
+            await workspace.references.finder.waitUntilIndexed()
+        }
+        return LinklessStage(url: url, window: window, workspace: workspace, reader: reader)
+    }
+
+    func cleanup() {
+        try? FileManager.default.removeItem(at: url)
+    }
+
+    func windowPoint(for substring: String, onPage pageIndex: Int, occurrence: Int = 0) throws -> CGPoint {
+        let page = try #require(reader.view.document?.page(at: pageIndex))
+        let text = try #require(page.string) as NSString
+        var searchRange = NSRange(location: 0, length: text.length)
+        var found = NSRange(location: NSNotFound, length: 0)
+        for _ in 0...occurrence {
+            found = text.range(of: substring, range: searchRange)
+            try #require(found.location != NSNotFound, "Missing substring '\(substring)' on page \(pageIndex)")
+            let nextStart = NSMaxRange(found)
+            searchRange = NSRange(location: nextStart, length: text.length - nextStart)
+        }
+        let selection = try #require(page.selection(for: found))
+        let pageBounds = selection.bounds(for: page)
+        let viewRect = reader.view.convert(pageBounds, from: page)
+        return reader.view.convert(CGPoint(x: viewRect.midX, y: viewRect.midY), to: nil)
+    }
+
+    func hover(_ substring: String, onPage pageIndex: Int, occurrence: Int = 0) async throws -> ReferenceCard? {
+        let pt = try windowPoint(for: substring, onPage: pageIndex, occurrence: occurrence)
+        previews.pointerMoved(to: pt, over: reader.view, flags: [])
+        await previews.opening?.value
+        return previews.current
+    }
+
+    func clearHover() {
+        previews.pointerMoved(to: CGPoint(x: 4, y: 4), over: reader.view, flags: [])
+        previews.closeOne()
+    }
+}
+
+// MARK: - Unit & Acceptance Tests (P7)
+
+@MainActor
+@Suite(.exclusive)
+struct LinklessReferenceTests {
+
+    // MARK: Supported Body-Text Forms & Normalization (Acceptance #1, #2)
+
+    @Test func supportedFigureTableEquationAndCitationFormsResolve() async throws {
+        let pdf = LinklessPDFBuilder.build(pages: [
+            // Page 0: Body text with English, CJK, and range mentions
+            .init { ctx, _, _, _ in
+                let lines = [
+                    "See Fig. 4 and Figure 4 for the curve; also Fig.4, FIG. 4, and Figs. 4.",
+                    "Compare with Fig. 4a and Fig. 4(a), plus Chinese 图 4 and 圖 4 and Japanese 図 4.",
+                    "Supplementary results appear in Fig. S1 and appendix details in Figure A.1.",
+                    "Numbers are summarized in Table 2, Tab. 2, Table II, 表 2, 表2, and Table A.1.",
+                    "By Eq. (3), Eq.(3), Eq. 3, Eqn. (3), Equation (3), Equation 3, Formula (3),",
+                    "and CJK 式 (3), 公式 (3), 方程 (3). Also see Eqs. (3) and (4).",
+                    "Prior work [12] and clusters [3, 7–9], [7–9], [3, 7-9] establish the baseline."
+                ]
+                for (i, line) in lines.enumerated() {
+                    LinklessPDFBuilder.drawText(line, x: 72, y: 740 - CGFloat(i) * 26, in: ctx)
+                }
+            },
+            // Page 1: Figures, Tables, Equations
+            .init { ctx, _, _, _ in
+                LinklessPDFBuilder.drawText(LinklessPDFBuilder.bodyLine, x: 72, y: 750, in: ctx)
+                LinklessPDFBuilder.drawFigure(caption: "Figure 4: Accuracy over training steps.", x: 150, y: 580, in: ctx)
+                LinklessPDFBuilder.drawText(LinklessPDFBuilder.bodyLine, x: 72, y: 540, in: ctx)
+                LinklessPDFBuilder.drawTable(caption: "Table 2: Benchmark scores across models.", x: 140, y: 490, in: ctx)
+                LinklessPDFBuilder.drawText(LinklessPDFBuilder.bodyLine, x: 72, y: 400, in: ctx)
+                LinklessPDFBuilder.drawTable(caption: "Table II: Roman numeral ablation table.", x: 140, y: 360, in: ctx)
+                LinklessPDFBuilder.drawText(LinklessPDFBuilder.bodyLine, x: 72, y: 270, in: ctx)
+                LinklessPDFBuilder.drawEquation("L = x + y + z", tag: "(3)", y: 230, in: ctx)
+                LinklessPDFBuilder.drawEquation("M = a * b + c", tag: "(4)", y: 185, in: ctx)
+                LinklessPDFBuilder.drawText(LinklessPDFBuilder.bodyLine, x: 72, y: 140, in: ctx)
+                LinklessPDFBuilder.drawFigure(caption: "Supplementary Fig. 1: Additional ablation.", x: 150, y: 90, in: ctx)
+            },
+            // Page 2: References
+            .init { ctx, _, _, _ in
+                LinklessPDFBuilder.drawText("References", x: 72, y: 740, size: 13, bold: true, in: ctx)
+                for n in 1...12 {
+                    let y = 710 - CGFloat(n - 1) * 24
+                    LinklessPDFBuilder.drawText("[\(n)] A. Author. Reference paper number \(n) on systems, 202\(n % 5).", x: 72, y: y, in: ctx)
+                }
+            },
+            // Page 3: Appendix A
+            .init { ctx, _, _, _ in
+                LinklessPDFBuilder.drawText("Appendix A", x: 72, y: 740, size: 13, bold: true, in: ctx)
+                LinklessPDFBuilder.drawFigure(caption: "Figure A.1: Appendix overview diagram.", x: 150, y: 580, in: ctx)
+                LinklessPDFBuilder.drawTable(caption: "Table A.1: Appendix hyperparameters.", x: 140, y: 490, in: ctx)
+            }
+        ])
+
+        let stage = try await LinklessStage.open(pdfData: pdf)
+        defer { stage.cleanup() }
+
+        let figVariants = ["Fig. 4", "Figure 4", "Fig.4", "FIG. 4", "Figs. 4", "Fig. 4a", "Fig. 4(a)", "图 4", "圖 4", "図 4"]
+        for variant in figVariants {
+            stage.clearHover()
+            let card = try #require(try await stage.hover(variant, onPage: 0), "Expected preview for '\(variant)'")
+            #expect(card.reading.isByNumber, "\(variant)")
+            #expect(card.reading.target.kind == .figure, "\(variant)")
+            #expect(card.reading.target.number == "4", "\(variant)")
+            #expect(card.reading.pageIndex == 1, "\(variant)")
+        }
+
+        // Supplementary alias: Fig. S1 -> Supplementary Fig. 1 (canonical number "1" for ReferenceRegion)
+        stage.clearHover()
+        let suppCard = try #require(try await stage.hover("Fig. S1", onPage: 0))
+        #expect(suppCard.reading.target.kind == .figure)
+        #expect(suppCard.reading.target.number == "1")
+        #expect(suppCard.reading.pageIndex == 1)
+
+        // Appendix prefixed figure from main body: Figure A.1
+        stage.clearHover()
+        let appFigCard = try #require(try await stage.hover("Figure A.1", onPage: 0))
+        #expect(appFigCard.reading.target.kind == .figure)
+        #expect(appFigCard.reading.target.number == "A.1")
+        #expect(appFigCard.reading.pageIndex == 3)
+
+        // Tables
+        for variant in ["Table 2", "Tab. 2", "表 2", "表2"] {
+            stage.clearHover()
+            let card = try #require(try await stage.hover(variant, onPage: 0), "Expected preview for '\(variant)'")
+            #expect(card.reading.target.kind == .table)
+            #expect(card.reading.target.number == "2")
+            #expect(card.reading.pageIndex == 1)
+        }
+        stage.clearHover()
+        let romanTable = try #require(try await stage.hover("Table II", onPage: 0))
+        #expect(romanTable.reading.target.kind == .table && romanTable.reading.target.number == "II")
+        stage.clearHover()
+        let appTable = try #require(try await stage.hover("Table A.1", onPage: 0))
+        #expect(appTable.reading.target.kind == .table && appTable.reading.pageIndex == 3)
+
+        // Equations
+        for variant in ["Eq. (3)", "Eq.(3)", "Eq. 3", "Eqn. (3)", "Equation (3)", "Equation 3", "Formula (3)", "式 (3)", "公式 (3)", "方程 (3)"] {
+            stage.clearHover()
+            let card = try #require(try await stage.hover(variant, onPage: 0), "Expected preview for '\(variant)'")
+            #expect(card.reading.target.kind == .equation, "\(variant)")
+            #expect(card.reading.target.number == "3", "\(variant)")
+            #expect(card.reading.pageIndex == 1, "\(variant)")
+        }
+
+        // Eqs. (3) and (4) emit separate targets for (3) and (4)
+        stage.clearHover()
+        let eq4Card = try #require(try await stage.hover("(4)", onPage: 0))
+        #expect(eq4Card.reading.target.kind == .equation && eq4Card.reading.target.number == "4")
+
+        // Single citation [12]
+        stage.clearHover()
+        let cite12 = try #require(try await stage.hover("[12]", onPage: 0))
+        #expect(cite12.reading.target.kind == .citation && cite12.reading.target.number == "12")
+        #expect(cite12.reading.text.contains("paper number 12"))
+    }
+
+    // MARK: Range Expansion & Multi-Ref Stepping (Acceptance #2, #7)
+
+    @Test func rangeExpansionExpandsClustersAndDropsMissingEntries() async throws {
+        let pdf = LinklessPDFBuilder.build(pages: [
+            .init { ctx, _, _, _ in
+                LinklessPDFBuilder.drawText("Grouped work [3, 7–9] and range [7–9] and sparse [3, 99, 7] and missing [99].", x: 72, y: 720, in: ctx)
+                LinklessPDFBuilder.drawText("Also equation range Eqs. (3)–(5) in the derivation.", x: 72, y: 690, in: ctx)
+            },
+            .init { ctx, _, _, _ in
+                LinklessPDFBuilder.drawText(LinklessPDFBuilder.bodyLine, x: 72, y: 740, in: ctx)
+                LinklessPDFBuilder.drawEquation("a = 1", tag: "(3)", y: 680, in: ctx)
+                LinklessPDFBuilder.drawEquation("b = 2", tag: "(4)", y: 640, in: ctx)
+                LinklessPDFBuilder.drawEquation("c = 3", tag: "(5)", y: 600, in: ctx)
+                LinklessPDFBuilder.drawText(LinklessPDFBuilder.bodyLine, x: 72, y: 540, in: ctx)
+            },
+            .init { ctx, _, _, _ in
+                LinklessPDFBuilder.drawText("References", x: 72, y: 740, size: 13, bold: true, in: ctx)
+                for n in [1, 2, 3, 7, 8, 9] {
+                    let y = 710 - CGFloat(n) * 26
+                    LinklessPDFBuilder.drawText("[\(n)] Author \(n). Entry number \(n) in the bibliography, 2020.", x: 72, y: y, in: ctx)
+                }
+            }
+        ])
+
+        let stage = try await LinklessStage.open(pdfData: pdf)
+        defer { stage.cleanup() }
+
+        // visibleTargets(in:) should expand [3, 7–9] -> 3,7,8,9; [7–9] -> 7,8,9; [3, 99, 7] -> 3,7; Eqs. (3)–(5) -> 3,4,5 (skipping [99])
+        let targets = stage.finder.visibleTargets(in: stage.reader.view.bounds).map(\.target)
+        let citations = targets.filter { $0.kind == .citation }.compactMap(\.number)
+        #expect(citations == ["3", "7", "8", "9", "7", "8", "9", "3", "7"])
+        let equations = targets.filter { $0.kind == .equation }.compactMap(\.number)
+        #expect(equations == ["3", "4", "5"])
+
+        // Each stepped target in [7–9] has a distinct spot so ⌘R advances sequentially
+        let rangeSpots = targets.dropFirst(4).prefix(3).map(\.spot)
+        #expect(Set(rangeSpots).count == 3)
+
+        // Missing [99] alone produces no preview
+        stage.clearHover()
+        #expect(try await stage.hover("[99]", onPage: 0) == nil)
+    }
+
+    // MARK: Ambiguity & Missing Suppression (Conservative Precision)
+
+    @Test func ambiguousAndMissingTargetsAreSuppressed() async throws {
+        let pdf = LinklessPDFBuilder.build(pages: [
+            .init { ctx, _, _, _ in
+                LinklessPDFBuilder.drawText("Ambiguous Fig. 4, missing Fig. 99, missing Eq. (88), ambiguous [4], missing [77].", x: 72, y: 720, in: ctx)
+            },
+            .init { ctx, _, _, _ in
+                LinklessPDFBuilder.drawFigure(caption: "Figure 4: First candidate figure four.", x: 150, y: 580, in: ctx)
+                LinklessPDFBuilder.drawText(LinklessPDFBuilder.bodyLine, x: 72, y: 500, in: ctx)
+                LinklessPDFBuilder.drawFigure(caption: "Figure 4: Second candidate figure four in main body.", x: 150, y: 340, in: ctx)
+            },
+            .init { ctx, _, _, _ in
+                LinklessPDFBuilder.drawText("References", x: 72, y: 740, size: 13, bold: true, in: ctx)
+                LinklessPDFBuilder.drawText("[4] First reference four, 2019.", x: 72, y: 700, in: ctx)
+                LinklessPDFBuilder.drawText("[4] Duplicate reference four, 2020.", x: 72, y: 670, in: ctx)
+            }
+        ])
+
+        let stage = try await LinklessStage.open(pdfData: pdf)
+        defer { stage.cleanup() }
+
+        for mention in ["Fig. 4", "Fig. 99", "Eq. (88)", "[4]", "[77]"] {
+            stage.clearHover()
+            #expect(try await stage.hover(mention, onPage: 0) == nil, "Expected suppression for '\(mention)'")
+        }
+        #expect(stage.finder.visibleTargets(in: stage.reader.view.bounds).isEmpty)
+    }
+
+    // MARK: Appendix Isolation & Scope Partitioning (Acceptance #3)
+
+    @Test func appendixRenumberedFiguresDoNotCrossWireWithMainBody() async throws {
+        let pdf = LinklessPDFBuilder.build(pages: [
+            // Page 0: Main body citing Figure 1 and Figure 2
+            .init { ctx, _, _, _ in
+                LinklessPDFBuilder.drawText("Main body discusses Fig. 1 and Fig. 2.", x: 72, y: 720, in: ctx)
+                LinklessPDFBuilder.drawFigure(caption: "Figure 1: Main body figure one.", x: 150, y: 540, in: ctx)
+                LinklessPDFBuilder.drawFigure(caption: "Figure 2: Main body figure two.", x: 150, y: 320, in: ctx)
+            },
+            // Page 1: Conclusion + References + Appendix A on the SAME page (tests (pageIndex, y) granularity)
+            .init { ctx, _, _, _ in
+                LinklessPDFBuilder.drawText("5 Conclusion", x: 72, y: 740, size: 12, bold: true, in: ctx)
+                LinklessPDFBuilder.drawText("Wrap up mentions Fig. 1 and [1].", x: 72, y: 716, in: ctx)
+                LinklessPDFBuilder.drawText("References", x: 72, y: 680, size: 12, bold: true, in: ctx)
+                LinklessPDFBuilder.drawText("[1] Main cited paper on Figure 1 and Table 2, 2021.", x: 72, y: 656, in: ctx)
+                LinklessPDFBuilder.drawText("Appendix A", x: 72, y: 610, size: 12, bold: true, in: ctx)
+                LinklessPDFBuilder.drawFigure(caption: "Figure 1: Appendix A renumbered figure one.", x: 150, y: 440, in: ctx)
+            },
+            // Page 2: Subsection A.1 Setup + Appendix B
+            .init { ctx, _, _, _ in
+                LinklessPDFBuilder.drawText("A.1 Setup", x: 72, y: 740, size: 11, bold: true, in: ctx)
+                LinklessPDFBuilder.drawText("Inside A.1 see Fig. 1 and plain Fig. 2.", x: 72, y: 712, in: ctx)
+                LinklessPDFBuilder.drawText("Appendix B", x: 72, y: 640, size: 12, bold: true, in: ctx)
+                LinklessPDFBuilder.drawText("In Appendix B plain Fig. 2 must not fall back to main body.", x: 72, y: 612, in: ctx)
+            }
+        ])
+
+        let stage = try await LinklessStage.open(pdfData: pdf)
+        defer { stage.cleanup() }
+
+        // Main body Fig. 1 -> page 0 (not ambiguous with Appendix A Figure 1)
+        let mainFig1 = try #require(try await stage.hover("Fig. 1", onPage: 0))
+        #expect(mainFig1.reading.pageIndex == 0)
+
+        // Main body Fig. 2 -> page 0
+        stage.clearHover()
+        let mainFig2 = try #require(try await stage.hover("Fig. 2", onPage: 0))
+        #expect(mainFig2.reading.pageIndex == 0)
+
+        // Page 1: Conclusion Fig. 1 -> page 0, [1] -> page 1; References [1] / Figure 1 suppressed
+        stage.reader.jump("2")
+        stage.clearHover()
+        let conclusionFig1 = try #require(try await stage.hover("Fig. 1", onPage: 1, occurrence: 0))
+        #expect(conclusionFig1.reading.pageIndex == 0)
+        stage.clearHover()
+        #expect(try await stage.hover("Figure 1", onPage: 1, occurrence: 0) == nil) // inside References title
+
+        // Page 2: Subsection A.1 inherits Appendix A scope -> Fig. 1 goes to page 1 (Appendix A Figure 1)!
+        stage.reader.jump("3")
+        stage.clearHover()
+        let appSubFig1 = try #require(try await stage.hover("Fig. 1", onPage: 2))
+        #expect(appSubFig1.reading.pageIndex == 1)
+
+        // Page 2: Plain Fig. 2 in A.1 and Appendix B MUST NOT fall back to Main Body Figure 2!
+        stage.clearHover()
+        #expect(try await stage.hover("Fig. 2", onPage: 2, occurrence: 0) == nil)
+        stage.clearHover()
+        #expect(try await stage.hover("Fig. 2", onPage: 2, occurrence: 1) == nil)
+    }
+
+    // MARK: False-Positive Suppression Guards (Acceptance #4)
+
+    @Test func falsePositivesAreSuppressedAcrossYearsMathCaptionsAndBibliography() async throws {
+        let pdf = LinklessPDFBuilder.build(pages: [
+            // Page 0: Body text with years, math brackets, bare equation numbers, plain list, prose caption line, real caption line
+            .init { ctx, _, _, _ in
+                let lines = [
+                    "Published in (2021) and [2021]; interval [0, 1] and huge [1–100] and reversed [9–7].",
+                    "Math expressions A = [1, 2], x ∈ [1, 2], x[1], A[1, 2], and [1, 2]^T should stay silent.",
+                    "1. First plain numbered step in body text.",
+                    "2. Second plain numbered step in body text.",
+                    "3. Third plain numbered step in body text.",
+                    "Figure 4 shows a running prose sentence without a caption delimiter.",
+                    "Table 2 lists another running prose sentence without a caption delimiter."
+                ]
+                for (i, line) in lines.enumerated() {
+                    LinklessPDFBuilder.drawText(line, x: 72, y: 740 - CGFloat(i) * 24, in: ctx)
+                }
+                LinklessPDFBuilder.drawEquation("y = f(x) + [1, 2]", tag: "(3)", y: 520, in: ctx)
+                LinklessPDFBuilder.drawFigure(caption: "Figure 4: The real figure four caption.", x: 150, y: 340, in: ctx)
+                LinklessPDFBuilder.drawText("Body check: Fig. 4 and [1] should resolve.", x: 72, y: 300, in: ctx)
+            },
+            // Page 1: Bibliography with wrapped year/number lines and cited titles naming Figure 4 / Table 2 / Eq. (3)
+            .init { ctx, _, _, _ in
+                LinklessPDFBuilder.drawText("References", x: 72, y: 740, size: 13, bold: true, in: ctx)
+                LinklessPDFBuilder.drawText("[1] A. Researcher. Understanding Figure 4 and Table 2 via Eq. (3).", x: 72, y: 700, in: ctx)
+                LinklessPDFBuilder.drawText("12 In Proceedings of Workshop, 2019.", x: 92, y: 686, in: ctx)
+                LinklessPDFBuilder.drawText("2019 IEEE Conference on Something.", x: 92, y: 672, in: ctx)
+                LinklessPDFBuilder.drawText("[2] B. Researcher. Another paper, [2021].", x: 72, y: 644, in: ctx)
+            }
+        ])
+
+        let stage = try await LinklessStage.open(pdfData: pdf)
+        defer { stage.cleanup() }
+
+        // False positives on page 0 (note: "Table 2 lists..." is NOT a caption, and "Figure 4:" is the caption self-line)
+        for trap in ["(2021)", "[2021]", "[0, 1]", "[1–100]", "[9–7]", "[1, 2]", "x[1]", "(3)", "Table 2", "Figure 4:"] {
+            stage.clearHover()
+            #expect(try await stage.hover(trap, onPage: 0) == nil, "False positive triggered for '\(trap)'")
+        }
+
+        // Only the real body mentions ("Figure 4" in prose, "Fig. 4", and "[1]") should appear in visibleTargets on page 0!
+        let page0Targets = stage.finder.visibleTargets(in: stage.reader.view.bounds).map(\.target)
+        #expect(page0Targets.count == 3)
+        #expect(page0Targets.map(\.kind) == [.figure, .figure, .citation])
+        #expect(page0Targets.map(\.number) == ["4", "4", "1"])
+
+        // Prose line "Figure 4 shows..." must not make Figure 4 ambiguous; both prose "Figure 4" and "Fig. 4" find the real caption
+        stage.clearHover()
+        let proseFig = try #require(try await stage.hover("Figure 4", onPage: 0, occurrence: 0))
+        #expect(proseFig.reading.pageIndex == 0)
+        stage.clearHover()
+        let realFig = try #require(try await stage.hover("Fig. 4", onPage: 0))
+        #expect(realFig.reading.pageIndex == 0)
+
+        // Wrapped "12 In Proceedings..." must not create a false [12] entry; page 1 (References) has zero targets
+        stage.reader.jump("2")
+        #expect(stage.finder.visibleTargets(in: stage.reader.view.bounds).isEmpty)
+        for trap in ["[1]", "Figure 4", "Table 2", "Eq. (3)", "[2021]"] {
+            stage.clearHover()
+            #expect(try await stage.hover(trap, onPage: 1) == nil, "False positive in References for '\(trap)'")
+        }
+    }
+
+    // MARK: Link-Priority Preservation & 2-Column Reading Order (Acceptance #5, #7)
+
+    @Test func linkAnnotationsBeatLinklessAndReadingOrderIsColumnAware() async throws {
+        let pdf = LinklessPDFBuilder.build(pages: [
+            // Page 0: Two columns with a linked "Figure 1", a section link "section.3", and linkless mentions
+            .init { ctx, pageIndex, links, _ in
+                // Left column
+                LinklessPDFBuilder.drawText(LinklessPDFBuilder.leftColLine, x: 54, y: 740, in: ctx)
+                LinklessPDFBuilder.drawText("Left top has ", x: 54, y: 710, in: ctx)
+                LinklessPDFBuilder.drawText("Figure 1", x: 120, y: 710, in: ctx)
+                ctx.setDestination("figure.caption.1" as CFString, for: CGRect(x: 119, y: 707, width: 44, height: 13))
+                links.append(.init(text: "Figure 1", name: "figure.caption.1", pageIndex: pageIndex, x: 120, y: 710, width: 44))
+
+                LinklessPDFBuilder.drawText("Left middle cites [1] and section ", x: 54, y: 680, in: ctx)
+                LinklessPDFBuilder.drawText("3", x: 220, y: 680, in: ctx)
+                ctx.setDestination("section.3" as CFString, for: CGRect(x: 219, y: 677, width: 16, height: 13))
+                links.append(.init(text: "3", name: "section.3", pageIndex: pageIndex, x: 220, y: 680, width: 16))
+
+                LinklessPDFBuilder.drawText("Left bottom sees Table 2 in detail.", x: 54, y: 650, in: ctx)
+                LinklessPDFBuilder.drawText(LinklessPDFBuilder.leftColLine, x: 54, y: 620, in: ctx)
+                LinklessPDFBuilder.drawText(LinklessPDFBuilder.leftColLine, x: 54, y: 590, in: ctx)
+
+                // Right column (higher y than left bottom, must still come AFTER all left-column mentions)
+                LinklessPDFBuilder.drawText(LinklessPDFBuilder.rightColLine, x: 324, y: 740, in: ctx)
+                LinklessPDFBuilder.drawText("Right top references Eq. (3).", x: 324, y: 710, in: ctx)
+                LinklessPDFBuilder.drawText("Right bottom cites [2].", x: 324, y: 680, in: ctx)
+                LinklessPDFBuilder.drawText(LinklessPDFBuilder.rightColLine, x: 324, y: 650, in: ctx)
+                LinklessPDFBuilder.drawText(LinklessPDFBuilder.rightColLine, x: 324, y: 620, in: ctx)
+            },
+            // Page 1: Targets
+            .init { ctx, _, _, _ in
+                LinklessPDFBuilder.drawFigure(caption: "Figure 1: Linked target figure one.", x: 150, y: 580, in: ctx)
+                ctx.addDestination("figure.caption.1" as CFString, at: CGPoint(x: 72, y: 710))
+                LinklessPDFBuilder.drawTable(caption: "Table 2: Linkless table two.", x: 140, y: 470, in: ctx)
+                LinklessPDFBuilder.drawEquation("z = x + y", tag: "(3)", y: 340, in: ctx)
+                LinklessPDFBuilder.drawText("3 Section Heading", x: 72, y: 240, size: 13, bold: true, in: ctx)
+                ctx.addDestination("section.3" as CFString, at: CGPoint(x: 72, y: 256))
+            },
+            // Page 2: References
+            .init { ctx, _, _, _ in
+                LinklessPDFBuilder.drawText("References", x: 72, y: 740, size: 13, bold: true, in: ctx)
+                LinklessPDFBuilder.drawText("[1] First citation entry, 2020.", x: 72, y: 700, in: ctx)
+                LinklessPDFBuilder.drawText("[2] Second citation entry, 2021.", x: 72, y: 670, in: ctx)
+            }
+        ])
+
+        let stage = try await LinklessStage.open(pdfData: pdf)
+        defer { stage.cleanup() }
+
+        // 1. Linked Figure 1 wins over linkless (isByNumber == false)
+        let linkedCard = try #require(try await stage.hover("Figure 1", onPage: 0))
+        #expect(!linkedCard.reading.isByNumber)
+
+        // 2. Section link annotation blocks linkless fallback
+        stage.clearHover()
+        let sectionCard = try await stage.hover("3", onPage: 0, occurrence: 0)
+        #expect(sectionCard == nil)
+
+        // 3. Reading order across 2 columns: Left column top-to-bottom (Figure 1, [1], Table 2), then Right column (Eq. 3, [2])
+        let visible = stage.finder.visibleTargets(in: stage.reader.view.bounds).map(\.target)
+        #expect(visible.map(\.kind) == [.figure, .citation, .table, .equation, .citation])
+        #expect(visible.map(\.number) == ["1", "1", "2", "3", "2"])
+        #expect(visible.map(\.isByNumber) == [false, true, true, true, true])
+    }
+
+    // MARK: Mixed Header Heights Placement
+
+    @Test func mixedLinkedAndLinklessPinnedCardsDoNotOverlapHeaders() {
+        let bounds = CGRect(x: 0, y: 0, width: 420, height: 500)
+        let homes = [
+            CGRect(x: 40, y: 260, width: 380, height: 220),
+            CGRect(x: 40, y: 120, width: 380, height: 220)
+        ]
+        let headers: [CGFloat] = [54, 32]
+        let placed = ReferencePlacement.arranged(homes, headers: headers, in: bounds).map(\.frame)
+        let firstHeader = CGRect(x: placed[0].minX, y: placed[0].maxY - 54, width: placed[0].width, height: 54)
+        #expect(!firstHeader.intersects(placed[1]), "54pt linkless header covered by second card: \(placed)")
+        #expect(placed.allSatisfy { bounds.insetBy(dx: 7, dy: 7).contains($0) })
+    }
+
+    // MARK: 300-Page Non-Blocking Background Indexing, Cancellation & OCR Sync (Acceptance #6)
+
+    @Test func threeHundredPageBookOpensWithoutBlockingAndCancelsOnSwitch() async throws {
+        var pages: [LinklessPDFBuilder.PageSpec] = []
+        pages.reserveCapacity(300)
+        for idx in 0..<300 {
+            pages.append(.init { ctx, _, _, _ in
+                if idx == 0 {
+                    LinklessPDFBuilder.drawText("Opening page refers to Fig. 1 and [1].", x: 72, y: 720, in: ctx)
+                } else if idx == 298 {
+                    LinklessPDFBuilder.drawFigure(caption: "Figure 1: Deep appendix-free figure at end.", x: 150, y: 580, in: ctx)
+                } else if idx == 299 {
+                    LinklessPDFBuilder.drawText("References", x: 72, y: 740, size: 13, bold: true, in: ctx)
+                    LinklessPDFBuilder.drawText("[1] Last page reference entry, 2022.", x: 72, y: 700, in: ctx)
+                } else {
+                    LinklessPDFBuilder.drawText("Chapter page \(idx + 1): \(LinklessPDFBuilder.bodyLine)", x: 72, y: 720, in: ctx)
+                }
+            })
+        }
+        let pdf300 = LinklessPDFBuilder.build(pages: pages)
+
+        // Open WITHOUT immediateIndex so default 600ms delay & background indexing are exercised
+        let stage = try await LinklessStage.open(pdfData: pdf300, immediateIndex: false)
+        defer { stage.cleanup() }
+
+        #expect(stage.finder.indexStartDelay >= .milliseconds(500))
+        #expect(!stage.finder.isIndexReady, "Opening 300-page PDF must not synchronously index")
+
+        // Switch immediately to a second small document to test cancellation of pending/running 300-page index
+        let pdfSmall = LinklessPDFBuilder.build(pages: [
+            .init { ctx, _, _, _ in
+                LinklessPDFBuilder.drawText("Second doc cites Fig. 1.", x: 72, y: 720, in: ctx)
+                LinklessPDFBuilder.drawFigure(caption: "Figure 1: Second doc figure one.", x: 150, y: 540, in: ctx)
+            }
+        ])
+        let url2 = FileManager.default.temporaryDirectory.appendingPathComponent("linkless-doc2-\(UUID().uuidString).pdf")
+        try pdfSmall.write(to: url2)
+        defer { try? FileManager.default.removeItem(at: url2) }
+
+        stage.finder.indexStartDelay = .zero
+        try stage.reader.open(url2)
+        await stage.finder.waitUntilIndexed()
+        #expect(stage.finder.isIndexReady)
+
+        let card = try #require(try await stage.hover("Fig. 1", onPage: 0))
+        #expect(card.reading.pageIndex == 0)
+        #expect(card.reading.text.contains("Second doc figure one"))
+    }
+
+    @Test func threeHundredPageBookCompletesBackgroundIndexAndResolvesTargets() async throws {
+        var pages: [LinklessPDFBuilder.PageSpec] = []
+        pages.reserveCapacity(300)
+        for idx in 0..<300 {
+            pages.append(.init { ctx, _, _, _ in
+                if idx == 0 {
+                    LinklessPDFBuilder.drawText("Opening page refers to Fig. 1 and [1].", x: 72, y: 720, in: ctx)
+                } else if idx == 298 {
+                    LinklessPDFBuilder.drawFigure(caption: "Figure 1: Target figure near end of 300 pages.", x: 150, y: 580, in: ctx)
+                } else if idx == 299 {
+                    LinklessPDFBuilder.drawText("References", x: 72, y: 740, size: 13, bold: true, in: ctx)
+                    LinklessPDFBuilder.drawText("[1] Target bibliography entry at page 300, 2023.", x: 72, y: 700, in: ctx)
+                } else {
+                    LinklessPDFBuilder.drawText("Book page \(idx + 1): \(LinklessPDFBuilder.bodyLine)", x: 72, y: 720, in: ctx)
+                }
+            })
+        }
+        let pdf300 = LinklessPDFBuilder.build(pages: pages)
+        let stage = try await LinklessStage.open(pdfData: pdf300, immediateIndex: true)
+        defer { stage.cleanup() }
+
+        #expect(stage.finder.isIndexReady)
+        let figCard = try #require(try await stage.hover("Fig. 1", onPage: 0))
+        #expect(figCard.reading.pageIndex == 298)
+        stage.clearHover()
+        let citeCard = try #require(try await stage.hover("[1]", onPage: 0))
+        #expect(citeCard.reading.pageIndex == 299)
+    }
+
+    @Test func scannedPageTextArrivalUpdatesIndex() async throws {
+        // Start with a blank PDF page at page 1, then simulate OCR arriving on page 1 via reader.textArrived(on:at:)
+        let pdf = LinklessPDFBuilder.build(pages: [
+            .init { ctx, _, _, _ in
+                LinklessPDFBuilder.drawText("See Fig. 7 on the scanned page.", x: 72, y: 720, in: ctx)
+            },
+            .init { _, _, _, _ in
+                // Blank page initially
+            }
+        ])
+        let stage = try await LinklessStage.open(pdfData: pdf)
+        defer { stage.cleanup() }
+
+        #expect(try await stage.hover("Fig. 7", onPage: 0) == nil)
+
+        // Replace page 1 in-memory via a recognized-text PDFPage and trigger textArrived(on:at:)
+        let scannedData = LinklessPDFBuilder.build(pages: [
+            .init { ctx, _, _, _ in
+                LinklessPDFBuilder.drawFigure(caption: "Figure 7: OCR recovered caption.", x: 150, y: 580, in: ctx)
+            }
+        ])
+        let scannedDoc = try #require(PDFDocument(data: scannedData))
+        let ocrPage = try #require(scannedDoc.page(at: 0))
+        let doc = try #require(stage.reader.view.document)
+        doc.removePage(at: 1)
+        doc.insert(ocrPage, at: 1)
+        stage.reader.textArrived(on: ocrPage, at: 1)
+
+        let card = try #require(try await stage.hover("Fig. 7", onPage: 0))
+        #expect(card.reading.pageIndex == 1)
+    }
+
+    // MARK: Gate 2 Regression Tests (F1 & F2)
+
+    @Test func fullWidthMentionAboveTwoColumnBodyEmitsOnce() async throws {
+        let pdf = LinklessPDFBuilder.build(pages: [
+            // Page 0: Full-width line centered near gutter midpoint above 2-column body text
+            .init { ctx, _, _, _ in
+                LinklessPDFBuilder.drawText(
+                    "This full-width summary discusses Fig. 1 and [1] across both columns of the paper.",
+                    x: 54,
+                    y: 745,
+                    in: ctx
+                )
+                for row in 0..<4 {
+                    let y = 700 - CGFloat(row) * 24
+                    LinklessPDFBuilder.drawText(LinklessPDFBuilder.leftColLine, x: 54, y: y, in: ctx)
+                    LinklessPDFBuilder.drawText(LinklessPDFBuilder.rightColLine, x: 324, y: y, in: ctx)
+                }
+                LinklessPDFBuilder.drawText("Left column mentions Table 2.", x: 54, y: 600, in: ctx)
+                LinklessPDFBuilder.drawText("Right column mentions Eq. (3).", x: 324, y: 600, in: ctx)
+            },
+            // Page 1: Targets
+            .init { ctx, _, _, _ in
+                LinklessPDFBuilder.drawFigure(caption: "Figure 1: Main figure one.", x: 150, y: 580, in: ctx)
+                LinklessPDFBuilder.drawTable(caption: "Table 2: Main table two.", x: 140, y: 480, in: ctx)
+                LinklessPDFBuilder.drawEquation("y = x + 1", tag: "(3)", y: 360, in: ctx)
+            },
+            // Page 2: References
+            .init { ctx, _, _, _ in
+                LinklessPDFBuilder.drawText("References", x: 72, y: 740, size: 13, bold: true, in: ctx)
+                LinklessPDFBuilder.drawText("[1] Full-width reference entry, 2022.", x: 72, y: 700, in: ctx)
+            }
+        ])
+
+        let stage = try await LinklessStage.open(pdfData: pdf)
+        defer { stage.cleanup() }
+
+        let page0 = try #require(stage.reader.view.document?.page(at: 0))
+        let parsed = ReferenceMentionParser.parse(page: page0, pageIndex: 0)
+        #expect(parsed.filter { $0.kind == .figure && $0.numbers == ["1"] }.count == 1)
+        #expect(parsed.filter { $0.kind == .citation && $0.numbers == ["1"] }.count == 1)
+
+        let visible = stage.finder.visibleTargets(in: stage.reader.view.bounds).map(\.target)
+        #expect(visible.filter { $0.kind == .figure && $0.number == "1" }.count == 1)
+        #expect(visible.filter { $0.kind == .citation && $0.number == "1" }.count == 1)
+        #expect(visible.map(\.kind) == [.figure, .citation, .table, .equation])
+    }
+
+    @Test func explicitPreReferencesAppendixPreservesScopeIsolation() async throws {
+        let pdf = LinklessPDFBuilder.build(pages: [
+            // Page 0: Main body
+            .init { ctx, _, _, _ in
+                LinklessPDFBuilder.drawText("Main body refers to Fig. 1 and Fig. 2.", x: 72, y: 720, in: ctx)
+                LinklessPDFBuilder.drawFigure(caption: "Figure 1: Main body figure one.", x: 150, y: 540, in: ctx)
+                LinklessPDFBuilder.drawFigure(caption: "Figure 2: Main body figure two.", x: 150, y: 320, in: ctx)
+            },
+            // Page 1: Explicit Appendix A placed BEFORE References
+            .init { ctx, _, _, _ in
+                LinklessPDFBuilder.drawText("Appendix A", x: 72, y: 740, size: 13, bold: true, in: ctx)
+                LinklessPDFBuilder.drawText("Appendix A refers to Fig. 1 and plain Fig. 2.", x: 72, y: 710, in: ctx)
+                LinklessPDFBuilder.drawFigure(caption: "Figure 1: Appendix A renumbered figure one.", x: 150, y: 520, in: ctx)
+            },
+            // Page 2: References at the end
+            .init { ctx, _, _, _ in
+                LinklessPDFBuilder.drawText("References", x: 72, y: 740, size: 13, bold: true, in: ctx)
+                LinklessPDFBuilder.drawText("[1] Reference after appendix, 2023.", x: 72, y: 700, in: ctx)
+            }
+        ])
+
+        let stage = try await LinklessStage.open(pdfData: pdf)
+        defer { stage.cleanup() }
+
+        let mainFig1 = try #require(try await stage.hover("Fig. 1", onPage: 0))
+        #expect(mainFig1.reading.pageIndex == 0)
+
+        stage.reader.jump("2")
+        stage.clearHover()
+        let appFig1 = try #require(try await stage.hover("Fig. 1", onPage: 1))
+        #expect(appFig1.reading.pageIndex == 1)
+
+        stage.clearHover()
+        #expect(try await stage.hover("Fig. 2", onPage: 1) == nil)
+    }
+
+    @Test func letteredMainBodySectionStaysMainBodyWithoutExplicitReferencesHeading() async throws {
+        // Case 1: Headingless [1] bibliography preceded by lettered main-body section "A  Overview"
+        // and followed by post-bibliography lettered appendix "B  Additional Results".
+        let headinglessBibPDF = LinklessPDFBuilder.build(pages: [
+            .init { ctx, _, _, _ in
+                LinklessPDFBuilder.drawText("1. Introduction", x: 72, y: 740, size: 12, bold: true, in: ctx)
+                LinklessPDFBuilder.drawText("Introduction cites Fig. 2 and [1].", x: 72, y: 712, in: ctx)
+                LinklessPDFBuilder.drawFigure(caption: "Figure 1: Main body figure one.", x: 150, y: 520, in: ctx)
+            },
+            .init { ctx, _, _, _ in
+                LinklessPDFBuilder.drawText("A  Overview", x: 72, y: 740, size: 12, bold: true, in: ctx)
+                LinklessPDFBuilder.drawText("Main body section A discusses Fig. 1 and Fig. 2.", x: 72, y: 712, in: ctx)
+                LinklessPDFBuilder.drawFigure(caption: "Figure 2: Main body figure two.", x: 150, y: 520, in: ctx)
+            },
+            .init { ctx, _, _, _ in
+                LinklessPDFBuilder.drawText("[1] First headingless bibliography entry, 2020.", x: 72, y: 740, in: ctx)
+                LinklessPDFBuilder.drawText("[2] Second headingless bibliography entry, 2021.", x: 72, y: 716, in: ctx)
+                LinklessPDFBuilder.drawText("[3] Third headingless bibliography entry, 2022.", x: 72, y: 692, in: ctx)
+                LinklessPDFBuilder.drawText("B  Additional Results", x: 72, y: 640, size: 12, bold: true, in: ctx)
+                LinklessPDFBuilder.drawText("In Appendix B see Fig. 1 and plain Fig. 2.", x: 72, y: 612, in: ctx)
+                LinklessPDFBuilder.drawFigure(caption: "Figure 1: Appendix B figure one.", x: 150, y: 420, in: ctx)
+            }
+        ])
+
+        let stage1 = try await LinklessStage.open(pdfData: headinglessBibPDF)
+        defer { stage1.cleanup() }
+
+        // Main body can resolve Figure 2 defined under "A  Overview", and "A  Overview" resolves Figure 1 from page 0.
+        let mainFig2 = try #require(try await stage1.hover("Fig. 2", onPage: 0))
+        #expect(mainFig2.reading.pageIndex == 1)
+        stage1.clearHover()
+        let cite1 = try #require(try await stage1.hover("[1]", onPage: 0))
+        #expect(cite1.reading.pageIndex == 2)
+
+        stage1.reader.jump("2")
+        stage1.clearHover()
+        let secAFig1 = try #require(try await stage1.hover("Fig. 1", onPage: 1))
+        #expect(secAFig1.reading.pageIndex == 0)
+
+        // Post-headingless-bibliography "B  Additional Results" IS an appendix scope.
+        stage1.reader.jump("3")
+        stage1.clearHover()
+        let appBFig1 = try #require(try await stage1.hover("Fig. 1", onPage: 2))
+        #expect(appBFig1.reading.pageIndex == 2)
+        stage1.clearHover()
+        #expect(try await stage1.hover("Fig. 2", onPage: 2) == nil)
+
+        // Case 2: Bibliography-free document with lettered main-body section "A  Overview"
+        let bibFreePDF = LinklessPDFBuilder.build(pages: [
+            .init { ctx, _, _, _ in
+                LinklessPDFBuilder.drawText("Main body checks Fig. 2.", x: 72, y: 720, in: ctx)
+                LinklessPDFBuilder.drawFigure(caption: "Figure 1: Only main-body figure one.", x: 150, y: 520, in: ctx)
+            },
+            .init { ctx, _, _, _ in
+                LinklessPDFBuilder.drawText("A  Overview", x: 72, y: 740, size: 12, bold: true, in: ctx)
+                LinklessPDFBuilder.drawText("Section A checks Fig. 1.", x: 72, y: 712, in: ctx)
+                LinklessPDFBuilder.drawFigure(caption: "Figure 2: Only main-body figure two.", x: 150, y: 520, in: ctx)
+            }
+        ])
+
+        let stage2 = try await LinklessStage.open(pdfData: bibFreePDF)
+        defer { stage2.cleanup() }
+
+        let bibFreeFig2 = try #require(try await stage2.hover("Fig. 2", onPage: 0))
+        #expect(bibFreeFig2.reading.pageIndex == 1)
+        stage2.reader.jump("2")
+        stage2.clearHover()
+        let bibFreeFig1 = try #require(try await stage2.hover("Fig. 1", onPage: 1))
+        #expect(bibFreeFig1.reading.pageIndex == 0)
+    }
+
+    // MARK: Gate 2 Challenge Regression Tests
+
+    @Test func wrappedBibliographyLinesStartingWithInitialOrArticleDoNotTruncateReferences() async throws {
+        let pdf = LinklessPDFBuilder.build(pages: [
+            .init { ctx, _, _, _ in
+                LinklessPDFBuilder.drawText("Body cites [1], [2], and [3].", x: 72, y: 720, in: ctx)
+            },
+            .init { ctx, _, _, _ in
+                LinklessPDFBuilder.drawText("References", x: 72, y: 740, size: 13, bold: true, in: ctx)
+                LinklessPDFBuilder.drawText("[1] First Author and Coauthor.", x: 72, y: 700, in: ctx)
+                LinklessPDFBuilder.drawText("A. Smith and B. Jones, Journal of Testing, 2020.", x: 92, y: 684, in: ctx)
+                LinklessPDFBuilder.drawText("[2] Second Author.", x: 72, y: 656, in: ctx)
+                LinklessPDFBuilder.drawText("A Unified Framework for Testing, 2021.", x: 92, y: 640, in: ctx)
+                LinklessPDFBuilder.drawText("[3] Third Author. Final baseline paper, 2022.", x: 72, y: 612, in: ctx)
+            }
+        ])
+
+        let stage = try await LinklessStage.open(pdfData: pdf)
+        defer { stage.cleanup() }
+
+        let cite1 = try #require(try await stage.hover("[1]", onPage: 0))
+        #expect(cite1.reading.pageIndex == 1)
+
+        stage.clearHover()
+        let cite2 = try #require(try await stage.hover("[2]", onPage: 0), "Wrapped 'A. Smith...' must not prematurely end References before [2]")
+        #expect(cite2.reading.pageIndex == 1)
+
+        stage.clearHover()
+        let cite3 = try #require(try await stage.hover("[3]", onPage: 0), "Wrapped 'A Unified...' must not prematurely end References before [3]")
+        #expect(cite3.reading.pageIndex == 1)
+
+        // Ensure [2] and [3] inside the bibliography remain suppressed
+        stage.reader.jump("2")
+        stage.clearHover()
+        #expect(try await stage.hover("[2]", onPage: 1) == nil)
+        stage.clearHover()
+        #expect(try await stage.hover("[3]", onPage: 1) == nil)
+    }
+
+    @Test func twoColumnReferencesStartingMidLeftColumnIndexesRightColumnEntries() async throws {
+        let pdf = LinklessPDFBuilder.build(pages: [
+            .init { ctx, _, _, _ in
+                LinklessPDFBuilder.drawText("Body cites [1], [2], [3], and [4].", x: 72, y: 720, in: ctx)
+            },
+            .init { ctx, _, _, _ in
+                // Left column: Conclusion prose, then References heading mid-column, then [1] and [2]
+                LinklessPDFBuilder.drawText(LinklessPDFBuilder.leftColLine, x: 54, y: 740, in: ctx)
+                LinklessPDFBuilder.drawText(LinklessPDFBuilder.leftColLine, x: 54, y: 716, in: ctx)
+                LinklessPDFBuilder.drawText(LinklessPDFBuilder.leftColLine, x: 54, y: 692, in: ctx)
+                LinklessPDFBuilder.drawText("References", x: 54, y: 640, size: 12, bold: true, in: ctx)
+                LinklessPDFBuilder.drawText("[1] Left column first reference entry, 2020.", x: 54, y: 612, in: ctx)
+                LinklessPDFBuilder.drawText("[2] Left column second reference entry, 2021.", x: 54, y: 584, in: ctx)
+
+                // Right column (starts above References heading Y, must still be part of References)
+                LinklessPDFBuilder.drawText("[3] Right column third reference entry, 2022.", x: 324, y: 740, in: ctx)
+                LinklessPDFBuilder.drawText("[4] Right column fourth reference entry, 2023.", x: 324, y: 712, in: ctx)
+                LinklessPDFBuilder.drawText(LinklessPDFBuilder.rightColLine, x: 324, y: 684, in: ctx)
+            }
+        ])
+
+        let stage = try await LinklessStage.open(pdfData: pdf)
+        defer { stage.cleanup() }
+
+        let cite1 = try #require(try await stage.hover("[1]", onPage: 0))
+        #expect(cite1.reading.pageIndex == 1)
+
+        stage.clearHover()
+        let cite3 = try #require(try await stage.hover("[3]", onPage: 0), "Right-column [3] above left-column References Y must be indexed")
+        #expect(cite3.reading.pageIndex == 1)
+
+        stage.clearHover()
+        let cite4 = try #require(try await stage.hover("[4]", onPage: 0), "Right-column [4] above left-column References Y must be indexed")
+        #expect(cite4.reading.pageIndex == 1)
+    }
+
+    @Test func unpinnedHoverStepperStaysAliveUnderPointerWhenCardWidthShrinks() async throws {
+        let pdf = LinklessPDFBuilder.build(pages: [
+            .init { ctx, _, _, _ in
+                LinklessPDFBuilder.drawText("Compare [7–9] on this line.", x: 72, y: 700, in: ctx)
+            },
+            .init { ctx, _, _, _ in
+                LinklessPDFBuilder.drawText("References", x: 72, y: 740, size: 13, bold: true, in: ctx)
+                LinklessPDFBuilder.drawText(
+                    "[7] Author Seven. A Very Long Reference Title Spanning Across Almost The Full Width Of The Single Column Page, Journal Of Long Titles, 2021.",
+                    x: 72,
+                    y: 700,
+                    in: ctx
+                )
+                LinklessPDFBuilder.drawText("[8] B. Short, 2022.", x: 72, y: 660, in: ctx)
+                LinklessPDFBuilder.drawText("[9] C. Third, 2023.", x: 72, y: 630, in: ctx)
+            }
+        ])
+
+        let stage = try await LinklessStage.open(pdfData: pdf)
+        defer { stage.cleanup() }
+
+        let card = try #require(try await stage.hover("[7–9]", onPage: 0))
+        card.layoutSubtreeIfNeeded()
+        #expect(card.reading.target.number == "7")
+
+        let pointerOnNext = card.convert(
+            CGPoint(x: card.nextButton.frame.midX, y: card.nextButton.frame.midY),
+            to: stage.workspace
+        )
+        card.nextButton.performClick(nil)
+        await stage.previews.opening?.value
+        #expect(card.reading.target.number == "8")
+
+        // Simulate the 100ms hover watch timer (`grace = 3`) while the pointer stays where the user clicked `>`
+        for _ in 0..<4 {
+            stage.previews.look(from: pointerOnNext)
+        }
+        #expect(stage.previews.current === card, "Unpinned hover card dismissed after clicking '>' because card shrank away from pointer")
+    }
+}
+
+// MARK: - Env-Gated Real Public Linkless Papers Evaluation Harness (Acceptance #1)
+
+private enum LinklessPaperEval {
+    static let env = ProcessInfo.processInfo.environment
+    static var folder: URL? {
+        env["DDREADER_P7_EVAL_DIR"].flatMap { $0.isEmpty ? nil : URL(fileURLWithPath: $0, isDirectory: true) }
+    }
+    static var outFolder: URL? {
+        env["DDREADER_P7_EVAL_OUT"].flatMap { $0.isEmpty ? nil : URL(fileURLWithPath: $0, isDirectory: true) } ?? folder
+    }
+
+    struct EvalCase: Decodable {
+        let file: String
+        let page: Int
+        let mention: String
+        let expectedKind: String
+        let expectedPage: Int?
+        let expectedSubstring: String?
+    }
+}
+
+@MainActor
+@Suite(.exclusive, .enabled(if: LinklessPaperEval.folder != nil))
+struct LinklessPaperEvalTests {
+    @Test func evaluateFivePublicLinklessPapers() async throws {
+        let folder = try #require(LinklessPaperEval.folder)
+        let pdfs = try FileManager.default.contentsOfDirectory(at: folder, includingPropertiesForKeys: nil)
+            .filter { $0.pathExtension.lowercased() == "pdf" }
+            .sorted { $0.lastPathComponent < $1.lastPathComponent }
+        #expect(pdfs.count >= 5, "Expected >= 5 real linkless PDFs in \(folder.path), found \(pdfs.count)")
+
+        var reportLines: [String] = [
+            "# P7 Real Linkless Papers Evaluation",
+            "| Paper | Page | Mention | Kind | TargetPage | Status |",
+            "| --- | --- | --- | --- | --- | --- |"
+        ]
+        var totalSampled = 0
+        var resolvedCount = 0
+        var wrongCount = 0
+
+        let casesURL = folder.appendingPathComponent("cases.json")
+        if FileManager.default.fileExists(atPath: casesURL.path) {
+            let cases = try JSONDecoder().decode([LinklessPaperEval.EvalCase].self, from: Data(contentsOf: casesURL))
+            #expect(cases.count >= 50)
+            let byFile = Dictionary(grouping: cases, by: \.file)
+            for file in byFile.keys.sorted() {
+                let url = folder.appendingPathComponent(file)
+                let reader = Reader()
+                let window = ReadingWindow(contentRect: CGRect(x: 0, y: 0, width: 1000, height: 800),
+                                           styleMask: .titled, backing: .buffered, defer: false)
+                window.isReleasedWhenClosed = false
+                window.reader = reader
+                let workspace = ReadingWorkspace(reader: reader)
+                window.contentView = workspace
+                window.contentView?.layoutSubtreeIfNeeded()
+                window.orderFrontRegardless()
+                defer { window.close() }
+                workspace.references.finder.indexStartDelay = .zero
+                try reader.open(url)
+                reader.view.layoutSubtreeIfNeeded()
+                await workspace.references.finder.waitUntilIndexed()
+
+                for item in byFile[file] ?? [] {
+                    let page = try #require(reader.view.document?.page(at: item.page))
+                    reader.view.go(to: page)
+                    reader.view.layoutSubtreeIfNeeded()
+                    try? await Task.sleep(for: .milliseconds(30))
+                    let targets = workspace.references.finder.visibleTargets(in: reader.view.bounds)
+                    let hit = targets.first { $0.target.words.localizedCaseInsensitiveContains(item.mention) }
+                    totalSampled += 1
+                    var status = "suppressed"
+                    var targetPageStr = "-"
+                    var kindStr = "-"
+                    if let hit {
+                        let reading = await workspace.references.finder.reading(of: hit.target)
+                        kindStr = hit.target.kind.rawValue
+                        targetPageStr = reading.map { "\($0.pageIndex + 1)" } ?? "-"
+                        let kindOK = hit.target.kind.rawValue == item.expectedKind
+                        let pageOK = item.expectedPage.map { reading?.pageIndex == $0 } ?? true
+                        let textOK = item.expectedSubstring.map { reading?.text.localizedCaseInsensitiveContains($0) == true } ?? true
+                        if kindOK && pageOK && textOK {
+                            resolvedCount += 1
+                            status = "correct"
+                        } else {
+                            wrongCount += 1
+                            status = "wrong"
+                        }
+                    }
+                    reportLines.append("| \(item.file) | \(item.page + 1) | \(item.mention) | \(kindStr) | \(targetPageStr) | \(status) |")
+                }
+            }
+        } else {
+            // Automatic sampling: up to 10 linkless targets per paper across >= 5 papers
+            for url in pdfs.prefix(5) {
+                let reader = Reader()
+                let window = ReadingWindow(contentRect: CGRect(x: 0, y: 0, width: 1000, height: 800),
+                                           styleMask: .titled, backing: .buffered, defer: false)
+                window.isReleasedWhenClosed = false
+                window.reader = reader
+                let workspace = ReadingWorkspace(reader: reader)
+                window.contentView = workspace
+                window.contentView?.layoutSubtreeIfNeeded()
+                window.orderFrontRegardless()
+                defer { window.close() }
+                workspace.references.finder.indexStartDelay = .zero
+                try reader.open(url)
+                reader.view.layoutSubtreeIfNeeded()
+                await workspace.references.finder.waitUntilIndexed()
+
+                var paperHits = 0
+                let count = reader.view.document?.pageCount ?? 0
+                for pageIndex in 0..<count where paperHits < 10 {
+                    guard let page = reader.view.document?.page(at: pageIndex) else { continue }
+                    reader.view.go(to: page)
+                    reader.view.layoutSubtreeIfNeeded()
+                    try? await Task.sleep(for: .milliseconds(30))
+                    let targets = workspace.references.finder.visibleTargets(in: reader.view.bounds)
+                        .filter { $0.target.isByNumber }
+                    for entry in targets where paperHits < 10 {
+                        paperHits += 1
+                        totalSampled += 1
+                        if let reading = await workspace.references.finder.reading(of: entry.target) {
+                            resolvedCount += 1
+                            reportLines.append("| \(url.lastPathComponent) | \(pageIndex + 1) | \(entry.target.words) | \(entry.target.kind.rawValue) | \(reading.pageIndex + 1) | resolved |")
+                        } else {
+                            wrongCount += 1
+                            reportLines.append("| \(url.lastPathComponent) | \(pageIndex + 1) | \(entry.target.words) | \(entry.target.kind.rawValue) | - | empty-reading |")
+                        }
+                    }
+                }
+            }
+        }
+
+        if let out = LinklessPaperEval.outFolder {
+            try FileManager.default.createDirectory(at: out, withIntermediateDirectories: true)
+            try Data(reportLines.joined(separator: "\n").utf8).write(to: out.appendingPathComponent("p7-eval-report.md"))
+        }
+        #expect(totalSampled >= 50, "Expected >= 50 sampled citations across 5 papers, got \(totalSampled)")
+        #expect(resolvedCount >= 45, "Expected >= 45/50 correct, got \(resolvedCount)/\(totalSampled)")
+        #expect(wrongCount <= 1, "Expected <= 1/50 wrong, got \(wrongCount)/\(totalSampled)")
+    }
+}

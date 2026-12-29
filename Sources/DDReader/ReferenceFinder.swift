@@ -1,9 +1,63 @@
 import AppKit
 import PDFKit
 
-/// A link inside the document and what is known about it before its page is read.
+struct WeakAnnotation: @unchecked Sendable, Hashable {
+    weak var annotation: PDFAnnotation?
+    private let id: ObjectIdentifier?
+
+    init(_ annotation: PDFAnnotation?) {
+        self.annotation = annotation
+        self.id = annotation.map(ObjectIdentifier.init)
+    }
+
+    static func == (lhs: WeakAnnotation, rhs: WeakAnnotation) -> Bool {
+        guard let l = lhs.annotation, let r = rhs.annotation else { return false }
+        return l === r
+    }
+
+    func hash(into hasher: inout Hasher) {
+        hasher.combine(id)
+    }
+}
+
+/// Identifies a reference source in the document without relying solely on `PDFAnnotation` identity.
+enum ReferenceSpot: Hashable, Sendable {
+    case link(WeakAnnotation)
+    case number(pageIndex: Int, bounds: CGRect, kind: ReferenceKind, number: String, subIndex: Int)
+
+    static func == (lhs: ReferenceSpot, rhs: ReferenceSpot) -> Bool {
+        switch (lhs, rhs) {
+        case let (.link(a), .link(b)):
+            return a == b
+        case let (.number(p1, b1, k1, n1, s1), .number(p2, b2, k2, n2, s2)):
+            return p1 == p2 && b1 == b2 && k1 == k2 && n1 == n2 && s1 == s2
+        default:
+            return false
+        }
+    }
+
+    func hash(into hasher: inout Hasher) {
+        switch self {
+        case let .link(w):
+            hasher.combine(0)
+            hasher.combine(w)
+        case let .number(pageIndex, bounds, kind, number, subIndex):
+            hasher.combine(1)
+            hasher.combine(pageIndex)
+            hasher.combine(bounds.origin.x)
+            hasher.combine(bounds.origin.y)
+            hasher.combine(bounds.size.width)
+            hasher.combine(bounds.size.height)
+            hasher.combine(kind)
+            hasher.combine(number)
+            hasher.combine(subIndex)
+        }
+    }
+}
+
+/// A link inside the document (or a matched body-text reference) and what is known about it before its page is read.
 struct ReferenceTarget {
-    let link: PDFAnnotation
+    let link: PDFAnnotation?
     let kind: ReferenceKind
     /// The number the link shows, such as `4` of “Fig. 4”.
     let number: String?
@@ -14,12 +68,31 @@ struct ReferenceTarget {
     let y: CGFloat?
     /// The place's name in the file.
     let name: String?
+    let sourcePage: PDFPage
+    let sourceBounds: CGRect
+    let spot: ReferenceSpot
+
+    var isByNumber: Bool { link == nil }
 
     @MainActor
     func leadsWhere(_ other: ReferenceTarget) -> Bool {
-        page === other.page && kind == other.kind && x == other.x && y == other.y
-            && (kind != .citation || number == other.number)
+        guard page === other.page, kind == other.kind else { return false }
+        if kind == .citation && number != other.number { return false }
+        if let x, let y, let ox = other.x, let oy = other.y {
+            return abs(x - ox) < 2 && abs(y - oy) < 2
+        }
+        if let number, let otherNumber = other.number {
+            return ReferenceIndex.normalizeKey(number) == ReferenceIndex.normalizeKey(otherNumber)
+        }
+        return x == other.x && y == other.y
     }
+}
+
+struct ReferenceSteppedEntry {
+    let target: ReferenceTarget
+    let frame: CGRect
+    let cluster: [ReferenceTarget]
+    let clusterIndex: Int
 }
 
 /// What a preview shows.
@@ -32,6 +105,8 @@ struct ReferenceReading {
     let pageIndex: Int
     /// The whole page, turned the way the file shows it.
     var isTurned = false
+
+    var isByNumber: Bool { target.isByNumber }
 
     /// Its size on the page. Pieces stand one above the other.
     var size: CGSize {
@@ -46,7 +121,24 @@ struct ReferenceReading {
     static let gap: CGFloat = 4
 }
 
-/// Finds the links on a page and what they lead to.
+private final class IndexCancelFlag: @unchecked Sendable {
+    private let lock = NSLock()
+    private var cancelled = false
+
+    var isCancelled: Bool {
+        lock.lock()
+        defer { lock.unlock() }
+        return cancelled
+    }
+
+    func cancel() {
+        lock.lock()
+        cancelled = true
+        lock.unlock()
+    }
+}
+
+/// Finds the links on a page and what they lead to, plus linkless number-based references.
 @MainActor
 final class ReferenceFinder {
     private unowned let reader: Reader
@@ -56,11 +148,37 @@ final class ReferenceFinder {
     private var pages: [Int: ReferenceRegion.Page] = [:]
     private var inks: [Int: InkMap] = [:]
 
+    var indexStartDelay: Duration = .milliseconds(600)
+    var onIndexUpdated: (() -> Void)?
+    private(set) var isIndexReady = false
+    private var index: ReferenceIndex = .empty
+    private var indexGeneration: UInt64 = 0
+    private var indexTask: Task<Void, Never>?
+    private var indexCancelFlag: IndexCancelFlag?
+    private var indexWaiters: [UUID: CheckedContinuation<Void, Never>] = [:]
+    private var mentionCache: [Int: [ReferenceMention]] = [:]
+    private var pendingOCRPages: [Int: PDFPage] = [:]
+
+    private static let indexQueue = DispatchQueue(label: "DDReader.referenceIndex", qos: .utility)
+
     init(_ reader: Reader) {
         self.reader = reader
     }
 
     func reset() {
+        indexGeneration &+= 1
+        indexCancelFlag?.cancel()
+        indexCancelFlag = nil
+        indexTask?.cancel()
+        indexTask = nil
+        isIndexReady = false
+        index = .empty
+        mentionCache = [:]
+        pendingOCRPages = [:]
+        let waiters = indexWaiters
+        indexWaiters = [:]
+        for cont in waiters.values { cont.resume() }
+
         document = nil
         drawing = nil
         names = [:]
@@ -78,7 +196,142 @@ final class ReferenceFinder {
         return now
     }
 
-    // MARK: Links
+    // MARK: Background Index
+
+    func scheduleIndexingIfNeeded() {
+        guard let doc = current() else { return }
+        if isIndexReady || indexTask != nil { return }
+
+        indexGeneration &+= 1
+        let gen = indexGeneration
+        let delay = indexStartDelay
+        let flag = IndexCancelFlag()
+        indexCancelFlag = flag
+        let expectedCount = doc.pageCount
+
+        indexTask = Task { [weak self] in
+            if delay > .zero {
+                try? await Task.sleep(for: delay)
+            }
+            guard !Task.isCancelled, let self, self.indexGeneration == gen, self.reader.view.document === doc else {
+                flag.cancel()
+                self?.finishCancelledIndex(gen: gen)
+                return
+            }
+
+            let url = self.reader.currentURL
+            let protection = self.reader.protection
+
+            var built: ReferenceIndex?
+            if let url {
+                built = await withCheckedContinuation { continuation in
+                    Self.indexQueue.async {
+                        guard !flag.isCancelled else {
+                            continuation.resume(returning: nil)
+                            return
+                        }
+                        guard let copy = PDFProtection.document(at: url, protection),
+                              copy.pageCount == expectedCount else {
+                            continuation.resume(returning: nil)
+                            return
+                        }
+                        let result = ReferenceIndex.build(document: copy, isCancelled: { flag.isCancelled })
+                        continuation.resume(returning: result)
+                    }
+                }
+            }
+
+            guard !Task.isCancelled, self.indexGeneration == gen, self.reader.view.document === doc else {
+                flag.cancel()
+                self.finishCancelledIndex(gen: gen)
+                return
+            }
+
+            var finalIndex: ReferenceIndex
+            if let built {
+                finalIndex = built
+            } else {
+                finalIndex = await ReferenceIndex.buildOnMainActor(
+                    document: doc,
+                    isCancelled: { [weak self] in
+                        Task.isCancelled || self?.indexGeneration != gen || self?.reader.view.document !== doc
+                    }
+                )
+            }
+
+            guard !Task.isCancelled, self.indexGeneration == gen, self.reader.view.document === doc else {
+                self.finishCancelledIndex(gen: gen)
+                return
+            }
+
+            for pageIndex in 0..<doc.pageCount {
+                if let ocrPage = self.pendingOCRPages[pageIndex], ocrPage.document === doc {
+                    finalIndex.updatePage(ocrPage, at: pageIndex, document: doc)
+                } else if let livePage = doc.page(at: pageIndex), self.reader.scans.isRecognized(livePage) {
+                    finalIndex.updatePage(livePage, at: pageIndex, document: doc)
+                }
+            }
+            self.pendingOCRPages.removeAll()
+            self.index = finalIndex
+            self.isIndexReady = true
+            self.mentionCache.removeAll()
+            self.indexTask = nil
+            self.indexCancelFlag = nil
+            let waiters = self.indexWaiters
+            self.indexWaiters = [:]
+            for cont in waiters.values { cont.resume() }
+        }
+    }
+
+    private func finishCancelledIndex(gen: UInt64) {
+        guard indexGeneration == gen else { return }
+        indexTask = nil
+        indexCancelFlag = nil
+        let waiters = indexWaiters
+        indexWaiters = [:]
+        for cont in waiters.values { cont.resume() }
+    }
+
+    func ensureIndexed() async {
+        guard current() != nil else { return }
+        if isIndexReady { return }
+        scheduleIndexingIfNeeded()
+        if isIndexReady { return }
+        let waiterID = UUID()
+        await withTaskCancellationHandler {
+            await withCheckedContinuation { continuation in
+                if isIndexReady || indexTask == nil {
+                    continuation.resume()
+                } else {
+                    indexWaiters[waiterID] = continuation
+                }
+            }
+        } onCancel: {
+            Task { @MainActor [weak self] in
+                guard let self, let cont = self.indexWaiters.removeValue(forKey: waiterID) else { return }
+                cont.resume()
+            }
+        }
+    }
+
+    func waitUntilIndexed() async {
+        await ensureIndexed()
+    }
+
+    func textArrived(on page: PDFPage, at index: Int) {
+        guard let doc = current(), page.document === doc else { return }
+        pages[index] = nil
+        inks[index] = nil
+        mentionCache[index] = nil
+        if isIndexReady {
+            self.index.updatePage(page, at: index, document: doc)
+            onIndexUpdated?()
+        } else {
+            pendingOCRPages[index] = page
+        }
+    }
+
+    // MARK: Links & Mentions
 
     /// The same links a click follows inside the file.
     static func isInternal(_ annotation: PDFAnnotation) -> Bool {
@@ -94,9 +347,89 @@ final class ReferenceFinder {
         return page.annotations.last { Self.isInternal($0) && $0.bounds.insetBy(dx: -1, dy: -1).contains(local) }
     }
 
-    /// Links on screen that have something to show, in the order the file lists them, which is the
-    /// order of the text. `frame` is in the page view's coordinates.
-    func visibleTargets(in area: CGRect) -> [(target: ReferenceTarget, frame: CGRect)] {
+    /// Linkless body-text mention under `point` (in page view coordinates).
+    /// Callers must check `link(at:)` first so internal link annotations always take priority.
+    func linklessMention(at point: CGPoint) -> ReferenceMention? {
+        let view = reader.view
+        guard let doc = current(), view.bounds.contains(point),
+              let page = view.page(for: point, nearest: false) else { return nil }
+        let pageIndex = doc.index(for: page)
+        guard pageIndex != NSNotFound else { return nil }
+        let local = view.convert(point, to: page)
+        let internalBoxes = page.annotations.filter(Self.isInternal).map { $0.bounds.insetBy(dx: -1, dy: -1) }
+        return mentions(on: page, at: pageIndex).first { mention in
+            mention.bounds.insetBy(dx: -2, dy: -2).contains(local)
+                && !internalBoxes.contains(where: { $0.intersects(mention.bounds) })
+        }
+    }
+
+    private func mentions(on page: PDFPage, at pageIndex: Int) -> [ReferenceMention] {
+        if isIndexReady, let cached = mentionCache[pageIndex] { return cached }
+        guard page.rotation % 360 == 0, reader.hasTextLayer(page) else { return [] }
+        let parsed = ReferenceMentionParser.parse(
+            page: page,
+            pageIndex: pageIndex,
+            isInReferences: isIndexReady ? { [index] p, y, x in index.isInReferences(pageIndex: p, y: y, x: x) } : nil,
+            maxCitationNumber: isIndexReady ? max(999, index.maxCitationNumber) : 999
+        )
+        if isIndexReady {
+            if mentionCache.count >= 12 { mentionCache.removeAll() }
+            mentionCache[pageIndex] = parsed
+        }
+        return parsed
+    }
+
+    func resolveTargets(for mention: ReferenceMention) -> [ReferenceTarget] {
+        guard let doc = current(), isIndexReady, let sourcePage = doc.page(at: mention.pageIndex) else { return [] }
+        var resolved: [ReferenceTarget] = []
+        for num in mention.numbers {
+            guard case let .unique(anchor) = index.lookup(
+                kind: mention.kind,
+                number: num,
+                atPage: mention.pageIndex,
+                y: mention.bounds.midY,
+                x: mention.bounds.midX
+            ),
+                  let targetPage = doc.page(at: anchor.pageIndex) else { continue }
+            let subIndex = resolved.count
+            resolved.append(ReferenceTarget(
+                link: nil,
+                kind: mention.kind,
+                number: anchor.canonicalNumber,
+                words: mention.words,
+                page: targetPage,
+                x: anchor.point.x,
+                y: anchor.point.y,
+                name: nil,
+                sourcePage: sourcePage,
+                sourceBounds: mention.bounds,
+                spot: .number(
+                    pageIndex: mention.pageIndex,
+                    bounds: mention.bounds,
+                    kind: mention.kind,
+                    number: anchor.canonicalNumber,
+                    subIndex: subIndex
+                )
+            ))
+        }
+        return resolved
+    }
+
+    func visibleMentions(in area: CGRect) -> [ReferenceMention] {
+        let view = reader.view
+        guard let doc = current() else { return [] }
+        return view.visiblePages.sorted { doc.index(for: $0) < doc.index(for: $1) }.flatMap { page -> [ReferenceMention] in
+            let pageIndex = doc.index(for: page)
+            let internalBoxes = page.annotations.filter(Self.isInternal).map { $0.bounds.insetBy(dx: -1, dy: -1) }
+            return mentions(on: page, at: pageIndex).filter { mention in
+                guard !internalBoxes.contains(where: { $0.intersects(mention.bounds) }) else { return false }
+                let frame = view.convert(mention.bounds, from: page)
+                return area.contains(CGPoint(x: frame.midX, y: frame.midY))
+            }
+        }
+    }
+
+    func visibleLinkedTargets(in area: CGRect) -> [(target: ReferenceTarget, frame: CGRect)] {
         let view = reader.view
         guard let document = current() else { return [] }
         return view.visiblePages.sorted { document.index(for: $0) < document.index(for: $1) }.flatMap { page in
@@ -107,6 +440,95 @@ final class ReferenceFinder {
                 return (target, frame)
             }
         }
+    }
+
+    /// Targets on screen in visual reading order (left column top-to-bottom, then right column top-to-bottom).
+    /// Linked annotations take priority over linkless hits; multi-number clusters expand into sequential entries.
+    func visibleSteppedTargets(in area: CGRect) -> [ReferenceSteppedEntry] {
+        let view = reader.view
+        guard let document = current() else { return [] }
+        var out: [ReferenceSteppedEntry] = []
+
+        for page in view.visiblePages.sorted(by: { document.index(for: $0) < document.index(for: $1) }) {
+            let pageIndex = document.index(for: page)
+            let internalAnnots = page.annotations.filter(Self.isInternal)
+
+            struct PageCandidate {
+                let bounds: CGRect
+                let subIndex: Int
+                let fileOrder: Int
+                let entry: ReferenceSteppedEntry
+            }
+
+            var candidates: [PageCandidate] = []
+            for (annOrder, link) in internalAnnots.enumerated() {
+                let frame = view.convert(link.bounds, from: page)
+                guard area.contains(CGPoint(x: frame.midX, y: frame.midY)), let target = target(of: link) else { continue }
+                candidates.append(PageCandidate(
+                    bounds: link.bounds,
+                    subIndex: 0,
+                    fileOrder: annOrder,
+                    entry: ReferenceSteppedEntry(target: target, frame: frame, cluster: [target], clusterIndex: 0)
+                ))
+            }
+
+            if isIndexReady {
+                let internalBoxes = internalAnnots.map { $0.bounds.insetBy(dx: -1, dy: -1) }
+                for mention in mentions(on: page, at: pageIndex) {
+                    guard !internalBoxes.contains(where: { $0.intersects(mention.bounds) }) else { continue }
+                    let frame = view.convert(mention.bounds, from: page)
+                    guard area.contains(CGPoint(x: frame.midX, y: frame.midY)) else { continue }
+                    let cluster = resolveTargets(for: mention)
+                    guard !cluster.isEmpty else { continue }
+                    for (idx, target) in cluster.enumerated() {
+                        candidates.append(PageCandidate(
+                            bounds: mention.bounds,
+                            subIndex: idx,
+                            fileOrder: internalAnnots.count + candidates.count,
+                            entry: ReferenceSteppedEntry(target: target, frame: frame, cluster: cluster, clusterIndex: idx)
+                        ))
+                    }
+                }
+            }
+
+            guard !candidates.isEmpty else { continue }
+            let columns = self.page(pageIndex).map(ReferenceRegion.columns(of:)) ?? []
+            func columnBucket(for rect: CGRect) -> Int {
+                guard columns.count > 1 else { return 0 }
+                // Full-width / left-column items come before right-column items.
+                if rect.minX < columns[0].upperBound - 12 && rect.maxX > columns[1].lowerBound + 12 {
+                    return 0
+                }
+                if rect.minX >= columns[1].lowerBound - 12 && rect.midX > columns[0].upperBound + 12 {
+                    return 1
+                }
+                return 0
+            }
+
+            candidates.sort { a, b in
+                let colA = columnBucket(for: a.bounds), colB = columnBucket(for: b.bounds)
+                if colA != colB { return colA < colB }
+                let sameRow = abs(a.bounds.midY - b.bounds.midY) <= max(2, min(a.bounds.height, b.bounds.height) * 0.5)
+                if !sameRow {
+                    return a.bounds.midY > b.bounds.midY
+                }
+                if abs(a.bounds.minX - b.bounds.minX) > 2 {
+                    return a.bounds.minX < b.bounds.minX
+                }
+                if a.subIndex != b.subIndex {
+                    return a.subIndex < b.subIndex
+                }
+                return a.fileOrder < b.fileOrder
+            }
+
+            out.append(contentsOf: candidates.map(\.entry))
+        }
+        return out
+    }
+
+    /// Links and linkless references on screen that have something to show. `frame` is in the page view's coordinates.
+    func visibleTargets(in area: CGRect) -> [(target: ReferenceTarget, frame: CGRect)] {
+        visibleSteppedTargets(in: area).map { ($0.target, $0.frame) }
     }
 
     /// Nil when the link only leads somewhere to go on reading, such as a section, or nowhere.
@@ -137,8 +559,19 @@ final class ReferenceFinder {
         var x = known(destination.point.x), y = known(destination.point.y)
         // Some files write 0 0 for “somewhere on this page”.
         if x == 0, y == 0 { (x, y) = (nil, nil) }
-        return ReferenceTarget(link: link, kind: kind, number: ReferenceKind.number(in: shown), words: whole,
-                               page: there, x: x, y: y, name: name)
+        return ReferenceTarget(
+            link: link,
+            kind: kind,
+            number: ReferenceKind.number(in: shown),
+            words: whole,
+            page: there,
+            x: x,
+            y: y,
+            name: name,
+            sourcePage: page,
+            sourceBounds: box,
+            spot: .link(WeakAnnotation(link))
+        )
     }
 
     /// PDFKit hands out the place a link leads to, but not its name. The file has it.

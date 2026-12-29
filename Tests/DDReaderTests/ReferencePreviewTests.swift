@@ -440,4 +440,303 @@ struct ReferencePreviewTests {
         #expect(card.well.documentView?.accessibilityLabel()?.contains("second paper") == true)
         for button in [card.pinButton, card.closeButton, card.visitButton] { #expect(button.accessibilityLabel()?.isEmpty == false) }
     }
+
+    // MARK: Linkless Reference Preview (P7)
+
+    private func linklessPDF(pages: [(CGContext, Int, inout [(text: String, name: String, x: CGFloat, y: CGFloat)]) -> Void]) -> Data {
+        let data = NSMutableData()
+        var box = CGRect(x: 0, y: 0, width: 612, height: 792)
+        let context = CGContext(consumer: CGDataConsumer(data: data)!, mediaBox: &box, nil)!
+        var links: [(text: String, name: String, x: CGFloat, y: CGFloat)] = []
+        for (index, draw) in pages.enumerated() {
+            context.beginPDFPage(nil)
+            context.setFillColor(gray: 0, alpha: 1)
+            draw(context, index, &links)
+            context.endPDFPage()
+        }
+        context.closePDF()
+        guard !links.isEmpty else { return data as Data }
+        var file = String(data: data as Data, encoding: .isoLatin1)!
+        func groups(_ pattern: String) -> [[String]] {
+            let regex = try! NSRegularExpression(pattern: pattern, options: .dotMatchesLineSeparators)
+            return regex.matches(in: file, range: NSRange(location: 0, length: (file as NSString).length)).map { match in
+                (1..<match.numberOfRanges).map { (file as NSString).substring(with: match.range(at: $0)) }
+            }
+        }
+        let catalog = groups(#"(\d+) 0 obj\s*<<( /Type /Catalog.*?)>>\s*endobj"#)[0]
+        let previous = groups(#"startxref\s+(\d+)"#).last![0], size = groups(#"/Size (\d+)"#).last![0]
+        var places: [String: String] = [:]
+        var objects: [(number: Int, body: String)] = []
+        for found in groups(#"(\d+) 0 obj\s*<< /Dest (\d+) 0 R ((?:(?!endobj).)*?)>>\s*endobj"#) {
+            let corner = found[2].components(separatedBy: "/Rect [")[1].split(separator: " ").prefix(2).compactMap { Double($0) }
+            guard let link = links.first(where: { abs($0.x - 1 - corner[0]) < 0.5 && abs($0.y - 3 - corner[1]) < 0.5 }) else { continue }
+            places[link.name] = "\(found[1]) 0 R"
+            objects.append((Int(found[0])!, "<< /Dest (\(link.name)) \(found[2])>>"))
+        }
+        let list = places.keys.sorted().map { "(\($0)) \(places[$0]!)" }.joined(separator: " ")
+        objects.append((Int(catalog[0])!, "<<\(catalog[1]) /Names << /Dests << /Names [\(list)] >> >> >>"))
+        var table = ""
+        file += "\n"
+        for object in objects {
+            table += "\(object.number) 1\n" + String(format: "%010d 00000 n \n", file.data(using: .isoLatin1)!.count)
+            file += "\(object.number) 0 obj\n\(object.body)\nendobj\n"
+        }
+        let start = file.data(using: .isoLatin1)!.count
+        file += "xref\n\(table)trailer\n<< /Size \(size) /Root \(catalog[0]) 0 R /Prev \(previous) >>\nstartxref\n\(start)\n%%EOF\n"
+        return file.data(using: .isoLatin1)!
+    }
+
+    private func draw(_ text: String, _ x: CGFloat, _ y: CGFloat, size: CGFloat = 10, in context: CGContext) {
+        let value = NSAttributedString(string: text, attributes: [.font: NSFont(name: "Helvetica", size: size)!])
+        context.textPosition = CGPoint(x: x, y: y)
+        CTLineDraw(CTLineCreateWithAttributedString(value), context)
+    }
+
+    private func linklessStage(data: Data, immediateIndex: Bool = true) async throws -> (stage: Stage, url: URL) {
+        _ = NSApplication.shared
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent("ref-linkless-\(UUID().uuidString).pdf")
+        try data.write(to: url)
+        let reader = Reader()
+        let window = ReadingWindow(contentRect: CGRect(x: 0, y: 0, width: 900, height: 800), styleMask: .titled, backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        window.reader = reader
+        let workspace = ReadingWorkspace(reader: reader)
+        window.contentView = workspace
+        window.contentView?.layoutSubtreeIfNeeded()
+        if immediateIndex { workspace.references.finder.indexStartDelay = .zero }
+        let defaults = try #require(UserDefaults(suiteName: "references-\(UUID().uuidString)"))
+        workspace.references.choice = ReferenceHoverChoice(defaults: defaults)
+        workspace.references.schedule = { _, work in work.perform() }
+        try reader.open(url)
+        reader.view.layoutSubtreeIfNeeded()
+        if immediateIndex { await workspace.references.finder.waitUntilIndexed() }
+        return (Stage(window: window, workspace: workspace, reader: reader), url)
+    }
+
+    private func point(for substring: String, in stage: Stage, pageIndex: Int = 0) throws -> CGPoint {
+        let page = try #require(stage.reader.view.document?.page(at: pageIndex))
+        let range = (try #require(page.string) as NSString).range(of: substring)
+        try #require(range.location != NSNotFound, "Missing '\(substring)'")
+        let rect = try #require(page.selection(for: range)).bounds(for: page)
+        let viewRect = stage.reader.view.convert(rect, from: page)
+        return stage.reader.view.convert(CGPoint(x: viewRect.midX, y: viewRect.midY), to: nil)
+    }
+
+    @Test func linklessHoverShowsByNumberBadgeAcrossAllLanguages() async throws {
+        let data = linklessPDF(pages: [
+            { ctx, _, _ in self.draw("See Fig. 4 for the architecture.", 72, 700, in: ctx) },
+            { ctx, _, _ in
+                ctx.setFillColor(red: 0.1, green: 0.5, blue: 0.8, alpha: 1)
+                ctx.fill(CGRect(x: 160, y: 500, width: 240, height: 120))
+                ctx.setFillColor(gray: 0, alpha: 1)
+                self.draw("Figure 4: Linkless architecture overview.", 160, 480, in: ctx)
+            }
+        ])
+
+        for language in AppLanguage.allCases {
+            try await AppLanguage.$forNow.withValue(language) {
+                let (stage, url) = try await linklessStage(data: data)
+                defer { try? FileManager.default.removeItem(at: url) }
+                try stage.move(to: try point(for: "Fig. 4", in: stage))
+                await stage.previews.opening?.value
+                let card = try #require(stage.previews.current)
+                #expect(card.reading.isByNumber)
+                #expect(card.headerHeight == 54)
+                card.layoutSubtreeIfNeeded()
+                let labels = card.subviews.compactMap { $0 as? NSTextField }.filter { !$0.isHidden }
+                #expect(labels.contains { $0.stringValue.contains(tr("按编号找到")) }, "\(language): missing by-number badge")
+                for label in labels {
+                    let needed = try #require(label.cell).cellSize.width
+                    #expect(label.frame.width >= needed - 0.5, "\(language) \(label.stringValue): \(label.frame.width) < \(needed)")
+                }
+                #expect(card.accessibilityLabel()?.localizedCaseInsensitiveContains(tr("按编号找到")) == true)
+
+                // Pin and shrink window to 320px: badge remains visible without truncation
+                stage.previews.togglePin()
+                stage.window.setContentSize(CGSize(width: 320, height: 800))
+                stage.workspace.layoutSubtreeIfNeeded()
+                card.layoutSubtreeIfNeeded()
+                let narrowLabels = card.subviews.compactMap { $0 as? NSTextField }.filter { !$0.isHidden }
+                #expect(narrowLabels.contains { $0.stringValue.contains(tr("按编号找到")) })
+            }
+        }
+    }
+
+    @Test func hoverAndCommandRStepThroughBracketRange() async throws {
+        let data = linklessPDF(pages: [
+            { ctx, _, _ in
+                self.draw("Earlier approaches [3] and [7–9] were compared.", 72, 700, in: ctx)
+            },
+            { ctx, _, _ in
+                self.draw("References", 72, 740, size: 13, in: ctx)
+                for n in [3, 7, 8, 9] {
+                    self.draw("[\(n)] Author \(n). Paper number \(n) title, 202\(n % 5).", 72, 710 - CGFloat(n) * 24, in: ctx)
+                }
+            }
+        ])
+        let (stage, url) = try await linklessStage(data: data)
+        defer { try? FileManager.default.removeItem(at: url) }
+        let previews = stage.previews
+
+        // Hover [7–9] -> opens [7] with 1/3 and < / > stepper buttons
+        try stage.move(to: try point(for: "[7–9]", in: stage))
+        await previews.opening?.value
+        let card = try #require(previews.current)
+        #expect(card.reading.target.number == "7")
+        #expect(card.subviews.compactMap { $0 as? NSTextField }.contains { !$0.isHidden && $0.stringValue.contains("1/3") })
+
+        let nextButton = try #require(card.subviews.compactMap { $0 as? NSButton }.first { $0.accessibilityLabel() == tr("下一条引用") })
+        let prevButton = try #require(card.subviews.compactMap { $0 as? NSButton }.first { $0.accessibilityLabel() == tr("上一条引用") })
+
+        nextButton.performClick(nil)
+        await previews.opening?.value
+        #expect(previews.current === card)
+        #expect(card.reading.target.number == "8")
+        #expect(card.subviews.compactMap { $0 as? NSTextField }.contains { !$0.isHidden && $0.stringValue.contains("2/3") })
+
+        nextButton.performClick(nil)
+        await previews.opening?.value
+        #expect(card.reading.target.number == "9")
+        #expect(card.subviews.compactMap { $0 as? NSTextField }.contains { !$0.isHidden && $0.stringValue.contains("3/3") })
+
+        prevButton.performClick(nil)
+        await previews.opening?.value
+        #expect(card.reading.target.number == "8")
+
+        // Close and step with ⌘R / ⇧⌘R through [3], [7], [8], [9]
+        previews.closeOne()
+        var steppedNumbers: [String?] = []
+        for _ in 0..<4 {
+            previews.step(1)
+            await previews.opening?.value
+            steppedNumbers.append(previews.current?.reading.target.number)
+        }
+        #expect(steppedNumbers == ["3", "7", "8", "9"])
+        previews.step(-1)
+        await previews.opening?.value
+        #expect(previews.current?.reading.target.number == "8")
+    }
+
+    @Test func mixedLinkedAndLinklessPaperPreservesLinkPriority() async throws {
+        let data = linklessPDF(pages: [
+            { ctx, _, links in
+                self.draw("Linked ", 72, 700, in: ctx)
+                self.draw("Figure 1", 110, 700, in: ctx)
+                ctx.setDestination("figure.caption.1" as CFString, for: CGRect(x: 109, y: 697, width: 44, height: 13))
+                links.append(("Figure 1", "figure.caption.1", 110, 700))
+
+                self.draw("Section ", 72, 670, in: ctx)
+                self.draw("3", 115, 670, in: ctx)
+                ctx.setDestination("section.3" as CFString, for: CGRect(x: 114, y: 667, width: 16, height: 13))
+                links.append(("3", "section.3", 115, 670))
+
+                self.draw("Unlinked Table 2 is shown on the next page.", 72, 640, in: ctx)
+            },
+            { ctx, _, _ in
+                ctx.setFillColor(red: 0.7, green: 0.2, blue: 0.2, alpha: 1)
+                ctx.fill(CGRect(x: 160, y: 540, width: 220, height: 100))
+                ctx.setFillColor(gray: 0, alpha: 1)
+                self.draw("Figure 1: Linked figure one.", 160, 520, in: ctx)
+                ctx.addDestination("figure.caption.1" as CFString, at: CGPoint(x: 72, y: 640))
+
+                self.draw("Table 2: Linkless table two.", 140, 420, in: ctx)
+                ctx.fill(CGRect(x: 140, y: 404, width: 240, height: 1))
+                self.draw("Col A       1.0", 145, 390, in: ctx)
+                ctx.fill(CGRect(x: 140, y: 380, width: 240, height: 1))
+
+                self.draw("3 Another section", 72, 260, size: 13, in: ctx)
+                ctx.addDestination("section.3" as CFString, at: CGPoint(x: 72, y: 276))
+            }
+        ])
+        let (stage, url) = try await linklessStage(data: data)
+        defer { try? FileManager.default.removeItem(at: url) }
+        let previews = stage.previews
+
+        // Linked Figure 1 -> linked card (isByNumber == false, headerHeight == 32)
+        try stage.move(to: try point(for: "Figure 1", in: stage))
+        await previews.opening?.value
+        let linked = try #require(previews.current)
+        #expect(!linked.reading.isByNumber && linked.headerHeight == 32)
+
+        // Dismiss open card (which sits over y=670/y=640) before moving pointer to subsequent targets
+        previews.closeOne()
+        try stage.move(to: NSPoint(x: 4, y: 4))
+
+        // Section link -> stays nil
+        try stage.move(to: try point(for: "3", in: stage))
+        await previews.opening?.value
+        #expect(previews.current == nil)
+
+        try stage.move(to: NSPoint(x: 4, y: 4))
+
+        // Unlinked Table 2 -> linkless card (isByNumber == true, headerHeight == 54)
+        try stage.move(to: try point(for: "Table 2", in: stage))
+        await previews.opening?.value
+        let unlinked = try #require(previews.current)
+        #expect(unlinked.reading.isByNumber && unlinked.headerHeight == 54)
+    }
+
+    @Test func commandRVisitsLinklessReferencesInReadingOrderAndVisitCanGoBack() async throws {
+        let leftLine = "Ordinary left column text line long enough to detect."
+        let rightLine = "Ordinary right column text line long enough to detect."
+        let data = linklessPDF(pages: [
+            { ctx, _, _ in
+                self.draw(leftLine, 54, 740, in: ctx)
+                self.draw("Left column discusses Fig. 1 early.", 54, 710, in: ctx)
+                self.draw(leftLine, 54, 680, in: ctx)
+                self.draw(leftLine, 54, 650, in: ctx)
+                self.draw(rightLine, 324, 740, in: ctx)
+                self.draw("Right column discusses Table 2 later.", 324, 710, in: ctx)
+                self.draw(rightLine, 324, 680, in: ctx)
+                self.draw(rightLine, 324, 650, in: ctx)
+            },
+            { ctx, _, _ in
+                ctx.setFillColor(red: 0.2, green: 0.6, blue: 0.3, alpha: 1)
+                ctx.fill(CGRect(x: 160, y: 540, width: 220, height: 100))
+                ctx.setFillColor(gray: 0, alpha: 1)
+                self.draw("Figure 1: Target figure one.", 160, 520, in: ctx)
+
+                self.draw("Table 2: Target table two.", 140, 380, in: ctx)
+                ctx.fill(CGRect(x: 140, y: 364, width: 240, height: 1))
+                self.draw("Row 1       42", 145, 350, in: ctx)
+                ctx.fill(CGRect(x: 140, y: 340, width: 240, height: 1))
+            }
+        ])
+        let (stage, url) = try await linklessStage(data: data)
+        defer { try? FileManager.default.removeItem(at: url) }
+        let previews = stage.previews
+
+        previews.step(1)
+        await previews.opening?.value
+        #expect(previews.current?.reading.target.kind == .figure)
+
+        previews.step(1)
+        await previews.opening?.value
+        let tableCard = try #require(previews.current)
+        #expect(tableCard.reading.target.kind == .table)
+
+        tableCard.visitButton.performClick(nil)
+        #expect(previews.current == nil && stage.reader.pageNumber == 2)
+        stage.reader.view.goBack(nil)
+        #expect(stage.reader.pageNumber == 1)
+    }
+
+    @Test func commandRWhileIndexPendingAwaitsIndexing() async throws {
+        let data = linklessPDF(pages: [
+            { ctx, _, _ in self.draw("Pending index cites [1].", 72, 700, in: ctx) },
+            { ctx, _, _ in
+                self.draw("References", 72, 740, size: 13, in: ctx)
+                self.draw("[1] Pending index reference target, 2024.", 72, 710, in: ctx)
+            }
+        ])
+        let (stage, url) = try await linklessStage(data: data, immediateIndex: false)
+        defer { try? FileManager.default.removeItem(at: url) }
+        #expect(!stage.previews.finder.isIndexReady)
+
+        stage.previews.step(1)
+        let task = try #require(stage.previews.opening)
+        await task.value
+        let card = try #require(stage.previews.current)
+        #expect(card.reading.isByNumber && card.reading.target.number == "1")
+    }
 }
