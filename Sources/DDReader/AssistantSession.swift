@@ -22,6 +22,8 @@ protocol AssistantHosting: AnyObject {
     func progressLines() -> [String]
     /// What is in the library, the files used last first.
     func libraryBooks() -> [AssistantLibraryBook]
+    /// Searches indexed body text across all books in the library.
+    func searchLibraryText(_ query: String, limit: Int) async -> AssistantLibraryTextSearchResponse
 
     /// Opens a book, at a page and a quote on it when given. False when that cannot be done now.
     @discardableResult func openBook(_ fingerprint: String, page: Int?, quote: String?) -> Bool
@@ -66,6 +68,9 @@ extension AssistantHosting {
     func isRecognized(_ page: Int) -> Bool { false }
     var unreadScans: Int { 0 }
     var textRevision: Int { 0 }
+    func searchLibraryText(_ query: String, limit: Int) async -> AssistantLibraryTextSearchResponse {
+        AssistantLibraryTextSearchResponse()
+    }
     func visitNote(_ note: AssistantNoteRef) -> Bool { visit(page: note.page, quote: note.quote) }
 }
 
@@ -237,6 +242,7 @@ final class AssistantSession {
             return
         }
         stop()
+        pendingCrossBook = nil
         persist()
         place = next
         index = nil
@@ -329,6 +335,7 @@ final class AssistantSession {
 
     func startNew() {
         stop()
+        pendingCrossBook = nil
         conversations.removeAll { $0.messages.isEmpty }
         currentID = nil
         changed()
@@ -350,6 +357,7 @@ final class AssistantSession {
     func select(_ id: UUID) {
         guard id != currentID, conversations.contains(where: { $0.id == id }) else { return }
         stop()
+        pendingCrossBook = nil
         currentID = id
         changed()
     }
@@ -358,6 +366,7 @@ final class AssistantSession {
     func delete(_ id: UUID) {
         if id == currentID {
             stop()
+            pendingCrossBook = nil
             currentID = nil
         }
         conversations.removeAll { $0.id == id }
@@ -372,6 +381,7 @@ final class AssistantSession {
 
     func flush() {
         stop()
+        pendingCrossBook = nil
         persist()
     }
 
@@ -448,6 +458,7 @@ final class AssistantSession {
         }
         let earlier = messages
         let picked = memory.pick(for: text, budget: .assistant).map(\.text)
+        pendingCrossBook = nil
         append(question)
         busy = true
         draft = ""
@@ -469,6 +480,7 @@ final class AssistantSession {
 
     /// Ends the reply where it is and keeps what is there.
     func stop() {
+        pendingCrossBook = nil
         guard busy else { return }
         pending?.cancel()
         pending = nil
@@ -509,29 +521,68 @@ final class AssistantSession {
         var recognized = false
         /// Scanned pages without text when the last search of the book found nothing.
         var unread = 0
+        /// Cross-book hits collected during this reply, keyed by fingerprint.
+        var libraryHits: [String: [AssistantLibraryTextHit]] = [:]
     }
     private var working = Working()
+
+    private struct PendingCrossBookTurn {
+        let actionID: UUID
+        let ask: Ask
+        let turns: [AssistantTurn]
+        let nextRound: Int
+        let sentToSearch: Bool
+        let useTools: Bool
+        let working: Working
+        let disclosure: CrossBookSnippetDisclosure
+    }
+    private var pendingCrossBook: PendingCrossBookTurn?
+
+    private enum ConverseResult {
+        case finished(String)
+        case pauseForCrossBook(
+            turns: [AssistantTurn],
+            nextRound: Int,
+            sentToSearch: Bool,
+            useTools: Bool,
+            disclosure: CrossBookSnippetDisclosure
+        )
+    }
 
     private func answer(_ ask: Ask) async {
         working = Working(source: ask.selection, memories: ask.memories)
         var reply = AssistantMessage(.assistant, "", source: ask.selection)
         do {
-            var text: String
+            let outcome: ConverseResult
             if toolsUnavailable {
-                text = try await converse(ask, tools: false)
+                outcome = try await converse(ask, tools: false)
             } else {
                 do {
-                    text = try await converse(ask, tools: true)
+                    outcome = try await converse(ask, tools: true)
                 } catch AIError.badRequest where working.steps.isEmpty && working.actions.isEmpty {
                     try Task.checkCancellation()
-                    text = try await converse(ask, tools: false)
+                    outcome = try await converse(ask, tools: false)
                     // Only now is it known that the tools were what the service refused.
                     withoutTools.insert(serviceID)
                 }
             }
-            text = AssistantMarkup.visible(text)
-            reply.text = text
-            reply.unverified = unverifiedQuotes(in: text)
+            switch outcome {
+            case let .finished(rawText):
+                let text = AssistantMarkup.visible(rawText)
+                reply.text = text
+                reply.unverified = unverifiedQuotes(in: text)
+            case let .pauseForCrossBook(turns, nextRound, sentToSearch, useTools, disclosure):
+                guard !Task.isCancelled, busy else { return }
+                commitCrossBookPause(
+                    ask: ask,
+                    turns: turns,
+                    nextRound: nextRound,
+                    sentToSearch: sentToSearch,
+                    useTools: useTools,
+                    disclosure: disclosure
+                )
+                return
+            }
         } catch {
             guard !Task.isCancelled else { return }
             reply.text = draft
@@ -541,22 +592,109 @@ final class AssistantSession {
         }
         // Stopped, or another book was opened: `stop` has already closed this reply.
         guard !Task.isCancelled, busy else { return }
-        reply.steps = working.steps
-        reply.actions = working.actions
-        reply.memories = working.memories
-        reply.recognized = working.recognized ? true : nil
-        reply.unread = working.unread > 0 && reply.problem == nil ? working.unread : nil
+        finishReply(reply)
+    }
+
+    private func finishReply(_ reply: AssistantMessage) {
+        var final = reply
+        final.steps = working.steps
+        final.actions = working.actions
+        final.memories = working.memories
+        final.recognized = working.recognized ? true : nil
+        final.unread = working.unread > 0 && final.problem == nil ? working.unread : nil
         working = Working()
         pending = nil
         busy = false
         draft = ""
         activity = ""
-        append(reply)
+        append(final)
         changed()
-        for action in reply.actions { announce(action) }
+        for action in final.actions { announce(action) }
     }
 
-    private func converse(_ ask: Ask, tools useTools: Bool) async throws -> String {
+    private func commitCrossBookPause(
+        ask: Ask,
+        turns: [AssistantTurn],
+        nextRound: Int,
+        sentToSearch: Bool,
+        useTools: Bool,
+        disclosure: CrossBookSnippetDisclosure
+    ) {
+        let action = AssistantAction(.sendBookSnippets(disclosure), state: .proposed)
+        let savedWorking = working
+        var msg = AssistantMessage(.assistant, "", source: savedWorking.source)
+        msg.steps = savedWorking.steps
+        msg.actions = savedWorking.actions + [action]
+        msg.memories = savedWorking.memories
+        msg.recognized = savedWorking.recognized ? true : nil
+
+        var resumedWorking = Working(source: savedWorking.source, memories: savedWorking.memories)
+        resumedWorking.recognized = savedWorking.recognized
+        resumedWorking.libraryHits = savedWorking.libraryHits
+
+        pendingCrossBook = PendingCrossBookTurn(
+            actionID: action.id,
+            ask: ask,
+            turns: turns,
+            nextRound: nextRound,
+            sentToSearch: sentToSearch,
+            useTools: useTools,
+            working: resumedWorking,
+            disclosure: disclosure
+        )
+        working = Working()
+        pending = nil
+        busy = false
+        draft = ""
+        activity = ""
+        append(msg)
+        changed()
+        for committedAction in msg.actions { announce(committedAction) }
+    }
+
+    private func resumeCrossBook(_ resume: PendingCrossBookTurn) async {
+        working = resume.working
+        var reply = AssistantMessage(.assistant, "", source: resume.working.source)
+        do {
+            let sight = AssistantSight(inBook: resume.ask.book != nil, pages: usesBook, notes: usesNotes, library: usesLibrary,
+                                       selection: resume.ask.selection != nil, writes: !readOnly)
+            let offered = resume.useTools ? AssistantTool.offered(sight) : []
+            let outcome = try await converseLoop(
+                resume.ask,
+                turns: resume.turns,
+                offered: offered,
+                startRound: resume.nextRound,
+                sentToSearch: resume.sentToSearch,
+                useTools: resume.useTools
+            )
+            switch outcome {
+            case let .finished(rawText):
+                let text = AssistantMarkup.visible(rawText)
+                reply.text = text
+                reply.unverified = unverifiedQuotes(in: text)
+            case let .pauseForCrossBook(turns, nextRound, sentToSearch, useTools, disclosure):
+                guard !Task.isCancelled, busy else { return }
+                commitCrossBookPause(
+                    ask: resume.ask,
+                    turns: turns,
+                    nextRound: nextRound,
+                    sentToSearch: sentToSearch,
+                    useTools: useTools,
+                    disclosure: disclosure
+                )
+                return
+            }
+        } catch {
+            guard !Task.isCancelled else { return }
+            reply.text = draft
+            let dropped = tr("没答完就断开了，可以再问一次。")
+            reply.problem = error is CancellationError ? dropped : (error as? AIError)?.message ?? AIError.malformed.message
+        }
+        guard !Task.isCancelled, busy else { return }
+        finishReply(reply)
+    }
+
+    private func converse(_ ask: Ask, tools useTools: Bool) async throws -> ConverseResult {
         guard let host else { throw CancellationError() }
         let sight = AssistantSight(inBook: ask.book != nil, pages: usesBook, notes: usesNotes, library: usesLibrary,
                                    selection: ask.selection != nil, writes: !readOnly)
@@ -573,9 +711,29 @@ final class AssistantSession {
                                                 selection: ask.selection?.rawQuote,
                                                 library: usesLibrary ? libraryOverview() : nil, memories: memories,
                                                 scannedPage: scannedPage, scannedSelection: scannedSelection)
+        var crossBookDisclosure: CrossBookSnippetDisclosure?
         if !useTools, usesLibrary {
             let found = findBooks(ask.text, limit: 5)
             if !found.isEmpty { question = found.map { AssistantPrompt.item($0.book, $0.snippet) }.joined(separator: "\n") + "\n" + question }
+            activity = tr("正在跨书搜索正文…")
+            changed()
+            let textResponse = await host.searchLibraryText(ask.text, limit: 5)
+            try Task.checkCancellation()
+            if !textResponse.hits.isEmpty {
+                step("搜了书库正文「\(ask.text)」，找到 \(textResponse.hits.count) 处") // kept: for the model
+                for hit in textResponse.hits {
+                    working.libraryHits[hit.fingerprint, default: []].append(hit)
+                }
+                let formatted = Self.formatCrossBookToolResult(textResponse)
+                question = formatted + "\n" + question
+                if !AIEndpoint.isLocal(ask.endpoint) {
+                    crossBookDisclosure = Self.makeDisclosure(
+                        hits: textResponse.hits,
+                        payloadText: formatted,
+                        endpoint: ask.endpoint
+                    )
+                }
+            }
         }
         if !useTools, usesNotes, ask.book == nil {
             let found = findNotes(ask.text, limit: 5)
@@ -591,10 +749,35 @@ final class AssistantSession {
             }
         }
         turns.append(AssistantTurn(role: .user, content: question))
+        if let crossBookDisclosure {
+            return .pauseForCrossBook(
+                turns: turns,
+                nextRound: 1,
+                sentToSearch: false,
+                useTools: useTools,
+                disclosure: crossBookDisclosure
+            )
+        }
+        return try await converseLoop(ask, turns: turns, offered: offered, startRound: 1, sentToSearch: false, useTools: useTools)
+    }
 
+    private func converseLoop(
+        _ ask: Ask,
+        turns initialTurns: [AssistantTurn],
+        offered: [AssistantTool],
+        startRound: Int,
+        sentToSearch initialSentToSearch: Bool,
+        useTools: Bool
+    ) async throws -> ConverseResult {
+        guard let host else { throw CancellationError() }
+        var turns = initialTurns
         var last = ""
-        var retried = false, sentToSearch = false
-        for round in 1...Self.maxRounds {
+        var retried = false
+        var sentToSearch = initialSentToSearch
+        guard startRound <= Self.maxRounds else {
+            return .finished(last.isEmpty ? tr("查了好几轮还没有结果。可以换个问法，或者告诉我大概在哪一页。") : last)
+        }
+        for round in startRound...Self.maxRounds {
             draft = ""
             var reply: AssistantClient.Reply?
             do {
@@ -637,18 +820,45 @@ final class AssistantSession {
                 _ = try await bookIndex()
                 working.unread = host.unreadScans
             }
-            guard !reply.calls.isEmpty else { return last }
+            guard !reply.calls.isEmpty else { return .finished(last) }
             turns.append(AssistantTurn(role: .assistant, content: said, calls: reply.calls, native: reply.native))
+            let isCloud = !AIEndpoint.isLocal(ask.endpoint)
+            var gatedHits: [AssistantLibraryTextHit] = []
+            var gatedPayloads: [String] = []
             for call in reply.calls {
-                var result = await carryOut(call, for: ask)
+                var result: String
+                if isCloud, AssistantTool(rawValue: call.name) == .searchLibraryText {
+                    let outcome = await runSearchLibraryText(call)
+                    result = outcome.text
+                    if !outcome.hits.isEmpty {
+                        gatedHits.append(contentsOf: outcome.hits)
+                        gatedPayloads.append(result)
+                    }
+                } else {
+                    result = await carryOut(call, for: ask)
+                }
                 try Task.checkCancellation()
                 if round == Self.maxRounds - 1 { result += "\n（查得够多了，请直接回答用户，不要再用工具。）" } // kept: for the model
                 turns.append(AssistantTurn(role: .tool, content: result, callID: call.id))
             }
+            if isCloud, !gatedHits.isEmpty, round < Self.maxRounds {
+                let disclosure = Self.makeDisclosure(
+                    hits: gatedHits,
+                    payloadText: gatedPayloads.joined(separator: "\n"),
+                    endpoint: ask.endpoint
+                )
+                return .pauseForCrossBook(
+                    turns: turns,
+                    nextRound: round + 1,
+                    sentToSearch: sentToSearch,
+                    useTools: useTools,
+                    disclosure: disclosure
+                )
+            }
             activity = tr("正在想…")
             changed()
         }
-        return last.isEmpty ? tr("查了好几轮还没有结果。可以换个问法，或者告诉我大概在哪一页。") : last
+        return .finished(last.isEmpty ? tr("查了好几轮还没有结果。可以换个问法，或者告诉我大概在哪一页。") : last)
     }
 
     /// Whether a reply says that the text does not hold the answer.
@@ -825,6 +1035,9 @@ final class AssistantSession {
             step(found.isEmpty ? "翻了书库，没有相关的" : words.isEmpty ? "看了书库" : "翻了书库「\(words)」，找到 \(found.count) 本")
             return found.isEmpty ? "书库里没有找到。" : found.map { AssistantPrompt.item($0.book, $0.snippet) }.joined(separator: "\n")
 
+        case .searchLibraryText:
+            return await runSearchLibraryText(call).text
+
         case .suggestBooks:
             guard usesLibrary else { return "用户没有让你看书库。" }
             let asked = (values["books"] as? [Any] ?? []).compactMap { $0 as? String }.map { $0.lowercased() }
@@ -832,8 +1045,16 @@ final class AssistantSession {
             let found = asked.compactMap { id in all.first { id.count >= 8 && $0.shortID == String(id.prefix(8)) } }.prefix(5)
             guard !found.isEmpty else { return "没有这些书，先用 search_library 找编号。" }
             working.actions.append(AssistantAction(.books(found.map { book in
-                AssistantBookBrief(id: book.id, title: book.title,
-                                   detail: [book.authors, book.progressLine].filter { !$0.isEmpty }.joined(separator: " · "))
+                let hit = working.libraryHits[book.fingerprint]?.first
+                var detailParts = [book.authors, book.progressLine].filter { !$0.isEmpty }
+                if let hit { detailParts.append(tr("第 \(hit.page) 页")) }
+                return AssistantBookBrief(
+                    id: book.id,
+                    title: book.title,
+                    detail: detailParts.joined(separator: " · "),
+                    page: hit?.page,
+                    quote: hit?.quote
+                )
             })))
             return "打开按钮已经放在回答下面，由用户自己点。"
 
@@ -1012,14 +1233,29 @@ final class AssistantSession {
         case .delete: onDone?(action.id, tr("删除笔记"))
         case .highlight: onDone?(action.id, tr("新增高亮"))
         // An export is taken back on its card, where the file is named.
-        case .export, .remember, .visit, .books: break
+        case .export, .remember, .visit, .books, .sendBookSnippets: break
         }
     }
 
     /// A page mark in a reply: turns there and points at what the reply quoted from it.
     func open(page: Int, from messageID: UUID) {
-        let text = messages.first { $0.id == messageID }?.text ?? ""
-        host?.visit(page: page, quote: AssistantMarkup.quotes(in: text).first { $0.page == page }?.quote)
+        let message = messages.first { $0.id == messageID }
+        let text = message?.text ?? ""
+        let quote = AssistantMarkup.quotes(in: text).first { $0.page == page }?.quote
+        if inLibrary, let host {
+            if let brief = message?.actions.lazy.compactMap({ action -> AssistantBookBrief? in
+                guard case let .books(list) = action.content else { return nil }
+                return list.first { $0.page == page }
+            }).first, let book = host.libraryBooks().first(where: { $0.id == brief.id }) {
+                host.openBook(book.fingerprint, page: page, quote: quote ?? brief.quote)
+                return
+            }
+            if let book = Self.citedBook(for: page, in: text, among: host.libraryBooks()) {
+                host.openBook(book.fingerprint, page: page, quote: quote)
+                return
+            }
+        }
+        host?.visit(page: page, quote: quote)
     }
 
     /// A note mark in a reply. Returns what to tell the reader when the note is not in this book.
@@ -1088,10 +1324,11 @@ final class AssistantSession {
     }
 
     func decline(_ id: UUID) {
+        if pendingCrossBook?.actionID == id { pendingCrossBook = nil }
         updateAction(id) { if $0.state == .proposed { $0.state = .declined } }
     }
 
-    /// The reader pressed 存下, 改掉, 删除 or 导出.
+    /// The reader pressed 存下, 改掉, 删除, 导出 or 发送这些片段.
     func accept(_ id: UUID) {
         guard let host, let action = self.action(id), action.state == .proposed || canRetry(action) else { return }
         switch action.content {
@@ -1129,6 +1366,66 @@ final class AssistantSession {
                     if let problem { action.state = .failed(problem.message) } else { action.state = .done }
                 }
             }
+        case .sendBookSnippets:
+            guard let resume = pendingCrossBook, resume.actionID == id, !busy else {
+                pendingCrossBook = nil
+                updateAction(id) { $0.state = .failed(tr("这次对话已经中断，请重新提问。")) }
+                return
+            }
+            guard availability == .ready,
+                  let endpoint = models.endpoint,
+                  let model = models.model,
+                  CompanionSendPreview.serviceName(for: endpoint) == resume.disclosure.service else {
+                pendingCrossBook = nil
+                updateAction(id) { $0.state = .failed(tr("这次对话已经中断，请重新提问。")) }
+                return
+            }
+            let key: String?
+            if AIEndpoint.isLocal(endpoint) {
+                key = nil
+            } else {
+                do {
+                    key = try keys.loadKey(account: AIEndpoint.keyAccount(for: endpoint))
+                } catch {
+                    pendingCrossBook = nil
+                    updateAction(id) { $0.state = .failed(AIError.keychain.message) }
+                    return
+                }
+                guard let key, !key.isEmpty else {
+                    models.forgetWhatIsKnownAboutKeys()
+                    pendingCrossBook = nil
+                    updateAction(id) { $0.state = .failed(AIError.missingKey.message) }
+                    return
+                }
+            }
+            pendingCrossBook = nil
+            updateAction(id) { $0.state = .done }
+            busy = true
+            draft = ""
+            activity = tr("正在想…")
+            changed()
+            let resumedAsk = Ask(
+                text: resume.ask.text,
+                book: resume.ask.book,
+                selection: resume.ask.selection,
+                earlier: resume.ask.earlier,
+                memories: resume.ask.memories,
+                endpoint: endpoint,
+                model: model,
+                key: key
+            )
+            let resumedTurn = PendingCrossBookTurn(
+                actionID: resume.actionID,
+                ask: resumedAsk,
+                turns: resume.turns,
+                nextRound: resume.nextRound,
+                sentToSearch: resume.sentToSearch,
+                useTools: resume.useTools,
+                working: resume.working,
+                disclosure: resume.disclosure
+            )
+            pending = Task { [weak self] in await self?.resumeCrossBook(resumedTurn) }
+            return
         case .highlight, .remember, .visit, .books:
             break
         }
@@ -1137,7 +1434,10 @@ final class AssistantSession {
 
     /// A failed card can be tried again, but never one that already wrote something.
     func canRetry(_ action: AssistantAction) -> Bool {
-        if case .failed = action.state { return action.noteIDs.isEmpty }
+        if case .failed = action.state {
+            if case .sendBookSnippets = action.content { return pendingCrossBook?.actionID == action.id }
+            return action.noteIDs.isEmpty
+        }
         return false
     }
 
@@ -1153,7 +1453,7 @@ final class AssistantSession {
         case .highlight: !action.highlightIDs.isEmpty
         case .remember: memory.items.contains { $0.id == action.memoryID }
         case .visit: true
-        case .books: false
+        case .books, .sendBookSnippets: false
         }
     }
 
@@ -1161,6 +1461,12 @@ final class AssistantSession {
     func openBook(_ id: UUID) -> String? {
         guard let host, let book = host.libraryBooks().first(where: { $0.id == id }) else { return tr("这本书已经不在书库里了") }
         host.openBook(book.fingerprint, page: nil, quote: nil)
+        return nil
+    }
+
+    func openBook(_ brief: AssistantBookBrief) -> String? {
+        guard let host, let book = host.libraryBooks().first(where: { $0.id == brief.id }) else { return tr("这本书已经不在书库里了") }
+        host.openBook(book.fingerprint, page: brief.page, quote: brief.quote)
         return nil
     }
 
@@ -1197,12 +1503,116 @@ final class AssistantSession {
             if let memoryID = action.memoryID { memory.remove(memoryID) }
         case .visit:
             host.goBack()
-        case .books:
+        case .books, .sendBookSnippets:
             return
         }
         updateAction(id) {
             $0.state = .undone
             $0.remark = nil
         }
+    }
+
+    private func runSearchLibraryText(_ call: AssistantToolCall) async -> (text: String, hits: [AssistantLibraryTextHit]) {
+        // kept: begin, answers for the model
+        guard let host else { return ("没有这个工具。", []) }
+        guard usesLibrary else { return ("用户没有让你看书库。", []) }
+        let values = call.values
+        let query = (values["query"] as? String ?? values["text"] as? String ?? "")
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !query.isEmpty else { return ("请提供要搜索的关键词。", []) }
+        let requested = AssistantToolCall.integer(values["limit"]) ?? 12
+        let limit = min(max(1, requested), 20)
+        // kept: end
+        activity = tr("正在跨书搜索正文…")
+        changed()
+        let response = await host.searchLibraryText(query, limit: limit)
+        if Task.isCancelled { return ("没搜成。" /* kept */, []) }
+        // kept: begin, answers for the model
+        step(response.hits.isEmpty
+             ? "搜了书库正文「\(query)」，没有找到"
+             : "搜了书库正文「\(query)」，找到 \(response.hits.count) 处")
+        for hit in response.hits {
+            working.libraryHits[hit.fingerprint, default: []].append(hit)
+        }
+        return (Self.formatCrossBookToolResult(response), response.hits)
+        // kept: end
+    }
+
+    private static func formatCrossBookToolResult(_ response: AssistantLibraryTextSearchResponse) -> String {
+        // kept: begin, answers for the model
+        var parts: [String] = []
+        if response.hits.isEmpty {
+            parts.append("书库正文里没有找到相关内容。")
+        } else {
+            parts.append(response.hits.map(AssistantPrompt.bookHit).joined(separator: "\n"))
+        }
+        if !response.unsearchableNotices.isEmpty {
+            parts.append("以下书或页面未建立全文索引或无法搜索：\n"
+                         + response.unsearchableNotices.map(AssistantPrompt.neutralize).joined(separator: "\n"))
+        }
+        return parts.joined(separator: "\n")
+        // kept: end
+    }
+
+    private static func makeDisclosure(hits: [AssistantLibraryTextHit], payloadText: String, endpoint: URL) -> CrossBookSnippetDisclosure {
+        var order: [String] = []
+        var byFP: [String: (title: String, pages: Set<Int>, previews: [String])] = [:]
+        for hit in hits {
+            let cleanSnippet = AssistantPrompt.neutralize(hit.snippet)
+            if byFP[hit.fingerprint] == nil {
+                order.append(hit.fingerprint)
+                byFP[hit.fingerprint] = (title: hit.title, pages: [hit.page], previews: [cleanSnippet])
+            } else {
+                byFP[hit.fingerprint]?.pages.insert(hit.page)
+                if byFP[hit.fingerprint]?.previews.contains(cleanSnippet) == false {
+                    byFP[hit.fingerprint]?.previews.append(cleanSnippet)
+                }
+            }
+        }
+        let books = order.compactMap { fp -> CrossBookSnippetDisclosure.Book? in
+            guard let entry = byFP[fp] else { return nil }
+            return CrossBookSnippetDisclosure.Book(
+                fingerprint: fp,
+                title: entry.title,
+                pages: entry.pages.sorted(),
+                preview: entry.previews.joined(separator: "\n")
+            )
+        }
+        return CrossBookSnippetDisclosure(
+            service: CompanionSendPreview.serviceName(for: endpoint),
+            books: books,
+            characterCount: max(1, payloadText.count)
+        )
+    }
+
+    private static func citedBook(for page: Int, in text: String, among books: [AssistantLibraryBook]) -> AssistantLibraryBook? {
+        guard !books.isEmpty else { return nil }
+        let pattern = #"(?:\[\[|【)\s*(?:[pP]\.?|第)\s*(\d{1,5})(?:\s*[-–~]\s*[pP]?\.?\d{1,5})?\s*(?:页|頁|ページ)?\s*(?:\]\]|】)"#
+        let whole = text as NSString
+        var markLocations: [Int] = []
+        if let regex = try? NSRegularExpression(pattern: pattern) {
+            for match in regex.matches(in: text, range: NSRange(location: 0, length: whole.length)) {
+                if let matchedPage = Int(whole.substring(with: match.range(at: 1))), matchedPage == page {
+                    markLocations.append(match.range.location)
+                }
+            }
+        }
+        let titlePattern = #"《([^》\n]+)》"#
+        guard let titleRegex = try? NSRegularExpression(pattern: titlePattern) else { return nil }
+        let titleMatches = titleRegex.matches(in: text, range: NSRange(location: 0, length: whole.length))
+        if let firstMark = markLocations.first {
+            let preceding = titleMatches.last { $0.range.location < firstMark }
+            if let preceding {
+                let cited = whole.substring(with: preceding.range(at: 1))
+                if let exact = books.first(where: { $0.title == cited || $0.title.localizedCaseInsensitiveCompare(cited) == .orderedSame }) {
+                    return exact
+                }
+            }
+        }
+        if titleMatches.count == 1 {
+            let cited = whole.substring(with: titleMatches[0].range(at: 1))
+            return books.first { $0.title == cited || $0.title.localizedCaseInsensitiveCompare(cited) == .orderedSame }
+        }
+        return nil
     }
 }

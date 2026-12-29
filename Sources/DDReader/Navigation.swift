@@ -446,6 +446,33 @@ extension ReadingView {
     func clearEmphasis() {
         emphasisOverlay?.removeFromSuperview()
         emphasisOverlay = nil
+        emphasisShownAt = nil
+        emphasisClipOrigin = nil
+        emphasisScale = nil
+    }
+
+    func handleViewportReposition() {
+        guard let overlay = emphasisOverlay else { return }
+        // Keep the highlight alive during initial PDFKit/AppKit layout and scroll settle,
+        // redrawing it so it stays aligned to page coordinates.
+        let elapsed = emphasisShownAt.map { Date().timeIntervalSince($0) } ?? .greatestFiniteMagnitude
+        if elapsed < 0.35 || reader?.isResizingViewport == true || reader?.navigatingSearch == true {
+            overlay.needsDisplay = true
+            emphasisClipOrigin = documentView?.enclosingScrollView?.contentView.bounds.origin
+            emphasisScale = scaleFactor
+            return
+        }
+        let currentOrigin = documentView?.enclosingScrollView?.contentView.bounds.origin
+        let moved = switch (emphasisClipOrigin, currentOrigin) {
+        case let (saved?, now?): hypot(now.x - saved.x, now.y - saved.y) > 24
+        default: false
+        }
+        let zoomed = emphasisScale.map { abs(scaleFactor - $0) > 0.005 } ?? false
+        if moved || zoomed {
+            clearEmphasis()
+        } else {
+            overlay.needsDisplay = true
+        }
     }
 
     func showEmphasis(regions: [NoteEmphasisRegion]) {
@@ -455,12 +482,18 @@ extension ReadingView {
         overlay.frame = bounds
         addSubview(overlay)
         emphasisOverlay = overlay
+        emphasisShownAt = Date()
+        emphasisClipOrigin = documentView?.enclosingScrollView?.contentView.bounds.origin
+        emphasisScale = scaleFactor
         overlay.needsDisplay = true
         DispatchQueue.main.asyncAfter(deadline: .now() + 1.6) { [weak overlay, weak self] in
             guard let overlay else { return }
             overlay.fadeOutAndRemove {
                 if self?.emphasisOverlay === overlay {
                     self?.emphasisOverlay = nil
+                    self?.emphasisShownAt = nil
+                    self?.emphasisClipOrigin = nil
+                    self?.emphasisScale = nil
                 }
             }
         }

@@ -1,11 +1,57 @@
 import Foundation
 
+private struct StoredStamp: Codable, Equatable, Sendable {
+    let device: Int64
+    let inode: UInt64
+    let size: Int64
+    let modified: Int64
+    let changed: Int64
+
+    init(_ stamp: FileStamp) {
+        self.device = stamp.device
+        self.inode = stamp.inode
+        self.size = stamp.size
+        self.modified = stamp.modified
+        self.changed = stamp.changed
+    }
+
+    func matches(_ stamp: FileStamp) -> Bool {
+        device == stamp.device &&
+        inode == stamp.inode &&
+        size == stamp.size &&
+        modified == stamp.modified &&
+        changed == stamp.changed
+    }
+}
+
 private struct LibraryPayload: Codable {
     var version = 1
     var items: [LibraryItem]
     var collections: [String]
     /// Documents that only the notes knew were taken over once; removing one must last.
     var tookOverNotes: Bool
+    var stamps: [String: StoredStamp]?
+
+    enum CodingKeys: String, CodingKey {
+        case version, items, collections, tookOverNotes, stamps
+    }
+
+    init(version: Int = 1, items: [LibraryItem], collections: [String], tookOverNotes: Bool, stamps: [String: StoredStamp]? = nil) {
+        self.version = version
+        self.items = items
+        self.collections = collections
+        self.tookOverNotes = tookOverNotes
+        self.stamps = stamps
+    }
+
+    init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        version = try container.decodeIfPresent(Int.self, forKey: .version) ?? 1
+        items = try container.decode([LibraryItem].self, forKey: .items)
+        collections = try container.decode([String].self, forKey: .collections)
+        tookOverNotes = try container.decode(Bool.self, forKey: .tookOverNotes)
+        stamps = try container.decodeIfPresent([String: StoredStamp].self, forKey: .stamps)
+    }
 }
 
 /// The library: every PDF opened or added, with its title, kind, collections and progress.
@@ -19,6 +65,7 @@ final class LibraryStore {
 
     let storageURL: URL
     let coverDirectory: URL
+    var searchIndex: LibrarySearchIndex?
     var saveDelay: TimeInterval = 1
     private(set) var items: [LibraryItem] = []
     private(set) var collections: [String] = []
@@ -45,6 +92,7 @@ final class LibraryStore {
     private var pendingSave: DispatchWorkItem?
     private let writer = DispatchQueue(label: "DDReader.library-save", qos: .utility)
     private var searchFields: [UUID: (item: LibraryItem, notes: String, fields: LibrarySearchFields)] = [:]
+    private var stamps: [String: StoredStamp] = [:]
 
     static func defaultStorageURL() -> URL {
         let environment = ProcessInfo.processInfo.environment
@@ -66,9 +114,10 @@ final class LibraryStore {
         return base.appendingPathComponent("DDReader/covers")
     }
 
-    init(storageURL: URL, coverDirectory: URL) {
+    init(storageURL: URL, coverDirectory: URL, searchIndex: LibrarySearchIndex? = nil) {
         self.storageURL = storageURL
         self.coverDirectory = coverDirectory
+        self.searchIndex = searchIndex
     }
 
     // MARK: Loading and saving
@@ -77,6 +126,7 @@ final class LibraryStore {
         items = []
         collections = []
         tookOverNotes = false
+        stamps = [:]
         guard let data = try? Data(contentsOf: storageURL) else { return }
         let decoder = JSONDecoder()
         decoder.dateDecodingStrategy = .iso8601
@@ -85,6 +135,8 @@ final class LibraryStore {
             items = payload.items
             collections = payload.collections
             tookOverNotes = payload.tookOverNotes
+            let validIDs = Set(items.map { $0.id.uuidString })
+            stamps = (payload.stamps ?? [:]).filter { validIDs.contains($0.key) }
         } catch {
             // Keep the file for a rescue. The history and notes fill the library again.
             let backup = storageURL.deletingPathExtension()
@@ -125,7 +177,8 @@ final class LibraryStore {
     }
 
     private var payload: LibraryPayload {
-        LibraryPayload(items: items, collections: collections, tookOverNotes: tookOverNotes)
+        LibraryPayload(items: items, collections: collections, tookOverNotes: tookOverNotes,
+                       stamps: stamps.isEmpty ? nil : stamps)
     }
 
     private nonisolated static func write(_ payload: LibraryPayload, to url: URL) {
@@ -149,17 +202,23 @@ final class LibraryStore {
             byPath[item.path] = index
         }
         var touched = false
+        var replacedFingerprints: Set<String> = []
+        var renamedOrMoved: [LibraryItem] = []
         for record in records {
             if let index = byFingerprint[record.fingerprint] ?? byPath[record.lastPath] {
                 var item = items[index]
+                let oldFP = item.fingerprint
                 if item.fingerprint != record.fingerprint {
                     // Same file, new content: read it again, keep what the reader typed.
+                    replacedFingerprints.insert(oldFP)
                     item.fingerprint = record.fingerprint
                     item.indexVersion = 0
                     tried.remove(item.id)
                     triedCovers.remove(item.id)
+                    stamps[item.id.uuidString] = nil
                     byFingerprint[record.fingerprint] = index
                 }
+                let pathChanged = item.path != record.lastPath || item.fileName != record.displayName
                 item.path = record.lastPath
                 item.fileName = record.displayName
                 item.bookmarkData = record.bookmarkData ?? item.bookmarkData
@@ -171,6 +230,9 @@ final class LibraryStore {
                 if item != items[index] {
                     items[index] = item
                     missing.remove(item.id)
+                    if pathChanged && oldFP == item.fingerprint {
+                        renamedOrMoved.append(item)
+                    }
                     touched = true
                 }
             } else {
@@ -184,7 +246,15 @@ final class LibraryStore {
                 touched = true
             }
         }
-        if touched { changed() }
+        if touched {
+            removeUnreferencedFromSearchIndex(replacedFingerprints)
+            for moved in renamedOrMoved {
+                searchIndex?.renameOrMoveBook(fingerprint: moved.fingerprint, itemID: moved.id,
+                                              path: moved.path, fileName: moved.fileName)
+            }
+            searchIndex?.sync(with: items)
+            changed()
+        }
     }
 
     /// Once, on the first start with a library: documents with notes that left the recent list.
@@ -192,10 +262,13 @@ final class LibraryStore {
         guard !tookOverNotes else { return }
         tookOverNotes = true
         let known = Set(items.map(\.fingerprint)), paths = Set(items.map(\.path))
+        var added = false
         for document in documents where !known.contains(document.fingerprint) && !paths.contains(document.lastPath) {
             items.append(LibraryItem(fingerprint: document.fingerprint, fileName: document.displayName,
                                      path: document.lastPath, addedAt: document.updatedAt, pageCount: document.pageCount))
+            added = true
         }
+        if added { searchIndex?.sync(with: items) }
         changed()
     }
 
@@ -311,10 +384,20 @@ final class LibraryStore {
         let gone = items.filter { ids.contains($0.id) }
         items.removeAll { ids.contains($0.id) }
         missing.subtract(ids)
+        let goneFingerprints = Set(gone.map(\.fingerprint))
+        let remainingFingerprints = Set(items.map(\.fingerprint))
         for item in gone {
             searchFields[item.id] = nil
-            try? FileManager.default.removeItem(at: LibraryFiles.coverURL(for: item.fingerprint, in: coverDirectory))
+            stamps[item.id.uuidString] = nil
+            if !remainingFingerprints.contains(item.fingerprint) {
+                try? FileManager.default.removeItem(at: LibraryFiles.coverURL(for: item.fingerprint, in: coverDirectory))
+            }
         }
+        let unreferenced = goneFingerprints.subtracting(remainingFingerprints)
+        if !unreferenced.isEmpty {
+            searchIndex?.removeBooks(fingerprints: unreferenced)
+        }
+        searchIndex?.sync(with: items)
         changed()
     }
 
@@ -323,6 +406,7 @@ final class LibraryStore {
     func relink(_ id: UUID, to url: URL, fingerprint: String) {
         guard let index = items.firstIndex(where: { $0.id == id }) else { return }
         var item = items[index]
+        let oldFingerprint = item.fingerprint
         let twin = items.first { $0.id != id && $0.fingerprint == fingerprint }
         if item.fingerprint != fingerprint {
             item.fingerprint = fingerprint
@@ -338,10 +422,22 @@ final class LibraryStore {
             for name in twin.collections where !item.collections.contains(name) { item.collections.append(name) }
         }
         items[index] = item
-        if let twin { items.removeAll { $0.id == twin.id } }
+        if let twin {
+            items.removeAll { $0.id == twin.id }
+            stamps[twin.id.uuidString] = nil
+            searchFields[twin.id] = nil
+        }
+        stamps[id.uuidString] = FileStamp(of: url).map(StoredStamp.init)
+        searchFields[id] = nil
         missing.remove(id)
         tried.remove(id)
         triedCovers.remove(id)
+        if oldFingerprint != fingerprint {
+            removeUnreferencedFromSearchIndex([oldFingerprint])
+        } else {
+            searchIndex?.renameOrMoveBook(fingerprint: item.fingerprint, itemID: item.id, path: item.path, fileName: item.fileName)
+        }
+        searchIndex?.sync(with: items)
         changed()
         readNewItems()
     }
@@ -404,8 +500,12 @@ final class LibraryStore {
     private func perform(_ job: Job) async {
         switch job {
         case let .add(found):
-            let reading = await LibraryFiles.inBackground { LibraryFiles.read(found.url) }
-            finishAdding(found, reading)
+            let result = await LibraryFiles.inBackground { () -> (reading: LibraryFiles.Reading?, stamp: StoredStamp?) in
+                let reading = LibraryFiles.read(found.url)
+                let stamp = reading == nil ? nil : FileStamp(of: found.url).map(StoredStamp.init)
+                return (reading, stamp)
+            }
+            finishAdding(found, result.reading, stamp: result.stamp)
         case let .read(id):
             guard let item = self.item(id), !item.path.isEmpty else { return }
             let url = URL(fileURLWithPath: item.path)
@@ -421,7 +521,7 @@ final class LibraryStore {
         }
     }
 
-    private func finishAdding(_ found: LibraryFiles.Found, _ reading: LibraryFiles.Reading?) {
+    private func finishAdding(_ found: LibraryFiles.Found, _ reading: LibraryFiles.Reading?, stamp: StoredStamp? = nil) {
         remaining = max(0, remaining - 1)
         guard let reading else {
             unreadable.append(found.url.lastPathComponent)
@@ -430,6 +530,7 @@ final class LibraryStore {
         }
         let path = found.url.standardizedFileURL.path
         let index: Int
+        var relocated = false
         if let known = items.firstIndex(where: { $0.fingerprint == reading.fingerprint }) {
             // The same file again, perhaps as `download (7).pdf`: one entry is enough.
             index = known
@@ -438,17 +539,26 @@ final class LibraryStore {
                 items[known].fileName = found.url.lastPathComponent
                 items[known].bookmarkData = reading.bookmark
                 missing.remove(items[known].id)
+                relocated = true
             }
         } else {
             items.append(LibraryItem(fingerprint: reading.fingerprint, fileName: found.url.lastPathComponent, path: path,
                                      bookmarkData: reading.bookmark, addedAt: Date(), pageCount: reading.facts.pageCount))
             index = items.count - 1
         }
+        if let stamp {
+            stamps[items[index].id.uuidString] = stamp
+        }
         if items[index].indexVersion < Self.indexVersion { apply(reading.facts, toItemAt: index) }
         if let folder = found.folder {
             if !collections.contains(folder) { collections.append(folder) }
             if !items[index].collections.contains(folder) { items[index].collections.append(folder) }
         }
+        if relocated {
+            let item = items[index]
+            searchIndex?.renameOrMoveBook(fingerprint: item.fingerprint, itemID: item.id, path: item.path, fileName: item.fileName)
+        }
+        searchIndex?.sync(with: items)
         changed()
     }
 
@@ -464,41 +574,185 @@ final class LibraryStore {
         items[index].indexVersion = Self.indexVersion
     }
 
-    /// Looks for files that were moved or deleted since. A moved one is followed by its bookmark.
+    private func removeUnreferencedFromSearchIndex(_ candidates: Set<String>) {
+        guard !candidates.isEmpty else { return }
+        let live = Set(items.map(\.fingerprint))
+        let unreferenced = candidates.subtracting(live)
+        if !unreferenced.isEmpty {
+            searchIndex?.removeBooks(fingerprints: unreferenced)
+        }
+    }
+
+    private struct FileCheckInput: Sendable {
+        let id: UUID
+        let fingerprint: String
+        let path: String
+        let bookmark: Data?
+        let storedStamp: StoredStamp?
+    }
+
+    private enum FileCheckOutcome: Sendable {
+        case missing(UUID)
+        case stampOnly(id: UUID, stamp: StoredStamp)
+        case moved(id: UUID, path: String, fileName: String, bookmark: Data?, stamp: StoredStamp?)
+        case replaced(id: UUID, oldFingerprint: String, newFingerprint: String, path: String, fileName: String,
+                      bookmark: Data?, stamp: StoredStamp?, facts: DocumentFacts?)
+    }
+
+    /// Looks for files that were moved, deleted, or replaced in-place since last check.
+    /// A moved one is followed by its bookmark; a replaced one is re-fingerprinted and re-indexed.
     func checkFiles() {
-        let known = items.filter { !$0.path.isEmpty }.map { (id: $0.id, path: $0.path, bookmark: $0.bookmarkData) }
+        let known = items.filter { !$0.path.isEmpty }.map {
+            FileCheckInput(id: $0.id, fingerprint: $0.fingerprint, path: $0.path,
+                           bookmark: $0.bookmarkData, storedStamp: stamps[$0.id.uuidString])
+        }
         let pathless = Set(items.filter(\.path.isEmpty).map(\.id))
         Task { [weak self] in
-            let lost = await LibraryFiles.inBackground { () -> [UUID: String?] in
-                var result: [UUID: String?] = [:]
-                for file in known where !FileManager.default.fileExists(atPath: file.path) {
+            let outcomes = await LibraryFiles.inBackground { () -> [FileCheckOutcome] in
+                var results: [FileCheckOutcome] = []
+                for file in known {
+                    if FileManager.default.fileExists(atPath: file.path) {
+                        let url = URL(fileURLWithPath: file.path)
+                        guard LibraryFiles.isOnThisMac(url), let currentStamp = FileStamp(of: url) else { continue }
+                        if let stored = file.storedStamp, stored.matches(currentStamp) {
+                            continue
+                        }
+                        let storedCurrent = StoredStamp(currentStamp)
+                        if let newFP = try? ReadingHistory.fingerprint(of: url), newFP != file.fingerprint {
+                            let facts = LibraryFiles.facts(of: url)
+                            let bookmark = SystemBookmarkResolver().createBookmark(for: url)
+                            results.append(.replaced(
+                                id: file.id,
+                                oldFingerprint: file.fingerprint,
+                                newFingerprint: newFP,
+                                path: url.standardizedFileURL.path,
+                                fileName: url.lastPathComponent,
+                                bookmark: bookmark,
+                                stamp: storedCurrent,
+                                facts: facts
+                            ))
+                        } else {
+                            results.append(.stampOnly(id: file.id, stamp: storedCurrent))
+                        }
+                        continue
+                    }
+
                     var stale = false
-                    let moved = file.bookmark.flatMap {
+                    let movedURL = file.bookmark.flatMap {
                         try? URL(resolvingBookmarkData: $0, options: [.withoutUI, .withoutMounting], relativeTo: nil,
                                  bookmarkDataIsStale: &stale)
                     }
-                    let path = moved.flatMap { FileManager.default.fileExists(atPath: $0.path) ? $0.standardizedFileURL.path : nil }
-                    result.updateValue(path, forKey: file.id)
+                    guard let resolved = movedURL, FileManager.default.fileExists(atPath: resolved.path) else {
+                        results.append(.missing(file.id))
+                        continue
+                    }
+                    let newPath = resolved.standardizedFileURL.path
+                    let newFileName = resolved.lastPathComponent
+                    let refreshedBookmark = stale ? SystemBookmarkResolver().createBookmark(for: resolved) : nil
+                    if LibraryFiles.isOnThisMac(resolved) {
+                        let currentStamp = FileStamp(of: resolved).map(StoredStamp.init)
+                        if let newFP = try? ReadingHistory.fingerprint(of: resolved), newFP != file.fingerprint {
+                            let facts = LibraryFiles.facts(of: resolved)
+                            let bookmark = refreshedBookmark ?? SystemBookmarkResolver().createBookmark(for: resolved)
+                            results.append(.replaced(
+                                id: file.id,
+                                oldFingerprint: file.fingerprint,
+                                newFingerprint: newFP,
+                                path: newPath,
+                                fileName: newFileName,
+                                bookmark: bookmark,
+                                stamp: currentStamp,
+                                facts: facts
+                            ))
+                        } else {
+                            results.append(.moved(
+                                id: file.id,
+                                path: newPath,
+                                fileName: newFileName,
+                                bookmark: refreshedBookmark,
+                                stamp: currentStamp
+                            ))
+                        }
+                    } else {
+                        results.append(.moved(
+                            id: file.id,
+                            path: newPath,
+                            fileName: newFileName,
+                            bookmark: refreshedBookmark,
+                            stamp: nil
+                        ))
+                    }
                 }
-                return result
+                return results
             }
             guard let self else { return }
             var gone = pathless
-            var moved = false
-            for (id, path) in lost {
-                if let path, let index = self.items.firstIndex(where: { $0.id == id }) {
-                    self.items[index].path = path
-                    self.items[index].fileName = URL(fileURLWithPath: path).lastPathComponent
-                    self.tried.remove(id)
-                    moved = true
-                } else {
+            var touched = false
+            var stampsUpdated = false
+            var movedOrRenamed: [LibraryItem] = []
+            var replacedOldFingerprints: Set<String> = []
+            for outcome in outcomes {
+                switch outcome {
+                case let .missing(id):
                     gone.insert(id)
+                case let .stampOnly(id, stamp):
+                    if self.stamps[id.uuidString] != stamp {
+                        self.stamps[id.uuidString] = stamp
+                        stampsUpdated = true
+                    }
+                case let .moved(id, path, fileName, bookmark, stamp):
+                    guard let index = self.items.firstIndex(where: { $0.id == id }) else { continue }
+                    self.items[index].path = path
+                    self.items[index].fileName = fileName
+                    if let bookmark { self.items[index].bookmarkData = bookmark }
+                    if let stamp { self.stamps[id.uuidString] = stamp }
+                    self.tried.remove(id)
+                    movedOrRenamed.append(self.items[index])
+                    touched = true
+                case let .replaced(id, oldFP, newFP, path, fileName, bookmark, stamp, facts):
+                    guard let index = self.items.firstIndex(where: { $0.id == id && $0.fingerprint == oldFP }) else { continue }
+                    replacedOldFingerprints.insert(oldFP)
+                    self.items[index].fingerprint = newFP
+                    self.items[index].path = path
+                    self.items[index].fileName = fileName
+                    if let bookmark { self.items[index].bookmarkData = bookmark }
+                    self.items[index].indexVersion = 0
+                    self.items[index].title = nil
+                    self.items[index].authors = []
+                    self.items[index].year = nil
+                    self.items[index].kind = .other
+                    self.items[index].text = nil
+                    if let facts { self.apply(facts, toItemAt: index) }
+                    if let stamp { self.stamps[id.uuidString] = stamp } else { self.stamps[id.uuidString] = nil }
+                    self.searchFields[id] = nil
+                    self.tried.remove(id)
+                    self.triedCovers.remove(id)
+                    touched = true
                 }
             }
-            if moved { self.changed() }
+            if !replacedOldFingerprints.isEmpty {
+                let live = Set(self.items.map(\.fingerprint))
+                let unreferenced = replacedOldFingerprints.subtracting(live)
+                for oldFP in unreferenced {
+                    try? FileManager.default.removeItem(at: LibraryFiles.coverURL(for: oldFP, in: self.coverDirectory))
+                }
+                if !unreferenced.isEmpty {
+                    self.searchIndex?.removeBooks(fingerprints: unreferenced)
+                }
+            }
+            for item in movedOrRenamed {
+                self.searchIndex?.renameOrMoveBook(fingerprint: item.fingerprint, itemID: item.id,
+                                                   path: item.path, fileName: item.fileName)
+            }
+            if touched {
+                self.searchIndex?.sync(with: self.items)
+                self.changed()
+            } else if stampsUpdated {
+                self.scheduleSave()
+            }
             if gone != self.missing {
                 self.missing = gone
-                self.onChange?()
+                if !touched { self.onChange?() }
             }
             self.readNewItems()
         }

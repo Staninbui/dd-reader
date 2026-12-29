@@ -17,7 +17,9 @@ enum HelpCenter {
     static var quickStartText: String {
         quickStartSteps.enumerated().map { index, step in
             "\(index + 1). \(step.title)\n\(step.text)"
-        }.joined(separator: "\n\n") + tr("\n\n随时可以在「帮助 › 快速上手」再看这页。读到哪里会自动记住，打开过的文件都在「书库」（⌘B）里。")
+        }.joined(separator: "\n\n")
+            + tr("\n\n随时可以在「帮助 › 快速上手」再看这页。读到哪里会自动记住，打开过的文件都在「书库」（⌘B）里。")
+            + tr("\n在书库里按 ⌘F 可以搜索全部已建索引书目的正文和笔记。")
     }
 
     static var shortcuts: [(String, String)] { [

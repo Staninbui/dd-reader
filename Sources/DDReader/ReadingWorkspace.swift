@@ -510,8 +510,11 @@ final class ReadingWorkspace: NSView {
 
     @objc private func reposition() {
         reader.view.returnMarker?.removeFromSuperview()
-        reader.view.clearEmphasis()
-        guard !layingOut else { return }
+        if layingOut {
+            reader.view.emphasisOverlay?.needsDisplay = true
+            return
+        }
+        reader.view.handleViewportReposition()
         references.pageMoved()
         outline.update()
         guard !panel.pinned, !panel.isHidden else { return }

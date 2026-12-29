@@ -1,4 +1,5 @@
 import AppKit
+import PDFKit
 
 /// 我的书库, the page the app starts on: everything opened or added, books by their covers and
 /// papers by their titles, with one search over titles, people, first pages and notes.
@@ -17,6 +18,9 @@ final class LibraryView: NSView, NSCollectionViewDataSource, NSCollectionViewDel
     enum Mode: String { case grid, list }
 
     var onOpen: ((LibraryItem) -> Void)?
+    var onOpenMatch: ((LibraryItem, PageSearchHit) -> Void)?
+    var onIndexLockedBook: ((LibraryItem) -> Void)?
+    var onIndexLockedBooks: (() -> Void)?
     var onOpenURL: ((URL) -> Void)?
     var onAdd: (([URL]) -> Void)?
     var onChooseFiles: (() -> Void)?
@@ -40,6 +44,9 @@ final class LibraryView: NSView, NSCollectionViewDataSource, NSCollectionViewDel
     let issueLabel = NSTextField(wrappingLabelWithString: "")
     let collectionView: NSCollectionView = Shelf()
     private let scroll = NSScrollView()
+    let searchResultsView = LibrarySearchResultsView()
+    private let resultsDivider = SurfaceView(fill: Theme.divider)
+    private let indexFooter = NarrowIndexFooter()
     private let emptyTitle = NSTextField(labelWithString: "")
     private let emptyDetail = NSTextField(wrappingLabelWithString: "")
     private let emptyButton: PillButton
@@ -51,6 +58,12 @@ final class LibraryView: NSView, NSCollectionViewDataSource, NSCollectionViewDel
     private var reloadScheduled = false
     private var shownIDs: [[UUID]] = [[], []]
     private var shownMode = Mode.grid
+    private var textResult = LibraryTextSearchResult()
+    private var textSearchTask: Task<Void, Never>?
+    private var textSearchGeneration: UInt64 = 0
+    private var isTextSearchPending = false
+    private var lastTextSearchSignature: (words: String, shelf: LibraryShelf, filter: LibraryFilter?, fingerprints: [String])?
+    private var lastIndexedCompletedBooks = -1
 
     private enum Cell {
         static let tile = NSUserInterfaceItemIdentifier("tile")
@@ -161,10 +174,24 @@ final class LibraryView: NSView, NSCollectionViewDataSource, NSCollectionViewDel
         sidebar.onFilter = { [weak self] in self?.choose(filter: $0) }
         sidebar.onWordBook = { [weak self] in self?.onWordBook?() }
         sidebar.onNewCollection = { [weak self] in self?.askForCollection(adding: []) }
+        sidebar.onToggleIndexPause = { [weak self] in self?.toggleIndexPause() }
+        sidebar.onIndexLockedBooks = { [weak self] in self?.onIndexLockedBooks?() }
         sidebar.collectionMenu = { [weak self] in self?.menu(forCollection: $0) }
 
-        for view in [scroll, sidebar, searchField, filterMenu, sortMenu, modeControl, addButton, issueLabel,
-                     emptyTitle, emptyDetail, emptyButton, welcome] as [NSView] { addSubview(view) }
+        searchResultsView.onOpenMatch = { [weak self] item, hit in self?.onOpenMatch?(item, hit) }
+        searchResultsView.onIndexLockedBook = { [weak self] item in self?.onIndexLockedBook?(item) }
+        searchResultsView.menuProvider = { [weak self] id in self?.menu(for: id) }
+        searchResultsView.isHidden = true
+        resultsDivider.isHidden = true
+
+        indexFooter.onTogglePause = { [weak self] in self?.toggleIndexPause() }
+        indexFooter.onIndexLocked = { [weak self] in self?.onIndexLockedBooks?() }
+        indexFooter.isHidden = true
+
+        for view in [scroll, resultsDivider, searchResultsView, indexFooter, sidebar, searchField, filterMenu, sortMenu,
+                     modeControl, addButton, issueLabel, emptyTitle, emptyDetail, emptyButton, welcome] as [NSView] {
+            addSubview(view)
+        }
         reload()
     }
 
@@ -205,7 +232,12 @@ final class LibraryView: NSView, NSCollectionViewDataSource, NSCollectionViewDel
         for view in [scroll, searchField, sortMenu, modeControl, addButton] as [NSView] { view.isHidden = isEmpty }
         sidebar.show(result, query: query, collections: store.collections, words: wordCount?() ?? 0)
         sidebar.status = statusText
+        let progress = store.searchIndex?.progress ?? IndexProgress()
+        sidebar.indexProgress = progress
+        indexFooter.progress = progress
+        lastIndexedCompletedBooks = progress.completedBooks
         refreshControls()
+        syncTextSearch(entries: entries, isEmpty: isEmpty)
         refreshEmptyState(isEmpty: isEmpty)
 
         let ids = [result.continueReading.map(\.id), result.matches.map(\.id) + (showsAddTile ? [Self.addTileID] : [])]
@@ -217,6 +249,97 @@ final class LibraryView: NSView, NSCollectionViewDataSource, NSCollectionViewDel
             collectionView.reloadData()
         }
         needsLayout = true
+    }
+
+    func refreshSearchIndexProgress() {
+        let progress = store.searchIndex?.progress ?? IndexProgress()
+        sidebar.indexProgress = progress
+        indexFooter.progress = progress
+        if query.isSearching, store.searchIndex != nil, progress.completedBooks != lastIndexedCompletedBooks {
+            lastIndexedCompletedBooks = progress.completedBooks
+            rerunTextSearchIfActive()
+        } else {
+            lastIndexedCompletedBooks = progress.completedBooks
+        }
+        needsLayout = true
+    }
+
+    func rerunTextSearchIfActive() {
+        guard query.isSearching, store.searchIndex != nil else { return }
+        let entries = store.entries(notes: notes)
+        let scoped = scopedItems(from: entries)
+        scheduleTextSearch(clearExisting: false, scopedItems: scoped)
+    }
+
+    private func toggleIndexPause() {
+        guard let searchIndex = store.searchIndex else { return }
+        if searchIndex.progress.state == .paused {
+            searchIndex.resumeIndexing()
+        } else {
+            searchIndex.pauseIndexing()
+        }
+        refreshSearchIndexProgress()
+    }
+
+    private func scopedItems(from entries: [LibraryEntry]) -> [LibraryItem] {
+        entries.filter { entry in
+            let inShelf: Bool = switch query.shelf {
+            case .all: true
+            case let .kind(kind): entry.item.shownKind == kind
+            case let .collection(name): entry.item.collections.contains(name)
+            }
+            return inShelf && (query.filter?.accepts(entry) ?? true)
+        }.map(\.item)
+    }
+
+    private func syncTextSearch(entries: [LibraryEntry], isEmpty: Bool) {
+        guard !isEmpty, query.isSearching, store.searchIndex != nil else {
+            textSearchTask?.cancel()
+            textSearchTask = nil
+            textSearchGeneration &+= 1
+            isTextSearchPending = false
+            lastTextSearchSignature = nil
+            if !textResult.groups.isEmpty || !textResult.unsearchable.isEmpty {
+                textResult = LibraryTextSearchResult()
+                searchResultsView.update(query: "", result: textResult)
+            }
+            return
+        }
+        let scoped = scopedItems(from: entries)
+        let fingerprints = scoped.map(\.fingerprint)
+        if let sig = lastTextSearchSignature,
+           sig.words == query.words,
+           sig.shelf == query.shelf,
+           sig.filter == query.filter,
+           sig.fingerprints == fingerprints {
+            return
+        }
+        let queryChanged = lastTextSearchSignature?.words != query.words
+        lastTextSearchSignature = (query.words, query.shelf, query.filter, fingerprints)
+        scheduleTextSearch(clearExisting: queryChanged, scopedItems: scoped)
+    }
+
+    private func scheduleTextSearch(clearExisting: Bool, scopedItems: [LibraryItem]) {
+        guard let searchIndex = store.searchIndex else { return }
+        textSearchTask?.cancel()
+        textSearchGeneration &+= 1
+        let gen = textSearchGeneration
+        let rawQuery = query.words
+        if clearExisting {
+            textResult = LibraryTextSearchResult()
+            searchResultsView.update(query: rawQuery, result: textResult)
+        }
+        isTextSearchPending = true
+        textSearchTask = Task { [weak self] in
+            let found = await searchIndex.search(rawQuery, items: scopedItems, limit: 50)
+            guard let self, !Task.isCancelled, self.textSearchGeneration == gen, self.query.isSearching else { return }
+            self.isTextSearchPending = false
+            self.textResult = found
+            self.searchResultsView.update(query: rawQuery, result: found)
+            let currentEmpty = self.store.items.isEmpty && self.store.remaining == 0
+            self.refreshEmptyState(isEmpty: currentEmpty)
+            self.needsLayout = true
+        }
     }
 
     private static let addTileID = UUID()
@@ -281,7 +404,8 @@ final class LibraryView: NSView, NSCollectionViewDataSource, NSCollectionViewDel
     }
 
     private func refreshEmptyState(isEmpty: Bool) {
-        let nothing = !isEmpty && result.matches.isEmpty
+        let hasTextResults = query.isSearching && (!textResult.groups.isEmpty || !textResult.unsearchable.isEmpty)
+        let nothing = !isEmpty && result.matches.isEmpty && !hasTextResults && !isTextSearchPending
         for view in [emptyTitle, emptyDetail] { view.isHidden = !nothing }
         emptyButton.isHidden = true
         guard nothing else { return }
@@ -358,10 +482,50 @@ final class LibraryView: NSView, NSCollectionViewDataSource, NSCollectionViewDel
             issueLabel.frame = CGRect(x: row.minX, y: top, width: row.width, height: height)
             top += height + 8
         }
-        let area = CGRect(x: left, y: top, width: max(0, bounds.width - left), height: max(0, bounds.height - top))
-        if scroll.frame != area {
-            scroll.frame = area
-            collectionView.collectionViewLayout?.invalidateLayout()
+        let showsNarrowFooter = !wide && welcome.isHidden && indexFooter.isNeeded && bounds.height >= 160
+        indexFooter.isHidden = !showsNarrowFooter
+        let footerHeight: CGFloat = showsNarrowFooter ? indexFooter.preferredHeight(forWidth: max(0, bounds.width - left)) : 0
+        if showsNarrowFooter {
+            let fy = max(100, bounds.height - footerHeight)
+            indexFooter.frame = CGRect(x: left, y: fy, width: max(0, bounds.width - left), height: bounds.height - fy)
+        }
+
+        let area = CGRect(x: left, y: top, width: max(0, bounds.width - left),
+                          height: max(0, bounds.height - top - (showsNarrowFooter ? indexFooter.frame.height : 0)))
+        let libraryIsEmpty = !welcome.isHidden
+        let hasTextResults = query.isSearching && !libraryIsEmpty && (!textResult.groups.isEmpty || !textResult.unsearchable.isEmpty)
+        if !hasTextResults {
+            searchResultsView.isHidden = true
+            resultsDivider.isHidden = true
+            scroll.isHidden = libraryIsEmpty
+            if scroll.frame != area {
+                scroll.frame = area
+                collectionView.collectionViewLayout?.invalidateLayout()
+            }
+        } else if result.matches.isEmpty {
+            scroll.isHidden = true
+            resultsDivider.isHidden = true
+            let collapsed = CGRect(x: area.minX, y: area.minY, width: area.width, height: 0)
+            if scroll.frame != collapsed {
+                scroll.frame = collapsed
+                collectionView.collectionViewLayout?.invalidateLayout()
+            }
+            searchResultsView.isHidden = false
+            searchResultsView.frame = area
+        } else {
+            scroll.isHidden = false
+            let estimatedMeta = CGFloat(result.matches.count) * LibraryRowView.height + LibraryHeaderView.titleHeight + LibraryHeaderView.columnsHeight + 20
+            let metaHeight = min(floor(area.height * 0.42), max(110, estimatedMeta))
+            let topArea = CGRect(x: area.minX, y: area.minY, width: area.width, height: metaHeight)
+            if scroll.frame != topArea {
+                scroll.frame = topArea
+                collectionView.collectionViewLayout?.invalidateLayout()
+            }
+            resultsDivider.isHidden = false
+            resultsDivider.frame = CGRect(x: area.minX, y: topArea.maxY, width: area.width, height: 1)
+            searchResultsView.isHidden = false
+            searchResultsView.frame = CGRect(x: area.minX, y: topArea.maxY + 1, width: area.width,
+                                             height: max(0, area.height - metaHeight - 1))
         }
         let middle = area.minY + area.height * 0.36
         emptyTitle.frame = CGRect(x: area.minX + 20, y: middle, width: max(0, area.width - 40), height: 22)
@@ -440,8 +604,14 @@ final class LibraryView: NSView, NSCollectionViewDataSource, NSCollectionViewDel
     func control(_ control: NSControl, textView: NSTextView, doCommandBy command: Selector) -> Bool {
         guard command == #selector(NSResponder.insertNewline(_:)), !textView.hasMarkedText(), query.isSearching else { return false }
         search(for: searchField.stringValue)
-        guard let first = result.matches.first else { return true }
-        onOpen?(first.entry.item)
+        if let first = result.matches.first {
+            onOpen?(first.entry.item)
+            return true
+        }
+        if let group = textResult.groups.first, let hit = group.hits.first {
+            onOpenMatch?(group.item, hit)
+            return true
+        }
         return true
     }
 
@@ -638,6 +808,14 @@ final class LibraryView: NSView, NSCollectionViewDataSource, NSCollectionViewDel
         if !chosen.allSatisfy({ $0.progress == .unread }) {
             menu.addItem(LibraryMenuItem(tr("标为未读")) { [weak self] in self?.store.setMark(.unread, for: ids) })
         }
+        if ids.count == 1, store.searchIndex != nil, !item.path.isEmpty, !store.missing.contains(id) {
+            let url = URL(fileURLWithPath: item.path)
+            if LibraryFiles.isOnThisMac(url), PDFDocument(url: url)?.isLocked == true {
+                menu.addItem(LibraryMenuItem(tr("为加密 PDF 建立索引…")) { [weak self] in
+                    self?.onIndexLockedBook?(item)
+                })
+            }
+        }
         if ids.count == 1, !item.path.isEmpty, !store.missing.contains(id) {
             menu.addItem(LibraryMenuItem(tr("在访达中显示")) {
                 NSWorkspace.shared.activateFileViewerSelecting([URL(fileURLWithPath: item.path)])
@@ -782,4 +960,113 @@ final class LibraryMenuItem: NSMenuItem {
     required init(coder: NSCoder) { fatalError("Programmatic item") }
 
     @objc private func chosen() { run() }
+}
+
+/// Compact bottom bar shown only in narrow windows (when the sidebar is folded away) to surface
+/// full-text indexing status, Pause/Resume, and encrypted-PDF indexing opt-in without entering `y < 100`.
+@MainActor
+private final class NarrowIndexFooter: NSView {
+    var progress = IndexProgress() {
+        didSet {
+            guard progress != oldValue else { return }
+            refresh()
+        }
+    }
+    var onTogglePause: (() -> Void)?
+    var onIndexLocked: (() -> Void)?
+
+    var isNeeded: Bool { progress.state != .idle || progress.skippedLockedCount > 0 }
+
+    private let divider = SurfaceView(fill: Theme.divider)
+    private let statusLabel = NSTextField(labelWithString: "")
+    private let pauseButton = PillButton(title: "", target: nil, action: nil)
+    private let lockedButton = PillButton(title: "", target: nil, action: nil)
+
+    override init(frame frameRect: NSRect) {
+        super.init(frame: frameRect)
+        wantsLayer = true
+        layerContentsRedrawPolicy = .onSetNeedsDisplay
+        statusLabel.font = .monospacedDigitSystemFont(ofSize: 11.5, weight: .regular)
+        statusLabel.textColor = Theme.textSecondary
+        statusLabel.lineBreakMode = .byTruncatingTail
+
+        pauseButton.controlSize = .small
+        pauseButton.target = self
+        pauseButton.action = #selector(togglePause)
+        pauseButton.restyle()
+
+        lockedButton.controlSize = .small
+        lockedButton.title = tr("为加密 PDF 建立索引…")
+        lockedButton.target = self
+        lockedButton.action = #selector(indexLocked)
+        lockedButton.restyle()
+
+        for child in [divider, statusLabel, pauseButton, lockedButton] as [NSView] {
+            addSubview(child)
+        }
+    }
+
+    required init?(coder: NSCoder) { fatalError("Programmatic view") }
+    override var isFlipped: Bool { true }
+
+    override func viewDidChangeEffectiveAppearance() {
+        super.viewDidChangeEffectiveAppearance()
+        needsDisplay = true
+    }
+
+    override func draw(_ dirtyRect: NSRect) {
+        Theme.chrome.setFill()
+        bounds.fill()
+    }
+
+    func preferredHeight(forWidth width: CGFloat) -> CGFloat { 36 }
+
+    private func refresh() {
+        let hasProgress = progress.state != .idle
+        let hasLocked = progress.skippedLockedCount > 0
+        pauseButton.isHidden = !hasProgress
+        lockedButton.isHidden = !hasLocked
+
+        if progress.state == .indexing {
+            statusLabel.stringValue = tr("正在建立全文索引 \(progress.completedBooks) / \(progress.totalBooks)…")
+            pauseButton.title = tr("暂停")
+            pauseButton.restyle()
+        } else if progress.state == .paused {
+            statusLabel.stringValue = tr("全文索引已暂停（\(progress.completedBooks) / \(progress.totalBooks)）")
+            pauseButton.title = tr("继续")
+            pauseButton.restyle()
+        } else if hasLocked {
+            statusLabel.stringValue = tr("\(progress.skippedLockedCount) 本加密 PDF 未建索引")
+        } else {
+            statusLabel.stringValue = ""
+        }
+
+        if hasLocked {
+            lockedButton.title = tr("为加密 PDF 建立索引…")
+            lockedButton.restyle()
+        }
+        needsLayout = true
+    }
+
+    override func layout() {
+        super.layout()
+        divider.frame = CGRect(x: 0, y: 0, width: bounds.width, height: 1)
+        var right = bounds.width - 14
+        if !lockedButton.isHidden {
+            let size = lockedButton.intrinsicContentSize
+            let width = min(ceil(size.width), bounds.width * 0.48)
+            lockedButton.frame = CGRect(x: right - width, y: (bounds.height - size.height) / 2, width: width, height: size.height)
+            right -= width + 8
+        }
+        if !pauseButton.isHidden {
+            let size = pauseButton.intrinsicContentSize
+            let width = min(ceil(size.width), max(48, right - 14))
+            pauseButton.frame = CGRect(x: right - width, y: (bounds.height - size.height) / 2, width: width, height: size.height)
+            right -= width + 8
+        }
+        statusLabel.frame = CGRect(x: 14, y: 10, width: max(20, right - 14), height: 16)
+    }
+
+    @objc private func togglePause() { onTogglePause?() }
+    @objc private func indexLocked() { onIndexLocked?() }
 }

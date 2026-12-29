@@ -9,8 +9,10 @@ final class Application: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
                                   backing: .buffered, defer: false)
     private let history = ReadingHistory(storageURL: ReadingHistory.defaultStorageURL())
     private let notes = NoteStore(storageURL: NoteStore.defaultStorageURL())
-    private let library = LibraryStore(storageURL: LibraryStore.defaultStorageURL(),
-                                       coverDirectory: LibraryStore.defaultCoverDirectory())
+    private let searchIndex = LibrarySearchIndex(storageURL: LibrarySearchIndex.defaultStorageURL())
+    private lazy var library = LibraryStore(storageURL: LibraryStore.defaultStorageURL(),
+                                            coverDirectory: LibraryStore.defaultCoverDirectory(),
+                                            searchIndex: searchIndex)
     private let notion = NotionConnectionController()
     private lazy var notionSendCoordinator = NotionSendCoordinator(connection: notion, noteStore: notes)
     private var settingsWindow: NotionSettingsWindowController?
@@ -57,6 +59,8 @@ final class Application: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
     private var libraryTrailing: NSLayoutConstraint?
     private let languageMenu = AppLanguageMenu()
     private var reopens = false
+    private var searchIndexClosed = false
+    private var isShuttingDownSearchIndex = false
     private var notesCount = 0
     private var workspace: ReadingWorkspace?
 
@@ -68,6 +72,8 @@ final class Application: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         library.load()
         library.sync(with: history.records)
         library.takeOver(documents: notes.notedDocuments())
+        searchIndex.sync(with: library.items)
+        searchIndex.onChange = { [weak self] in self?.libraryView.refreshSearchIndexProgress() }
         vocabulary.load()
         notion.loadSavedState()
         notionSendCoordinator.loadQueueAndReconcileOnLaunch()
@@ -260,6 +266,9 @@ final class Application: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         welcome.onDrop = { [weak self] url in self?.open(url) }
         welcome.onAdd = { [weak self] urls in self?.library.add(urls) }
         libraryView.onOpen = { [weak self] item in self?.open(item) }
+        libraryView.onOpenMatch = { [weak self] item, hit in self?.openMatch(item, hit: hit) }
+        libraryView.onIndexLockedBook = { [weak self] item in self?.promptIndexLockedBook(item) }
+        libraryView.onIndexLockedBooks = { [weak self] in self?.promptIndexNextLockedBook() }
         libraryView.onOpenURL = { [weak self] url in self?.open(url) }
         libraryView.onAdd = { [weak self] urls in self?.library.add(urls) }
         libraryView.onChooseFiles = { [weak self] in self?.chooseForLibrary() }
@@ -405,16 +414,31 @@ final class Application: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
     }
 
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
-        guard reader.hasUnsavedForm() else { return .terminateNow }
-        opening.cancel()
-        // When the reader decides to stay, a later quit is an ordinary one.
-        let again = reopens
-        reopens = false
-        formSave.beforeLosingForm { [weak self] in
-            self?.reopens = again
-            NSApp.terminate(nil)
+        if reader.hasUnsavedForm() {
+            opening.cancel()
+            // When the reader decides to stay, a later quit is an ordinary one.
+            let again = reopens
+            reopens = false
+            formSave.beforeLosingForm { [weak self] in
+                self?.reopens = again
+                NSApp.terminate(nil)
+            }
+            return .terminateCancel
         }
-        return .terminateCancel
+        guard !searchIndexClosed else { return .terminateNow }
+        opening.cancel()
+        if !isShuttingDownSearchIndex {
+            isShuttingDownSearchIndex = true
+            Task { @MainActor [weak self] in
+                if let self {
+                    await self.searchIndex.flushAndCheckpoint()
+                    await self.searchIndex.shutdown()
+                    self.searchIndexClosed = true
+                }
+                NSApp.reply(toApplicationShouldTerminate: true)
+            }
+        }
+        return .terminateLater
     }
 
     func validateMenuItem(_ menuItem: NSMenuItem) -> Bool {
@@ -437,6 +461,12 @@ final class Application: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
 
     func windowWillClose(_ notification: Notification) {
         opening.cancel()
+        if !searchIndexClosed {
+            searchIndex.pauseIndexing()
+            Task { @MainActor [weak self] in
+                await self?.searchIndex.flushAndCheckpoint()
+            }
+        }
         workspace?.notesSidebar.flushPendingEdits()
         history.flushCurrent()
         notes.flushDrafts()
@@ -447,6 +477,13 @@ final class Application: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
 
     func applicationWillTerminate(_ notification: Notification) {
         opening.cancel()
+        if !searchIndexClosed {
+            searchIndex.pauseIndexing()
+            Task { @MainActor [weak self] in
+                await self?.searchIndex.flushAndCheckpoint()
+                await self?.searchIndex.shutdown()
+            }
+        }
         workspace?.notesSidebar.flushPendingEdits()
         history.flushCurrent()
         notes.flushDrafts()
@@ -572,6 +609,7 @@ final class Application: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         assistantBridge.beforeNotes = { [weak workspace] in workspace?.notesSidebar.flushPendingEdits() }
         let panel = assistantPanel
         assistantBridge.library = library
+        assistantBridge.searchIndex = searchIndex
         assistantBridge.libraryIsShown = { [weak self] in self?.window.showsLibrary ?? false }
         assistantBridge.onOpenBook = { [weak self] item, then in
             guard let self else { return false }
@@ -876,6 +914,7 @@ final class Application: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         if reader.view.document != nil, reader.currentFingerprint == item.fingerprint {
             opening.cancel()
             hideLibrary()
+            settleOpenedLayout()
             then?()
             return
         }
@@ -895,6 +934,90 @@ final class Application: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
             promptRelink(for: record, reason: .missingFile)
         } else {
             openRecent(record, then: then)
+        }
+    }
+
+    private func settleOpenedLayout() {
+        window.contentView?.layoutSubtreeIfNeeded()
+        if reader.fitsWidth { reader.fitWidth() }
+        window.contentView?.layoutSubtreeIfNeeded()
+    }
+
+    private func openMatch(_ item: LibraryItem, hit: PageSearchHit) {
+        open(item) { [weak self] in
+            guard let self, self.reader.currentFingerprint == item.fingerprint, !self.window.showsLibrary,
+                  let document = self.reader.view.document else { return }
+            self.settleOpenedLayout()
+            guard let located = SearchPageLocator.locate(hit: hit, in: document) else {
+                self.reader.jump("\(hit.pageIndex + 1)")
+                return
+            }
+            self.reader.navigation.visitRegion(
+                page: located.page,
+                rect: located.bounds,
+                emphasisRegions: [NoteEmphasisRegion(pageIndex: hit.pageIndex, lineRects: located.lineRects)]
+            )
+        }
+    }
+
+    private func promptIndexNextLockedBook() {
+        let selectedIDs = libraryView.selected
+        let items = library.items
+        Task { @MainActor [weak self] in
+            guard let self else { return }
+            let result = await self.searchIndex.search("__dd_locked_check__", items: items, limit: 1)
+            let lockedItems = result.unsearchable.filter(\.isLockedSkipped).map(\.item)
+            guard !lockedItems.isEmpty else { return }
+            if let preferred = lockedItems.first(where: { selectedIDs.contains($0.id) }) {
+                self.promptIndexLockedBook(preferred)
+                return
+            }
+            if lockedItems.count == 1 {
+                self.promptIndexLockedBook(lockedItems[0])
+                return
+            }
+            let picker = NSPopUpButton(frame: CGRect(x: 0, y: 0, width: 280, height: 26), pullsDown: false)
+            for item in lockedItems {
+                picker.addItem(withTitle: item.shownTitle)
+                picker.lastItem?.representedObject = item.id
+            }
+            let alert = NSAlert()
+            alert.messageText = tr("为加密 PDF 建立索引…")
+            alert.informativeText = tr("\(lockedItems.count) 本加密 PDF 未建索引")
+            alert.accessoryView = picker
+            alert.addButton(withTitle: tr("为加密 PDF 建立索引…"))
+            alert.addButton(withTitle: tr("取消"))
+            alert.beginSheetModal(for: self.window) { [weak self] response in
+                guard response == .alertFirstButtonReturn,
+                      let id = picker.selectedItem?.representedObject as? UUID,
+                      let chosen = lockedItems.first(where: { $0.id == id }) else { return }
+                DispatchQueue.main.async {
+                    MainActor.assumeIsolated {
+                        self?.promptIndexLockedBook(chosen)
+                    }
+                }
+            }
+        }
+    }
+
+    private func promptIndexLockedBook(_ item: LibraryItem, again: Bool = false) {
+        let fileName = item.fileName.isEmpty ? item.shownTitle : item.fileName
+        PasswordPrompt.ask(in: window, fileName: fileName, again: again) { [weak self] password in
+            guard let self else { return }
+            Task { @MainActor [weak self] in
+                guard let self else { return }
+                let ok = await self.searchIndex.indexLockedBook(item, password: password)
+                if !ok {
+                    let url = URL(fileURLWithPath: item.path)
+                    if !item.path.isEmpty, FileManager.default.fileExists(atPath: item.path),
+                       PDFDocument(url: url)?.isLocked == true {
+                        self.promptIndexLockedBook(item, again: true)
+                    }
+                } else {
+                    self.libraryView.refreshSearchIndexProgress()
+                    self.libraryView.rerunTextSearchIfActive()
+                }
+            }
         }
     }
 
@@ -1003,6 +1126,7 @@ final class Application: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
                 library.relink(relinked, to: url, fingerprint: fingerprint)
             }
             rebuildRecentUI()
+            settleOpenedLayout()
             then?()
         } catch {
             if askForPassword(after: error, fileName: url.lastPathComponent, { [weak self] typed in
@@ -1046,7 +1170,10 @@ final class Application: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
                     promptRelink(for: staleRecord, reason: reason)
                 }
             }
-            if opened { then?() }
+            if opened {
+                settleOpenedLayout()
+                then?()
+            }
         } catch {
             if askForPassword(after: error, fileName: record.displayName, { [weak self] typed in
                 self?.openRecentNow(record, password: typed, then: then)

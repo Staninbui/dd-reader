@@ -16,6 +16,7 @@ final class AssistantBridge: AssistantHosting {
     /// Lets the notes sidebar store what is being typed before notes are read or written.
     var beforeNotes: (() -> Void)?
     var library: LibraryStore?
+    var searchIndex: LibrarySearchIndex?
     /// The library covers the page, so what is said now is not about the book under it.
     var libraryIsShown: () -> Bool = { false }
     /// Opens a file of the library. False when it is not open afterwards.
@@ -119,6 +120,11 @@ final class AssistantBridge: AssistantHosting {
         }
     }
 
+    func searchLibraryText(_ query: String, limit: Int) async -> AssistantLibraryTextSearchResponse {
+        guard let library, let searchIndex else { return AssistantLibraryTextSearchResponse() }
+        return await searchIndex.searchForAssistant(query, items: library.items, limit: limit)
+    }
+
     // MARK: Moving through the book
 
     @discardableResult
@@ -153,14 +159,30 @@ final class AssistantBridge: AssistantHosting {
     @discardableResult
     func visit(page: Int, quote: String?) -> Bool {
         guard let document = reader.view.document, page >= 1, page <= document.pageCount else { return false }
-        if let quote, let place = find(quote, near: page - 1, in: document) {
-            let regions = place.selection.selectionsByLine().compactMap { $0.pages.first == nil ? nil : $0.bounds(for: place.page) }
-                .filter { !$0.isNull && !$0.isEmpty }
-            let whole = regions.reduce(CGRect.null) { $0.union($1) }
-            if !whole.isNull {
+        if let quote, !quote.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            if let place = find(quote, near: page - 1, in: document) {
+                let regions = place.selection.selectionsByLine().compactMap { $0.pages.first == nil ? nil : $0.bounds(for: place.page) }
+                    .filter { !$0.isNull && !$0.isEmpty }
+                let whole = regions.reduce(CGRect.null) { $0.union($1) }
+                if !whole.isNull {
+                    keepingFocus {
+                        reader.navigation.visitRegion(page: place.page, rect: whole, emphasisRegions: [
+                            NoteEmphasisRegion(pageIndex: document.index(for: place.page), lineRects: regions)
+                        ])
+                    }
+                    return true
+                }
+            }
+            let targetIndex = page - 1
+            for candidate in [targetIndex, targetIndex + 1, targetIndex - 1]
+                where candidate >= 0 && candidate < document.pageCount {
+                guard let pdfPage = document.page(at: candidate), reader.hasTextLayer(pdfPage),
+                      let located = SearchPageLocator.locate(pageIndex: candidate, quote: quote, in: document) else {
+                    continue
+                }
                 keepingFocus {
-                    reader.navigation.visitRegion(page: place.page, rect: whole, emphasisRegions: [
-                        NoteEmphasisRegion(pageIndex: document.index(for: place.page), lineRects: regions)
+                    reader.navigation.visitRegion(page: located.page, rect: located.bounds, emphasisRegions: [
+                        NoteEmphasisRegion(pageIndex: candidate, lineRects: located.lineRects)
                     ])
                 }
                 return true

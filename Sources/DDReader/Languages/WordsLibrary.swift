@@ -425,5 +425,70 @@ extension LanguageTable {
         繁 {0}，{1} 個
         en {0}, {1} {1|item|items}
         ja {0}、{1}件
+
+        正在建立全文索引 {0} / {1}…
+        繁 正在建立全文索引 {0} / {1}…
+        en Building full-text index {0} of {1}…
+        ja 全文インデックスを作成中 {0} / {1}…
+
+        全文索引已暂停（{0} / {1}）
+        繁 全文索引已暫停（{0} / {1}）
+        en Full-text indexing paused ({0} of {1})
+        ja 全文インデックス作成を一時停止中（{0} / {1}）
+
+        暂停
+        繁 暫停
+        en Pause
+        ja 一時停止
+
+        继续
+        繁 繼續
+        en Resume
+        ja 再開
+
+        正文中找到 {0} 处
+        繁 正文中找到 {0} 處
+        en {0} {0|match|matches} in text
+        ja 本文中に{0}件
+
+        {0} 本加密 PDF 未建索引
+        繁 {0} 本加密 PDF 未建索引
+        en {0} encrypted {0|PDF|PDFs} not indexed
+        ja 暗号化されたPDF {0}件は未インデックス
+
+        为加密 PDF 建立索引…
+        繁 為加密 PDF 建立索引…
+        en Index Encrypted PDF…
+        ja 暗号化PDFのインデックスを作成…
+
+        《{0}》有 {1} 页无法搜索（{2}）
+        繁 《{0}》有 {1} 頁無法搜尋（{2}）
+        en “{0}” has {1} unsearchable {1|page|pages} ({2})
+        ja 『{0}』の{1}ページは検索できません（{2}）
+
+        《{0}》为加密 PDF，尚未建立全文索引
+        繁 《{0}》為加密 PDF，尚未建立全文索引
+        en “{0}” is an encrypted PDF and is not indexed yet
+        ja 『{0}』は暗号化PDFのため、まだ全文インデックスがありません
+
+        \n在书库里按 ⌘F 可以搜索全部已建索引书目的正文和笔记。
+        繁 \n在書庫裡按 ⌘F 可以搜尋全部已建索引書目的正文和筆記。
+        en \nPress ⌘F in the library to search full text and notes across all indexed books.
+        ja \nライブラリで ⌘F を押すと、インデックス済みのすべての本から本文とメモを検索できます。
+
+        输入密码以索引「{0}」
+        繁 輸入密碼以索引「{0}」
+        en Enter password to index “{0}”
+        ja 「{0}」のインデックスを作成するにはパスワードを入力
+
+        密码不正确，未能解锁「{0}」。
+        繁 密碼不正確，未能解鎖「{0}」。
+        en Incorrect password. Could not unlock “{0}”.
+        ja パスワードが正しくないため、「{0}」のロックを解除できませんでした。
+
+        以下页面或文件暂无法搜索正文
+        繁 以下頁面或檔案暫無法搜尋正文
+        en The following pages or files cannot be searched yet
+        ja 以下のページまたはファイルは現在本文検索できません
         """#
 }

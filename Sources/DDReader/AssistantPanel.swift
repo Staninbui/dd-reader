@@ -493,6 +493,10 @@ final class AssistantPanel: NSView {
                 onOpenBook: { [weak self] book in
                     guard let self, let words = self.session.openBook(book) else { return }
                     self.flash(words)
+                },
+                onOpenBookBrief: { [weak self] brief in
+                    guard let self, let words = self.session.openBook(brief) else { return }
+                    self.flash(words)
                 }))
         }
         if !message.text.isEmpty { rows.append(replyButtons(message, last: last)) }

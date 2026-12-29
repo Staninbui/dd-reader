@@ -1234,6 +1234,9 @@ final class ReadingView: PDFView {
     weak var returnMarker: NSView?
     weak var navigationNotice: NSView?
     weak var emphasisOverlay: NSView?
+    var emphasisShownAt: Date?
+    var emphasisClipOrigin: CGPoint?
+    var emphasisScale: CGFloat?
     weak var undoNotice: NSView?
     /// Keeps transient notices above the floating reader HUD when it is showing.
     var noticeBottom: CGFloat = 18

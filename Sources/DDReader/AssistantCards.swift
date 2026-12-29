@@ -10,6 +10,7 @@ final class AssistantCardView: SurfaceView {
     private let onPreview: (AssistantExportTarget) -> Void
     private let onReveal: (UUID) -> Void
     private let onOpenBook: (UUID) -> Void
+    private let onOpenBookBrief: ((AssistantBookBrief) -> Void)?
     private var editing: Bool
     private let onEditing: (Bool) -> Void
     private var editors: [UUID: FlowTextView] = [:]
@@ -18,7 +19,9 @@ final class AssistantCardView: SurfaceView {
     init(action: AssistantAction, session: AssistantSession, editing: Bool,
          onEditing: @escaping (Bool) -> Void,
          onPreview: @escaping (AssistantExportTarget) -> Void,
-         onReveal: @escaping (UUID) -> Void, onOpenBook: @escaping (UUID) -> Void = { _ in }) {
+         onReveal: @escaping (UUID) -> Void,
+         onOpenBook: @escaping (UUID) -> Void = { _ in },
+         onOpenBookBrief: ((AssistantBookBrief) -> Void)? = nil) {
         self.action = action
         self.session = session
         self.editing = editing
@@ -26,6 +29,7 @@ final class AssistantCardView: SurfaceView {
         self.onPreview = onPreview
         self.onReveal = onReveal
         self.onOpenBook = onOpenBook
+        self.onOpenBookBrief = onOpenBookBrief
         super.init(fill: Theme.cardSurface, stroke: Theme.cardBorder, radius: 10)
         translatesAutoresizingMaskIntoConstraints = false
         build()
@@ -65,6 +69,7 @@ final class AssistantCardView: SurfaceView {
         case .remember: tr("记住")
         case .visit: tr("翻页")
         case let .books(list): list.count == 1 ? tr("打开这本") : tr("打开其中一本")
+        case .sendBookSnippets: tr("发送跨书片段")
         }
     }
 
@@ -88,6 +93,7 @@ final class AssistantCardView: SurfaceView {
         case let .remember(text): return tr("已记住：\(text)")
         case let .visit(page): return tr("已翻到第 \(page) 页")
         case .books: return title
+        case let .sendBookSnippets(disclosure): return tr("已向 \(disclosure.service) 发送 \(disclosure.books.count) 本书的片段")
         }
     }
 
@@ -98,6 +104,7 @@ final class AssistantCardView: SurfaceView {
         case .delete: tr("没有删")
         case .export: tr("没有导出")
         case .highlight, .remember, .visit, .books: tr("没有做")
+        case .sendBookSnippets: tr("已取消发送跨书片段")
         }
     }
 
@@ -214,6 +221,23 @@ final class AssistantCardView: SurfaceView {
         case let .books(list):
             return [heading(title, "books.vertical")] + list.map(bookRow)
 
+        case let .sendBookSnippets(disclosure):
+            var rows = [heading(tr("将向 \(disclosure.service) 发送以下书的片段"), "doc.text.magnifyingglass")]
+            for book in disclosure.books {
+                let pageText = UnsearchableBookSummary.formatPageRanges(book.pages)
+                let label = pageText.isEmpty ? book.title : tr("《\(book.title)》· 第 \(pageText) 页")
+                rows.append(AssistantStyle.label(label, color: .labelColor, font: .systemFont(ofSize: 12, weight: .medium)))
+                if !book.preview.isEmpty {
+                    rows.append(AssistantStyle.label(Self.short(book.preview, 140), font: .systemFont(ofSize: 11.5)))
+                }
+            }
+            rows.append(AssistantStyle.label(CompanionSendPreview.amount(disclosure.characterCount)))
+            rows.append(buttons([
+                AssistantPill.make(tr("发送这些片段"), prominent: true) { session.accept(id) },
+                decline(tr("不发送"))
+            ]))
+            return rows
+
         case .highlight, .remember, .visit:
             return []
         }
@@ -222,8 +246,14 @@ final class AssistantCardView: SurfaceView {
     private func bookRow(_ book: AssistantBookBrief) -> NSView {
         let name = AssistantStyle.label(book.title, color: .labelColor, font: .systemFont(ofSize: 12.5, weight: .medium))
         name.maximumNumberOfLines = 2
-        let words = fullWidthStack(book.detail.isEmpty ? [name] : [name, AssistantStyle.label(book.detail)], spacing: 2)
-        let open = AssistantPill.make(tr("打开")) { [onOpenBook] in onOpenBook(book.id) }
+        var detail = book.detail
+        if let page = book.page, detail.isEmpty {
+            detail = tr("第 \(page) 页")
+        }
+        let words = fullWidthStack(detail.isEmpty ? [name] : [name, AssistantStyle.label(detail)], spacing: 2)
+        let open = AssistantPill.make(tr("打开")) { [onOpenBook, onOpenBookBrief] in
+            if let onOpenBookBrief { onOpenBookBrief(book) } else { onOpenBook(book.id) }
+        }
         open.setAccessibilityLabel(tr("打开《\(book.title)》"))
         open.setContentHuggingPriority(.required, for: .horizontal)
         open.setContentCompressionResistancePriority(.required, for: .horizontal)

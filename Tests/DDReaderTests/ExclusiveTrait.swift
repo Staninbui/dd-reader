@@ -47,7 +47,8 @@ private let temporaryStoreDirectory: URL = {
                              ("DDREADER_ASSISTANT_PATH", "assistant"),
                              ("DDREADER_ASSISTANT_MODEL_PATH", "assistant-model.json"),
                              ("DDREADER_USER_MEMORY_PATH", "user-memory.json"),
-                             ("DDREADER_TRANSLATION_LANGUAGES_PATH", "translation-languages.json")] {
+                             ("DDREADER_TRANSLATION_LANGUAGES_PATH", "translation-languages.json"),
+                             ("DDREADER_SEARCH_INDEX_PATH", "search-index.sqlite")] {
         setenv(variable, directory.appendingPathComponent(file).path, 1)
     }
     // Never read or write the reader's real AI key.

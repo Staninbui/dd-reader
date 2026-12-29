@@ -113,6 +113,31 @@ struct AssistantBookBrief: Codable, Equatable, Sendable {
     let id: UUID
     let title: String
     let detail: String
+    var page: Int? = nil
+    var quote: String? = nil
+
+    init(id: UUID, title: String, detail: String, page: Int? = nil, quote: String? = nil) {
+        self.id = id
+        self.title = title
+        self.detail = detail
+        self.page = page
+        self.quote = quote
+    }
+}
+
+/// Summary shown to the reader before cross-book text snippets are sent to a cloud AI service.
+struct CrossBookSnippetDisclosure: Codable, Equatable, Sendable {
+    struct Book: Codable, Equatable, Sendable {
+        let fingerprint: String
+        let title: String
+        /// One-based page numbers included in the snippets.
+        let pages: [Int]
+        let preview: String
+    }
+
+    let service: String
+    let books: [Book]
+    let characterCount: Int
 }
 
 /// What an export would write, worked out by the app before anything is written.
@@ -142,6 +167,8 @@ struct AssistantAction: Codable, Equatable, Identifiable, Sendable {
         case visit(page: Int)
         /// Books to open. Nothing waits for an answer: the button is there when the reader wants it.
         case books([AssistantBookBrief])
+        /// Explicit disclosure gate before sending cross-book snippets to a cloud model.
+        case sendBookSnippets(CrossBookSnippetDisclosure)
     }
 
     enum State: Codable, Equatable, Sendable {
@@ -180,6 +207,7 @@ struct AssistantAction: Codable, Equatable, Identifiable, Sendable {
         case .remember: "记住一件事"
         case let .visit(page): "翻到第 \(page) 页"
         case let .books(list): "列出 \(list.count) 本书的打开按钮"
+        case let .sendBookSnippets(disclosure): "向 \(disclosure.service) 发送 \(disclosure.books.count) 本书的正文片段"
         }
         if case .books = content { return what }
         let outcome: String = switch state {

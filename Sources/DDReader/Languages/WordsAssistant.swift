@@ -1315,5 +1315,50 @@ extension LanguageTable {
         繁 清空
         en Clear
         ja 消去
+
+        将向 {0} 发送以下书的片段
+        繁 將向 {0} 傳送以下書的片段
+        en Send snippets from these books to {0}
+        ja {0}に以下の本の抜粋を送信
+
+        发送这些片段
+        繁 傳送這些片段
+        en Send These Snippets
+        ja これらの抜粋を送信
+
+        不发送
+        繁 不傳送
+        en Don't Send
+        ja 送信しない
+
+        已取消发送跨书片段
+        繁 已取消傳送跨書片段
+        en Cancelled sending cross-book snippets
+        ja 複数書籍の抜粋送信をキャンセルしました
+
+        发送跨书片段
+        繁 傳送跨書片段
+        en Send Cross-Book Snippets
+        ja 複数書籍の抜粋を送信
+
+        已向 {0} 发送 {1} 本书的片段
+        繁 已向 {0} 傳送 {1} 本書的片段
+        en Sent snippets from {1} {1|book|books} to {0}
+        ja {0}に{1}冊分の抜粋を送信しました
+
+        《{0}》· 第 {1} 页
+        繁 《{0}》· 第 {1} 頁
+        en “{0}” · Page {1}
+        ja 『{0}』· {1}ページ
+
+        这次对话已经中断，请重新提问。
+        繁 這次對話已經中斷，請重新提問。
+        en This conversation was interrupted. Please ask again.
+        ja この会話は中断されました。もう一度質問してください。
+
+        正在跨书搜索正文…
+        繁 正在跨書搜尋正文…
+        en Searching text across books…
+        ja ライブラリ全体の本文を検索中…
         """#
 }

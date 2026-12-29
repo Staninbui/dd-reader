@@ -11,6 +11,8 @@ final class LibrarySidebar: NSView {
     var onFilter: ((LibraryFilter?) -> Void)?
     var onNewCollection: (() -> Void)?
     var onWordBook: (() -> Void)?
+    var onToggleIndexPause: (() -> Void)?
+    var onIndexLockedBooks: (() -> Void)?
     var collectionMenu: ((String) -> NSMenu?)?
 
     private let backdrop = TintedBackdrop(material: .sidebar)
@@ -18,7 +20,17 @@ final class LibrarySidebar: NSView {
     private let scroll = NSScrollView()
     private let content = Content()
     private let statusLabel = NSTextField(wrappingLabelWithString: "")
+    private let indexFooter = FlippedView()
+    private let indexDivider = SurfaceView(fill: Theme.divider)
+    private let indexLabel = NSTextField(wrappingLabelWithString: "")
+    private let pauseResumeButton = PillButton(title: "", target: nil, action: nil)
+    private let lockedLabel = NSTextField(wrappingLabelWithString: "")
+    private let lockedIndexButton = PillButton(title: "", target: nil, action: nil)
     private(set) var rows: [Row] = []
+
+    private final class FlippedView: NSView {
+        override var isFlipped: Bool { true }
+    }
 
     private final class Content: NSView {
         override var isFlipped: Bool { true }
@@ -34,7 +46,30 @@ final class LibrarySidebar: NSView {
         statusLabel.font = .monospacedDigitSystemFont(ofSize: 11, weight: .regular)
         statusLabel.textColor = Theme.textSecondary
         statusLabel.maximumNumberOfLines = 3
-        for view in [backdrop, scroll, statusLabel, line] { addSubview(view) }
+
+        indexLabel.font = .monospacedDigitSystemFont(ofSize: 11, weight: .regular)
+        indexLabel.textColor = Theme.textSecondary
+        indexLabel.maximumNumberOfLines = 3
+        pauseResumeButton.controlSize = .small
+        pauseResumeButton.target = self
+        pauseResumeButton.action = #selector(toggleIndexPauseClicked)
+        pauseResumeButton.restyle()
+
+        lockedLabel.font = .monospacedDigitSystemFont(ofSize: 11, weight: .regular)
+        lockedLabel.textColor = Theme.statusOrange
+        lockedLabel.maximumNumberOfLines = 2
+        lockedIndexButton.controlSize = .small
+        lockedIndexButton.title = tr("为加密 PDF 建立索引…")
+        lockedIndexButton.target = self
+        lockedIndexButton.action = #selector(indexLockedBooksClicked)
+        lockedIndexButton.restyle()
+
+        for child in [indexDivider, indexLabel, pauseResumeButton, lockedLabel, lockedIndexButton] as [NSView] {
+            indexFooter.addSubview(child)
+        }
+        indexFooter.isHidden = true
+
+        for view in [backdrop, scroll, statusLabel, indexFooter, line] { addSubview(view) }
         setAccessibilityElement(false)
     }
 
@@ -50,6 +85,47 @@ final class LibrarySidebar: NSView {
             needsLayout = true
         }
     }
+
+    var indexProgress = IndexProgress() {
+        didSet {
+            guard indexProgress != oldValue else { return }
+            refreshIndexFooter()
+        }
+    }
+
+    private func refreshIndexFooter() {
+        let hasProgress = indexProgress.state != .idle
+        let hasLocked = indexProgress.skippedLockedCount > 0
+        indexFooter.isHidden = !hasProgress && !hasLocked
+
+        indexLabel.isHidden = !hasProgress
+        pauseResumeButton.isHidden = !hasProgress
+        if indexProgress.state == .indexing {
+            indexLabel.stringValue = tr("正在建立全文索引 \(indexProgress.completedBooks) / \(indexProgress.totalBooks)…")
+            pauseResumeButton.title = tr("暂停")
+            pauseResumeButton.restyle()
+        } else if indexProgress.state == .paused {
+            indexLabel.stringValue = tr("全文索引已暂停（\(indexProgress.completedBooks) / \(indexProgress.totalBooks)）")
+            pauseResumeButton.title = tr("继续")
+            pauseResumeButton.restyle()
+        } else {
+            indexLabel.stringValue = ""
+        }
+
+        lockedLabel.isHidden = !hasLocked
+        lockedIndexButton.isHidden = !hasLocked
+        if hasLocked {
+            lockedLabel.stringValue = tr("\(indexProgress.skippedLockedCount) 本加密 PDF 未建索引")
+            lockedIndexButton.title = tr("为加密 PDF 建立索引…")
+            lockedIndexButton.restyle()
+        } else {
+            lockedLabel.stringValue = ""
+        }
+        needsLayout = true
+    }
+
+    @objc private func toggleIndexPauseClicked() { onToggleIndexPause?() }
+    @objc private func indexLockedBooksClicked() { onIndexLockedBooks?() }
 
     func show(_ result: LibraryResult, query: LibraryQuery, collections: [String], words: Int = 0) {
         var rows: [Row] = []
@@ -96,9 +172,36 @@ final class LibrarySidebar: NSView {
         backdrop.frame = bounds
         line.frame = CGRect(x: bounds.maxX - 1, y: 0, width: 1, height: bounds.height)
         let inner = bounds.width - 20
-        let statusHeight = status.isEmpty ? 0 : ceil(statusLabel.sizeThatFits(NSSize(width: inner - 12, height: 60)).height) + 16
-        statusLabel.frame = CGRect(x: 16, y: bounds.height - statusHeight + 6, width: inner - 12, height: max(0, statusHeight - 14))
-        scroll.frame = CGRect(x: 0, y: 0, width: bounds.width - 1, height: max(0, bounds.height - statusHeight))
+        let textWidth = max(40, inner - 12)
+        let statusHeight = status.isEmpty ? 0 : ceil(statusLabel.sizeThatFits(NSSize(width: textWidth, height: 60)).height) + 12
+
+        var indexHeight: CGFloat = 0
+        if !indexFooter.isHidden {
+            var y: CGFloat = 8
+            indexDivider.frame = CGRect(x: 12, y: 0, width: max(0, bounds.width - 24), height: 1)
+            if !indexLabel.isHidden {
+                let lh = ceil(indexLabel.sizeThatFits(NSSize(width: textWidth, height: 60)).height)
+                indexLabel.frame = CGRect(x: 16, y: y, width: textWidth, height: lh)
+                y += lh + 6
+                let btnSize = pauseResumeButton.intrinsicContentSize
+                pauseResumeButton.frame = CGRect(x: 16, y: y, width: min(textWidth, ceil(btnSize.width)), height: btnSize.height)
+                y += btnSize.height + (lockedLabel.isHidden ? 8 : 10)
+            }
+            if !lockedLabel.isHidden {
+                let lh = ceil(lockedLabel.sizeThatFits(NSSize(width: textWidth, height: 48)).height)
+                lockedLabel.frame = CGRect(x: 16, y: y, width: textWidth, height: lh)
+                y += lh + 6
+                let btnSize = lockedIndexButton.intrinsicContentSize
+                lockedIndexButton.frame = CGRect(x: 16, y: y, width: min(textWidth, ceil(btnSize.width)), height: btnSize.height)
+                y += btnSize.height + 8
+            }
+            indexHeight = y
+        }
+
+        let footerHeight = statusHeight + indexHeight
+        indexFooter.frame = CGRect(x: 0, y: bounds.height - indexHeight, width: bounds.width - 1, height: indexHeight)
+        statusLabel.frame = CGRect(x: 16, y: bounds.height - footerHeight + 4, width: textWidth, height: max(0, statusHeight - 10))
+        scroll.frame = CGRect(x: 0, y: 0, width: bounds.width - 1, height: max(0, bounds.height - footerHeight))
         var top: CGFloat = 10
         for row in rows {
             if row.isHeader, top > 10 { top += 10 }
