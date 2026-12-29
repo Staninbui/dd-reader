@@ -93,6 +93,8 @@ final class MainToolbar: NSObject, NSToolbarDelegate {
     let assistantButton = NSButton()
     private let actions: Actions
     private var documentOpen = false
+    private var inLibrary = false
+    private var pdfControlsEnabled = true
     private var canGoBack = false
     private var canGoForward = false
     private var windowWidth: CGFloat = 940
@@ -157,7 +159,7 @@ final class MainToolbar: NSObject, NSToolbarDelegate {
         case ID.outline:
             let item = flag ? outlineItem : NSToolbarItem(itemIdentifier: identifier)
             configure(item, "sidebar.left", tr("目录"), tr("显示或隐藏目录 ⌘T"), actions.outline)
-            item.isEnabled = !flag || documentOpen
+            item.isEnabled = !flag || (documentOpen && pdfControlsEnabled)
             return item
         case ID.recent:
             let item = flag ? recentItem : NSToolbarItem(itemIdentifier: identifier)
@@ -173,7 +175,8 @@ final class MainToolbar: NSObject, NSToolbarDelegate {
         case ID.find:
             let item = flag ? findItem : NSToolbarItem(itemIdentifier: identifier)
             configure(item, "magnifyingglass", tr("查找"), tr("文内查找 ⌘F"), actions.find, target: actions.window)
-            item.isEnabled = !flag || documentOpen
+            item.isEnabled = !flag || (documentOpen && pdfControlsEnabled) || inLibrary
+            item.toolTip = (flag && inLibrary) ? tr("搜索书库 ⌘F") : tr("文内查找 ⌘F")
             item.visibilityPriority = .high
             return item
         case ID.history:
@@ -217,7 +220,7 @@ final class MainToolbar: NSObject, NSToolbarDelegate {
             group.selectedIndex = modeGroup?.selectedIndex ?? 0
             if flag {
                 modeGroup = group
-                group.isEnabled = documentOpen
+                group.isEnabled = documentOpen && pdfControlsEnabled
             }
             return group
         case ID.title:
@@ -301,15 +304,18 @@ final class MainToolbar: NSObject, NSToolbarDelegate {
 
     var selectedModeIndex: Int { modeGroup?.selectedIndex ?? 0 }
 
-    func update(documentName: String?, canGoBack: Bool, canGoForward: Bool, inLibrary: Bool = false) {
+    func update(documentName: String?, canGoBack: Bool, canGoForward: Bool, inLibrary: Bool = false, pdfControlsEnabled: Bool = true) {
         documentOpen = documentName != nil
-        self.canGoBack = canGoBack
-        self.canGoForward = canGoForward
-        outlineItem.isEnabled = documentOpen
-        findItem.isEnabled = documentOpen || inLibrary
+        self.inLibrary = inLibrary
+        self.pdfControlsEnabled = pdfControlsEnabled
+        let pdfActive = documentOpen && pdfControlsEnabled
+        self.canGoBack = pdfControlsEnabled ? canGoBack : false
+        self.canGoForward = pdfControlsEnabled ? canGoForward : false
+        outlineItem.isEnabled = pdfActive
+        findItem.isEnabled = pdfActive || inLibrary
         findItem.toolTip = inLibrary ? tr("搜索书库 ⌘F") : tr("文内查找 ⌘F")
-        notesButton.isEnabled = !inLibrary
-        modeGroup?.isEnabled = documentOpen
+        notesButton.isEnabled = !inLibrary && (pdfControlsEnabled || !documentOpen)
+        modeGroup?.isEnabled = pdfActive
         applyHistoryState()
         let name = documentName.map {
             $0.lowercased().hasSuffix(".pdf") ? String($0.dropLast(4)) : $0

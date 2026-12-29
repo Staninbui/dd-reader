@@ -32,7 +32,7 @@ final class Application: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
     private let lookupGestureMenu = LookupGestureMenu()
     private lazy var referenceMenu = ReferenceMenu(preview: { [weak self] in self?.workspace?.references }, isOnPage: { [weak self] in
         guard let self else { return false }
-        return self.reader.view.document != nil && !self.window.showsLibrary
+        return self.activeDocument == .pdf && self.reader.view.document != nil && !self.window.showsLibrary
     })
     private let translationLanguageMenu = TranslationLanguageMenu()
     private let recentMenu = NSMenu(title: tr("最近打开"))
@@ -59,6 +59,11 @@ final class Application: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
     private var reopens = false
     private var notesCount = 0
     private var workspace: ReadingWorkspace?
+
+    private var documentState = ReaderDocumentState()
+    private var activeDocument: ActiveDocumentKind { documentState.activeDocument }
+    private var epubSession: EPUBSession?
+    private var epubReaderView: EPUBReaderView?
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         applyFallbackIcon()
@@ -391,7 +396,7 @@ final class Application: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
     }
 
     func application(_ application: NSApplication, open urls: [URL]) {
-        if let first = urls.first(where: { $0.pathExtension.lowercased() == "pdf" }) {
+        if let first = urls.first(where: { ["pdf", "epub"].contains($0.pathExtension.lowercased()) }) {
             open(first)
         }
     }
@@ -418,17 +423,21 @@ final class Application: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
     }
 
     func validateMenuItem(_ menuItem: NSMenuItem) -> Bool {
+        let epubActive = activeDocument == .epub && !window.showsLibrary
         if menuItem.action == #selector(toggleColumns) {
             menuItem.state = reader.columns.position == nil ? .off : .on
-            return !window.showsLibrary && reader.view.document != nil && !reader.search.isActive
+            return !epubActive && !window.showsLibrary && reader.view.document != nil && !reader.search.isActive
         }
-        if menuItem.action == #selector(saveForm) { return formSave.canSave }
+        if menuItem.action == #selector(saveForm) { return !epubActive && formSave.canSave }
         // These work on the page, which the library covers.
         let onPage = [#selector(previousLocation), #selector(nextLocation), #selector(toggleOutline), #selector(editPage),
                       #selector(toggleNightPages)]
+        let pdfOnlyInEPUB = onPage + [#selector(openGlossary), #selector(toggleWordMarks),
+                                      #selector(exportBookToObsidian), #selector(exportAnnotatedPDF), #selector(exportBookToAnki)]
         if menuItem.action == #selector(toggleWordMarks) { menuItem.state = WordMarkChoice.shared.isOn ? .on : .off }
-        if menuItem.action == #selector(openGlossary) { return reader.view.document != nil }
+        if menuItem.action == #selector(openGlossary) { return !epubActive && reader.view.document != nil }
         if menuItem.action == #selector(toggleNightPages) { menuItem.state = reader.view.isDimmed ? .on : .off }
+        if epubActive, let action = menuItem.action, pdfOnlyInEPUB.contains(action) { return false }
         if window.showsLibrary, let action = menuItem.action, onPage.contains(action) { return false }
         return true
     }
@@ -541,7 +550,7 @@ final class Application: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
     }
 
     @objc private func toggleOutline() {
-        guard let space = reader.view.superview as? ReadingWorkspace, reader.view.document != nil,
+        guard activeDocument == .pdf, let space = reader.view.superview as? ReadingWorkspace, reader.view.document != nil,
               !window.showsLibrary else { return }
         window.makeFirstResponder(reader.view)
         space.toggleOutline()
@@ -734,6 +743,7 @@ final class Application: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
     }
 
     @objc private func openGlossary() {
+        guard activeDocument != .epub || window.showsLibrary else { return }
         if glossaryWindow == nil {
             let controller = GlossaryWindowController(store: vocabulary)
             controller.openBook = { [weak self] in
@@ -747,6 +757,7 @@ final class Application: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
 
     /// 标出查过的词 (⇧⌘U): one press puts the marks away, another brings them back.
     @objc private func toggleWordMarks() {
+        guard activeDocument != .epub || window.showsLibrary else { return }
         let marks = WordMarkChoice.shared
         marks.setOn(!marks.isOn)
         guard reader.view.document != nil, !window.showsLibrary else { return }
@@ -764,7 +775,7 @@ final class Application: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         } else {
             opening.cancel()
             window.makeKeyAndOrderFront(nil)
-            if window.showsLibrary { hideLibrary() }
+            resumePDFWorkspace()
             point(at: context)
         }
         return true
@@ -799,26 +810,33 @@ final class Application: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         #endif
     }
 
-    @objc private func previousLocation() { reader.view.goBack(nil) }
-    @objc private func nextLocation() { reader.view.goForward(nil) }
+    @objc private func previousLocation() {
+        guard activeDocument == .pdf, !window.showsLibrary else { return }
+        reader.view.goBack(nil)
+    }
+    @objc private func nextLocation() {
+        guard activeDocument == .pdf, !window.showsLibrary else { return }
+        reader.view.goForward(nil)
+    }
     @objc private func toggleNightPages() {
-        guard reader.view.document != nil, !window.showsLibrary else { return }
+        guard activeDocument == .pdf, reader.view.document != nil, !window.showsLibrary else { return }
         reader.view.toggleNightPages()
     }
     @objc private func editPage() {
-        guard reader.view.document != nil else { return }
+        guard activeDocument == .pdf, reader.view.document != nil, !window.showsLibrary else { return }
         window.makeFirstResponder(hud.pageField)
         hud.pageField.selectText(nil)
     }
 
     @objc private func changeMode() {
+        guard activeDocument == .pdf else { return }
         window.makeFirstResponder(reader.view)
         reader.mode = Reader.Mode(rawValue: toolbar.selectedModeIndex) ?? .normal
     }
 
     @objc private func choose() {
         let panel = NSOpenPanel()
-        panel.allowedContentTypes = [.pdf]
+        panel.allowedContentTypes = [.pdf, .epub]
         panel.beginSheetModal(for: window) { [weak self] response in
             if response == .OK, let url = panel.url { self?.open(url) }
         }
@@ -827,8 +845,13 @@ final class Application: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
     // MARK: - Library
 
     private var windowTitle: String {
-        if !window.showsLibrary, let name = reader.currentURL?.lastPathComponent, reader.view.document != nil {
-            return name + " — DD Reader"
+        if !window.showsLibrary {
+            if activeDocument == .epub, let title = epubSession?.book.displayTitle, !title.isEmpty {
+                return title + " — DD Reader"
+            }
+            if activeDocument == .pdf, let name = reader.currentURL?.lastPathComponent, reader.view.document != nil {
+                return name + " — DD Reader"
+            }
         }
         return tr("我的书库 — DD Reader")
     }
@@ -836,7 +859,7 @@ final class Application: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
     /// 书库 (⌘B): to the library, and back to the page that is still open.
     @objc private func toggleLibrary() {
         if window.showsLibrary {
-            if reader.view.document != nil { hideLibrary() }
+            if documentState.canReturnFromLibrary { hideLibrary() }
         } else {
             showLibrary()
         }
@@ -850,8 +873,12 @@ final class Application: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         history.flushCurrent()
         library.sync(with: history.records)
         window.makeFirstResponder(nil)
-        libraryView.isHidden = false
-        workspace?.isHidden = true
+        documentState.showLibrary(
+            window: window,
+            workspace: workspace,
+            epubReaderView: epubReaderView,
+            libraryView: libraryView
+        )
         libraryView.reload()
         window.title = windowTitle
         placeAssistant()
@@ -861,13 +888,28 @@ final class Application: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
     }
 
     private func hideLibrary() {
-        workspace?.isHidden = false
-        libraryView.isHidden = true
+        documentState.hideLibrary(
+            window: window,
+            workspace: workspace,
+            epubReaderView: epubReaderView,
+            libraryView: libraryView
+        )
+        let viewingEPUB = documentState.isViewingEPUB
         placeAssistant()
         assistantSession.bookChanged()
         window.title = windowTitle
-        window.makeFirstResponder(reader.view)
+        window.makeFirstResponder(viewingEPUB ? epubReaderView?.webView : reader.view)
         refresh()
+    }
+
+    private func resumePDFWorkspace() {
+        documentState.activatePDF(
+            window: window,
+            workspace: workspace,
+            epubReaderView: epubReaderView,
+            libraryView: libraryView
+        )
+        hideLibrary()
     }
 
     /// `then` runs once the book is open, which can be after its password was typed.
@@ -875,7 +917,7 @@ final class Application: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         // Still open under the library: nothing to load.
         if reader.view.document != nil, reader.currentFingerprint == item.fingerprint {
             opening.cancel()
-            hideLibrary()
+            resumePDFWorkspace()
             then?()
             return
         }
@@ -940,7 +982,7 @@ final class Application: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
             open(URL(fileURLWithPath: summary.lastPath)) { [weak self] in self?.workspace?.showNotesSidebar() }
         } else {
             opening.cancel()
-            hideLibrary()
+            resumePDFWorkspace()
             workspace?.showNotesOffline(fingerprint: summary.fingerprint)
         }
     }
@@ -966,8 +1008,58 @@ final class Application: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
     /// about an unsaved form on, everything happens as if it had been read at once.
     /// `then` runs once the file is open.
     private func open(_ url: URL, relinking recordID: UUID? = nil, then: (@MainActor () -> Void)? = nil) {
+        if url.pathExtension.lowercased() == "epub" {
+            opening.cancel()
+            formSave.beforeLosingForm { [weak self] in self?.openEPUB(url) }
+            return
+        }
         opening.prepare(url) { [weak self] in
             self?.formSave.beforeLosingForm { [weak self] in self?.openNow(url, relinking: recordID, then: then) }
+        }
+    }
+
+    private func openEPUB(_ url: URL) {
+        do {
+            let book = try EPUBBook(url: url)
+            let session = epubSession ?? EPUBSession()
+            epubSession = session
+            let view: EPUBReaderView
+            if let existing = epubReaderView {
+                view = existing
+            } else {
+                let created = EPUBReaderView(session: session)
+                created.onDropURL = { [weak self] dropped in self?.open(dropped) }
+                created.translatesAutoresizingMaskIntoConstraints = false
+                if let content = window.contentView {
+                    content.addSubview(created, positioned: .below, relativeTo: libraryView)
+                    NSLayoutConstraint.activate([
+                        created.topAnchor.constraint(equalTo: content.topAnchor),
+                        created.bottomAnchor.constraint(equalTo: content.bottomAnchor),
+                        created.leadingAnchor.constraint(equalTo: content.leadingAnchor),
+                        created.trailingAnchor.constraint(equalTo: content.trailingAnchor)
+                    ])
+                }
+                epubReaderView = created
+                view = created
+            }
+            session.open(book)
+            workspace?.notesSidebar.flushPendingEdits()
+            history.flushCurrent()
+            documentState.activateEPUB(
+                window: window,
+                workspace: workspace,
+                epubReaderView: view,
+                libraryView: libraryView
+            )
+            placeAssistant()
+            window.title = windowTitle
+            window.makeFirstResponder(view.webView)
+            refresh()
+        } catch {
+            let alert = NSAlert()
+            alert.messageText = tr("无法打开「\(url.lastPathComponent)」")
+            alert.informativeText = error.localizedDescription
+            alert.beginSheetModal(for: window)
         }
     }
 
@@ -997,7 +1089,7 @@ final class Application: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         do {
             try whileShowingPage {
                 try reader.open(url, relinking: recordID, password: password)
-                hideLibrary()
+                resumePDFWorkspace()
             }
             if let relinked, let fingerprint = reader.currentFingerprint {
                 library.relink(relinked, to: url, fingerprint: fingerprint)
@@ -1037,7 +1129,7 @@ final class Application: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
                 switch try reader.openRecent(record, password: password) {
                 case let .opened(outcome):
                     opened = true
-                    hideLibrary()
+                    resumePDFWorkspace()
                     if !known, outcome == .fresh, record.location.pageIndex > 0 {
                         reader.jump("\(record.location.pageIndex + 1)")
                     }
@@ -1090,7 +1182,7 @@ final class Application: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
                     }
                 }
             } else if hasNotes && response == .alertThirdButtonReturn {
-                self.hideLibrary()
+                self.resumePDFWorkspace()
                 self.workspace?.showNotesOffline(fingerprint: record.fingerprint)
             } else if (!hasNotes && response == .alertThirdButtonReturn) ||
                         (hasNotes && response.rawValue == NSApplication.ModalResponse.alertThirdButtonReturn.rawValue + 1) {
@@ -1104,11 +1196,17 @@ final class Application: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
     }
 
     @objc private func refresh() {
-        let open = reader.view.document != nil
         let inLibrary = window.showsLibrary
+        if activeDocument == .epub, !inLibrary {
+            let title = epubSession?.book.displayTitle
+            toolbar.update(documentName: title, canGoBack: false, canGoForward: false, inLibrary: false, pdfControlsEnabled: false)
+            hud.isHidden = true
+            return
+        }
+        let open = activeDocument == .pdf && reader.view.document != nil
         toolbar.update(documentName: open && !inLibrary ? reader.currentDisplayName : nil,
                        canGoBack: reader.view.canGoBack && !inLibrary,
-                       canGoForward: reader.view.canGoForward && !inLibrary, inLibrary: inLibrary)
+                       canGoForward: reader.view.canGoForward && !inLibrary, inLibrary: inLibrary, pdfControlsEnabled: true)
         hud.isHidden = !open
         hud.printedLabel.stringValue = reader.printedLabel.map { tr("· 印刷页 \($0)") } ?? ""
         if hud.pageField.currentEditor() == nil { hud.pageField.integerValue = reader.pageNumber }
@@ -1264,6 +1362,7 @@ final class Application: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
     @objc private func smaller() { reader.zoom(by: 1 / 1.2) }
     @objc private func larger() { reader.zoom(by: 1.2) }
     @objc private func toggleColumns() {
+        guard activeDocument == .pdf, !window.showsLibrary else { return }
         window.makeFirstResponder(reader.view)
         let cursor = reader.view.convert(window.mouseLocationOutsideOfEventStream, from: nil)
         reader.toggleColumnReading(pointer: cursor)

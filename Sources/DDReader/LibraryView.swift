@@ -745,6 +745,9 @@ final class LibraryView: NSView, NSCollectionViewDataSource, NSCollectionViewDel
 
     private func files(_ sender: NSDraggingInfo) -> [URL] {
         let urls = sender.draggingPasteboard.readObjects(forClasses: [NSURL.self], options: [.urlReadingFileURLsOnly: true]) as? [URL] ?? []
+        if urls.count == 1, let first = urls.first, first.pathExtension.lowercased() == "epub", !first.hasDirectoryPath {
+            return [first]
+        }
         return urls.filter { LibraryFiles.isPDF($0) || $0.hasDirectoryPath }
     }
 
@@ -757,12 +760,16 @@ final class LibraryView: NSView, NSCollectionViewDataSource, NSCollectionViewDel
     override func draggingExited(_ sender: NSDraggingInfo?) { alphaValue = 1 }
     override func draggingEnded(_ sender: NSDraggingInfo) { alphaValue = 1 }
 
-    /// One PDF opens, as it always did. More than one, or a folder, goes into the library.
+    /// One PDF or EPUB opens directly. More than one, or a folder, goes into the library.
     override func performDragOperation(_ sender: NSDraggingInfo) -> Bool {
         alphaValue = 1
         let urls = files(sender)
         guard let first = urls.first else { return false }
-        if urls.count == 1, LibraryFiles.isPDF(first) { onOpenURL?(first) } else { onAdd?(urls) }
+        if urls.count == 1, LibraryFiles.isPDF(first) || first.pathExtension.lowercased() == "epub" {
+            onOpenURL?(first)
+        } else {
+            onAdd?(urls)
+        }
         return true
     }
 }

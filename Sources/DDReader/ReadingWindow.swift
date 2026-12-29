@@ -15,6 +15,8 @@ final class ReadingWindow: NSWindow {
 
     /// Covers the reading page while it is on screen; the page keeps its place underneath.
     weak var library: LibraryView?
+    /// True while the active document is an EPUB (gating PDF hover, lookup, and menus).
+    var isViewingEPUB = false
     /// Puts the companion's answer away. False when none is up.
     var closeAnswer: (() -> Bool)?
     var showsLibrary: Bool { library?.isHidden == false }
@@ -272,7 +274,7 @@ final class ReadingWindow: NSWindow {
     // MARK: - Hover lookup
 
     private func hover(_ event: NSEvent) {
-        guard let reader, reader.view.document != nil,
+        guard !isViewingEPUB, let reader, reader.view.document != nil,
               gestures.hoverModifier.isHeld(in: event.modifierFlags),
               !lookup.active, !(firstResponder is NSTextView) else {
             cancelHover()
@@ -306,27 +308,31 @@ final class ReadingWindow: NSWindow {
     private var workspace: ReadingWorkspace? { reader?.view.superview as? ReadingWorkspace }
 
     @objc func querySelection() {
-        guard let reader else { return }
+        guard !isViewingEPUB, let reader else { return }
         makeFirstResponder(reader.view)
         if reader.sentence != nil { reader.restoreSelection() }
         else { reader.previewSelection() }
     }
 
     @objc func toggleSentence() {
-        guard let reader else { return }
+        guard !isViewingEPUB, let reader else { return }
         makeFirstResponder(reader.view)
         if reader.sentence == nil { reader.expandSentence() }
         else { reader.restoreSelection() }
     }
 
-    @objc func toggleSidebar() { workspace?.togglePin() }
+    @objc func toggleSidebar() {
+        guard !isViewingEPUB else { return }
+        workspace?.togglePin()
+    }
 
     @objc func toggleNotesSidebar() {
+        guard !isViewingEPUB else { return }
         workspace?.toggleNotesSidebar()
     }
 
     @objc func highlightSelection() {
-        guard let reader, reader.view.document != nil else { return }
+        guard !isViewingEPUB, let reader, reader.view.document != nil else { return }
         if let mark = reader.highlightCurrentSelection(undoManager: undoManager) {
             reader.view.showNotice(mark.kind.style == .highlight ? tr("已高亮选区") : tr("已给选区加\(mark.kind.title)"), success: true)
         }
@@ -334,19 +340,19 @@ final class ReadingWindow: NSWindow {
 
     /// 查询 › 标记选区为 › …: the item's token names the kind.
     @objc func markSelectionAs(_ sender: NSMenuItem) {
-        guard let reader, reader.view.document != nil,
+        guard !isViewingEPUB, let reader, reader.view.document != nil,
               let token = sender.representedObject as? String,
               let kind = MarkKind(token: token) else { return }
         reader.markSelection(as: kind, undoManager: undoManager)
     }
 
     @objc func removeHighlightsInSelection() {
-        guard let reader, reader.view.document != nil else { return }
+        guard !isViewingEPUB, let reader, reader.view.document != nil else { return }
         _ = reader.removeHighlightsInCurrentSelection(undoManager: undoManager)
     }
 
     @objc func composeNote() {
-        guard let reader, reader.view.document != nil, reader.notes != nil else { return }
+        guard !isViewingEPUB, let reader, reader.view.document != nil, reader.notes != nil else { return }
         if reader.previewResult == nil && reader.view.currentSelection != nil {
             reader.previewSelection()
         }
@@ -359,19 +365,20 @@ final class ReadingWindow: NSWindow {
 
     /// 查询 › 加便签 (⌥⌘N): beside the selection, or in the middle of the page on screen.
     @objc func addStickyNote() {
-        guard let reader, reader.view.document != nil else { return }
+        guard !isViewingEPUB, let reader, reader.view.document != nil else { return }
         reader.addPageItemAtDefaultPlace(.sticky)
     }
 
     /// 查询 › 加文本框 (⌥⌘T).
     @objc func addTextBox() {
-        guard let reader, reader.view.document != nil else { return }
+        guard !isViewingEPUB, let reader, reader.view.document != nil else { return }
         reader.addPageItemAtDefaultPlace(.textBox)
     }
 
     override func validateMenuItem(_ menuItem: NSMenuItem) -> Bool {
         // These commands work on the page, which the library covers.
         if showsLibrary, menuItem.target === self { return menuItem.action == #selector(openSearch) }
+        if isViewingEPUB, menuItem.target === self { return false }
         if menuItem.action == #selector(addStickyNote) || menuItem.action == #selector(addTextBox) {
             return reader?.view.document != nil && reader?.notes != nil
         }
@@ -402,25 +409,27 @@ final class ReadingWindow: NSWindow {
             library?.focusSearch()
             return
         }
-        guard reader?.view.document != nil, !editingNonSearchText else { return }
+        guard !isViewingEPUB, reader?.view.document != nil, !editingNonSearchText else { return }
         workspace?.searchBar.focus()
     }
 
     @objc func nextSearchMatch() {
-        guard workspace?.searchBar.isOpen == true else { return }
+        guard !isViewingEPUB, workspace?.searchBar.isOpen == true else { return }
         reader?.search.next()
     }
 
     @objc func previousSearchMatch() {
-        guard workspace?.searchBar.isOpen == true else { return }
+        guard !isViewingEPUB, workspace?.searchBar.isOpen == true else { return }
         reader?.search.previous()
     }
 
     @objc func closeSearch() {
+        guard !isViewingEPUB else { return }
         workspace?.searchBar.close()
     }
 
     @objc func returnToText() {
+        guard !isViewingEPUB else { return }
         let scope = reader?.sentence
         cancelLookup()
         if let scope, !scope.wasQuery, scope.page.document === reader?.view.document {
@@ -432,6 +441,10 @@ final class ReadingWindow: NSWindow {
     override func sendEvent(_ event: NSEvent) {
         if showsLibrary {
             if event.type == .keyDown, event.keyCode == 53, !(firstResponder is NSTextView), closeAnswer?() == true { return }
+            super.sendEvent(event)
+            return
+        }
+        if isViewingEPUB {
             super.sendEvent(event)
             return
         }

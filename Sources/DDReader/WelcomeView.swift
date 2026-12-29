@@ -135,7 +135,8 @@ final class WelcomeView: NSView {
     override func draggingEntered(_ sender: NSDraggingInfo) -> NSDragOperation {
         let urls = files(sender)
         guard !urls.isEmpty else { return [] }
-        setHovering(urls.contains { LibraryFiles.isPDF($0) || $0.hasDirectoryPath })
+        let singleEPUB = urls.count == 1 && urls[0].pathExtension.lowercased() == "epub"
+        setHovering(singleEPUB || urls.contains { LibraryFiles.isPDF($0) || $0.hasDirectoryPath })
         return .copy
     }
 
@@ -146,7 +147,14 @@ final class WelcomeView: NSView {
         setHovering(false)
         let urls = files(sender)
         guard let first = urls.first else { return false }
-        if urls.count == 1, !first.hasDirectoryPath { onDrop?(first) } else { onAdd?(urls) }
+        if urls.count == 1, !first.hasDirectoryPath,
+           LibraryFiles.isPDF(first) || first.pathExtension.lowercased() == "epub" {
+            onDrop?(first)
+            return true
+        }
+        let libraryURLs = urls.filter { LibraryFiles.isPDF($0) || $0.hasDirectoryPath }
+        guard !libraryURLs.isEmpty else { return false }
+        onAdd?(libraryURLs)
         return true
     }
 }

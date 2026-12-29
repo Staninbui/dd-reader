@@ -1215,5 +1215,75 @@ extension LanguageTable {
         繁 \n\n可以隨時在「DD Reader › 連網功能」裡關掉。
         en \n\nYou can turn this off at any time in DD Reader › Online Features.
         ja \n\nいつでも「DD Reader › オンライン機能」でオフにできます。
+
+        无法读取 EPUB，文件可能已损坏或格式不受支持。
+        繁 無法讀取 EPUB，檔案可能已損壞或格式不受支援。
+        en Can't read this EPUB. The file may be damaged or unsupported.
+        ja このEPUBを読み込めません。ファイルが壊れているか、未対応の形式です。
+
+        这个 EPUB 受 DRM 或加密保护，暂不支持打开。
+        繁 此 EPUB 受 DRM 或加密保護，暫不支援開啟。
+        en This EPUB is DRM-protected or encrypted and can't be opened yet.
+        ja このEPUBはDRMまたは暗号化で保護されているため開けません。
+
+        这是固定版式 EPUB，暂不支持，目前只支持流式 EPUB。
+        繁 此為固定版式 EPUB，暫不支援，目前僅支援流式 EPUB。
+        en Fixed-layout EPUBs aren't supported yet. Only reflowable EPUBs are supported.
+        ja 固定レイアウトのEPUBにはまだ対応していません。リフロー型EPUBのみ開けます。
+
+        这本 EPUB 里没有可显示的章节。
+        繁 此 EPUB 裡沒有可顯示的章節。
+        en This EPUB has no readable chapters.
+        ja このEPUBには表示できる章がありません。
+
+        上一章
+        繁 上一章
+        en Previous Chapter
+        ja 前の章
+
+        下一章
+        繁 下一章
+        en Next Chapter
+        ja 次の章
+
+        第 {0} / {1} 章
+        繁 第 {0} / {1} 章
+        en Chapter {0} of {1}
+        ja 第 {0} / {1} 章
+
+        第 {0} 章
+        繁 第 {0} 章
+        en Chapter {0}
+        ja 第 {0} 章
+
+        减小字号
+        繁 減小字號
+        en Decrease Font Size
+        ja 文字を小さく
+
+        增大字号
+        繁 增大字號
+        en Increase Font Size
+        ja 文字を大きく
+
+        字号 {0} pt
+        繁 字號 {0} pt
+        en Size {0} pt
+        ja サイズ {0} pt
+
+        鼠标下的词：{0}
+        繁 游標下的字詞：{0}
+        en Word under cursor: {0}
+        ja カーソル下の単語: {0}
+
+        所在句子：{0}
+        繁 所在句子：{0}
+        en Sentence: {0}
+        ja 文全体: {0}
+
+        把鼠标移到正文上查看取词与整句
+        繁 將游標移到正文上查看取詞與整句
+        en Move the pointer over the text to inspect words and sentences
+        ja 本文にポインタを合わせると単語と文を表示します
         """#
 }
