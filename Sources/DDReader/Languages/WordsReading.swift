@@ -1285,5 +1285,35 @@ extension LanguageTable {
         繁 將游標移到正文上查看取詞與整句
         en Move the pointer over the text to inspect words and sentences
         ja 本文にポインタを合わせると単語と文を表示します
+
+        切换短语、单词或原形，不改变正文选区
+        繁 切換片語、單字或原形，不改變內文選取範圍
+        en Switch between phrase, word, or base form without changing the selection
+        ja 本文の選択範囲を変えずに、フレーズ・単語・原形を切り替えます
+
+        让 AI 结合上下文解释选中的文字。
+        繁 讓 AI 結合上下文解釋選取的文字。
+        en The AI explains the selected text in its context.
+        ja 選択したテキストを前後の文に合わせてAIが解説します。
+
+        会把选中文字和当前章节前后少量原文（共约 {0} 字）发送到 {1}，按服务商价格计费。不会发送文件名、路径、笔记或其他章节。
+        繁 會把選取文字和目前章節前後少量原文（共約 {0} 字）傳送到 {1}，按服務商價格計費。不會傳送檔案名、路徑、筆記或其他章節。
+        en Sends the selected text and a little around it in the current chapter (about {0} characters in all) to {1}, at the service's price. File names, paths, notes and other chapters are never sent.
+        ja 選択したテキストと現在の章の前後の原文（合計約{0}文字）を{1}に送信し、サービスの料金がかかります。ファイル名、パス、メモ、ほかの章は送信しません。
+
+        扩展到当前整句，或恢复最初的选区
+        繁 擴展到目前整句，或恢復最初的選取範圍
+        en Expand to the full sentence, or restore the original selection
+        ja 現在の文全体に広げるか、元の選択範囲に戻します
+
+        双击或拖选正文查词与翻译，Esc 取消。按住 ⌥ 悬停取词
+        繁 雙擊或拖選內文查詞與翻譯，Esc 取消。按住 ⌥ 懸停取詞
+        en Double-click or drag to look up and translate, Esc to dismiss. Hold ⌥ to look up on hover
+        ja ダブルクリックやドラッグで辞書引きと翻訳、Escで閉じる。⌥を押しながらホバーで単語を検索
+
+        选中文字过长，请缩小选区后再问 AI。
+        繁 選取文字過長，請縮小選取範圍後再問 AI。
+        en The selection is too long. Select a shorter passage to ask AI.
+        ja 選択したテキストが長すぎます。範囲を短くしてからAIに聞いてください。
         """#
 }

@@ -42,13 +42,17 @@ final class DictionaryBar: NSStackView {
     static let foldedLines: CGFloat = 5
     /// Expanded in the floating card, the entry scrolls inside this height.
     static let expandedCardHeight: CGFloat = 300
-    private weak var reader: Reader?
+    private let returnFocus: (() -> NSView?)?
     /// Voice locales and language the 发音 menu currently lists.
     private var listedVoices: [String]?
     private var listedLanguage = ""
 
-    init(reader: Reader, session: DictionarySession) {
-        self.reader = reader
+    convenience init(reader: Reader, session: DictionarySession) {
+        self.init(session: session, returnFocus: { [weak reader] in reader?.view }, selectionIsPDF: true)
+    }
+
+    init(session: DictionarySession, returnFocus: (() -> NSView?)? = nil, selectionIsPDF: Bool = true) {
+        self.returnFocus = returnFocus
         self.session = session
         super.init(frame: .zero)
         orientation = .vertical
@@ -56,7 +60,7 @@ final class DictionaryBar: NSStackView {
         spacing = 3
         edgeInsets = NSEdgeInsets(top: 8, left: 8, bottom: 8, right: 8)
         terms.setAccessibilityLabel(tr("词组与单词"))
-        terms.toolTip = tr("切换短语、单词或原形，不改变 PDF 选区")
+        terms.toolTip = selectionIsPDF ? tr("切换短语、单词或原形，不改变 PDF 选区") : tr("切换短语、单词或原形，不改变正文选区")
         terms.target = self
         terms.action = #selector(chooseTerm)
         terms.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
@@ -206,7 +210,7 @@ final class DictionaryBar: NSStackView {
     }
 
     @objc private func toggleFold() {
-        window?.makeFirstResponder(reader?.view)
+        if let target = returnFocus?() { window?.makeFirstResponder(target) }
         expanded.toggle()
         updateHeight()
         if !expanded, let text = scroll.documentView as? NSTextView { text.scrollToBeginningOfDocument(nil) }
@@ -292,7 +296,7 @@ final class DictionaryBar: NSStackView {
     }
 
     @objc private func switchTab() {
-        window?.makeFirstResponder(reader?.view)
+        if let target = returnFocus?() { window?.makeFirstResponder(target) }
         session.showEtymology(tabs.selectedSegment == 1)
         render()
     }
@@ -306,7 +310,7 @@ final class DictionaryBar: NSStackView {
     @objc private func chooseTerm() {
         let index = terms.indexOfSelectedItem
         guard session.choices.indices.contains(index) else { return }
-        window?.makeFirstResponder(reader?.view)
+        if let target = returnFocus?() { window?.makeFirstResponder(target) }
         session.select(session.choices[index])
     }
 

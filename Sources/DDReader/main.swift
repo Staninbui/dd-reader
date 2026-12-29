@@ -446,6 +446,7 @@ final class Application: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
 
     func windowWillClose(_ notification: Notification) {
         opening.cancel()
+        epubReaderView?.dismissLookup()
         workspace?.notesSidebar.flushPendingEdits()
         history.flushCurrent()
         notes.flushDrafts()
@@ -456,6 +457,7 @@ final class Application: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
 
     func applicationWillTerminate(_ notification: Notification) {
         opening.cancel()
+        epubReaderView?.dismissLookup()
         workspace?.notesSidebar.flushPendingEdits()
         history.flushCurrent()
         notes.flushDrafts()
@@ -604,7 +606,10 @@ final class Application: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         panel.onWaiting = { [weak self] _ in self?.updateNotesButton() }
         workspace.installAssistant(panel)
         if let width = defaults.object(forKey: Self.sidebarWidthKey) as? Double { workspace.sidebarWidth = CGFloat(width) }
-        workspace.onSidebarWidth = { UserDefaults.standard.set(Double($0), forKey: Self.sidebarWidthKey) }
+        workspace.onSidebarWidth = { [weak self] width in
+            UserDefaults.standard.set(Double(width), forKey: Self.sidebarWidthKey)
+            self?.epubReaderView?.sidebarWidth = width
+        }
         let documentChange = reader.onDocumentStateChange
         reader.onDocumentStateChange = { [weak self] in
             documentChange?()
@@ -1029,6 +1034,15 @@ final class Application: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
             } else {
                 let created = EPUBReaderView(session: session)
                 created.onDropURL = { [weak self] dropped in self?.open(dropped) }
+                created.lookupPanel.onAskConsent = { OnlineConsent.ask(.ai) }
+                created.lookupPanel.onSetUpAI = { [weak self] in self?.openAISettings(nil) }
+                if let width = workspace?.sidebarWidth ?? (UserDefaults.standard.object(forKey: Self.sidebarWidthKey) as? Double).map({ CGFloat($0) }) {
+                    created.sidebarWidth = width
+                }
+                created.onSidebarWidth = { [weak self] width in
+                    UserDefaults.standard.set(Double(width), forKey: Self.sidebarWidthKey)
+                    self?.workspace?.sidebarWidth = width
+                }
                 created.translatesAutoresizingMaskIntoConstraints = false
                 if let content = window.contentView {
                     content.addSubview(created, positioned: .below, relativeTo: libraryView)
@@ -1039,6 +1053,7 @@ final class Application: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
                         created.trailingAnchor.constraint(equalTo: content.trailingAnchor)
                     ])
                 }
+                window.epubReaderView = created
                 epubReaderView = created
                 view = created
             }

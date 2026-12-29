@@ -77,6 +77,40 @@ enum EPUBTextExtractor {
         return (word, sentence, wordRange, sentenceRange)
     }
 
+    /// Expands an arbitrary UTF-16 range within `blockText` to the enclosing sentence(s),
+    /// reusing `SentenceUnits` boundary rules (abbreviations like `Fig. 4`, decimals like `3.14`, CJK).
+    static func sentence(covering range: NSRange, in blockText: String) -> (sentence: String, sentenceRange: NSRange)? {
+        let ns = blockText as NSString
+        guard ns.length > 0, range.location >= 0, range.location < ns.length else { return nil }
+        let clampedLength = max(1, min(range.length, ns.length - range.location))
+        let clamped = NSRange(location: range.location, length: clampedLength)
+
+        let units = SentenceUnits.split(blockText)
+        guard !units.isEmpty else {
+            let full = NSRange(location: 0, length: ns.length)
+            return (blockText, full)
+        }
+
+        let firstUnit = units.firstIndex(where: { NSIntersectionRange($0, clamped).length > 0 })
+            ?? units.firstIndex(where: { NSLocationInRange(clamped.location, $0) })
+            ?? 0
+        let lastOffset = max(clamped.location, NSMaxRange(clamped) - 1)
+        let lastUnit = units.lastIndex(where: { NSIntersectionRange($0, clamped).length > 0 })
+            ?? units.lastIndex(where: { NSLocationInRange(lastOffset, $0) })
+            ?? firstUnit
+
+        let unitStrings = units.map { ns.substring(with: $0) }
+        let boundaries = unitStrings.indices.map { SentenceUnits.boundary(after: $0, in: unitStrings) }
+        let stops = boundaries.indices.filter { boundaries[$0] != .inside }
+
+        let startUnit = stops.last(where: { $0 < firstUnit }).map { $0 + 1 } ?? 0
+        let endUnit = stops.first(where: { $0 >= lastUnit }) ?? (units.count - 1)
+
+        let sentenceRange = NSUnionRange(units[startUnit], units[endUnit])
+        let sentence = ns.substring(with: sentenceRange)
+        return (sentence, sentenceRange)
+    }
+
     private static func isCJK(_ str: String) -> Bool {
         str.unicodeScalars.contains { CJKWords.isWordPart($0) }
     }
@@ -288,7 +322,16 @@ struct ReaderDocumentState {
         libraryView: NSView,
         showLibrary: Bool
     ) {
+        let epubView = epubReaderView as? EPUBReaderView
+        if let epubView {
+            window.epubReaderView = epubView
+        }
         window.isViewingEPUB = (activeDocument == .epub)
+        if activeDocument != .epub {
+            epubView?.dismissLookup()
+        } else if showLibrary {
+            epubView?.cancelPendingHover()
+        }
         if showLibrary {
             libraryView.isHidden = false
             workspace?.isHidden = true

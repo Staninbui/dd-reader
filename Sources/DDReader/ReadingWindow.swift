@@ -17,6 +17,9 @@ final class ReadingWindow: NSWindow {
     weak var library: LibraryView?
     /// True while the active document is an EPUB (gating PDF hover, lookup, and menus).
     var isViewingEPUB = false
+    /// Active EPUB reader view, when an EPUB has been opened.
+    weak var epubReaderView: EPUBReaderView?
+    private var epubMouseDown: (location: CGPoint, pointInEPUB: CGPoint, clickCount: Int)?
     /// Puts the companion's answer away. False when none is up.
     var closeAnswer: (() -> Bool)?
     var showsLibrary: Bool { library?.isHidden == false }
@@ -92,6 +95,12 @@ final class ReadingWindow: NSWindow {
     /// progress, but a finished selection and its preview stay, so the reader
     /// comes back to the line they were on. Esc still clears them.
     @objc func suspendLookup() {
+        if isViewingEPUB {
+            cancelHover()
+            epubMouseDown = nil
+            epubReaderView?.cancelPendingHover()
+            return
+        }
         if lookup.active {
             cancelLookup()
         } else if case .cancelled = lookup {
@@ -103,7 +112,9 @@ final class ReadingWindow: NSWindow {
 
     override func resignKey() {
         // The system language download sheet takes key status from its own reader.
-        if attachedSheet == nil || workspace?.panel.preparingTranslation != true { suspendLookup() }
+        let preparing = workspace?.panel.preparingTranslation == true
+            || epubReaderView?.preparingTranslation == true
+        if attachedSheet == nil || !preparing { suspendLookup() }
         super.resignKey()
     }
 
@@ -298,6 +309,33 @@ final class ReadingWindow: NSWindow {
         hoverPending = true
     }
 
+    private func hoverEPUB(_ event: NSEvent) {
+        guard let epub = epubReaderView, epub.session.hasOpenBook,
+              gestures.hoverModifier.isHeld(in: event.modifierFlags),
+              !(firstResponder is NSTextView) else {
+            cancelHover()
+            return
+        }
+        let location = event.type == .flagsChanged ? mouseLocationOutsideOfEventStream : event.locationInWindow
+        let hit = contentView?.hitTest(location)
+        let pointInWeb = epub.webView.convert(location, from: nil)
+        guard epub.webView.bounds.contains(pointInWeb),
+              hit?.isDescendant(of: epub.webView) == true,
+              hit?.isDescendant(of: epub.lookupCard) != true,
+              !(hit is NSScroller) else {
+            cancelHover()
+            return
+        }
+        let delay = event.type == .flagsChanged ? 0 : Self.previewMS
+        after(delay) { window in
+            window.hoverPending = false
+            guard window.isViewingEPUB, !window.showsLibrary,
+                  let epub = window.epubReaderView else { return }
+            epub.hoverLookUp(at: epub.convert(location, from: nil))
+        }
+        hoverPending = true
+    }
+
     private func cancelHover() {
         guard hoverPending else { return }
         hoverPending = false
@@ -308,21 +346,32 @@ final class ReadingWindow: NSWindow {
     private var workspace: ReadingWorkspace? { reader?.view.superview as? ReadingWorkspace }
 
     @objc func querySelection() {
-        guard !isViewingEPUB, let reader else { return }
+        if isViewingEPUB {
+            epubReaderView?.queryCurrentSelectionOrToggleSentence()
+            return
+        }
+        guard let reader else { return }
         makeFirstResponder(reader.view)
         if reader.sentence != nil { reader.restoreSelection() }
         else { reader.previewSelection() }
     }
 
     @objc func toggleSentence() {
-        guard !isViewingEPUB, let reader else { return }
+        if isViewingEPUB {
+            epubReaderView?.toggleSentenceExpansion()
+            return
+        }
+        guard let reader else { return }
         makeFirstResponder(reader.view)
         if reader.sentence == nil { reader.expandSentence() }
         else { reader.restoreSelection() }
     }
 
     @objc func toggleSidebar() {
-        guard !isViewingEPUB else { return }
+        if isViewingEPUB {
+            epubReaderView?.toggleLookupPin()
+            return
+        }
         workspace?.togglePin()
     }
 
@@ -378,7 +427,16 @@ final class ReadingWindow: NSWindow {
     override func validateMenuItem(_ menuItem: NSMenuItem) -> Bool {
         // These commands work on the page, which the library covers.
         if showsLibrary, menuItem.target === self { return menuItem.action == #selector(openSearch) }
-        if isViewingEPUB, menuItem.target === self { return false }
+        if isViewingEPUB, menuItem.target === self {
+            guard let epub = epubReaderView, epub.session.hasOpenBook else { return false }
+            switch menuItem.action {
+            case #selector(querySelection), #selector(toggleSentence),
+                 #selector(toggleSidebar), #selector(returnToText):
+                return true
+            default:
+                return false
+            }
+        }
         if menuItem.action == #selector(addStickyNote) || menuItem.action == #selector(addTextBox) {
             return reader?.view.document != nil && reader?.notes != nil
         }
@@ -429,7 +487,12 @@ final class ReadingWindow: NSWindow {
     }
 
     @objc func returnToText() {
-        guard !isViewingEPUB else { return }
+        if isViewingEPUB {
+            cancelHover()
+            epubMouseDown = nil
+            epubReaderView?.returnToText()
+            return
+        }
         let scope = reader?.sentence
         cancelLookup()
         if let scope, !scope.wasQuery, scope.page.document === reader?.view.document {
@@ -445,7 +508,7 @@ final class ReadingWindow: NSWindow {
             return
         }
         if isViewingEPUB {
-            super.sendEvent(event)
+            handleEPUBEvent(event)
             return
         }
         if event.type == .keyDown, event.keyCode == 53 {
@@ -576,6 +639,76 @@ final class ReadingWindow: NSWindow {
                 }
             }
         } else if track(event, in: reader) {
+            return
+        }
+        super.sendEvent(event)
+    }
+
+    private func handleEPUBEvent(_ event: NSEvent) {
+        guard let epub = epubReaderView else {
+            super.sendEvent(event)
+            return
+        }
+        if event.type == .keyDown, event.keyCode == 53 {
+            if let editor = firstResponder as? NSTextView, editor.hasMarkedText() {
+                super.sendEvent(event)
+                return
+            }
+            if epub.lookupPanel.editingQuery {
+                returnToText()
+                return
+            }
+            if hoverPending || epub.hasActiveLookup {
+                returnToText()
+                return
+            }
+            if !(firstResponder is NSTextView), closeAnswer?() == true { return }
+            super.sendEvent(event)
+            return
+        }
+        if event.type == .mouseMoved || event.type == .flagsChanged {
+            hoverEPUB(event)
+            super.sendEvent(event)
+            return
+        }
+        if event.type == .scrollWheel {
+            cancelHover()
+            let hit = contentView?.hitTest(event.locationInWindow)
+            if hit?.isDescendant(of: epub.lookupCard) != true {
+                epub.webViewDidScroll()
+            }
+            super.sendEvent(event)
+            return
+        }
+        if event.type == .leftMouseDown {
+            cancelHover()
+            let hit = contentView?.hitTest(event.locationInWindow)
+            if hit?.isDescendant(of: epub.webView) == true,
+               hit?.isDescendant(of: epub.lookupCard) != true,
+               !(hit is NSScroller) {
+                let pointInEPUB = epub.convert(event.locationInWindow, from: nil)
+                epubMouseDown = (event.locationInWindow, pointInEPUB, event.clickCount)
+                epub.dismissFloatingLookup()
+            } else {
+                epubMouseDown = nil
+            }
+            super.sendEvent(event)
+            return
+        }
+        if event.type == .leftMouseUp {
+            let down = epubMouseDown
+            epubMouseDown = nil
+            super.sendEvent(event)
+            guard let down else { return }
+            let up = event.locationInWindow
+            let pointInEPUB = epub.convert(up, from: nil)
+            let dragged = hypot(up.x - down.location.x, up.y - down.location.y) > Self.tolerance
+            if down.clickCount == 2, !dragged,
+               event.modifierFlags.intersection([.shift, .control, .command, .option]).isEmpty {
+                epub.lookUpAfterDoubleClick(at: pointInEPUB)
+            } else if gestures.lookUpAfterDrag, dragged {
+                epub.lookUpCurrentSelectionIfWorthwhile(startedAt: down.pointInEPUB)
+            }
             return
         }
         super.sendEvent(event)

@@ -22,6 +22,10 @@ final class AIExplainBar: NSStackView {
     var onTip: ((String) -> Void)?
     /// Takes the selection and its explanation to DD助手. Set by the app; without it there is no button.
     var onContinue: ((ExplainRequest, String) -> Void)? { didSet { render() } }
+    /// Custom lead tooltip when the host has no DD助手/companion menu (e.g. EPUB Step 2).
+    var leadTip: String? { didSet { onTip?(tip) } }
+    /// True when context comes from an EPUB chapter rather than a PDF page.
+    var usesChapterContext = false { didSet { render() } }
     var extraHeight: CGFloat { isHidden ? 0 : (scroll.isHidden ? 44 : scrollHeight.constant + 50) }
 
     /// Notes and errors are short; an answer gets room to read without scrolling at once.
@@ -165,14 +169,17 @@ final class AIExplainBar: NSStackView {
     /// How much goes where, for the note and for the tooltip of 问 AI.
     private var whatIsSent: String {
         guard let request = model.request else { return "" }
-        return model.isLocal
-            ? tr("会把选中文字和前后少量原文（约 \(request.characterCount) 字）交给本机模型，不出本机，不收费。")
+        if model.isLocal {
+            return tr("会把选中文字和前后少量原文（约 \(request.characterCount) 字）交给本机模型，不出本机，不收费。")
+        }
+        return usesChapterContext
+            ? tr("会把选中文字和当前章节前后少量原文（共约 \(request.characterCount) 字）发送到 \(model.host)，按服务商价格计费。不会发送文件名、路径、笔记或其他章节。")
             : tr("会把选中文字和同页前后少量原文（共约 \(request.characterCount) 字）发送到 \(model.host)，按服务商价格计费。不会发送文件名、路径、笔记或其他页面。")
     }
 
     /// Everything that would be sent can be read here before the button is pressed.
     private var tip: String {
-        let lead = tr("让 AI 结合上下文解释选中的文字。右键可以带去问DD助手或读书精灵。")
+        let lead = leadTip ?? tr("让 AI 结合上下文解释选中的文字。右键可以带去问DD助手或读书精灵。")
         guard let request = model.request else { return lead }
         if case let .needsSetup(reason) = model.state { return lead + "\n\n" + reason }
         return [lead, whatIsSent, Self.preview(request)].joined(separator: "\n\n")
