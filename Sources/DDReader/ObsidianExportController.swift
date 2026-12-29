@@ -5,16 +5,22 @@ import AppKit
 @MainActor
 final class ObsidianExportController: NSObject {
     private let window: NSWindow
-    private let reader: Reader
+    private let activeReader: @MainActor () -> Reader
+    private var reader: Reader { activeReader() }
     private let notes: NoteStore
     private let settingsStore: ObsidianExportSettingsStore
     private var subfolderField: NSTextField?
     private var translationCheckbox: NSButton?
 
-    init(window: NSWindow, reader: Reader, notes: NoteStore,
+    convenience init(window: NSWindow, reader: Reader, notes: NoteStore,
+                     settingsStore: ObsidianExportSettingsStore = .shared) {
+        self.init(window: window, reader: { reader }, notes: notes, settingsStore: settingsStore)
+    }
+
+    init(window: NSWindow, reader: @escaping @MainActor () -> Reader, notes: NoteStore,
          settingsStore: ObsidianExportSettingsStore = .shared) {
         self.window = window
-        self.reader = reader
+        self.activeReader = reader
         self.notes = notes
         self.settingsStore = settingsStore
     }

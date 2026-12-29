@@ -61,7 +61,7 @@ final class NotesSidebarView: NSView, NSTableViewDataSource, NSTableViewDelegate
     private static let rowID = NSUserInterfaceItemIdentifier("DDReaderNoteRow")
     private static let itemRowID = NSUserInterfaceItemIdentifier("DDReaderPageItemRow")
 
-    let reader: Reader
+    private(set) var reader: Reader
     let searchField = IsolatedUndoSearchField(frame: .zero)
     let clearSearchButton = IconButton(symbol: "xmark.circle.fill", label: tr("清除"))
     let exportButton = IconButton(symbol: "square.and.arrow.up", label: tr("导出到 Obsidian"))
@@ -418,6 +418,19 @@ final class NotesSidebarView: NSView, NSTableViewDataSource, NSTableViewDelegate
         reload()
     }
 
+    func bind(to newReader: Reader) {
+        guard newReader !== reader else { return }
+        flushPendingEdits()
+        activeJumpTask?.cancel()
+        activeJumpTask = nil
+        dismissCandidates()
+        offlineFingerprint = nil
+        heightCache.removeAll()
+        savedScrollOrigin = nil
+        reader = newReader
+        reload()
+    }
+
     func setSearchQuery(_ query: String) {
         let wasEmpty = activeQuery.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
         let nowEmpty = query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
@@ -589,7 +602,7 @@ final class NotesSidebarView: NSView, NSTableViewDataSource, NSTableViewDelegate
         inlineEditorContainer.isHidden = true
         editorUndoManager.removeAllActions()
         if newThought != editingOriginalThought {
-            reader.updateNoteThought(id: id, thought: newThought, undoManager: window?.undoManager)
+            reader.updateNoteThought(id: id, thought: newThought, undoManager: reader.view.undoManager)
         }
         if reader.view.document != nil {
             window?.makeFirstResponder(reader.view)
@@ -615,7 +628,7 @@ final class NotesSidebarView: NSView, NSTableViewDataSource, NSTableViewDelegate
         inlineEditorContainer.isHidden = true
         editorUndoManager.removeAllActions()
         if newThought != editingOriginalThought {
-            reader.updateNoteThought(id: id, thought: newThought, undoManager: window?.undoManager)
+            reader.updateNoteThought(id: id, thought: newThought, undoManager: reader.view.undoManager)
         }
     }
 
@@ -692,7 +705,7 @@ final class NotesSidebarView: NSView, NSTableViewDataSource, NSTableViewDelegate
     }
 
     func delete(itemID: UUID) {
-        reader.deletePageItem(id: itemID, undoManager: window?.undoManager)
+        reader.deletePageItem(id: itemID, undoManager: reader.view.undoManager)
     }
 
     private func offerToFindTheFile() {
@@ -776,7 +789,7 @@ final class NotesSidebarView: NSView, NSTableViewDataSource, NSTableViewDelegate
         associateButton.isEnabled = false
         Task { @MainActor [weak self] in
             guard let self else { return }
-            _ = await self.reader.associatePendingOldVersion(undoManager: self.window?.undoManager)
+            _ = await self.reader.associatePendingOldVersion(undoManager: self.reader.view.undoManager)
             self.associateButton.isEnabled = true
             self.reload()
         }
@@ -896,13 +909,13 @@ final class NotesSidebarView: NSView, NSTableViewDataSource, NSTableViewDelegate
         let hasActiveOrRecord = (note.notionRecord != nil) || (activeTask != nil)
         if !hasActiveOrRecord {
             if editingNoteID == note.id { cancelActiveEdit() }
-            reader.deleteNote(id: note.id, undoManager: window?.undoManager)
+            reader.deleteNote(id: note.id, undoManager: reader.view.undoManager)
             return
         }
         let performDelete = { [weak self] in
             guard let self else { return }
             if self.editingNoteID == note.id { self.cancelActiveEdit() }
-            self.reader.deleteNote(id: note.id, undoManager: self.window?.undoManager)
+            self.reader.deleteNote(id: note.id, undoManager: self.reader.view.undoManager)
         }
         if let customConfirm = confirmLocalOnlyDelete {
             customConfirm(note, performDelete)

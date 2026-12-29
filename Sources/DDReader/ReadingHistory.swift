@@ -148,8 +148,18 @@ final class ReadingHistory: NSObject {
     private(set) var earlierVisit: EarlierVisit?
     var onChange: (() -> Void)?
 
-    private weak var reader: Reader?
-    private weak var clip: NSClipView?
+    private final class AttachedReader {
+        weak var reader: Reader?
+        weak var clip: NSClipView?
+
+        init(reader: Reader) {
+            self.reader = reader
+        }
+    }
+
+    private var attached: [AttachedReader] = []
+    /// Resolves the last-active reader when multiple panes show the same book.
+    var activeReader: (@MainActor () -> Reader?)?
     private var pendingSave: DispatchWorkItem?
     private var suppressTracking = false
     private var lastPersistedByID: [UUID: ReadingLocation] = [:]
@@ -175,28 +185,64 @@ final class ReadingHistory: NSObject {
         NotificationCenter.default.removeObserver(self)
     }
 
+    private func pruneAttached() {
+        attached.removeAll { $0.reader == nil }
+    }
+
+    private var resolvedActiveReader: Reader? {
+        pruneAttached()
+        if let explicit = activeReader?() { return explicit }
+        let live = attached.compactMap(\.reader)
+        return live.count == 1 ? live[0] : live.first
+    }
+
     func attach(to reader: Reader) {
-        self.reader = reader
-        let center = NotificationCenter.default
-        center.removeObserver(self)
-        for name in [Notification.Name.PDFViewDocumentChanged, .PDFViewPageChanged, .PDFViewScaleChanged] {
-            center.addObserver(self, selector: #selector(viewportDidChange), name: name, object: reader.view)
+        pruneAttached()
+        if !attached.contains(where: { $0.reader === reader }) {
+            attached.append(AttachedReader(reader: reader))
+            let center = NotificationCenter.default
+            for name in [Notification.Name.PDFViewDocumentChanged, .PDFViewPageChanged, .PDFViewScaleChanged] {
+                center.addObserver(self, selector: #selector(viewportDidChange(_:)), name: name, object: reader.view)
+            }
         }
-        observeScroll()
+        observeScroll(for: reader)
     }
 
-    private func observeScroll() {
-        guard let current = reader?.view.documentView?.enclosingScrollView?.contentView, current !== clip else { return }
+    func detach(_ reader: Reader) {
         let center = NotificationCenter.default
-        center.removeObserver(self, name: NSView.boundsDidChangeNotification, object: clip)
-        clip = current
-        current.postsBoundsChangedNotifications = true
-        center.addObserver(self, selector: #selector(viewportDidChange), name: NSView.boundsDidChangeNotification, object: current)
+        center.removeObserver(self, name: .PDFViewDocumentChanged, object: reader.view)
+        center.removeObserver(self, name: .PDFViewPageChanged, object: reader.view)
+        center.removeObserver(self, name: .PDFViewScaleChanged, object: reader.view)
+        for entry in attached where entry.reader === reader {
+            if let clip = entry.clip {
+                center.removeObserver(self, name: NSView.boundsDidChangeNotification, object: clip)
+            }
+        }
+        attached.removeAll { $0.reader == nil || $0.reader === reader }
     }
 
-    @objc private func viewportDidChange() {
-        observeScroll()
-        guard let reader, !suppressTracking,
+    private func observeScroll(for reader: Reader) {
+        guard let entry = attached.first(where: { $0.reader === reader }) else { return }
+        guard let current = reader.view.documentView?.enclosingScrollView?.contentView, current !== entry.clip else { return }
+        let center = NotificationCenter.default
+        if let oldClip = entry.clip {
+            center.removeObserver(self, name: NSView.boundsDidChangeNotification, object: oldClip)
+        }
+        entry.clip = current
+        current.postsBoundsChangedNotifications = true
+        center.addObserver(self, selector: #selector(viewportDidChange(_:)), name: NSView.boundsDidChangeNotification, object: current)
+    }
+
+    @objc private func viewportDidChange(_ notification: Notification) {
+        pruneAttached()
+        let obj = notification.object as AnyObject?
+        let matching = attached.first { entry in
+            guard let reader = entry.reader else { return false }
+            return reader.view === obj || entry.clip === obj
+        }
+        guard let reader = matching?.reader else { return }
+        observeScroll(for: reader)
+        guard !suppressTracking,
               !reader.search.isActive, !reader.navigatingSearch, !reader.isResizingViewport,
               reader.currentRecordID != nil, reader.view.document != nil else { return }
         scheduleSave()
@@ -220,22 +266,47 @@ final class ReadingHistory: NSObject {
     }
 
     private func commitCurrent(force: Bool) {
-        guard let reader, !suppressTracking,
-              !reader.search.isActive, !reader.navigatingSearch,
-              let recordID = reader.currentRecordID,
-              let index = records.firstIndex(where: { $0.id == recordID }),
-              let location = Self.captureLocation(from: reader) else { return }
-        let unchanged = lastPersistedByID[recordID]?.isClose(to: location) == true
-        if !force && unchanged { return }
-        records[index].location = location
-        records[index].lastOpenedAt = Date()
-        if let doc = reader.view.document {
-            records[index].pageCount = doc.pageCount
+        pruneAttached()
+        guard !suppressTracking else { return }
+        let liveReaders = attached.compactMap(\.reader)
+        guard !liveReaders.isEmpty else { return }
+
+        let active = resolvedActiveReader
+        var seenRecordIDs: [UUID] = []
+        for reader in liveReaders {
+            if let id = reader.currentRecordID, !seenRecordIDs.contains(id) {
+                seenRecordIDs.append(id)
+            }
         }
-        sortAndTrim()
-        if !unchanged || !FileManager.default.fileExists(atPath: storageURL.path) {
-            saveNow()
+
+        var didPersist = false
+        for recordID in seenRecordIDs {
+            let candidates = liveReaders.filter { $0.currentRecordID == recordID }
+            let owner: Reader
+            if let active, active.currentRecordID == recordID {
+                owner = active
+            } else if candidates.count == 1 {
+                owner = candidates[0]
+            } else {
+                // Multiple panes share this book and another pane is currently active: never overwrite it.
+                continue
+            }
+            guard !owner.search.isActive, !owner.navigatingSearch,
+                  let index = records.firstIndex(where: { $0.id == recordID }),
+                  let location = Self.captureLocation(from: owner) else { continue }
+            let unchanged = lastPersistedByID[recordID]?.isClose(to: location) == true
+            if !force && unchanged { continue }
+            records[index].location = location
+            records[index].lastOpenedAt = Date()
+            if let doc = owner.view.document {
+                records[index].pageCount = doc.pageCount
+            }
             lastPersistedByID[recordID] = location
+            didPersist = true
+        }
+        if didPersist || (force && !FileManager.default.fileExists(atPath: storageURL.path) && !seenRecordIDs.isEmpty) {
+            sortAndTrim()
+            saveNow()
             onChange?()
         }
     }
@@ -290,8 +361,11 @@ final class ReadingHistory: NSObject {
         pendingSave = nil
         records.removeAll { ids.contains($0.id) }
         for id in ids { lastPersistedByID.removeValue(forKey: id) }
-        if let current = reader?.currentRecordID, ids.contains(current) {
-            reader?.clearCurrentRecordAssociation()
+        pruneAttached()
+        for entry in attached {
+            if let current = entry.reader?.currentRecordID, ids.contains(current) {
+                entry.reader?.clearCurrentRecordAssociation()
+            }
         }
         saveNow()
         onChange?()
@@ -302,7 +376,10 @@ final class ReadingHistory: NSObject {
         pendingSave = nil
         records.removeAll()
         lastPersistedByID.removeAll()
-        reader?.clearCurrentRecordAssociation()
+        pruneAttached()
+        for entry in attached {
+            entry.reader?.clearCurrentRecordAssociation()
+        }
         saveNow()
         onChange?()
     }
@@ -332,13 +409,18 @@ final class ReadingHistory: NSObject {
 
     func registerOpened(url: URL, fingerprint: String, pageCount: Int,
                         relinking recordID: UUID?, reader: Reader) -> (recordID: UUID, outcome: ResumeOutcome, previousFingerprint: String?) {
-        observeScroll()
+        attach(to: reader)
         suppressTracking = true
         defer { suppressTracking = false }
 
         let matched = matchRecord(for: url, fingerprint: fingerprint, relinking: recordID)
-        earlierVisit = matched.map {
-            EarlierVisit(fingerprint: fingerprint, page: $0.record.location.pageIndex + 1, at: $0.record.lastOpenedAt)
+        let alreadyOpenElsewhere = attached.contains {
+            $0.reader !== reader && $0.reader?.currentFingerprint == fingerprint
+        }
+        if !alreadyOpenElsewhere {
+            earlierVisit = matched.map {
+                EarlierVisit(fingerprint: fingerprint, page: $0.record.location.pageIndex + 1, at: $0.record.lastOpenedAt)
+            }
         }
         let bookmark = bookmarkResolver.createBookmark(for: url)
         let outcome: ResumeOutcome

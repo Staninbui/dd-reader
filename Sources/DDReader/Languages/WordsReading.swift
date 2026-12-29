@@ -1215,5 +1215,50 @@ extension LanguageTable {
         繁 \n\n可以隨時在「DD Reader › 連網功能」裡關掉。
         en \n\nYou can turn this off at any time in DD Reader › Online Features.
         ja \n\nいつでも「DD Reader › オンライン機能」でオフにできます。
+
+        并排
+        繁 並排
+        en Split
+        ja 分割
+
+        左右并排阅读
+        繁 左右並排閱讀
+        en Side-by-Side Split Reading
+        ja 左右分割で読む
+
+        左右并排阅读 ⌘\
+        繁 左右並排閱讀 ⌘\
+        en Side-by-Side Split Reading ⌘\
+        ja 左右分割で読む ⌘\
+
+        切换到另一边
+        繁 切換到另一邊
+        en Switch Active Pane
+        ja 反対側のペインに切り替え
+
+        关闭这一边
+        繁 關閉這一邊
+        en Close This Pane
+        ja このペインを閉じる
+
+        在另一边打开
+        繁 在另一邊打開
+        en Open in Other Pane
+        ja 反対側で開く
+
+        未打开文档
+        繁 未開啟文件
+        en No Document Open
+        ja 書類が開かれていません
+
+        窗口太窄，放不下左右两栏，请先加宽窗口或收起侧栏
+        繁 視窗太窄，放不下左右兩欄，請先加寬視窗或收起側邊欄
+        en The window is too narrow for split view. Widen the window or hide a sidebar first.
+        ja ウィンドウが狭すぎて左右2画面を並べられません。ウィンドウを広げるかサイドバーを閉じてください。
+
+        窗口太窄，放不下侧栏和左右两栏，请先加宽窗口或关闭一边
+        繁 視窗太窄，放不下側邊欄與左右兩欄，請先加寬視窗或關閉一邊
+        en The window is too narrow for both the sidebar and split view. Widen the window or close one pane.
+        ja ウィンドウが狭すぎてサイドバーと左右2画面を同時に表示できません。ウィンドウを広げるか片方を閉じてください。
         """#
 }

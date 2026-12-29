@@ -1,12 +1,13 @@
 import PDFKit
 
-final class OutlineSidebar: NSView, NSOutlineViewDataSource, NSOutlineViewDelegate {
+final class OutlineSidebar: NSView, NSOutlineViewDataSource, NSOutlineViewDelegate, NSMenuDelegate {
     let tree = NSOutlineView()
     private let scroll = NSScrollView()
     private let title = NSTextField(labelWithString: tr("目录"))
     private let empty = NSTextField(labelWithString: tr("此 PDF 没有目录"))
     private let emptyIcon = NSImageView(image: Theme.symbol("list.bullet.indent", tr("无目录"), size: 22, weight: .regular))
-    private let reader: Reader
+    private(set) var reader: Reader
+    var onOpenInOtherPane: ((PDFDestination) -> Void)?
     private weak var document: PDFDocument?
     private var root: PDFOutline?
     private var chapters: [(item: PDFOutline, entry: OutlineChapterEntry)] = []
@@ -35,6 +36,9 @@ final class OutlineSidebar: NSView, NSOutlineViewDataSource, NSOutlineViewDelega
         tree.target = self
         tree.action = #selector(choose)
         tree.backgroundColor = .clear
+        let contextMenu = NSMenu()
+        contextMenu.delegate = self
+        tree.menu = contextMenu
         tree.setAccessibilityLabel(tr("PDF 目录"))
         scroll.drawsBackground = false
         scroll.hasVerticalScroller = true
@@ -74,6 +78,20 @@ final class OutlineSidebar: NSView, NSOutlineViewDataSource, NSOutlineViewDelega
                 y: dest.point.y
             )
             chapters.append((item, entry))
+        }
+    }
+
+    func bind(to newReader: Reader) {
+        guard newReader !== reader else {
+            update()
+            return
+        }
+        reader = newReader
+        if !isHidden {
+            reload(newReader.view.document)
+            update()
+        } else {
+            document = nil
         }
     }
 
@@ -139,5 +157,21 @@ final class OutlineSidebar: NSView, NSOutlineViewDataSource, NSOutlineViewDelega
             label.centerYAnchor.constraint(equalTo: cell.centerYAnchor)
         ])
         return cell
+    }
+
+    func menuNeedsUpdate(_ menu: NSMenu) {
+        menu.removeAllItems()
+        let row = tree.clickedRow >= 0 ? tree.clickedRow : tree.selectedRow
+        guard row >= 0, let item = tree.item(atRow: row) as? PDFOutline,
+              let destination = item.destination else { return }
+        let menuItem = NSMenuItem(title: tr("在另一边打开"), action: #selector(openRowInOtherPane(_:)), keyEquivalent: "")
+        menuItem.target = self
+        menuItem.representedObject = destination
+        menu.addItem(menuItem)
+    }
+
+    @objc private func openRowInOtherPane(_ sender: NSMenuItem) {
+        guard let destination = sender.representedObject as? PDFDestination else { return }
+        onOpenInOtherPane?(destination)
     }
 }

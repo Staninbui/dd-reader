@@ -30,4 +30,17 @@ struct HelpTests {
         for word in ["双击", "拖选", "高亮", "Obsidian", "Anki"] { #expect(text.contains(word)) }
         #expect(HelpCenter.shortcutText.contains("⇧⌘H"))
     }
+
+    @Test func sideBySideShortcutsAreListedWithoutCollisions() {
+        let text = HelpCenter.shortcutText
+        #expect(text.contains("⌘\\"))
+        #expect(text.contains("⌥⌘\\"))
+        #expect(HelpCenter.shortcuts.contains { $0.0 == "左右并排阅读" && $0.1 == "⌘\\" })
+        #expect(HelpCenter.shortcuts.contains { $0.0 == "切换到另一边" && $0.1 == "⌥⌘\\" })
+
+        let tokens = HelpCenter.shortcuts
+            .flatMap { $0.1.components(separatedBy: " / ") }
+            .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+        #expect(Set(tokens).count == tokens.count, "duplicate shortcut tokens found in HelpCenter.shortcuts: \(tokens)")
+    }
 }

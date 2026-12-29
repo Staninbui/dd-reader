@@ -4,7 +4,8 @@ import PDFKit
 /// Connects the assistant to the open book, the notes and the exports DD Reader already has.
 @MainActor
 final class AssistantBridge: AssistantHosting {
-    private let reader: Reader
+    private let activeReader: @MainActor () -> Reader
+    private var reader: Reader { activeReader() }
     private let notes: NoteStore
     private let history: ReadingHistory
     private let vocabulary: VocabularyStore
@@ -33,10 +34,18 @@ final class AssistantBridge: AssistantHosting {
     private var written: [UUID: WrittenFile] = [:]
     private var deleted: [UUID: [(note: ReadingNote, index: Int)]] = [:]
 
-    init(reader: Reader, notes: NoteStore, history: ReadingHistory, vocabulary: VocabularyStore,
+    convenience init(reader: Reader, notes: NoteStore, history: ReadingHistory, vocabulary: VocabularyStore,
+                     obsidian: ObsidianExportController, anki: AnkiExportController, annotatedPDF: AnnotatedPDFExportController,
+                     obsidianSettings: ObsidianExportSettingsStore = .shared, ankiSettings: AnkiExportSettingsStore = .shared) {
+        self.init(reader: { reader }, notes: notes, history: history, vocabulary: vocabulary,
+                  obsidian: obsidian, anki: anki, annotatedPDF: annotatedPDF,
+                  obsidianSettings: obsidianSettings, ankiSettings: ankiSettings)
+    }
+
+    init(reader: @escaping @MainActor () -> Reader, notes: NoteStore, history: ReadingHistory, vocabulary: VocabularyStore,
          obsidian: ObsidianExportController, anki: AnkiExportController, annotatedPDF: AnnotatedPDFExportController,
          obsidianSettings: ObsidianExportSettingsStore = .shared, ankiSettings: AnkiExportSettingsStore = .shared) {
-        self.reader = reader
+        self.activeReader = reader
         self.notes = notes
         self.history = history
         self.vocabulary = vocabulary
@@ -228,7 +237,9 @@ final class AssistantBridge: AssistantHosting {
         let highlight = notes.addHighlight(
             documentFingerprint: fingerprint, displayName: reader.currentDisplayName, pageCount: document.pageCount,
             lastPath: reader.currentURL?.standardizedFileURL.path ?? "", source: source, colorName: color.rawValue)
-        HighlightRenderer.apply(highlight, to: document)
+        if !reader.hasSyncedHighlight(highlight.id) {
+            HighlightRenderer.apply(highlight, to: document)
+        }
         return highlight.id
     }
 

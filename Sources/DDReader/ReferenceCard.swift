@@ -9,6 +9,7 @@ final class ReferenceCard: FloatingSurface {
     var onPin: ((ReferenceCard) -> Void)?
     var onClose: ((ReferenceCard) -> Void)?
     var onVisit: ((ReferenceCard) -> Void)?
+    var onOpenInOtherPane: ((ReferenceCard) -> Void)?
     /// Dragged by its header to this origin.
     var onMove: ((ReferenceCard, CGPoint) -> Void)?
     /// Pressed or dropped anywhere on it: it comes to the front, with its buttons.
@@ -17,6 +18,7 @@ final class ReferenceCard: FloatingSurface {
     private let title = NSTextField(labelWithString: "")
     private let place = NSTextField(labelWithString: "")
     let visitButton = IconButton(symbol: "arrow.turn.down.right", label: tr("翻到那里"))
+    let openOtherButton = IconButton(symbol: "square.split.2x1", label: tr("在另一边打开"))
     let pinButton = IconButton(symbol: "pin", label: tr("钉住预览 ⌥⌘R"))
     let closeButton = IconButton(symbol: "xmark", label: tr("关闭预览"))
     let well = NSScrollView()
@@ -38,7 +40,8 @@ final class ReferenceCard: FloatingSurface {
         place.font = .systemFont(ofSize: 11)
         place.textColor = Theme.textSecondary
         place.lineBreakMode = .byTruncatingTail
-        for (button, action) in [(visitButton, #selector(visit)), (pinButton, #selector(pin)), (closeButton, #selector(close))] {
+        for (button, action) in [(visitButton, #selector(visit)), (openOtherButton, #selector(openInOtherPane)),
+                                 (pinButton, #selector(pin)), (closeButton, #selector(close))] {
             button.target = self
             button.action = action
             addSubview(button)
@@ -82,7 +85,7 @@ final class ReferenceCard: FloatingSurface {
         let header = ReferencePlacement.header, inset = ReferencePlacement.inset
         let middle = bounds.maxY - header / 2
         var right = bounds.maxX - 6
-        for button in [closeButton, pinButton, visitButton] {
+        for button in [closeButton, pinButton, openOtherButton, visitButton] {
             button.frame = CGRect(x: right - 22, y: middle - 11, width: 22, height: 22)
             right -= 24
         }
@@ -122,8 +125,17 @@ final class ReferenceCard: FloatingSurface {
     }
 
     @objc private func visit() { onVisit?(self) }
+    @objc private func openInOtherPane() { onOpenInOtherPane?(self) }
     @objc private func close() { onClose?(self) }
     @objc private func pin() { isPinned ? onClose?(self) : onPin?(self) }
+
+    override func menu(for event: NSEvent) -> NSMenu? {
+        let menu = NSMenu()
+        let item = NSMenuItem(title: tr("在另一边打开"), action: #selector(openInOtherPane), keyEquivalent: "")
+        item.target = self
+        menu.addItem(item)
+        return menu
+    }
 
     // MARK: Dragging
 

@@ -17,6 +17,7 @@ final class LibraryView: NSView, NSCollectionViewDataSource, NSCollectionViewDel
     enum Mode: String { case grid, list }
 
     var onOpen: ((LibraryItem) -> Void)?
+    var onOpenInOtherPane: ((LibraryItem) -> Void)?
     var onOpenURL: ((URL) -> Void)?
     var onAdd: (([URL]) -> Void)?
     var onChooseFiles: (() -> Void)?
@@ -604,6 +605,9 @@ final class LibraryView: NSView, NSCollectionViewDataSource, NSCollectionViewDel
         let menu = NSMenu()
         if ids.count == 1 {
             menu.addItem(LibraryMenuItem(tr("打开")) { [weak self] in self?.onOpen?(item) })
+            if onOpenInOtherPane != nil {
+                menu.addItem(LibraryMenuItem(tr("在另一边打开")) { [weak self] in self?.onOpenInOtherPane?(item) })
+            }
             menu.addItem(LibraryMenuItem(tr("编辑标题和作者…")) { [weak self] in self?.editDetails(of: item) })
         } else {
             menu.addItem(withTitle: tr("已选 \(ids.count) 个"), action: nil, keyEquivalent: "").isEnabled = false

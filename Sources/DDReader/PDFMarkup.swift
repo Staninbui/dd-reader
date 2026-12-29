@@ -280,18 +280,24 @@ extension Reader {
 @MainActor
 final class AnnotatedPDFExportController: NSObject {
     private let window: NSWindow
-    private let reader: Reader
+    private let activeReader: @MainActor () -> Reader
+    private var reader: Reader { activeReader() }
 
-    init(window: NSWindow, reader: Reader) {
+    convenience init(window: NSWindow, reader: Reader) {
+        self.init(window: window, reader: { reader })
+    }
+
+    init(window: NSWindow, reader: @escaping @MainActor () -> Reader) {
         self.window = window
-        self.reader = reader
+        self.activeReader = reader
     }
 
     /// `then` runs after the copy was written.
     func export(then: (@MainActor @Sendable () -> Void)? = nil) {
-        guard let url = reader.currentURL, reader.view.document != nil else { return }
-        reader.finishPageItemEditing()
-        guard !reader.annotatedExportPlan().marks.isEmpty else {
+        let targetReader = reader
+        guard let url = targetReader.currentURL, targetReader.view.document != nil else { return }
+        targetReader.finishPageItemEditing()
+        guard !targetReader.annotatedExportPlan().marks.isEmpty else {
             let alert = NSAlert()
             alert.messageText = tr("这本书还没有标记或笔记")
             alert.informativeText = tr("先高亮、划线、记一笔或加个便签，再导出带批注的 PDF。")
@@ -304,19 +310,19 @@ final class AnnotatedPDFExportController: NSObject {
         panel.directoryURL = url.deletingLastPathComponent()
         panel.nameFieldStringValue = AnnotatedPDFExport.suggestedFileName(for: url)
         panel.prompt = tr("导出")
-        panel.message = reader.protection == nil
+        panel.message = targetReader.protection == nil
             ? tr("另存一份带高亮、划线、笔记、便签和文本框的 PDF，预览、Acrobat 等都能看到。原文件不会改动。")
             : tr("另存一份带高亮、划线、笔记、便签和文本框的 PDF。打开它要输入和原文件一样的密码，原文件不会改动。")
-        panel.beginSheetModal(for: window) { [weak self] response in
-            guard let self, response == .OK, let destination = panel.url else { return }
+        panel.beginSheetModal(for: window) { [weak self, weak targetReader] response in
+            guard let self, let targetReader, response == .OK, let destination = panel.url else { return }
             // The save panel's sheet must be gone before the next sheet can show.
             DispatchQueue.main.async {
-                MainActor.assumeIsolated { self.write(to: destination, then: then) }
+                MainActor.assumeIsolated { self.write(to: destination, reader: targetReader, then: then) }
             }
         }
     }
 
-    private func write(to destination: URL, then: (@MainActor @Sendable () -> Void)?) {
+    private func write(to destination: URL, reader: Reader, then: (@MainActor @Sendable () -> Void)?) {
         do {
             let summary = try reader.exportAnnotatedCopy(to: destination)
             then?()

@@ -12,7 +12,8 @@ final class AnkiExportController: NSObject {
     }
 
     private let window: NSWindow
-    private let reader: Reader
+    private let activeReader: @MainActor () -> Reader
+    private var reader: Reader { activeReader() }
     private let vocabulary: VocabularyStore
     private let settingsStore: AnkiExportSettingsStore
     private let etymology: any EtymologyService
@@ -20,11 +21,18 @@ final class AnkiExportController: NSObject {
     private var deckField: NSTextField?
     private var running = false
 
-    init(window: NSWindow, reader: Reader, vocabulary: VocabularyStore,
+    convenience init(window: NSWindow, reader: Reader, vocabulary: VocabularyStore,
+                     settingsStore: AnkiExportSettingsStore = .shared,
+                     etymology: any EtymologyService = WiktionaryEtymology(), online: OnlineAccess = .shared) {
+        self.init(window: window, reader: { reader }, vocabulary: vocabulary,
+                  settingsStore: settingsStore, etymology: etymology, online: online)
+    }
+
+    init(window: NSWindow, reader: @escaping @MainActor () -> Reader, vocabulary: VocabularyStore,
          settingsStore: AnkiExportSettingsStore = .shared,
          etymology: any EtymologyService = WiktionaryEtymology(), online: OnlineAccess = .shared) {
         self.window = window
-        self.reader = reader
+        self.activeReader = reader
         self.vocabulary = vocabulary
         self.settingsStore = settingsStore
         self.etymology = etymology

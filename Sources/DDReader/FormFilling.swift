@@ -461,21 +461,29 @@ extension Reader {
 @MainActor
 final class FormSaveController: NSObject {
     private let window: NSWindow
-    private let reader: Reader
+    private let activeReader: @MainActor () -> Reader
 
-    init(window: NSWindow, reader: Reader) {
-        self.window = window
-        self.reader = reader
+    convenience init(window: NSWindow, reader: Reader) {
+        self.init(window: window, reader: { reader })
     }
 
-    var canSave: Bool { reader.formSession != nil }
+    init(window: NSWindow, reader: @escaping @MainActor () -> Reader) {
+        self.window = window
+        self.activeReader = reader
+    }
+
+    var canSave: Bool { activeReader().formSession != nil }
 
     /// Saves over this session's own copy, or asks where to put a new one. `then` runs once saved.
     func save(then: (@MainActor () -> Void)? = nil) {
-        guard let session = reader.formSession, let url = reader.currentURL else { return }
-        reader.finishFormEditing()
+        save(for: activeReader(), then: then)
+    }
+
+    func save(for targetReader: Reader, then: (@MainActor () -> Void)? = nil) {
+        guard let session = targetReader.formSession, let url = targetReader.currentURL else { return }
+        targetReader.finishFormEditing()
         if let copy = session.copyURL {
-            write(to: copy, then: then)
+            write(to: copy, reader: targetReader, then: then)
             return
         }
         let panel = NSSavePanel()
@@ -485,16 +493,16 @@ final class FormSaveController: NSObject {
         panel.nameFieldStringValue = FormFilling.suggestedFileName(for: url)
         panel.prompt = tr("存储")
         panel.message = tr("把填好的表单存成一份新的 PDF，空白的原文件不会改动。之后再按 ⌘S 会直接更新这一份。")
-        panel.beginSheetModal(for: window) { [weak self] response in
-            guard let self, response == .OK, let destination = panel.url else { return }
+        panel.beginSheetModal(for: window) { [weak self, weak targetReader] response in
+            guard let self, let targetReader, response == .OK, let destination = panel.url else { return }
             // The save panel's sheet must be gone before the next sheet can show.
             DispatchQueue.main.async {
-                MainActor.assumeIsolated { self.write(to: destination, then: then) }
+                MainActor.assumeIsolated { self.write(to: destination, reader: targetReader, then: then) }
             }
         }
     }
 
-    private func write(to destination: URL, then: (@MainActor () -> Void)?) {
+    private func write(to destination: URL, reader: Reader, then: (@MainActor () -> Void)?) {
         do {
             try reader.saveForm(to: destination)
             let name = destination.lastPathComponent
@@ -513,34 +521,39 @@ final class FormSaveController: NSObject {
     /// Returns false when it had to ask.
     @discardableResult
     func beforeLosingForm(_ proceed: @escaping @MainActor () -> Void) -> Bool {
-        guard reader.hasUnsavedForm() else {
+        beforeLosingForm(in: activeReader(), proceed)
+    }
+
+    @discardableResult
+    func beforeLosingForm(in targetReader: Reader, _ proceed: @escaping @MainActor () -> Void) -> Bool {
+        guard targetReader.hasUnsavedForm() else {
             proceed()
             return true
         }
         // Another sheet, such as the open panel, may still be closing.
         DispatchQueue.main.async {
-            MainActor.assumeIsolated { self.ask(proceed) }
+            MainActor.assumeIsolated { self.ask(for: targetReader, proceed) }
         }
         return false
     }
 
-    private func ask(_ proceed: @escaping @MainActor () -> Void) {
+    private func ask(for targetReader: Reader, _ proceed: @escaping @MainActor () -> Void) {
         let alert = NSAlert()
         alert.messageText = tr("要存储填好的表单吗？")
-        alert.informativeText = tr("「\(reader.currentDisplayName)」里填写的内容还没有存储，不存就会丢掉。")
+        alert.informativeText = tr("「\(targetReader.currentDisplayName)」里填写的内容还没有存储，不存就会丢掉。")
         alert.addButton(withTitle: tr("存储…"))
         alert.addButton(withTitle: tr("取消"))
         alert.addButton(withTitle: tr("不存储"))
-        alert.beginSheetModal(for: window) { [weak self] response in
+        alert.beginSheetModal(for: window) { [weak self, weak targetReader] response in
             let saves = response == .alertFirstButtonReturn, discards = response == .alertThirdButtonReturn
-            guard saves || discards else { return }
+            guard saves || discards, let targetReader else { return }
             DispatchQueue.main.async {
                 MainActor.assumeIsolated {
                     guard let self else { return }
                     if saves {
-                        self.save(then: proceed)
+                        self.save(for: targetReader, then: proceed)
                     } else {
-                        self.reader.forgetFormChanges()
+                        targetReader.forgetFormChanges()
                         proceed()
                     }
                 }

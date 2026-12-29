@@ -1,13 +1,26 @@
 import PDFKit
 
 final class ReadingWindow: NSWindow {
+    private var registeredResignObserver = false
+
     weak var reader: Reader? {
         didSet {
-            NotificationCenter.default.addObserver(self, selector: #selector(suspendLookup),
-                name: NSApplication.didResignActiveNotification, object: nil)
+            if !registeredResignObserver {
+                registeredResignObserver = true
+                NotificationCenter.default.addObserver(self, selector: #selector(suspendLookup),
+                    name: NSApplication.didResignActiveNotification, object: nil)
+            }
             // Hover lookup needs pointer moves without a pressed button.
             acceptsMouseMovedEvents = true
         }
+    }
+
+    override var undoManager: UndoManager? {
+        workspace?.activePane.undoManager ?? super.undoManager
+    }
+
+    func removeUndoActions(withTarget target: AnyObject) {
+        super.undoManager?.removeAllActions(withTarget: target)
     }
 
     /// Double-click, hover key and lookup-after-drag choices. Tests inject their own.
@@ -254,6 +267,14 @@ final class ReadingWindow: NSWindow {
 
     private func forward(_ down: NSEvent, followedBy event: NSEvent) {
         if let resumeNative { resumeNative(down, event); return }
+        guard NSApp.isRunning && isVisible else {
+            super.sendEvent(down)
+            super.sendEvent(event)
+            if case .native = lookup, event.type == .leftMouseUp {
+                finishNativeDrag()
+            }
+            return
+        }
         // PDFKit may run its own tracking loop inside mouseDown.
         NSApp.postEvent(event, atStart: true)
         super.sendEvent(down)
@@ -303,7 +324,15 @@ final class ReadingWindow: NSWindow {
         scheduled = nil
     }
 
-    private var workspace: ReadingWorkspace? { reader?.view.superview as? ReadingWorkspace }
+    private var workspace: ReadingWorkspace? {
+        if let ws = contentView as? ReadingWorkspace { return ws }
+        var node: NSView? = reader?.view.superview
+        while let current = node {
+            if let ws = current as? ReadingWorkspace { return ws }
+            node = current.superview
+        }
+        return nil
+    }
 
     @objc func querySelection() {
         guard let reader else { return }
@@ -485,7 +514,28 @@ final class ReadingWindow: NSWindow {
             workspace?.references.pointerMoved(to: event.locationInWindow, over: contentView?.hitTest(event.locationInWindow),
                                                flags: event.modifierFlags)
         }
-        if event.type == .leftMouseDown { workspace?.references.pressed(at: event.locationInWindow) }
+        if event.type == .leftMouseDown || event.type == .rightMouseDown || event.type == .otherMouseDown {
+            let hit = contentView?.hitTest(event.locationInWindow)
+            let insideActiveForm = reader?.formEditor.map { hit?.isDescendant(of: $0.container) == true } ?? false
+            if !insideActiveForm, let ws = workspace, ws.isSplit,
+               let hitPane = ws.pane(containing: hit), hitPane !== ws.activePane {
+                let hittingClose = hitPane.headerBar.map { hit?.isDescendant(of: $0.closeButton) == true } ?? false
+                if !hittingClose {
+                    if lookup.active { cancelLookup() }
+                    finish()
+                    cancelHover()
+                    ws.activePane.reader.finishFormEditing()
+                    ws.activePane.reader.finishPageItemEditing()
+                    ws.notesSidebar.flushPendingEdits()
+                    ws.setActiveSide(hitPane.side)
+                }
+            }
+        }
+        if event.type == .leftMouseDown {
+            if let ws = workspace {
+                for pane in ws.panes { pane.references.pressed(at: event.locationInWindow) }
+            }
+        }
         guard let reader, [.leftMouseDown, .leftMouseDragged, .leftMouseUp].contains(event.type) else {
             super.sendEvent(event)
             return

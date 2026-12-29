@@ -146,6 +146,8 @@ final class CompanionBubble: NSObject, NSTextFieldDelegate {
     var anchor: () -> CGPoint? = { nil }
     /// What the balloon should not cover, on the screen.
     var avoiding: () -> [CGRect] = { [] }
+    /// Optional horizontal/vertical bounds restricting placement (e.g. active split pane).
+    var clampScreen: (() -> CGRect)?
     /// The balloon came up, changed or went away.
     var onPlaced: (() -> Void)?
     var onSubmit: ((String) -> Void)?
@@ -510,7 +512,15 @@ final class CompanionBubble: NSObject, NSTextFieldDelegate {
     }
 
     private func place(size: CGSize, parent: NSWindow, afresh: Bool = false) {
-        let screen = (parent.screen ?? NSScreen.main)?.visibleFrame ?? .infinite
+        var screen = (parent.screen ?? NSScreen.main)?.visibleFrame ?? .infinite
+        if let clamp = clampScreen?(), !clamp.isNull, !clamp.isEmpty {
+            if screen == .infinite {
+                screen = clamp
+            } else {
+                let intersected = screen.intersection(clamp)
+                screen = (!intersected.isNull && !intersected.isEmpty) ? intersected : clamp
+            }
+        }
         let tip = anchor() ?? CGPoint(x: parent.frame.minX, y: parent.frame.maxY)
         let place = Self.placed(size, tip: tip, screen: screen, avoiding: avoiding(),
                                 keeping: afresh || panel.parent == nil ? nil : balloon.tail)
@@ -566,7 +576,17 @@ final class CompanionBubble: NSObject, NSTextFieldDelegate {
         }
         if let best { return (best.frame, best.tail) }
         let tail = sides.first ?? .left
-        return (frame(tail), tail)
+        var fallback = frame(tail)
+        if sides.isEmpty, screen != .infinite, !screen.isNull, !screen.isEmpty {
+            if fallback.width <= screen.width {
+                fallback.origin.x = min(max(screen.minX, fallback.origin.x), screen.maxX - fallback.width)
+            } else if abs(tip.x - screen.maxX) <= abs(tip.x - screen.minX) {
+                fallback.origin.x = screen.maxX - fallback.width
+            } else {
+                fallback.origin.x = screen.minX
+            }
+        }
+        return (fallback, tail)
     }
 
     // MARK: Typing and timing

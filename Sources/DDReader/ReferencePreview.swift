@@ -23,7 +23,8 @@ final class ReferenceHoverChoice {
 @MainActor
 final class ReferencePreview: NSObject {
     private unowned let workspace: ReadingWorkspace
-    private var reader: Reader { workspace.reader }
+    private weak var boundReader: Reader?
+    private var reader: Reader { boundReader ?? workspace.reader }
     let finder: ReferenceFinder
     var choice = ReferenceHoverChoice.shared
 
@@ -50,12 +51,39 @@ final class ReferencePreview: NSObject {
         DispatchQueue.main.asyncAfter(deadline: .now() + .milliseconds(delay), execute: work)
     }
 
-    init(workspace: ReadingWorkspace) {
+    init(workspace: ReadingWorkspace, reader: Reader? = nil) {
         self.workspace = workspace
-        finder = ReferenceFinder(workspace.reader)
+        let initialReader = reader ?? workspace.reader
+        self.boundReader = initialReader
+        finder = ReferenceFinder(initialReader)
         super.init()
         NotificationCenter.default.addObserver(self, selector: #selector(documentChanged),
-                                               name: .PDFViewDocumentChanged, object: workspace.reader.view)
+                                               name: .PDFViewDocumentChanged, object: initialReader.view)
+    }
+
+    deinit {
+        NotificationCenter.default.removeObserver(self)
+    }
+
+    func contains(_ view: NSView?) -> Bool {
+        guard let view else { return false }
+        if let current, view.isDescendant(of: current) { return true }
+        return pinned.contains { view.isDescendant(of: $0) }
+    }
+
+    func tearDown() {
+        NotificationCenter.default.removeObserver(self)
+        opening?.cancel()
+        opening = nil
+        waiting?.cancel()
+        waiting = nil
+        resting = nil
+        stepped = nil
+        closeCurrent(quietly: true)
+        for card in pinned { card.removeFromSuperview() }
+        pinned.removeAll()
+        finder.reset()
+        workspace.onFloating?()
     }
 
     // MARK: Pointer
@@ -161,7 +189,7 @@ final class ReferencePreview: NSObject {
         guard reader.view.document != nil else { return }
         let area = reader.view.bounds.insetBy(dx: 4, dy: 4)
         let targets = finder.visibleTargets(in: CGRect(x: area.minX, y: area.minY, width: area.width,
-                                                       height: area.height - workspace.referenceInset))
+                                                       height: area.height - workspace.referenceInset(for: reader)))
         guard !targets.isEmpty else {
             reader.view.showNotice(tr("这一屏没有可以预览的引用"))
             return
@@ -223,8 +251,8 @@ final class ReferencePreview: NSObject {
               let link = frame(of: target.link), let window = workspace.window else { return false }
         let own = current?.frame
         let canvas = reader.view.frame
-        let area = CGRect(x: canvas.minX, y: canvas.minY, width: canvas.width, height: canvas.height - workspace.referenceInset)
-        let taken = workspace.floating.map { workspace.convert($0, from: nil) }.filter { $0 != own }
+        let area = CGRect(x: canvas.minX, y: canvas.minY, width: canvas.width, height: canvas.height - workspace.referenceInset(for: reader))
+        let taken = workspace.floating(for: reader).map { workspace.convert($0, from: nil) }.filter { $0 != own }
             + (workspace.obstacles?() ?? []).map { workspace.convert($0, from: reader.view) }
         let choice = ReferencePlacement.place(content: reading.size, pageScale: reader.view.scaleFactor, shrinks: reading.shrinks,
                                               link: link, line: link.height, in: area, avoiding: taken)
@@ -239,6 +267,7 @@ final class ReferencePreview: NSObject {
         card.onPin = { [weak self] in self?.pin($0) }
         card.onClose = { [weak self] in self?.remove($0) }
         card.onVisit = { [weak self] in self?.visit($0) }
+        card.onOpenInOtherPane = { [weak self] in self?.openInOtherPane($0) }
         card.onMove = { [weak self] card, origin in self?.move(card, to: origin) }
         card.onRaise = { [weak self] in self?.raise($0) }
         workspace.addReference(card)
@@ -310,6 +339,11 @@ final class ReferencePreview: NSObject {
         card.frame = ReferencePlacement.kept(CGRect(origin: origin, size: card.frame.size), in: reader.view.frame)
         card.settle()
         workspace.onFloating?()
+    }
+
+    private func openInOtherPane(_ card: ReferenceCard) {
+        if card === current { closeCurrent() }
+        workspace.openInOtherPane(from: card, from: reader)
     }
 
     /// Turns to what the card shows. ⌘[ leads back, as after a click on the link.

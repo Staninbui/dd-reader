@@ -424,15 +424,23 @@ final class NoteStore {
     var onChange: (() -> Void)?
     var onNoteDeleted: ((ReadingNote) -> Void)?
     var onNoteRestored: ((ReadingNote) -> Void)?
-    private var observers: [@MainActor () -> Void] = []
+    private var observers: [(id: UUID, handler: @MainActor () -> Void)] = []
 
-    func addObserver(_ observer: @escaping @MainActor () -> Void) {
-        observers.append(observer)
+    @discardableResult
+    func addObserver(_ observer: @escaping @MainActor () -> Void) -> UUID {
+        let token = UUID()
+        observers.append((token, observer))
+        return token
+    }
+
+    func removeObserver(_ token: UUID) {
+        observers.removeAll { $0.id == token }
     }
 
     private func notifyChange() {
         onChange?()
-        for obs in observers { obs() }
+        let snapshot = observers
+        for obs in snapshot { obs.handler() }
     }
 
     private var pendingDraftSave: DispatchWorkItem?
@@ -1135,8 +1143,9 @@ extension NoteStore {
     }
 
     /// Puts `item` in place of the item with its id, or inserts it at `index` (the end when nil).
+    @discardableResult
     func upsertPageItem(_ item: PageItem, at index: Int? = nil,
-                        displayName: String? = nil, pageCount: Int? = nil, lastPath: String? = nil) {
+                        displayName: String? = nil, pageCount: Int? = nil, lastPath: String? = nil) -> PageItem {
         if let existing = pageItems.firstIndex(where: { $0.id == item.id }) {
             pageItems[existing] = item
         } else if let index, index >= 0, index <= pageItems.count {
@@ -1150,6 +1159,7 @@ extension NoteStore {
         }
         saveNow()
         notifyChange()
+        return item
     }
 
     @discardableResult

@@ -18,6 +18,7 @@ final class MainToolbar: NSObject, NSToolbarDelegate {
         let open: Selector
         let mode: Selector
         let window: AnyObject
+        let split: Selector
         let find: Selector
         let notes: Selector
         let assistant: Selector
@@ -31,6 +32,7 @@ final class MainToolbar: NSObject, NSToolbarDelegate {
         static let open = NSToolbarItem.Identifier("open")
         static let title = NSToolbarItem.Identifier("title")
         static let mode = NSToolbarItem.Identifier("mode")
+        static let split = NSToolbarItem.Identifier("split")
         static let find = NSToolbarItem.Identifier("find")
         static let notes = NSToolbarItem.Identifier("notes")
         static let assistant = NSToolbarItem.Identifier("assistant")
@@ -55,7 +57,7 @@ final class MainToolbar: NSObject, NSToolbarDelegate {
 
     /// Every SF Symbol the toolbar shows, so a test can check that each one exists.
     static let symbolNames: [String] = ["books.vertical", "sidebar.left", "chevron.left", "chevron.right",
-                                        "clock.arrow.circlepath", "doc.badge.plus",
+                                        "clock.arrow.circlepath", "doc.badge.plus", "square.split.2x1",
                                         "magnifyingglass", "note.text", "text.bubble"] + modeSegments.map(\.symbol)
 
     /// Larger than AppKit's default toolbar glyph, close to Preview's unified toolbar.
@@ -75,9 +77,9 @@ final class MainToolbar: NSObject, NSToolbarDelegate {
         case .japanese: 80
         }
         return switch mode {
-        case .iconOnly: 690
-        case .labelOnly: 745 + words
-        default: 803 + words
+        case .iconOnly: 734
+        case .labelOnly: 795 + words
+        default: 855 + words
         }
     }
 
@@ -89,6 +91,7 @@ final class MainToolbar: NSObject, NSToolbarDelegate {
     private(set) var modeGroup: NSToolbarItemGroup?
     private let titleLabel = NSTextField(labelWithString: "DD Reader")
     private lazy var titleWidth = titleLabel.widthAnchor.constraint(equalToConstant: 80)
+    let splitButton = NSButton()
     let notesButton = NSButton()
     let assistantButton = NSButton()
     private let actions: Actions
@@ -104,6 +107,18 @@ final class MainToolbar: NSObject, NSToolbarDelegate {
         titleLabel.alignment = .center
         titleLabel.lineBreakMode = .byTruncatingMiddle
         titleLabel.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+
+        splitButton.bezelStyle = .toolbar
+        splitButton.controlSize = .large
+        splitButton.setButtonType(.pushOnPushOff)
+        splitButton.image = Self.symbol("square.split.2x1", tr("并排"))
+        splitButton.imagePosition = .imageOnly
+        splitButton.title = ""
+        splitButton.toolTip = tr("左右并排阅读 ⌘\\")
+        splitButton.setAccessibilityLabel(tr("并排"))
+        splitButton.target = actions.target
+        splitButton.action = actions.split
+        splitButton.isEnabled = false
 
         notesButton.bezelStyle = .toolbar
         notesButton.controlSize = .large
@@ -136,11 +151,11 @@ final class MainToolbar: NSObject, NSToolbarDelegate {
 
     func toolbarDefaultItemIdentifiers(_ toolbar: NSToolbar) -> [NSToolbarItem.Identifier] {
         [ID.library, ID.outline, ID.history, ID.recent, ID.open, .flexibleSpace, ID.title, ID.mode,
-         .flexibleSpace, ID.find, ID.notes, ID.assistant]
+         .flexibleSpace, ID.split, ID.find, ID.notes, ID.assistant]
     }
 
     func toolbarAllowedItemIdentifiers(_ toolbar: NSToolbar) -> [NSToolbarItem.Identifier] {
-        [ID.library, ID.outline, ID.history, ID.recent, ID.open, ID.title, ID.mode, ID.find, ID.notes, ID.assistant,
+        [ID.library, ID.outline, ID.history, ID.recent, ID.open, ID.title, ID.mode, ID.split, ID.find, ID.notes, ID.assistant,
          .space, .flexibleSpace]
     }
 
@@ -233,6 +248,21 @@ final class MainToolbar: NSObject, NSToolbarDelegate {
             }
             item.visibilityPriority = .low
             return item
+        case ID.split:
+            let item = NSToolbarItem(itemIdentifier: identifier)
+            item.label = tr("并排")
+            item.paletteLabel = tr("左右并排阅读")
+            item.toolTip = tr("左右并排阅读 ⌘\\")
+            if flag {
+                item.view = splitButton
+            } else {
+                item.image = Self.symbol("square.split.2x1", tr("并排"))
+            }
+            item.visibilityPriority = .high
+            let menu = NSMenuItem(title: tr("左右并排阅读"), action: actions.split, keyEquivalent: "")
+            menu.target = actions.target
+            item.menuFormRepresentation = menu
+            return item
         case ID.notes:
             let item = NSToolbarItem(itemIdentifier: identifier)
             item.label = tr("笔记")
@@ -278,6 +308,18 @@ final class MainToolbar: NSObject, NSToolbarDelegate {
         toolbar.insertItem(withItemIdentifier: ID.library, at: 0)
     }
 
+    /// Adds split toggle before查找 once for users migrating from older layouts.
+    func addSplitItemOnce(defaults: UserDefaults = .standard) {
+        let key = "DDReader.toolbarHasSplit"
+        guard !defaults.bool(forKey: key) else { return }
+        defaults.set(true, forKey: key)
+        guard !toolbar.items.contains(where: { $0.itemIdentifier == ID.split }) else { return }
+        let idx = toolbar.items.firstIndex(where: { $0.itemIdentifier == ID.find })
+            ?? toolbar.items.firstIndex(where: { $0.itemIdentifier == ID.notes })
+            ?? toolbar.items.count
+        toolbar.insertItem(withItemIdentifier: ID.split, at: idx)
+    }
+
     /// The same for DD助手, which goes to the trailing end.
     func addAssistantItemOnce(defaults: UserDefaults = .standard) {
         let key = "DDReader.toolbarHasAssistant"
@@ -301,13 +343,15 @@ final class MainToolbar: NSObject, NSToolbarDelegate {
 
     var selectedModeIndex: Int { modeGroup?.selectedIndex ?? 0 }
 
-    func update(documentName: String?, canGoBack: Bool, canGoForward: Bool, inLibrary: Bool = false) {
+    func update(documentName: String?, canGoBack: Bool, canGoForward: Bool, inLibrary: Bool = false, isSplit: Bool = false) {
         documentOpen = documentName != nil
         self.canGoBack = canGoBack
         self.canGoForward = canGoForward
         outlineItem.isEnabled = documentOpen
         findItem.isEnabled = documentOpen || inLibrary
         findItem.toolTip = inLibrary ? tr("搜索书库 ⌘F") : tr("文内查找 ⌘F")
+        splitButton.isEnabled = (documentOpen || isSplit) && !inLibrary
+        splitButton.state = isSplit ? .on : .off
         notesButton.isEnabled = !inLibrary
         modeGroup?.isEnabled = documentOpen
         applyHistoryState()

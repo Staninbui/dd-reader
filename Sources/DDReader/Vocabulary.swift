@@ -370,6 +370,16 @@ final class VocabularyStore {
         return found.sorted { $0.key != $1.key ? $0.key < $1.key : $0.target < $1.target }
     }
 
+    func glossary(for book: String) -> [GlossaryTerm] {
+        terms(in: [book])
+    }
+
+    @discardableResult
+    func setGlossary(term: String, translation: String, target: String = "zh-Hans",
+                     for book: String, bookTitle: String) -> GlossaryTerm? {
+        fixTerm(term, as: translation, target: target, book: book, title: bookTitle)
+    }
+
     /// Fixes how a term of a book is translated, in place of what was fixed for it before.
     @discardableResult
     func fixTerm(_ term: String, as translation: String, target: String, book: String, title: String,

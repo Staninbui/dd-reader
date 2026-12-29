@@ -388,7 +388,7 @@ extension Reader {
     func pageItemEditorDidFinish(_ editor: PageItemEditor) {
         guard pageItemEditor === editor else { return }
         pageItemEditor = nil
-        commitPageItemText(id: editor.itemID, text: editor.text, undoManager: view.window?.undoManager)
+        commitPageItemText(id: editor.itemID, text: editor.text, undoManager: view.undoManager)
     }
 
     /// New item with text: saved. New item left empty: dropped. Existing item emptied: deleted.
@@ -686,12 +686,12 @@ extension ReadingView {
 
     @objc func recolorPageItemFromMenu(_ sender: NSMenuItem) {
         guard let target = sender.representedObject as? PageItemMenuTarget, let color = target.color else { return }
-        reader?.recolorPageItem(id: target.id, to: color, undoManager: window?.undoManager)
+        reader?.recolorPageItem(id: target.id, to: color, undoManager: undoManager)
     }
 
     @objc func deletePageItemFromMenu(_ sender: NSMenuItem) {
         guard let target = sender.representedObject as? PageItemMenuTarget else { return }
-        reader?.deletePageItem(id: target.id, undoManager: window?.undoManager)
+        reader?.deletePageItem(id: target.id, undoManager: undoManager)
     }
 
     @objc func addPageItemFromMenu(_ sender: NSMenuItem) {

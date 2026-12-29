@@ -273,6 +273,13 @@ final class Live2DPanelController: NSWindowController, NSWindowDelegate {
     private lazy var standsOnPanel = pixelStage.bottomAnchor.constraint(equalTo: stage.bottomAnchor)
     private lazy var standsOnControls = pixelStage.bottomAnchor.constraint(equalTo: controls.topAnchor)
 
+    /// Active pane screen bounds provider in split reading mode.
+    var hostBounds: (() -> CGRect?)?
+    /// Inactive pane screen bounds provider in split reading mode.
+    var inactiveHostBounds: (() -> CGRect?)?
+    /// Temporary dock offset during side-by-side split so `live2d.dock` is never clobbered.
+    private var splitDock: CGPoint?
+
     static let defaultSize = NSSize(width: 300, height: 450)
     /// A pet is a small companion: at this height it stands at twice its drawn size.
     static let petHeight: CGFloat = 312
@@ -322,6 +329,7 @@ final class Live2DPanelController: NSWindowController, NSWindowDelegate {
         initiative.frequency = CompanionInitiative.Frequency(rawValue: defaults.string(forKey: Self.frequencyKey) ?? "") ?? .sometimes
         bubble.anchor = { [weak self] in self?.headTip() }
         bubble.avoiding = { [weak self] in self?.balloonStaysOff ?? [] }
+        bubble.clampScreen = { [weak self] in self?.horizontalSplitBand() ?? .infinite }
         bubble.onPlaced = { [weak self] in self?.clearSoon() }
         bubble.onSubmit = { [weak self] text in self?.send(text) }
         bubble.onStop = { [weak self] in self?.stopReply() }
@@ -415,10 +423,88 @@ final class Live2DPanelController: NSWindowController, NSWindowDelegate {
     /// Distance of the panel's lower-right corner from the reader's lower-right corner.
     private var dock: CGPoint {
         get {
+            if let inactive = inactiveHostBounds?(), !inactive.isEmpty {
+                return splitDock ?? CGPoint(x: 24, y: 24)
+            }
             guard let values = defaults.array(forKey: Self.dockKey) as? [Double], values.count == 2 else { return CGPoint(x: 24, y: 24) }
             return CGPoint(x: values[0], y: values[1])
         }
-        set { defaults.set([Double(newValue.x), Double(newValue.y)], forKey: Self.dockKey) }
+        set {
+            if let inactive = inactiveHostBounds?(), !inactive.isEmpty {
+                splitDock = newValue
+            } else {
+                defaults.set([Double(newValue.x), Double(newValue.y)], forKey: Self.dockKey)
+            }
+        }
+    }
+
+    private func horizontalSplitBand() -> CGRect? {
+        guard let active = hostBounds?(), !active.isEmpty,
+              let inactive = inactiveHostBounds?(), !inactive.isEmpty else { return nil }
+        let visible = (host?.screen ?? NSScreen.main)?.visibleFrame
+        let minY = visible?.minY ?? -100_000
+        let maxY = visible?.maxY ?? 100_000
+        if active.midX < inactive.midX {
+            let minX = visible?.minX ?? -100_000
+            return CGRect(x: minX, y: minY, width: max(1, inactive.minX - minX), height: maxY - minY)
+        } else {
+            let maxX = visible?.maxX ?? 100_000
+            return CGRect(x: inactive.maxX, y: minY, width: max(1, maxX - inactive.maxX), height: maxY - minY)
+        }
+    }
+
+    private func clampedOrigin(_ origin: CGPoint, width: CGFloat) -> CGPoint {
+        guard let active = hostBounds?(), !active.isEmpty,
+              let inactive = inactiveHostBounds?(), !inactive.isEmpty else { return origin }
+        if active.midX < inactive.midX {
+            let maxX = inactive.minX - width
+            if let band = horizontalSplitBand(), width <= band.width {
+                return CGPoint(x: min(max(band.minX, origin.x), maxX), y: origin.y)
+            }
+            return CGPoint(x: min(origin.x, maxX), y: origin.y)
+        } else {
+            let minX = inactive.maxX
+            if let band = horizontalSplitBand(), width <= band.width {
+                return CGPoint(x: min(max(minX, origin.x), band.maxX - width), y: origin.y)
+            }
+            return CGPoint(x: max(origin.x, minX), y: origin.y)
+        }
+    }
+
+    func retarget(reader newReader: Reader) {
+        let previousFingerprint = reader?.currentFingerprint
+        if reader !== newReader {
+            reader?.noteSaved = nil
+            reader = newReader
+        }
+        let newView = newReader.view
+        if pdfView !== newView {
+            if let oldView = pdfView {
+                for name in [Notification.Name.PDFViewDocumentChanged, .PDFViewPageChanged, .PDFViewSelectionChanged] {
+                    NotificationCenter.default.removeObserver(self, name: name, object: oldView)
+                }
+            }
+            pdfView = newView
+            for (selector, name) in [
+                (#selector(documentChanged), Notification.Name.PDFViewDocumentChanged),
+                (#selector(pageTurned), Notification.Name.PDFViewPageChanged),
+                (#selector(selectionChanged), Notification.Name.PDFViewSelectionChanged)
+            ] {
+                NotificationCenter.default.addObserver(self, selector: selector, name: name, object: newView)
+            }
+        }
+        if previousFingerprint != newReader.currentFingerprint {
+            pending?.cancel()
+            pending = nil
+            documentChanged()
+        }
+        aside = .zero
+        asideFor = 0
+        balloonAfresh = true
+        if isShown {
+            place()
+            keepClear(settling: true)
+        }
     }
 
     private var savedHeight: CGFloat {
@@ -445,8 +531,13 @@ final class Live2DPanelController: NSWindowController, NSWindowDelegate {
     /// Width DD助手 takes on the right. The character stands beside it, not on its input box.
     var hostInset: CGFloat = 0 { didSet { if hostInset != oldValue, isShown { place() } } }
 
-    private func standing(in host: CGRect) -> CGRect {
-        CGRect(x: host.minX, y: host.minY, width: max(200, host.width - hostInset), height: host.height)
+    private func standing(in hostFrame: CGRect) -> CGRect {
+        if let inactive = inactiveHostBounds?(), !inactive.isEmpty {
+            return CGRect(x: hostFrame.minX, y: hostFrame.minY, width: max(1, hostFrame.width), height: hostFrame.height)
+        }
+        let maxRight = (host?.frame.maxX ?? hostFrame.maxX) - hostInset
+        let rightEdge = min(hostFrame.maxX, maxRight)
+        return CGRect(x: hostFrame.minX, y: hostFrame.minY, width: max(200, rightEdge - hostFrame.minX), height: hostFrame.height)
     }
 
     private func place() {
@@ -455,10 +546,12 @@ final class Live2DPanelController: NSWindowController, NSWindowDelegate {
         defer { placing = false }
         arrangeStage()
         let height = max(savedHeight, controls.isHidden ? 0 : Self.controlsHeight)
-        if let host {
+        if let activeFrame = hostBounds?() ?? host?.frame {
             glideTarget = nil
-            let own = Self.frame(host: standing(in: host.frame), dock: dock, height: height)
-            fit(panel, to: own.offsetBy(dx: aside.dx, dy: aside.dy))
+            let own = Self.frame(host: standing(in: activeFrame), dock: dock, height: height)
+            let desired = own.offsetBy(dx: aside.dx, dy: aside.dy)
+            let clamped = CGRect(origin: clampedOrigin(desired.origin, width: desired.width), size: desired.size)
+            fit(panel, to: clamped)
             clearSoon(settling: true)
         } else {
             panel.setContentSize(NSSize(width: (height * 2 / 3).rounded(), height: height))
@@ -472,7 +565,8 @@ final class Live2DPanelController: NSWindowController, NSWindowDelegate {
     private func fit(_ panel: NSWindow, to frame: CGRect) {
         panel.setFrame(frame, display: true)
         panel.layoutIfNeeded()
-        let origin = Self.origin(for: panel.frame.size, asked: frame)
+        var origin = Self.origin(for: panel.frame.size, asked: frame)
+        origin = clampedOrigin(origin, width: panel.frame.width)
         if panel.frame.origin != origin { panel.setFrameOrigin(origin) }
     }
 
@@ -529,10 +623,15 @@ final class Live2DPanelController: NSWindowController, NSWindowDelegate {
         return window.convertToScreen(pixelStage.convert(pixelStage.drawnRect, to: nil))
     }
 
-    /// Her balloon keeps off DD助手 as well.
+    /// Her balloon keeps off DD助手 and the inactive split pane as well.
     private var balloonStaysOff: [CGRect] {
-        guard let host, hostInset > 0 else { return obstacles() }
-        return obstacles() + [CGRect(x: host.frame.maxX - hostInset, y: host.frame.minY, width: hostInset, height: host.frame.height)]
+        var extra: [CGRect] = []
+        if let inactive = inactiveHostBounds?(), !inactive.isEmpty {
+            extra.append(inactive)
+        } else if let host, hostInset > 0 {
+            extra.append(CGRect(x: host.frame.maxX - hostInset, y: host.frame.minY, width: hostInset, height: host.frame.height))
+        }
+        return obstacles() + extra
     }
 
     /// Looks at what is in the way once the current work is done: a sidebar that opens moves the
@@ -555,8 +654,8 @@ final class Live2DPanelController: NSWindowController, NSWindowDelegate {
     /// While the page scrolls, the card moves with every line. So she stays where she stands as
     /// long as that is free, and waits a moment before she goes back. `settling` skips both.
     func keepClear(settling: Bool = false) {
-        guard isShown, let host, let window, !dragSurface.dragging else { return }
-        let area = standing(in: host.frame)
+        guard isShown, let activeFrame = hostBounds?() ?? host?.frame, let window, !dragSurface.dragging else { return }
+        let area = standing(in: activeFrame)
         let asked = Self.frame(host: area, dock: dock, height: window.frame.height)
         let own = Self.origin(for: window.frame.size, asked: asked)
         let away = CGVector(dx: own.x - window.frame.minX, dy: own.y - window.frame.minY)
@@ -565,10 +664,14 @@ final class Live2DPanelController: NSWindowController, NSWindowDelegate {
         // The system pushes a panel down that reaches over the top of the screen, and her panel is
         // taller than she is. So the room for her ends that much lower.
         var room = area, screen = CGRect.infinite
-        if let visible = (host.screen ?? NSScreen.main)?.visibleFrame {
+        if let visible = (host?.screen ?? NSScreen.main)?.visibleFrame {
             let top = visible.maxY - max(0, window.frame.maxY - body.maxY)
             screen = CGRect(x: visible.minX, y: visible.minY, width: visible.width, height: max(1, top - visible.minY))
             room.size.height = max(1, min(area.maxY, top) - area.minY)
+        }
+        if let band = horizontalSplitBand() {
+            room = room.intersection(band)
+            screen = screen == .infinite ? band : screen.intersection(band)
         }
         let freer = blocks.count < asideFor
         comingBack?.cancel()
@@ -591,7 +694,7 @@ final class Live2DPanelController: NSWindowController, NSWindowDelegate {
         asideFor = blocks.count
         // The balloon can go back to its usual side as well, also when it had to change sides alone.
         if freer || (settling && aside == .zero) { balloonAfresh = true }
-        stand(at: CGPoint(x: own.x + aside.dx, y: own.y + aside.dy))
+        stand(at: clampedOrigin(CGPoint(x: own.x + aside.dx, y: own.y + aside.dy), width: window.frame.width))
     }
 
     /// Set until she has arrived: her balloon then forgets the side it is on.
@@ -651,7 +754,9 @@ final class Live2DPanelController: NSWindowController, NSWindowDelegate {
         asideFor = 0
         balloonAfresh = false
         window.setFrameOrigin(origin)
-        if let host { dock = Self.dock(host: standing(in: host.frame), panel: window.frame) }
+        if let activeFrame = hostBounds?() ?? host?.frame {
+            dock = Self.dock(host: standing(in: activeFrame), panel: window.frame)
+        }
     }
 
     private func resize(by delta: CGFloat) {

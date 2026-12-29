@@ -143,6 +143,7 @@ extension Reader {
         } else {
             focusColumn(on: page, at: point)
         }
+        onColumnReadingChange?()
         history?.flushCurrent()
     }
 
@@ -219,6 +220,7 @@ extension Reader {
             columns.showedUncertainNotice = true
             view.showNotice(tr("无法确认分栏，显示整页"))
         }
+        onColumnReadingChange?()
     }
 
     func stepColumn(forward: Bool) {

@@ -115,8 +115,8 @@ final class PreviewBar: NSStackView, NSTextFieldDelegate {
         // Short selections take the book's language: a lone kanji word in a Japanese book
         // is Japanese, and a short Latin word in a German book is German. A line of Chinese
         // inside a Japanese book still counts as Chinese.
-        translationRow.languageHint = { [weak reader] in reader?.selectionLanguageHint }
-        dictionary.languageHint = { [weak reader] in reader?.selectionLanguageHint }
+        translationRow.languageHint = { [weak self] in self?.reader?.selectionLanguageHint }
+        dictionary.languageHint = { [weak self] in self?.reader?.selectionLanguageHint }
         orientation = .vertical
         alignment = .leading
         spacing = 5
@@ -513,7 +513,7 @@ final class PreviewBar: NSStackView, NSTextFieldDelegate {
         if let window = window as? ReadingWindow {
             window.highlightSelection()
         } else if let reader {
-            _ = reader.highlightCurrentSelection(undoManager: window?.undoManager)
+            _ = reader.highlightCurrentSelection(undoManager: reader.view.undoManager)
         }
     }
 
@@ -692,8 +692,32 @@ final class PreviewBar: NSStackView, NSTextFieldDelegate {
                                    afterIn: after.text, at: after.place + 1)
     }
 
-    private func show(_ result: WordPreview?, _ message: String) {
-        if reader?.navigatingSearch != true && (result != nil || !message.isEmpty) {
+    private var rebinding = false
+
+    func bind(to newReader: Reader) {
+        guard newReader !== reader else { return }
+        if editingQuery || termRow.isEditing {
+            window?.makeFirstResponder(nil)
+        }
+        termRow.clear()
+        reader?.notes?.flushDrafts()
+        if !noteComposer.isHidden {
+            noteComposer.close()
+        }
+        dictionary.clear()
+        translationRow.show(nil)
+        aiRow.show(nil)
+        reader = newReader
+        dictionaryRow.bind(to: newReader)
+        translationRow.languageHint = { [weak self] in self?.reader?.selectionLanguageHint }
+        dictionary.languageHint = { [weak self] in self?.reader?.selectionLanguageHint }
+        rebinding = true
+        defer { rebinding = false }
+        show(newReader.previewResult, newReader.previewMessage)
+    }
+
+    func show(_ result: WordPreview?, _ message: String) {
+        if !rebinding && reader?.navigatingSearch != true && (result != nil || !message.isEmpty) {
             onUserPreview?()
         }
         let scope = reader?.sentence
@@ -751,7 +775,7 @@ final class PreviewBar: NSStackView, NSTextFieldDelegate {
             // Kept: double-click, long-press or drag once released, and typed queries. Not kept:
             // words passed while the button is still held, words under the pointer with the
             // hover key, and whole sentences.
-            let keep = !tracking && scope == nil && reader?.previewingHover != true
+            let keep = !rebinding && !tracking && scope == nil && reader?.previewingHover != true
             lookupContext = keep ? wordContext(for: result) : nil
             dictionary.search(queryText, context: lookupContext)
         } else {

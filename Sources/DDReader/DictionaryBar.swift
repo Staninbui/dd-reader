@@ -47,6 +47,10 @@ final class DictionaryBar: NSStackView {
     private var listedVoices: [String]?
     private var listedLanguage = ""
 
+    func bind(to newReader: Reader) {
+        reader = newReader
+    }
+
     init(reader: Reader, session: DictionarySession) {
         self.reader = reader
         self.session = session

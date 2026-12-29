@@ -21,11 +21,17 @@ struct PDFProtection: Sendable, CustomStringConvertible, CustomDebugStringConver
     var description: String { "PDFProtection" }
     var debugDescription: String { description }
 
+    /// Unlocks `document` with the held password without exposing it.
+    func unlock(_ document: PDFDocument) -> Bool {
+        guard document.isLocked else { return true }
+        return document.unlock(withPassword: password)
+    }
+
     /// Opens `url` again. Nil when it can't be read, or asks for another password.
     static func document(at url: URL, _ protection: PDFProtection?) -> PDFDocument? {
         guard let document = PDFDocument(url: url) else { return nil }
         if document.isLocked {
-            guard let protection, document.unlock(withPassword: protection.password) else { return nil }
+            guard let protection, protection.unlock(document) else { return nil }
         }
         return document
     }
@@ -73,14 +79,21 @@ final class PasswordPrompt: NSObject, NSTextFieldDelegate {
     func typed() { alert.buttons[0].isEnabled = !field.stringValue.isEmpty }
 
     /// `then` gets what was typed; cancelling leaves everything as it was.
-    static func ask(in window: NSWindow, fileName: String, again: Bool, then: @escaping @MainActor (String) -> Void) {
+    static func ask(in window: NSWindow, fileName: String, again: Bool,
+                    then: @escaping @MainActor (String) -> Void,
+                    onCancel: (@MainActor () -> Void)? = nil) {
         let prompt = PasswordPrompt(fileName: fileName, again: again)
         prompt.alert.layout()
         prompt.alert.window.initialFirstResponder = prompt.field
         prompt.alert.beginSheetModal(for: window) { response in
             let password = prompt.field.stringValue
             prompt.field.stringValue = ""
-            guard response == .alertFirstButtonReturn, !password.isEmpty else { return }
+            guard response == .alertFirstButtonReturn, !password.isEmpty else {
+                if let onCancel {
+                    DispatchQueue.main.async { MainActor.assumeIsolated { onCancel() } }
+                }
+                return
+            }
             // This sheet must be gone before the next one, after a wrong password, can show.
             DispatchQueue.main.async { MainActor.assumeIsolated { then(password) } }
         }

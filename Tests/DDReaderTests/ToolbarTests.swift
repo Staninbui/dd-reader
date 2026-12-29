@@ -16,6 +16,7 @@ private func makeToolbar(_ target: ToolbarTarget) -> MainToolbar {
         target: target, library: #selector(ToolbarTarget.noop), outline: #selector(ToolbarTarget.noop), history: #selector(ToolbarTarget.noop),
         recent: #selector(ToolbarTarget.noop), open: #selector(ToolbarTarget.noop),
         mode: #selector(ToolbarTarget.modeChanged), window: target,
+        split: #selector(ToolbarTarget.noop),
         find: #selector(ToolbarTarget.noop), notes: #selector(ToolbarTarget.noop),
         assistant: #selector(ToolbarTarget.noop)))
 }
@@ -41,7 +42,7 @@ struct ToolbarTests {
         let defaults = main.toolbarDefaultItemIdentifiers(main.toolbar)
         #expect(defaults == [MainToolbar.ID.library, MainToolbar.ID.outline, MainToolbar.ID.history, MainToolbar.ID.recent,
                              MainToolbar.ID.open, .flexibleSpace, MainToolbar.ID.title, MainToolbar.ID.mode,
-                             .flexibleSpace, MainToolbar.ID.find, MainToolbar.ID.notes, MainToolbar.ID.assistant])
+                             .flexibleSpace, MainToolbar.ID.split, MainToolbar.ID.find, MainToolbar.ID.notes, MainToolbar.ID.assistant])
         let allowed = Set(main.toolbarAllowedItemIdentifiers(main.toolbar))
         #expect(Set(defaults).isSubset(of: allowed))
         #expect(allowed.contains(.space))
@@ -52,7 +53,7 @@ struct ToolbarTests {
         let expected: [NSToolbarItem.Identifier: String] = [
             MainToolbar.ID.library: "书库", MainToolbar.ID.outline: "目录", MainToolbar.ID.history: "后退/前进",
             MainToolbar.ID.recent: "最近", MainToolbar.ID.open: "打开",
-            MainToolbar.ID.mode: "选择模式", MainToolbar.ID.find: "查找", MainToolbar.ID.notes: "笔记",
+            MainToolbar.ID.mode: "选择模式", MainToolbar.ID.split: "并排", MainToolbar.ID.find: "查找", MainToolbar.ID.notes: "笔记",
             MainToolbar.ID.assistant: "DD助手"
         ]
         for (id, label) in expected {
@@ -69,6 +70,7 @@ struct ToolbarTests {
     @Test func shortcutsStayInTooltips() throws {
         let main = makeToolbar(ToolbarTarget())
         #expect(try #require(item(main, MainToolbar.ID.open)).toolTip?.contains("⌘O") == true)
+        #expect(try #require(item(main, MainToolbar.ID.split)).toolTip?.contains("⌘\\") == true)
         #expect(try #require(item(main, MainToolbar.ID.find)).toolTip?.contains("⌘F") == true)
         #expect(try #require(item(main, MainToolbar.ID.outline)).toolTip?.contains("⌘T") == true)
         #expect(try #require(item(main, MainToolbar.ID.notes)).toolTip?.contains("⇧⌘L") == true)
@@ -77,6 +79,7 @@ struct ToolbarTests {
     }
 
     @Test func everySymbolExists() {
+        #expect(MainToolbar.symbolNames.contains("square.split.2x1"))
         for name in MainToolbar.symbolNames {
             #expect(NSImage(systemSymbolName: name, accessibilityDescription: nil) != nil, "missing SF Symbol \(name)")
         }
@@ -158,5 +161,42 @@ struct ToolbarTests {
 
     @Test func labeledModeReservesMoreRoomThanIconsOnly() {
         #expect(MainToolbar.reservedWidth(for: .iconAndLabel) > MainToolbar.reservedWidth(for: .iconOnly))
+    }
+
+    @Test func splitButtonTracksStateAndMigratesOnce() throws {
+        let suite = "DDReader.ToolbarSplitTests.\(UUID().uuidString)"
+        let defaults = try #require(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+
+        let main = makeToolbar(ToolbarTarget())
+        main.update(documentName: nil, canGoBack: false, canGoForward: false, inLibrary: false, isSplit: false)
+        #expect(!main.splitButton.isEnabled)
+        #expect(main.splitButton.state == .off)
+
+        main.update(documentName: "paper.pdf", canGoBack: false, canGoForward: false, inLibrary: false, isSplit: true)
+        #expect(main.splitButton.isEnabled)
+        #expect(main.splitButton.state == .on)
+
+        main.update(documentName: "paper.pdf", canGoBack: false, canGoForward: false, inLibrary: true, isSplit: true)
+        #expect(!main.splitButton.isEnabled)
+
+        // Simulate a legacy toolbar that lacks ID.split: addSplitItemOnce inserts it before ID.find once.
+        let win = NSWindow(contentRect: CGRect(x: 0, y: 0, width: 940, height: 600),
+                           styleMask: [.titled], backing: .buffered, defer: false)
+        win.toolbar = main.toolbar
+        if let idx = main.toolbar.items.firstIndex(where: { $0.itemIdentifier == MainToolbar.ID.split }) {
+            main.toolbar.removeItem(at: idx)
+        }
+        try #require(!main.toolbar.items.contains(where: { $0.itemIdentifier == MainToolbar.ID.split }))
+        main.addSplitItemOnce(defaults: defaults)
+        let ids = main.toolbar.items.map(\.itemIdentifier)
+        let splitIdx = try #require(ids.firstIndex(of: MainToolbar.ID.split))
+        let findIdx = try #require(ids.firstIndex(of: MainToolbar.ID.find))
+        #expect(splitIdx < findIdx)
+
+        // Removing it afterwards must stay removed on a second migration call.
+        main.toolbar.removeItem(at: splitIdx)
+        main.addSplitItemOnce(defaults: defaults)
+        #expect(!main.toolbar.items.contains(where: { $0.itemIdentifier == MainToolbar.ID.split }))
     }
 }

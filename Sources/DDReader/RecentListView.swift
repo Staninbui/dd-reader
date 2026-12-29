@@ -22,6 +22,7 @@ final class RecentListView: NSView {
     private lazy var scrollHeightConstraint = scroll.heightAnchor.constraint(equalToConstant: 0)
     var currentRecordID: (() -> UUID?)?
     var onSelect: ((ReadingRecord) -> Void)?
+    var onOpenInOtherPane: ((ReadingRecord) -> Void)?
     var onRemove: ((ReadingRecord) -> Void)?
     var onClear: (() -> Void)?
     var onSelectNotedDocument: ((NotedDocumentSummary) -> Void)?
@@ -267,6 +268,12 @@ final class RecentListView: NSView {
         openButton.identifier = NSUserInterfaceItemIdentifier(record.id.uuidString)
         openButton.setAccessibilityLabel(tr("打开 \(name)"))
         openButton.translatesAutoresizingMaskIntoConstraints = false
+        if onOpenInOtherPane != nil {
+            let menu = NSMenu()
+            menu.addItem(LibraryMenuItem(tr("在另一边打开")) { [weak self] in self?.onOpenInOtherPane?(record) })
+            box.menu = menu
+            openButton.menu = menu
+        }
 
         let icon = rowIcon("doc.richtext", tint: isCurrent ? .controlAccentColor : Theme.textSecondary)
         let nameLabel = label(name, font: .systemFont(ofSize: 12.5, weight: .medium), breakMode: .byTruncatingMiddle)

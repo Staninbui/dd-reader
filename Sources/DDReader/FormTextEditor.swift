@@ -251,7 +251,7 @@ extension Reader {
     func formEditorDidFinish(_ editor: FormTextEditor, field: FormFieldAnnotation, text: String) {
         if formEditor === editor { formEditor = nil }
         guard field.page?.document === view.document else { return }
-        setFormText(FormFilling.tidied(text, divided: field.hasComb), key: editor.key, undoManager: view.window?.undoManager)
+        setFormText(FormFilling.tidied(text, divided: field.hasComb), key: editor.key, undoManager: view.undoManager)
     }
 
     func setFormText(_ text: String, key: FormFieldKey, undoManager: UndoManager?) {

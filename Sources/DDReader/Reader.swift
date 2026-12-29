@@ -66,13 +66,22 @@ final class Reader: NSObject {
     }
 
     private(set) var previewResult: WordPreview?
+    private(set) var previewMessage: String = ""
     private(set) var sentence: SentenceScope?
     private(set) var needsConfirmation = false
     /// True while the preview being shown comes from resting the pointer with the hover key.
     private(set) var previewingHover = false
     var onPreview: ((WordPreview?, String) -> Void)?
+    var onColumnReadingChange: (() -> Void)?
     private weak var previewedSelection: PDFSelection?
     weak var querySelection: PDFSelection?
+    private var noteObserverToken: UUID?
+    private var syncedHighlights: [UUID: (kind: MarkKind, regions: [PageRegion])] = [:]
+    private var syncedPageItems: [UUID: PageItem] = [:]
+
+    func hasSyncedHighlight(_ id: UUID) -> Bool {
+        syncedHighlights[id] != nil
+    }
 
     /// The app has files read here before they open; see `BookOpening`.
     let fingerprints = FileFingerprints()
@@ -92,6 +101,30 @@ final class Reader: NSObject {
         view.minScaleFactor = 0.05
         view.maxScaleFactor = 10
         history?.attach(to: self)
+        noteObserverToken = notes?.addObserver { [weak self] in
+            self?.syncAnnotationsFromStore()
+        }
+    }
+
+    deinit {
+        NotificationCenter.default.removeObserver(self)
+    }
+
+    func detachObservers() {
+        NotificationCenter.default.removeObserver(self)
+        if let token = noteObserverToken {
+            notes?.removeObserver(token)
+            noteObserverToken = nil
+        }
+        history?.detach(self)
+        onDocumentStateChange = nil
+        onPreview = nil
+        noteSaved = nil
+        onColumnReadingChange = nil
+        view.onDrop = nil
+        view.onPageLight = nil
+        view.onOpenInOtherPane = nil
+        view.paneUndoManager = nil
     }
 
     var pageNumber: Int {
@@ -111,18 +144,25 @@ final class Reader: NSObject {
     }
 
     @discardableResult
-    func open(_ url: URL, relinking recordID: UUID? = nil, password: String? = nil) throws -> ResumeOutcome {
-        try openInternal(url, relinking: recordID, adoptSecurityScope: false, password: password)
+    func open(_ url: URL, relinking recordID: UUID? = nil, password: String? = nil,
+              protection knownProtection: PDFProtection? = nil) throws -> ResumeOutcome {
+        try openInternal(url, relinking: recordID, adoptSecurityScope: false, password: password,
+                         knownProtection: knownProtection)
     }
 
     private func openInternal(_ url: URL, relinking recordID: UUID?, adoptSecurityScope: Bool,
-                              password: String?) throws -> ResumeOutcome {
+                              password: String?, knownProtection: PDFProtection? = nil) throws -> ResumeOutcome {
         guard url.isFileURL, let pdf = PDFDocument(url: url) else { throw OpenError.unreadable }
         var protection: PDFProtection?
         if pdf.isLocked {
-            guard let password else { throw OpenError.locked }
-            guard pdf.unlock(withPassword: password), !pdf.isLocked else { throw OpenError.wrongPassword }
-            protection = PDFProtection(pdf, password: password)
+            if let password {
+                guard pdf.unlock(withPassword: password), !pdf.isLocked else { throw OpenError.wrongPassword }
+                protection = PDFProtection(pdf, password: password)
+            } else if let knownProtection, knownProtection.unlock(pdf), !pdf.isLocked {
+                protection = knownProtection
+            } else {
+                throw OpenError.locked
+            }
         }
         // Before the first page is handed out: PDFKit asks it which class each field gets.
         let formDelegate = FormDocumentDelegate.attach(to: pdf)
@@ -137,6 +177,9 @@ final class Reader: NSObject {
         lastFormField = nil
         pendingPageItem = nil
         cleanupTransientAnnotations()
+        view.paneUndoManager?.removeAllActions()
+        view.window?.undoManager?.removeAllActions(withTarget: self)
+        (view.window as? ReadingWindow)?.removeUndoActions(withTarget: self)
         releaseSecurityScope()
         if adoptSecurityScope {
             securityScopedURL = url
@@ -182,6 +225,7 @@ final class Reader: NSObject {
             HighlightRenderer.applyAll(notes.highlights(for: fingerprint), store: notes,
                                        documentFingerprint: fingerprint, to: pdf)
             drawPageItems()
+            recordSyncedSnapshot(for: fingerprint, in: notes)
             refreshPendingOldVersion(url: url, currentFingerprint: fingerprint,
                                      preferredPreviousFingerprint: previousFingerprint)
         }
@@ -234,7 +278,8 @@ final class Reader: NSObject {
         wordMarks.textArrived(onPage: index)
     }
 
-    func openRecent(_ record: ReadingRecord, password: String? = nil) throws -> OpenRecordOutcome {
+    func openRecent(_ record: ReadingRecord, password: String? = nil,
+                    protection knownProtection: PDFProtection? = nil) throws -> OpenRecordOutcome {
         guard let history else { return .needsRelink(record: record, reason: .missingFile) }
         switch history.resolve(record) {
         case let .missing(rec):
@@ -244,7 +289,7 @@ final class Reader: NSObject {
         case let .resolved(url, refreshedBookmark, securityScoped):
             do {
                 let outcome = try openInternal(url, relinking: record.id, adoptSecurityScope: securityScoped,
-                                               password: password)
+                                               password: password, knownProtection: knownProtection)
                 if let refreshedBookmark {
                     history.updateBookmark(for: record.id, url: url, bookmark: refreshedBookmark)
                 }
@@ -307,10 +352,15 @@ final class Reader: NSObject {
     /// Where a press found no word, so that the card saying so opens there.
     private(set) var missed: (page: PDFPage, point: CGPoint)?
 
+    private func emitPreview(_ result: WordPreview?, _ message: String) {
+        previewMessage = message
+        onPreview?(result, message)
+    }
+
     /// Says why nothing was picked up at a point of the view, after `dismissPreview`.
     func miss(at point: CGPoint, _ message: String) {
         missed = view.page(for: point, nearest: true).map { ($0, view.convert(point, to: $0)) }
-        onPreview?(nil, message)
+        emitPreview(nil, message)
     }
 
     var hasQuery: Bool {
@@ -332,13 +382,13 @@ final class Reader: NSObject {
         previewedSelection = nil
         previewResult = nil
         missed = nil
-        onPreview?(nil, "")
+        emitPreview(nil, "")
     }
 
     func expandSentence() {
         guard sentence == nil, let document = view.document, let selection = view.currentSelection,
               !selection.pages.isEmpty else {
-            if sentence == nil { onPreview?(nil, tr("请先选择单词或短语")) }
+            if sentence == nil { emitPreview(nil, tr("请先选择单词或短语")) }
             return
         }
         guard selection.pages.allSatisfy(hasTextLayer) else {
@@ -444,20 +494,20 @@ final class Reader: NSObject {
         let pages = selection?.pages ?? [view.currentPage].compactMap { $0 }
         if let bare = pages.first(where: { !hasTextLayer($0) }) {
             dismissPreview()
-            onPreview?(nil, scans.message(for: bare))
+            emitPreview(nil, scans.message(for: bare))
             return
         }
         guard let document = view.document, let selection,
               let result = WordPreview(selection, document: document) else {
             dismissPreview()
-            onPreview?(nil, tr("未找到可提取的选区"))
+            emitPreview(nil, tr("未找到可提取的选区"))
             return
         }
         previewedSelection = selection
         previewResult = result
         missed = nil
         if let message {
-            onPreview?(result, message)
+            emitPreview(result, message)
             return
         }
         // A native manual selection has no known starting column. Keep it intact.
@@ -475,7 +525,7 @@ final class Reader: NSObject {
             let first = fullLine(a), second = fullLine(b)
             return first.maxX < second.minX || second.maxX < first.minX
         }
-        onPreview?(result, jumps ? tr("请确认跨栏或跨区选区") : "")
+        emitPreview(result, jumps ? tr("请确认跨栏或跨区选区") : "")
     }
 
     func jump(_ text: String) {
@@ -566,9 +616,87 @@ final class Reader: NSObject {
     }
 
     func cleanupTransientAnnotations() {
+        syncedHighlights.removeAll()
+        syncedPageItems.removeAll()
         if let doc = view.document {
             HighlightRenderer.clearAll(from: doc)
             PageItemRenderer.clearAll(from: doc)
+        }
+    }
+
+    private func recordSyncedSnapshot(for fingerprint: String, in notes: NoteStore) {
+        var hlMap: [UUID: (kind: MarkKind, regions: [PageRegion])] = [:]
+        for hl in notes.highlights(for: fingerprint) {
+            hlMap[hl.id] = (hl.kind, notes.effectiveRegions(for: hl, inDocument: fingerprint))
+        }
+        syncedHighlights = hlMap
+        var itemMap: [UUID: PageItem] = [:]
+        for item in notes.pageItems(for: fingerprint) {
+            itemMap[item.id] = item
+        }
+        syncedPageItems = itemMap
+    }
+
+    func syncAnnotationsFromStore() {
+        guard let notes, let fp = currentFingerprint, let doc = view.document else { return }
+        var changedPages: Set<Int> = []
+
+        let currentHighlights = notes.highlights(for: fp)
+        var targetHighlights: [UUID: (highlight: Highlight, kind: MarkKind, regions: [PageRegion])] = [:]
+        for hl in currentHighlights {
+            targetHighlights[hl.id] = (hl, hl.kind, notes.effectiveRegions(for: hl, inDocument: fp))
+        }
+        for (id, old) in syncedHighlights where targetHighlights[id] == nil {
+            HighlightRenderer.remove(highlightID: id, from: doc)
+            for region in old.regions { changedPages.insert(region.pageIndex) }
+        }
+        for (id, target) in targetHighlights {
+            if let old = syncedHighlights[id] {
+                if old.kind != target.kind || old.regions != target.regions {
+                    HighlightRenderer.replace(target.highlight, regions: target.regions, in: doc)
+                    for region in old.regions { changedPages.insert(region.pageIndex) }
+                    for region in target.regions { changedPages.insert(region.pageIndex) }
+                }
+            } else {
+                HighlightRenderer.apply(target.highlight, regions: target.regions, to: doc)
+                for region in target.regions { changedPages.insert(region.pageIndex) }
+            }
+        }
+        syncedHighlights = targetHighlights.mapValues { ($0.kind, $0.regions) }
+
+        let storeItems = notes.pageItems(for: fp)
+        var targetItems: [UUID: PageItem] = [:]
+        for item in storeItems {
+            targetItems[item.id] = item
+        }
+        for (id, old) in syncedPageItems where targetItems[id] == nil {
+            if pendingPageItem?.id != id {
+                PageItemRenderer.remove(id: id, from: doc)
+                changedPages.insert(old.pageIndex)
+            }
+        }
+        for (id, target) in targetItems {
+            if let old = syncedPageItems[id] {
+                if old.pageIndex != target.pageIndex || old.kind != target.kind ||
+                    old.frame != target.frame || old.text != target.text ||
+                    old.colorName != target.colorName || old.updatedAt != target.updatedAt {
+                    PageItemRenderer.remove(id: id, from: doc)
+                    PageItemRenderer.apply(target, to: doc)
+                    changedPages.insert(old.pageIndex)
+                    changedPages.insert(target.pageIndex)
+                }
+            } else {
+                PageItemRenderer.remove(id: id, from: doc)
+                PageItemRenderer.apply(target, to: doc)
+                changedPages.insert(target.pageIndex)
+            }
+        }
+        syncedPageItems = targetItems
+
+        for pageIndex in changedPages {
+            if let page = doc.page(at: pageIndex) {
+                view.annotationsChanged(on: page)
+            }
         }
     }
 
@@ -754,7 +882,10 @@ final class Reader: NSObject {
             colorName: kind.color.rawValue,
             style: kind.style
         )
-        HighlightRenderer.apply(highlight, to: doc)
+        if syncedHighlights[highlight.id] == nil {
+            HighlightRenderer.apply(highlight, to: doc)
+            syncedHighlights[highlight.id] = (highlight.kind, notes.effectiveRegions(for: highlight, inDocument: fingerprint))
+        }
         registerUndoAddHighlight(highlight, undoManager: undoManager)
         return highlight
     }
@@ -825,7 +956,7 @@ final class Reader: NSObject {
         guard let notes else { return 0 }
         let previous = notes.restyleHighlights(ids: ids, to: kind)
         guard !previous.isEmpty else { return 0 }
-        redrawMarks(ids: Array(previous.keys))
+        if noteObserverToken == nil { redrawMarks(ids: Array(previous.keys)) }
         let preference = preferenceBefore.map { MarkPreferenceSwap(restore: $0, redo: kind) }
         undoManager?.registerUndo(withTarget: self) { target in
             target.restoreMarkKinds(previous, preference: preference, undoManager: undoManager)
@@ -849,7 +980,7 @@ final class Reader: NSObject {
         for (id, kind) in kinds {
             redo.merge(notes.restyleHighlights(ids: [id], to: kind)) { $1 }
         }
-        redrawMarks(ids: Array(kinds.keys))
+        if noteObserverToken == nil { redrawMarks(ids: Array(kinds.keys)) }
         if let preference { markPreferences.lastKind = preference.restore }
         let flipped = preference.map { MarkPreferenceSwap(restore: $0.redo, redo: $0.restore) }
         undoManager?.registerUndo(withTarget: self) { target in
@@ -907,7 +1038,7 @@ final class Reader: NSObject {
         guard let notes else { return 0 }
         let removed = notes.removeHighlights(ids: ids)
         guard !removed.isEmpty else { return 0 }
-        if let doc = view.document, let fp = currentFingerprint {
+        if noteObserverToken == nil, let doc = view.document, let fp = currentFingerprint {
             for entry in removed where entry.highlight.documentFingerprint == fp ||
                 notes.linkedSourceFingerprints(for: fp).contains(entry.highlight.documentFingerprint) {
                 HighlightRenderer.remove(highlightID: entry.highlight.id, from: doc)
@@ -929,7 +1060,7 @@ final class Reader: NSObject {
     private func restoreHighlightsBatch(_ entries: [RemovedHighlightEntry], undoManager: UndoManager?) {
         guard let notes else { return }
         notes.restoreHighlights(entries)
-        if let doc = view.document, let fp = currentFingerprint {
+        if noteObserverToken == nil, let doc = view.document, let fp = currentFingerprint {
             let activeLinked = notes.linkedSourceFingerprints(for: fp)
             for entry in entries where entry.highlight.documentFingerprint == fp ||
                 activeLinked.contains(entry.highlight.documentFingerprint) {
@@ -1143,10 +1274,12 @@ final class Reader: NSObject {
         guard let notes else { return }
         notes.addDocumentLink(link)
         if let doc = view.document, currentFingerprint == link.targetFingerprint {
-            for hlID in link.migratedHighlightIDs {
-                if let hl = notes.highlights.first(where: { $0.id == hlID }) {
-                    let regions = notes.effectiveRegions(for: hl, inDocument: link.targetFingerprint)
-                    HighlightRenderer.apply(hl, regions: regions, to: doc)
+            if noteObserverToken == nil {
+                for hlID in link.migratedHighlightIDs {
+                    if let hl = notes.highlights.first(where: { $0.id == hlID }) {
+                        let regions = notes.effectiveRegions(for: hl, inDocument: link.targetFingerprint)
+                        HighlightRenderer.apply(hl, regions: regions, to: doc)
+                    }
                 }
             }
             if let url = currentURL {
@@ -1167,8 +1300,10 @@ final class Reader: NSObject {
         guard let notes else { return }
         notes.removeDocumentLink(id: link.id)
         if let doc = view.document, currentFingerprint == link.targetFingerprint {
-            for hlID in link.migratedHighlightIDs {
-                HighlightRenderer.remove(highlightID: hlID, from: doc)
+            if noteObserverToken == nil {
+                for hlID in link.migratedHighlightIDs {
+                    HighlightRenderer.remove(highlightID: hlID, from: doc)
+                }
             }
             if let url = currentURL {
                 refreshPendingOldVersion(url: url, currentFingerprint: link.targetFingerprint,
@@ -1242,6 +1377,12 @@ final class ReadingView: PDFView {
     var isDimmed = false
     var undimmedAppearance: NSAppearance?
     var onPageLight: (() -> Void)?
+    var paneUndoManager: UndoManager?
+    var onOpenInOtherPane: ((PDFDestination) -> Void)?
+
+    override var undoManager: UndoManager? {
+        paneUndoManager ?? super.undoManager
+    }
 
     override init(frame frameRect: NSRect) {
         super.init(frame: frameRect)
@@ -1349,22 +1490,71 @@ final class ReadingView: PDFView {
         }
     }
 
+    private func internalLinkDestination(for event: NSEvent) -> PDFDestination? {
+        guard let doc = document else { return nil }
+        let viewPoint = convert(event.locationInWindow, from: nil)
+        guard let page = page(for: viewPoint, nearest: false), page.document === doc else { return nil }
+        let pagePoint = convert(viewPoint, to: page)
+        guard let link = page.annotations.reversed().first(where: {
+            ReferenceFinder.isInternal($0) && $0.bounds.insetBy(dx: -1, dy: -1).contains(pagePoint)
+        }) else { return nil }
+        let dest = link.destination ?? (link.action as? PDFActionGoTo)?.destination
+        guard let dest, dest.page?.document === doc else { return nil }
+        return dest
+    }
+
+    @objc private func openLinkInOtherPane(_ sender: NSMenuItem) {
+        guard let dest = sender.representedObject as? PDFDestination else { return }
+        if let onOpenInOtherPane {
+            onOpenInOtherPane(dest)
+            return
+        }
+        guard let reader else { return }
+        var current = superview
+        while let view = current {
+            if let workspace = view as? ReadingWorkspace {
+                workspace.openInOtherPane(destination: dest, from: reader)
+                return
+            }
+            current = view.superview
+        }
+    }
+
+    private static func prependOpenInOtherPane(_ dest: PDFDestination?, to menu: NSMenu, target: ReadingView) {
+        guard let dest else { return }
+        let openOther = NSMenuItem(title: tr("在另一边打开"), action: #selector(openLinkInOtherPane(_:)), keyEquivalent: "")
+        openOther.target = target
+        openOther.representedObject = dest
+        if !menu.items.isEmpty { menu.insertItem(.separator(), at: 0) }
+        menu.insertItem(openOther, at: 0)
+        Self.normalizeSeparators(in: menu)
+    }
+
     override func menu(for event: NSEvent) -> NSMenu? {
         if let item = pageItemContextHit(for: event) { return pageItemMenu(for: item) }
+        let linkDest = internalLinkDestination(for: event)
         guard let reader, let hit = highlightContextHit(for: event) else {
             // On a bare spot of a page: offer a sticky note or text box right there.
             let base = super.menu(for: event)
-            guard reader?.notes != nil, let spot = pageSpot(for: event) else { return base }
-            let menu = (base?.copy() as? NSMenu) ?? NSMenu()
-            for idx in stride(from: menu.items.count - 1, through: 0, by: -1)
-            where Self.isPDFKitAnnotationMutationItem(menu.items[idx]) {
-                menu.removeItem(at: idx)
+            if reader?.notes != nil, let spot = pageSpot(for: event) {
+                let menu = (base?.copy() as? NSMenu) ?? NSMenu()
+                for idx in stride(from: menu.items.count - 1, through: 0, by: -1)
+                where Self.isPDFKitAnnotationMutationItem(menu.items[idx]) {
+                    menu.removeItem(at: idx)
+                }
+                let adds = addPageItemMenuItems(pageIndex: spot.pageIndex, pagePoint: spot.pagePoint)
+                if !menu.items.isEmpty { menu.insertItem(.separator(), at: 0) }
+                for item in adds.reversed() { menu.insertItem(item, at: 0) }
+                Self.prependOpenInOtherPane(linkDest, to: menu, target: self)
+                Self.normalizeSeparators(in: menu)
+                return menu
             }
-            let adds = addPageItemMenuItems(pageIndex: spot.pageIndex, pagePoint: spot.pagePoint)
-            if !menu.items.isEmpty { menu.insertItem(.separator(), at: 0) }
-            for item in adds.reversed() { menu.insertItem(item, at: 0) }
-            Self.normalizeSeparators(in: menu)
-            return menu
+            if let linkDest {
+                let menu = (base?.copy() as? NSMenu) ?? NSMenu()
+                Self.prependOpenInOtherPane(linkDest, to: menu, target: self)
+                return menu
+            }
+            return base
         }
         // Preserve selection, preview, composer, and scroll position: PDFView.menu(for:) may otherwise clear selection.
         let savedSelection = currentSelection
@@ -1406,6 +1596,7 @@ final class ReadingView: PDFView {
             menu.insertItem(item, at: 0)
             menu.insertItem(restyle, at: 0)
         }
+        Self.prependOpenInOtherPane(linkDest, to: menu, target: self)
         return menu
     }
 
@@ -1437,12 +1628,12 @@ final class ReadingView: PDFView {
     @objc private func restyleMarkFromContextMenu(_ sender: NSMenuItem) {
         guard let choice = sender.representedObject as? ContextMarkChoice else { return }
         reader?.restyleMarkAt(pageIndex: choice.hit.pageIndex, pagePoint: choice.hit.pagePoint,
-                              to: choice.kind, undoManager: window?.undoManager)
+                              to: choice.kind, undoManager: undoManager)
     }
 
     @objc private func removeHighlightFromContextMenu(_ sender: NSMenuItem) {
         guard let hit = sender.representedObject as? ContextHighlightHit else { return }
-        reader?.removeHighlightAt(pageIndex: hit.pageIndex, pagePoint: hit.pagePoint, undoManager: window?.undoManager)
+        reader?.removeHighlightAt(pageIndex: hit.pageIndex, pagePoint: hit.pagePoint, undoManager: undoManager)
     }
 
     override func perform(_ action: PDFAction) {

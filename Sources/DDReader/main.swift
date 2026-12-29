@@ -19,16 +19,18 @@ final class Application: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
     private var sendQueueWindow: NotionSendQueueWindowController?
     private var aiSettingsWindow: AISettingsWindowController?
     private var live2DPanel: Live2DPanelController?
-    private lazy var obsidianExport = ObsidianExportController(window: window, reader: reader, notes: notes)
+    private lazy var obsidianExport = ObsidianExportController(window: window, reader: { [weak self] in self?.reader ?? Reader() }, notes: notes)
     private let vocabulary = VocabularyStore(storageURL: VocabularyStore.defaultStorageURL())
-    private lazy var ankiExport = AnkiExportController(window: window, reader: reader, vocabulary: vocabulary)
-    private lazy var reader = Reader(history: history, notes: notes)
-    private lazy var annotatedPDFExport = AnnotatedPDFExportController(window: window, reader: reader)
-    private lazy var formSave = FormSaveController(window: window, reader: reader)
+    private lazy var ankiExport = AnkiExportController(window: window, reader: { [weak self] in self?.reader ?? Reader() }, vocabulary: vocabulary)
+    private var initialReader: Reader?
+    private var reader: Reader { workspace?.reader ?? initialReader ?? Reader() }
+    private lazy var annotatedPDFExport = AnnotatedPDFExportController(window: window, reader: { [weak self] in self?.reader ?? Reader() })
+    private lazy var formSave = FormSaveController(window: window, reader: { [weak self] in self?.reader ?? Reader() })
     /// Reads a file through before it opens, so that a long one does not hold up the window.
-    private lazy var opening = BookOpening(fingerprints: reader.fingerprints)
+    private lazy var opening = BookOpening(fingerprints: FileFingerprints())
     private var openingNotice: NSView?
-    private let hud = ReaderHUD()
+    private var initialHUD: ReaderHUD?
+    private var hud: ReaderHUD? { workspace?.hud ?? initialHUD }
     private let lookupGestureMenu = LookupGestureMenu()
     private lazy var referenceMenu = ReferenceMenu(preview: { [weak self] in self?.workspace?.references }, isOnPage: { [weak self] in
         guard let self else { return false }
@@ -41,10 +43,11 @@ final class Application: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
     private lazy var toolbar = MainToolbar(actions: .init(
         target: self, library: #selector(toggleLibrary), outline: #selector(toggleOutline), history: #selector(travelHistory(_:)),
         recent: #selector(toggleRecentPopover), open: #selector(choose), mode: #selector(changeMode),
-        window: window, find: #selector(ReadingWindow.openSearch),
+        window: window, split: #selector(toggleSplit), find: #selector(ReadingWindow.openSearch),
         notes: #selector(ReadingWindow.toggleNotesSidebar), assistant: #selector(toggleAssistant)))
     private let assistantSession = AssistantSession()
-    private lazy var assistantBridge = AssistantBridge(reader: reader, notes: notes, history: history, vocabulary: vocabulary,
+    private lazy var assistantBridge = AssistantBridge(reader: { [weak self] in self?.reader ?? Reader() },
+                                                       notes: notes, history: history, vocabulary: vocabulary,
                                                        obsidian: obsidianExport, anki: ankiExport, annotatedPDF: annotatedPDFExport)
     private lazy var assistantPanel = AssistantPanel(session: assistantSession)
     private var memoryWindow: UserMemoryWindowController?
@@ -161,6 +164,11 @@ final class Application: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         let columns = navigation.addItem(withTitle: tr("按栏阅读"), action: #selector(toggleColumns), keyEquivalent: "c")
         columns.keyEquivalentModifierMask = [.command, .shift]
         columns.target = self
+        let splitItem = navigation.addItem(withTitle: tr("左右并排阅读"), action: #selector(toggleSplit), keyEquivalent: "\\")
+        splitItem.target = self
+        let switchSplitItem = navigation.addItem(withTitle: tr("切换到另一边"), action: #selector(switchActivePane), keyEquivalent: "\\")
+        switchSplitItem.keyEquivalentModifierMask = [.command, .option]
+        switchSplitItem.target = self
         let night = navigation.addItem(withTitle: tr("页面变暗"), action: #selector(toggleNightPages), keyEquivalent: "m")
         night.keyEquivalentModifierMask = [.command, .shift]
         night.target = self
@@ -232,11 +240,44 @@ final class Application: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         window.isReleasedWhenClosed = false
         window.contentMinSize = NSSize(width: 520, height: 320)
         let content = window.contentView!
-        window.reader = reader
+        let firstReader = Reader(history: history, notes: notes)
+        initialReader = firstReader
+        window.reader = firstReader
         let dictionary = DictionarySession(offline: OfflineDictionary.shared)
         dictionary.vocabulary = vocabulary
-        let workspace = ReadingWorkspace(reader: reader, dictionary: dictionary)
+        let workspace = ReadingWorkspace(reader: firstReader, dictionary: dictionary)
         self.workspace = workspace
+        initialReader = nil
+        history.activeReader = { [weak self] in self?.workspace?.reader }
+        workspace.makeSplitReader = { [weak self] in
+            guard let self else { return Reader() }
+            return Reader(history: self.history, notes: self.notes)
+        }
+        workspace.onPaneCreated = { [weak self] pane in
+            self?.wireReader(pane.reader, hud: pane.hud)
+        }
+        workspace.onPaneClosed = { [weak self] pane in
+            self?.unwireReader(pane.reader)
+        }
+        workspace.beforeClosingPane = { [weak self] pane, proceed in
+            guard let self else { proceed(true); return }
+            self.formSave.beforeLosingForm(in: pane.reader) { proceed(true) }
+        }
+        workspace.onActivePaneChange = { [weak self] pane in
+            guard let self else { return }
+            self.refresh()
+            self.assistantSession.bookChanged()
+            self.assistantPanel.pageOrSelectionChanged()
+            self.live2DPanel?.retarget(reader: pane.reader)
+            self.keepCompanionOffAssistant()
+            self.updateNotesButton()
+        }
+        workspace.onSplitStateChange = { [weak self] in
+            guard let self else { return }
+            self.refresh()
+            self.keepCompanionOffAssistant()
+            self.live2DPanel?.keepClear(settling: true)
+        }
         workspace.notesSidebar.onRequestRelinkFile = { [weak self] expectedFP in
             self?.chooseFileForOfflineNotes(expectedFingerprint: expectedFP)
         }
@@ -253,13 +294,11 @@ final class Application: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         workspace.notesSidebar.onExportToObsidian = { [weak self] in
             self?.exportBookToObsidian()
         }
-        let view = reader.view
-        view.registerForDraggedTypes([.fileURL])
         opening.onSlow = { [weak self] name in self?.showOpening(name) }
-        view.onDrop = { [weak self] url in self?.open(url) }
         welcome.onDrop = { [weak self] url in self?.open(url) }
         welcome.onAdd = { [weak self] urls in self?.library.add(urls) }
         libraryView.onOpen = { [weak self] item in self?.open(item) }
+        libraryView.onOpenInOtherPane = { [weak self] item in self?.openInOtherPane(item) }
         libraryView.onOpenURL = { [weak self] url in self?.open(url) }
         libraryView.onAdd = { [weak self] urls in self?.library.add(urls) }
         libraryView.onChooseFiles = { [weak self] in self?.chooseForLibrary() }
@@ -272,7 +311,6 @@ final class Application: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
             self.libraryView.setNeedsReload()
         }
         vocabulary.addObserver { [weak self] in self?.libraryView.setNeedsReload() }
-        reader.navigation.onChange = { [weak self] in self?.refresh() }
         history.onChange = { [weak self] in
             guard let self else { return }
             self.library.sync(with: self.history.records)
@@ -290,21 +328,12 @@ final class Application: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         window.toolbar = toolbar.toolbar
         toolbar.addLibraryItemOnce()
         toolbar.addAssistantItemOnce()
+        toolbar.addSplitItemOnce()
 
-        hud.pageField.target = self
-        hud.pageField.action = #selector(jump)
-        for (button, action) in [(hud.smallerButton as NSButton, #selector(smaller)),
-                                 (hud.largerButton, #selector(larger)), (hud.fitButton, #selector(fit)),
-                                 (hud.nightButton, #selector(toggleNightPages))] {
-            button.target = self
-            button.action = action
-        }
-        workspace.installHUD(hud)
+        let firstHUD = ReaderHUD()
+        workspace.installHUD(firstHUD)
+        wireReader(firstReader, hud: firstHUD)
         workspace.onFloating = { [weak self] in self?.live2DPanel?.clearSoon() }
-        view.onPageLight = { [weak self] in
-            self?.refresh()
-            self?.workspace?.references.pageLightChanged()
-        }
         workspace.onNotesCount = { [weak self] count in
             self?.notesCount = count
             self?.updateNotesButton()
@@ -312,7 +341,6 @@ final class Application: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         workspace.onPin = { [weak self] _ in self?.updateNotesButton() }
         workspace.notesSidebar.reload()
         workspace.panel.onOpenGlossary = { [weak self] in self?.openGlossary() }
-        reader.wordMarks.start(with: vocabulary)
         workspace.panel.onAskCompanion = { [weak self] in self?.askCompanionAboutSelection() }
         workspace.obstacles = { [weak self] in
             guard let self, let panel = self.live2DPanel else { return [] }
@@ -343,9 +371,6 @@ final class Application: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
             assistantDock.trailingAnchor.constraint(equalTo: content.trailingAnchor)
         ])
         refresh()
-        for name in [Notification.Name.PDFViewPageChanged, .PDFViewScaleChanged] {
-            NotificationCenter.default.addObserver(self, selector: #selector(refresh), name: name, object: view)
-        }
         NotificationCenter.default.addObserver(self, selector: #selector(flushProgress),
                                                name: NSApplication.willResignActiveNotification, object: nil)
         rebuildRecentUI()
@@ -397,30 +422,47 @@ final class Application: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
     }
 
     func windowShouldClose(_ sender: NSWindow) -> Bool {
-        guard reader.hasUnsavedForm() else { return true }
+        let panes = workspace?.panes.map(\.reader) ?? [reader]
+        guard let dirty = panes.first(where: { $0.hasUnsavedForm() }) else { return true }
         opening.cancel()
-        // `close()` does not ask again.
-        formSave.beforeLosingForm { [weak self] in self?.window.close() }
+        confirmCleanForms(for: Array(panes.drop(while: { $0 !== dirty }))[...]) { [weak self] in
+            self?.window.close()
+        }
         return false
     }
 
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
-        guard reader.hasUnsavedForm() else { return .terminateNow }
+        let panes = workspace?.panes.map(\.reader) ?? [reader]
+        guard let dirty = panes.first(where: { $0.hasUnsavedForm() }) else { return .terminateNow }
         opening.cancel()
         // When the reader decides to stay, a later quit is an ordinary one.
         let again = reopens
         reopens = false
-        formSave.beforeLosingForm { [weak self] in
+        confirmCleanForms(for: Array(panes.drop(while: { $0 !== dirty }))[...]) { [weak self] in
             self?.reopens = again
             NSApp.terminate(nil)
         }
         return .terminateCancel
     }
 
+    private func confirmCleanForms(for readers: ArraySlice<Reader>, then: @escaping @MainActor () -> Void) {
+        guard let first = readers.first else { then(); return }
+        formSave.beforeLosingForm(in: first) { [weak self] in
+            self?.confirmCleanForms(for: readers.dropFirst(), then: then)
+        }
+    }
+
     func validateMenuItem(_ menuItem: NSMenuItem) -> Bool {
         if menuItem.action == #selector(toggleColumns) {
             menuItem.state = reader.columns.position == nil ? .off : .on
             return !window.showsLibrary && reader.view.document != nil && !reader.search.isActive
+        }
+        if menuItem.action == #selector(toggleSplit) {
+            menuItem.state = workspace?.isSplit == true ? .on : .off
+            return !window.showsLibrary && (reader.view.document != nil || workspace?.isSplit == true)
+        }
+        if menuItem.action == #selector(switchActivePane) {
+            return !window.showsLibrary && workspace?.isSplit == true
         }
         if menuItem.action == #selector(saveForm) { return formSave.canSave }
         // These work on the page, which the library covers.
@@ -442,7 +484,8 @@ final class Application: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         notes.flushDrafts()
         vocabulary.flush()
         library.flush()
-        reader.cleanupTransientAnnotations()
+        for pane in (workspace?.panes ?? []) { pane.reader.cleanupTransientAnnotations() }
+        if workspace == nil { reader.cleanupTransientAnnotations() }
     }
 
     func applicationWillTerminate(_ notification: Notification) {
@@ -469,6 +512,10 @@ final class Application: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         popList.onSelect = { [weak self] record in
             self?.recentPopover.close()
             self?.openRecent(record)
+        }
+        popList.onOpenInOtherPane = { [weak self] record in
+            self?.recentPopover.close()
+            self?.openRecentInOtherPane(record)
         }
         popList.onRemove = { [weak self] record in self?.history.remove(id: record.id) }
         popList.onClear = { [weak self] in self?.history.clearAll() }
@@ -541,10 +588,77 @@ final class Application: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
     }
 
     @objc private func toggleOutline() {
-        guard let space = reader.view.superview as? ReadingWorkspace, reader.view.document != nil,
+        guard let space = workspace, reader.view.document != nil,
               !window.showsLibrary else { return }
         window.makeFirstResponder(reader.view)
         space.toggleOutline()
+    }
+
+    @objc private func toggleSplit() {
+        guard let space = workspace, !window.showsLibrary, (reader.view.document != nil || space.isSplit) else { return }
+        space.toggleSplit()
+        refresh()
+    }
+
+    @objc private func switchActivePane() {
+        guard let space = workspace, space.isSplit, !window.showsLibrary else { return }
+        space.switchActivePane()
+    }
+
+    private func wireReader(_ r: Reader, hud h: ReaderHUD?) {
+        let view = r.view
+        view.registerForDraggedTypes([.fileURL])
+        view.onDrop = { [weak self, weak r] url in
+            guard let self, let r else { return }
+            if let ws = self.workspace, let pane = ws.panes.first(where: { $0.reader === r }), pane !== ws.activePane {
+                ws.setActiveSide(pane.side)
+            }
+            self.open(url)
+        }
+        r.navigation.onChange = { [weak self] in self?.refresh() }
+        let docChange = r.onDocumentStateChange
+        r.onDocumentStateChange = { [weak self, weak r] in
+            docChange?()
+            guard let self, let r else { return }
+            if self.reader === r {
+                self.assistantSession.bookChanged()
+            }
+            r.wordMarks.wordsChanged()
+            self.refresh()
+        }
+        view.onPageLight = { [weak self, weak r] in
+            guard let self else { return }
+            self.refresh()
+            if let ws = self.workspace, let pane = ws.panes.first(where: { $0.reader === r }) {
+                pane.references.pageLightChanged()
+            } else {
+                self.workspace?.references.pageLightChanged()
+            }
+        }
+        r.wordMarks.start(with: vocabulary)
+        for name in [Notification.Name.PDFViewPageChanged, .PDFViewScaleChanged] {
+            NotificationCenter.default.addObserver(self, selector: #selector(refresh), name: name, object: view)
+        }
+        for name in [Notification.Name.PDFViewPageChanged, .PDFViewSelectionChanged] {
+            NotificationCenter.default.addObserver(self, selector: #selector(assistantViewChanged), name: name, object: view)
+        }
+        if let h { wireHUD(h, for: r) }
+    }
+
+    private func unwireReader(_ r: Reader) {
+        NotificationCenter.default.removeObserver(self, name: nil, object: r.view)
+    }
+
+    private func wireHUD(_ h: ReaderHUD, for targetReader: Reader) {
+        h.pageField.target = self
+        h.pageField.action = #selector(jump(_:))
+        for (button, action) in [(h.smallerButton as NSButton, #selector(smaller(_:))),
+                                 (h.largerButton, #selector(larger(_:))), (h.fitButton, #selector(fit(_:))),
+                                 (h.nightButton, #selector(toggleNightPages(_:)))] {
+            button.target = self
+            button.action = action
+        }
+        _ = targetReader
     }
 
     @objc private func travelHistory(_ sender: NSToolbarItemGroup) {
@@ -596,17 +710,7 @@ final class Application: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         workspace.installAssistant(panel)
         if let width = defaults.object(forKey: Self.sidebarWidthKey) as? Double { workspace.sidebarWidth = CGFloat(width) }
         workspace.onSidebarWidth = { UserDefaults.standard.set(Double($0), forKey: Self.sidebarWidthKey) }
-        let documentChange = reader.onDocumentStateChange
-        reader.onDocumentStateChange = { [weak self] in
-            documentChange?()
-            self?.assistantSession.bookChanged()
-            // Notes taken over from an earlier version of the file bring its glossary along.
-            self?.reader.wordMarks.wordsChanged()
-        }
         notes.addObserver { [weak self] in self?.assistantPanel.notesChanged() }
-        for name in [Notification.Name.PDFViewPageChanged, .PDFViewSelectionChanged] {
-            NotificationCenter.default.addObserver(self, selector: #selector(assistantViewChanged), name: name, object: reader.view)
-        }
         workspace.panel.onAskAssistant = { [weak self] in self?.showAssistant() }
         workspace.panel.onAskConsent = { OnlineConsent.ask(.ai) }
         workspace.panel.onSetUpAI = { [weak self] in self?.setUpAI() }
@@ -653,7 +757,8 @@ final class Application: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
 
     private func keepCompanionOffAssistant() {
         guard let workspace, let live2DPanel else { return }
-        live2DPanel.hostInset = workspace.assistantOpen ? workspace.bounds.width - reader.view.frame.maxX : 0
+        let canvasRight = workspace.bounds.width - (workspace.assistantOpen ? workspace.dockedWidth : 0)
+        live2DPanel.hostInset = workspace.assistantOpen ? workspace.bounds.width - canvasRight : 0
     }
 
     @objc private func assistantViewChanged() { assistantPanel.pageOrSelectionChanged() }
@@ -801,12 +906,18 @@ final class Application: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
 
     @objc private func previousLocation() { reader.view.goBack(nil) }
     @objc private func nextLocation() { reader.view.goForward(nil) }
-    @objc private func toggleNightPages() {
+    @objc private func toggleNightPages(_ sender: Any? = nil) {
+        if let sender = sender as? NSView, let pane = workspace?.pane(containing: sender), pane !== workspace?.activePane {
+            workspace?.setActiveSide(pane.side)
+        }
         guard reader.view.document != nil, !window.showsLibrary else { return }
         reader.view.toggleNightPages()
+        for pane in (workspace?.panes ?? []) where pane.reader !== reader {
+            pane.reader.view.repaintPages()
+        }
     }
     @objc private func editPage() {
-        guard reader.view.document != nil else { return }
+        guard reader.view.document != nil, let hud else { return }
         window.makeFirstResponder(hud.pageField)
         hud.pageField.selectText(nil)
     }
@@ -898,6 +1009,68 @@ final class Application: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         }
     }
 
+    private func openInOtherPane(_ item: LibraryItem) {
+        if let record = history.records.first(where: { $0.fingerprint == item.fingerprint }) {
+            openRecentInOtherPane(record)
+            return
+        }
+        let record = ReadingRecord(
+            id: item.id, fingerprint: item.fingerprint, displayName: item.fileName, lastPath: item.path,
+            bookmarkData: item.bookmarkData, pageCount: item.pageCount,
+            location: ReadingLocation(pageIndex: item.page ?? 0, pointX: 0, pointY: 0, fractionX: 0.5, fractionY: 0.5,
+                                      scale: 1, fitsWidth: true, chapterY: nil, anchor: nil),
+            lastOpenedAt: item.openedAt ?? item.addedAt)
+        if item.path.isEmpty {
+            promptRelink(for: record, reason: .missingFile)
+        } else {
+            openRecentInOtherPane(record)
+        }
+    }
+
+    private func openRecentInOtherPane(_ record: ReadingRecord, password: String? = nil) {
+        guard reader.view.document != nil, let ws = workspace else {
+            openRecent(record)
+            return
+        }
+        if window.showsLibrary {
+            hideLibrary()
+            window.contentView?.layoutSubtreeIfNeeded()
+        }
+        let known = history.records.contains { $0.id == record.id }
+        let sourceReader = reader
+        ws.prepareOtherPane(from: sourceReader, loadClone: false) { [weak self, weak ws] targetPane, createdNewSplit in
+            guard let self, let ws else { return }
+            let rollbackEmptySplit: @MainActor () -> Void = {
+                if createdNewSplit, ws.isSplit, targetPane.reader.view.document == nil {
+                    ws.closePane(targetPane.side)
+                }
+            }
+            let sameProtection = (record.fingerprint == sourceReader.currentFingerprint) ? sourceReader.protection : nil
+            do {
+                switch try targetPane.reader.openRecent(record, password: password, protection: sameProtection) {
+                case let .opened(outcome):
+                    if !known, outcome == .fresh, record.location.pageIndex > 0 {
+                        targetPane.reader.jump("\(record.location.pageIndex + 1)")
+                    }
+                    targetPane.refreshHeader()
+                    ws.setActiveSide(targetPane.side)
+                    self.rebuildRecentUI()
+                case let .needsRelink(staleRecord, reason):
+                    self.promptRelink(for: staleRecord, reason: reason, targetPane: targetPane, onCancel: rollbackEmptySplit)
+                }
+            } catch {
+                if self.askForPassword(after: error, fileName: record.displayName, { [weak self] typed in
+                    self?.openRecentInOtherPane(record, password: typed)
+                }, onCancel: rollbackEmptySplit) { return }
+                rollbackEmptySplit()
+                let alert = NSAlert()
+                alert.messageText = tr("无法打开「\(record.displayName)」")
+                alert.informativeText = error.localizedDescription
+                alert.beginSheetModal(for: self.window)
+            }
+        }
+    }
+
     private func libraryItem(forRecord id: UUID) -> LibraryItem? {
         library.item(id) ?? history.records.first { $0.id == id }.flatMap { library.item(fingerprint: $0.fingerprint) }
     }
@@ -980,10 +1153,12 @@ final class Application: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
     }
 
     /// A file with a password is no error: ask for it and try again. False for every other error.
-    private func askForPassword(after error: Error, fileName: String, _ retry: @escaping @MainActor (String) -> Void) -> Bool {
+    private func askForPassword(after error: Error, fileName: String,
+                                _ retry: @escaping @MainActor (String) -> Void,
+                                onCancel: (@MainActor () -> Void)? = nil) -> Bool {
         switch error as? Reader.OpenError {
-        case .locked: PasswordPrompt.ask(in: window, fileName: fileName, again: false, then: retry)
-        case .wrongPassword: PasswordPrompt.ask(in: window, fileName: fileName, again: true, then: retry)
+        case .locked: PasswordPrompt.ask(in: window, fileName: fileName, again: false, then: retry, onCancel: onCancel)
+        case .wrongPassword: PasswordPrompt.ask(in: window, fileName: fileName, again: true, then: retry, onCancel: onCancel)
         default: return false
         }
         return true
@@ -991,22 +1166,28 @@ final class Application: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
 
     /// `then` runs once the file is open, which can be after its password was typed.
     private func openNow(_ url: URL, relinking recordID: UUID? = nil, password: String? = nil,
+                         in targetPane: ReadingPane? = nil,
                          then: (@MainActor () -> Void)? = nil) {
         workspace?.notesSidebar.flushPendingEdits()
         let relinked = recordID.flatMap { libraryItem(forRecord: $0)?.id }
+        let targetReader = targetPane?.reader ?? reader
         do {
             try whileShowingPage {
-                try reader.open(url, relinking: recordID, password: password)
+                try targetReader.open(url, relinking: recordID, password: password)
                 hideLibrary()
+                if let targetPane {
+                    targetPane.refreshHeader()
+                    workspace?.setActiveSide(targetPane.side)
+                }
             }
-            if let relinked, let fingerprint = reader.currentFingerprint {
+            if let relinked, let fingerprint = targetReader.currentFingerprint {
                 library.relink(relinked, to: url, fingerprint: fingerprint)
             }
             rebuildRecentUI()
             then?()
         } catch {
             if askForPassword(after: error, fileName: url.lastPathComponent, { [weak self] typed in
-                self?.openNow(url, relinking: recordID, password: typed, then: then)
+                self?.openNow(url, relinking: recordID, password: typed, in: targetPane, then: then)
             }) { return }
             let alert = NSAlert()
             alert.messageText = tr("无法打开「\(url.lastPathComponent)」")
@@ -1058,7 +1239,9 @@ final class Application: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         }
     }
 
-    private func promptRelink(for record: ReadingRecord, reason: RelinkReason) {
+    private func promptRelink(for record: ReadingRecord, reason: RelinkReason,
+                              targetPane: ReadingPane? = nil,
+                              onCancel: (@MainActor () -> Void)? = nil) {
         let alert = NSAlert()
         switch reason {
         case .missingFile:
@@ -1078,27 +1261,37 @@ final class Application: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         if reason == .missingFile {
             alert.addButton(withTitle: tr("从书库移除"))
         }
-        alert.beginSheetModal(for: window) { [weak self] response in
+        alert.beginSheetModal(for: window) { [weak self, weak targetPane] response in
             guard let self else { return }
             if response == .alertFirstButtonReturn {
                 let panel = NSOpenPanel()
                 panel.allowedContentTypes = [.pdf]
                 panel.message = tr("重新关联「\(record.displayName)」")
-                panel.beginSheetModal(for: self.window) { [weak self] panelResponse in
+                panel.beginSheetModal(for: self.window) { [weak self, weak targetPane] panelResponse in
                     if panelResponse == .OK, let url = panel.url {
-                        self?.open(url, relinking: record.id)
+                        if let targetPane {
+                            self?.openNow(url, relinking: record.id, in: targetPane)
+                        } else {
+                            self?.open(url, relinking: record.id)
+                        }
+                    } else {
+                        onCancel?()
                     }
                 }
             } else if hasNotes && response == .alertThirdButtonReturn {
+                onCancel?()
                 self.hideLibrary()
                 self.workspace?.showNotesOffline(fingerprint: record.fingerprint)
             } else if (!hasNotes && response == .alertThirdButtonReturn) ||
                         (hasNotes && response.rawValue == NSApplication.ModalResponse.alertThirdButtonReturn.rawValue + 1) {
+                onCancel?()
                 if let item = self.libraryItem(forRecord: record.id) {
                     self.removeFromLibrary([item.id])
                 } else {
                     self.history.remove(id: record.id)
                 }
+            } else {
+                onCancel?()
             }
         }
     }
@@ -1108,17 +1301,37 @@ final class Application: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         let inLibrary = window.showsLibrary
         toolbar.update(documentName: open && !inLibrary ? reader.currentDisplayName : nil,
                        canGoBack: reader.view.canGoBack && !inLibrary,
-                       canGoForward: reader.view.canGoForward && !inLibrary, inLibrary: inLibrary)
-        hud.isHidden = !open
-        hud.printedLabel.stringValue = reader.printedLabel.map { tr("· 印刷页 \($0)") } ?? ""
-        if hud.pageField.currentEditor() == nil { hud.pageField.integerValue = reader.pageNumber }
-        hud.totalLabel.stringValue = "/ \(reader.view.document?.pageCount ?? 0)"
-        hud.scaleLabel.stringValue = "\(Int((reader.view.scaleFactor * 100).rounded()))%"
-        hud.showDimmed(reader.view.isDimmed)
+                       canGoForward: reader.view.canGoForward && !inLibrary,
+                       inLibrary: inLibrary,
+                       isSplit: workspace?.isSplit ?? false)
+        toolbar.modeGroup?.selectedIndex = reader.mode.rawValue
+        window.title = windowTitle
+        if let panes = workspace?.panes {
+            for pane in panes {
+                updateHUD(pane.hud, for: pane.reader)
+            }
+        } else {
+            updateHUD(initialHUD, for: reader)
+        }
         workspace?.layoutHUD()
     }
 
-    @objc private func jump() {
+    private func updateHUD(_ targetHUD: ReaderHUD?, for targetReader: Reader) {
+        guard let targetHUD else { return }
+        let open = targetReader.view.document != nil
+        targetHUD.isHidden = !open
+        targetHUD.printedLabel.stringValue = targetReader.printedLabel.map { tr("· 印刷页 \($0)") } ?? ""
+        if targetHUD.pageField.currentEditor() == nil { targetHUD.pageField.integerValue = targetReader.pageNumber }
+        targetHUD.totalLabel.stringValue = "/ \(targetReader.view.document?.pageCount ?? 0)"
+        targetHUD.scaleLabel.stringValue = "\(Int((targetReader.view.scaleFactor * 100).rounded()))%"
+        targetHUD.showDimmed(targetReader.view.isDimmed)
+    }
+
+    @objc private func jump(_ sender: Any? = nil) {
+        if let sender = sender as? NSView, let pane = workspace?.pane(containing: sender), pane !== workspace?.activePane {
+            workspace?.setActiveSide(pane.side)
+        }
+        guard let hud else { return }
         let input = hud.pageField.stringValue
         window.makeFirstResponder(reader.view)
         reader.jump(input)
@@ -1209,6 +1422,16 @@ final class Application: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
                                      answer: exchange.answer)
         }
         panel.onAskConsent = { OnlineConsent.ask(.ai) }
+        panel.hostBounds = { [weak self] in
+            guard let self, let ws = self.workspace else { return self?.window.frame }
+            guard ws.isSplit else { return self.window.frame }
+            return self.window.convertToScreen(ws.convert(ws.activePane.reader.view.frame, to: nil))
+        }
+        panel.inactiveHostBounds = { [weak self] in
+            guard let self, let ws = self.workspace, ws.isSplit,
+                  let other = ws.pane(for: ws.activeSide.opposite) else { return nil }
+            return self.window.convertToScreen(ws.convert(other.reader.view.frame, to: nil))
+        }
         panel.obstacles = { [weak self] in
             guard let self, let workspace = self.workspace else { return [] }
             return workspace.floating.map { self.window.convertToScreen($0) }
@@ -1261,15 +1484,30 @@ final class Application: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         panel.showWindow(self)
     }
 
-    @objc private func smaller() { reader.zoom(by: 1 / 1.2) }
-    @objc private func larger() { reader.zoom(by: 1.2) }
+    @objc private func smaller(_ sender: Any? = nil) {
+        if let sender = sender as? NSView, let pane = workspace?.pane(containing: sender), pane !== workspace?.activePane {
+            workspace?.setActiveSide(pane.side)
+        }
+        reader.zoom(by: 1 / 1.2)
+    }
+    @objc private func larger(_ sender: Any? = nil) {
+        if let sender = sender as? NSView, let pane = workspace?.pane(containing: sender), pane !== workspace?.activePane {
+            workspace?.setActiveSide(pane.side)
+        }
+        reader.zoom(by: 1.2)
+    }
     @objc private func toggleColumns() {
         window.makeFirstResponder(reader.view)
         let cursor = reader.view.convert(window.mouseLocationOutsideOfEventStream, from: nil)
         reader.toggleColumnReading(pointer: cursor)
     }
 
-    @objc private func fit() { reader.fitWidth() }
+    @objc private func fit(_ sender: Any? = nil) {
+        if let sender = sender as? NSView, let pane = workspace?.pane(containing: sender), pane !== workspace?.activePane {
+            workspace?.setActiveSide(pane.side)
+        }
+        reader.fitWidth()
+    }
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { true }
 }
 
