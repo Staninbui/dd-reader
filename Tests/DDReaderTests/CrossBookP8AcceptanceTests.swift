@@ -363,4 +363,122 @@ struct CrossBookP8AcceptanceTests {
             "New query should reset scroll origin to 0, got \(scroll.contentView.bounds.origin.y)"
         )
     }
+
+    // MARK: - R3 #1: 250-Page Book Shows Generous Quota + Per-Book "显示全部" Reveals All 250 Pages
+
+    @Test func single250PageBookProvidesGenerousQuotaAndShowAllRevealsEveryPage() async throws {
+        let dir = try makeTempDir("Quasar250")
+        defer { try? FileManager.default.removeItem(at: dir) }
+
+        let pdfURL = dir.appendingPathComponent("quasar-250.pdf")
+        let pages: [[String]] = (0..<250).map { i in
+            ["Chapter overview on page \(i + 1) discussing quasar emission spectra marker-\(i + 1)."]
+        }
+        try makeTextPDF(pages: pages, to: pdfURL)
+        let bigItem = try makeLibraryItem(url: pdfURL, title: "Quasar 250")
+
+        let dbURL = dir.appendingPathComponent("quasar250.sqlite")
+        let index = LibrarySearchIndex(storageURL: dbURL, powerState: P8FastPowerState())
+        index.sync(with: [bigItem])
+        await index.waitUntilIdle()
+
+        // 1. Initial search on a single 250-page book must NOT cap at 3 pages — must use generous quota (200 pages)!
+        let initial = await index.search("quasar", items: [bigItem], limit: 50)
+        #expect(initial.groups.count == 1)
+        let firstGroup = try #require(initial.groups.first)
+        let initialPages = Set(firstGroup.hits.map(\.pageIndex))
+        #expect(initialPages.count >= 150, "Single 250-page book should not be stuck at 3 pages, got \(initialPages.count)")
+        #expect(firstGroup.totalMatchingPages == 250)
+        #expect(firstGroup.isTruncated == true)
+
+        // 2. Results view must NOT misleadingly say "缩小范围可看全部" and MUST provide a "显示全部" button on the book header.
+        _ = NSApplication.shared
+        let view = LibrarySearchResultsView(frame: CGRect(x: 0, y: 0, width: 720, height: 500))
+        let window = NSWindow(contentRect: view.frame, styleMask: [.titled], backing: .buffered, defer: false)
+        window.contentView = view
+        var clickedItem: DDReader.LibraryItem?
+        view.onShowAllForBook = { clickedItem = $0 }
+        view.update(query: "quasar", result: initial)
+        view.layoutSubtreeIfNeeded()
+
+        let headers = allTextFieldStrings(in: view)
+        #expect(!headers.contains { $0.contains("缩小范围可看全部") }, "Header must not mislead when book already alone: \(headers)")
+
+        func allButtons(in root: NSView) -> [NSButton] {
+            var out: [NSButton] = []
+            if let b = root as? NSButton { out.append(b) }
+            for sub in root.subviews { out.append(contentsOf: allButtons(in: sub)) }
+            return out
+        }
+        let showAllTitle = tr("显示全部")
+        let showAllButton = try #require(allButtons(in: view).first { $0.title == showAllTitle },
+                                         "Truncated book header must expose a '\(showAllTitle)' button")
+        showAllButton.performClick(nil)
+        #expect(clickedItem?.id == bigItem.id)
+
+        // 3. Expanding that book loads ALL 250 matching pages!
+        let expanded = await index.searchAllInBook("quasar", item: bigItem)
+        let allPages = Set(expanded.hits.map(\.pageIndex))
+        #expect(allPages.count == 250, "Expected all 250 pages after Show All, got \(allPages.count)")
+        #expect(expanded.isTruncated == false)
+
+        view.replaceGroup(expanded)
+        view.layoutSubtreeIfNeeded()
+        #expect(view.groups.first?.hits.count == expanded.hits.count)
+        #expect(allButtons(in: view).first { $0.title == showAllTitle } == nil,
+                "Show All button should disappear once book is fully expanded")
+
+        await index.shutdown()
+    }
+
+    // MARK: - R3 Suggestion: Overwritten Read Book Does Not Revert Fingerprint During History Sync
+
+    @Test func overwrittenReadBookDoesNotRevertFingerprintDuringHistorySync() async throws {
+        let dir = try makeTempDir("OverwriteSync")
+        defer { try? FileManager.default.removeItem(at: dir) }
+
+        let pdfURL = dir.appendingPathComponent("evolving.pdf")
+        try makeTextPDF(pages: [["Original version alpha content."]], to: pdfURL)
+        let oldFP = try ReadingHistory.fingerprint(of: pdfURL)
+
+        let store = LibraryStore(
+            storageURL: dir.appendingPathComponent("library.json"),
+            coverDirectory: dir.appendingPathComponent("covers", isDirectory: true)
+        )
+        let dbURL = dir.appendingPathComponent("sync.sqlite")
+        let index = LibrarySearchIndex(storageURL: dbURL, powerState: P8FastPowerState())
+        store.searchIndex = index
+
+        let oldRecord = ReadingRecord(
+            id: UUID(),
+            fingerprint: oldFP,
+            displayName: "evolving.pdf",
+            lastPath: pdfURL.path,
+            bookmarkData: nil,
+            pageCount: 1,
+            location: ReadingLocation(pageIndex: 0, pointX: 0, pointY: 0, fractionX: 0.5, fractionY: 0.5,
+                                      scale: 1, fitsWidth: true, chapterY: nil, anchor: nil),
+            lastOpenedAt: Date()
+        )
+        store.sync(with: [oldRecord])
+        #expect(store.items.first?.fingerprint == oldFP)
+
+        // Overwrite file on disk with new PDF content (different size & fingerprint) and run checkFiles().
+        try makeTextPDF(pages: [["Completely replaced beta content with extra length for new fingerprint."], ["Second page."]], to: pdfURL)
+        let newFP = try ReadingHistory.fingerprint(of: pdfURL)
+        #expect(newFP != oldFP)
+
+        // Simulate checkFiles() detecting the updated on-disk fingerprint on the item.
+        store.relink(try #require(store.items.first?.id), to: pdfURL, fingerprint: newFP)
+        #expect(store.items.first?.fingerprint == newFP)
+
+        // Now history.onChange triggers library.sync(with: [oldRecord]) (stale history still holds oldFP at same path).
+        store.sync(with: [oldRecord])
+        #expect(
+            store.items.first?.fingerprint == newFP,
+            "Stale ReadingRecord at same path must NOT overwrite fresher on-disk fingerprint back to \(oldFP)"
+        )
+
+        await index.shutdown()
+    }
 }

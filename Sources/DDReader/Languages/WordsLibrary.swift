@@ -491,10 +491,15 @@ extension LanguageTable {
         en The following pages or files cannot be searched yet
         ja 以下のページまたはファイルは現在本文検索できません
 
-        正文中匹配 {0} 本书共 {1} 页（当前展示前 {2} 处，缩小范围可看全部）
-        繁 正文中符合 {0} 本書共 {1} 頁（目前顯示前 {2} 處，縮小範圍可看全部）
-        en Matched {1} {1|page|pages} across {0} {0|book|books} (showing top {2}; narrow your search to see all)
-        ja {0}冊の{1}ページに一致（上位{2}件を表示中・絞り込むとすべて表示）
+        正文中匹配 {0} 本书共 {1} 页（当前展示前 {2} 处，可点「显示全部」看全本）
+        繁 正文中符合 {0} 本書共 {1} 頁（目前顯示前 {2} 處，可點「顯示全部」看全本）
+        en Matched {1} {1|page|pages} across {0} {0|book|books} (showing top {2}; click “Show All” on a book to view every match)
+        ja {0}冊の{1}ページに一致（上位{2}件を表示中・「すべて表示」で全件表示）
+
+        显示全部
+        繁 顯示全部
+        en Show All
+        ja すべて表示
 
         《{0}》当前无法读取，未建立全文索引
         繁 《{0}》目前無法讀取，未建立全文索引

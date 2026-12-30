@@ -180,6 +180,7 @@ final class LibraryView: NSView, NSCollectionViewDataSource, NSCollectionViewDel
 
         searchResultsView.onOpenMatch = { [weak self] item, hit in self?.onOpenMatch?(item, hit) }
         searchResultsView.onIndexLockedBook = { [weak self] item in self?.onIndexLockedBook?(item) }
+        searchResultsView.onShowAllForBook = { [weak self] item in self?.expandSearchResults(for: item) }
         searchResultsView.menuProvider = { [weak self] id in self?.menu(for: id) }
         searchResultsView.isHidden = true
         resultsDivider.isHidden = true
@@ -338,6 +339,19 @@ final class LibraryView: NSView, NSCollectionViewDataSource, NSCollectionViewDel
             self.searchResultsView.update(query: rawQuery, result: found)
             let currentEmpty = self.store.items.isEmpty && self.store.remaining == 0
             self.refreshEmptyState(isEmpty: currentEmpty)
+            self.needsLayout = true
+        }
+    }
+
+    private func expandSearchResults(for item: LibraryItem) {
+        guard let searchIndex = store.searchIndex, query.isSearching else { return }
+        let gen = textSearchGeneration
+        let rawQuery = query.words
+        Task { [weak self] in
+            let expanded = await searchIndex.searchAllInBook(rawQuery, item: item)
+            guard let self, !Task.isCancelled, self.textSearchGeneration == gen, self.query.isSearching else { return }
+            self.searchResultsView.replaceGroup(expanded)
+            self.textResult = self.searchResultsView.result
             self.needsLayout = true
         }
     }

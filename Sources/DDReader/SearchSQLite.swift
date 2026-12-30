@@ -57,6 +57,21 @@ final class SearchSQLite: @unchecked Sendable {
         let totalMatchingPages: Int
         let totalMatchingBooks: Int
         let isTruncated: Bool
+        let matchingPagesByBook: [String: Int]
+
+        init(
+            candidates: [CandidatePageRow],
+            totalMatchingPages: Int,
+            totalMatchingBooks: Int,
+            isTruncated: Bool,
+            matchingPagesByBook: [String: Int] = [:]
+        ) {
+            self.candidates = candidates
+            self.totalMatchingPages = totalMatchingPages
+            self.totalMatchingBooks = totalMatchingBooks
+            self.isTruncated = isTruncated
+            self.matchingPagesByBook = matchingPagesByBook
+        }
     }
 
     let storageURL: URL
@@ -758,10 +773,9 @@ final class SearchSQLite: @unchecked Sendable {
         var totalPages = 0
         var bookOrder: [String] = []
         var hitsByBook: [String: [LightHit]] = [:]
+        var matchingPagesByBook: [String: Int] = [:]
         var allUncapped: [LightHit] = []
         allUncapped.reserveCapacity(min(uncappedPageLimit, 64))
-        // Keep enough top pages per book so round-robin selection can fairly cover up to `bookLimit` books.
-        let maxRetainedPerBook = 4
 
         while true {
             let rc = sqlite3_step(scanStmt)
@@ -775,14 +789,21 @@ final class SearchSQLite: @unchecked Sendable {
                     rank: sqlite3_column_double(scanStmt, 3)
                 )
                 totalPages += 1
+                matchingPagesByBook[fp, default: 0] += 1
                 if totalPages <= uncappedPageLimit {
                     allUncapped.append(hit)
                 }
                 if hitsByBook[fp] == nil {
                     bookOrder.append(fp)
                     hitsByBook[fp] = [hit]
-                } else if (hitsByBook[fp]?.count ?? 0) < maxRetainedPerBook {
-                    hitsByBook[fp]?.append(hit)
+                } else {
+                    // Keep up to the full page budget when only a few books match, scaling down smoothly for wide queries.
+                    let retainLimit = bookOrder.count <= 5
+                        ? uncappedPageLimit
+                        : max(4, uncappedPageLimit / bookOrder.count)
+                    if (hitsByBook[fp]?.count ?? 0) < retainLimit {
+                        hitsByBook[fp]?.append(hit)
+                    }
                 }
             } else if rc == SQLITE_DONE {
                 break
@@ -802,20 +823,24 @@ final class SearchSQLite: @unchecked Sendable {
         if !isTruncated {
             selectedHits = allUncapped
         } else {
-            // Fair round-robin across top `bookLimit` books (already ordered by best bm25 rank).
+            // Fair round-robin across top `bookLimit` books (already ordered by best bm25 rank),
+            // giving few matching books the full `uncappedPageLimit` budget instead of capping at 3 pages.
             let chosenBooks = Array(bookOrder.prefix(bookLimit))
-            let perBookCap = max(1, min(3, uncappedPageLimit / max(1, chosenBooks.count)))
-            let totalBudget = max(chosenBooks.count, min(uncappedPageLimit, chosenBooks.count * perBookCap))
+            let totalBudget = max(chosenBooks.count, uncappedPageLimit)
             var picked: [LightHit] = []
             picked.reserveCapacity(totalBudget)
-            for tier in 0..<perBookCap {
+            var tier = 0
+            while picked.count < totalBudget {
+                var addedInTier = false
                 for fp in chosenBooks {
                     if let list = hitsByBook[fp], tier < list.count {
                         picked.append(list[tier])
+                        addedInTier = true
                         if picked.count >= totalBudget { break }
                     }
                 }
-                if picked.count >= totalBudget { break }
+                if !addedInTier { break }
+                tier += 1
             }
             selectedHits = picked
         }
@@ -827,7 +852,13 @@ final class SearchSQLite: @unchecked Sendable {
         let fetchPrepRC = sqlite3_prepare_v2(db, fetchSQL, -1, &fetchStmt, nil)
         guard fetchPrepRC == SQLITE_OK else {
             _ = handleCorruptionIfNeededLocked(fetchPrepRC)
-            return CandidateQueryOutcome(candidates: [], totalMatchingPages: totalPages, totalMatchingBooks: totalBooks, isTruncated: isTruncated)
+            return CandidateQueryOutcome(
+                candidates: [],
+                totalMatchingPages: totalPages,
+                totalMatchingBooks: totalBooks,
+                isTruncated: isTruncated,
+                matchingPagesByBook: matchingPagesByBook
+            )
         }
         defer { sqlite3_finalize(fetchStmt) }
 
@@ -857,8 +888,55 @@ final class SearchSQLite: @unchecked Sendable {
             candidates: rows,
             totalMatchingPages: totalPages,
             totalMatchingBooks: totalBooks,
-            isTruncated: isTruncated
+            isTruncated: isTruncated,
+            matchingPagesByBook: matchingPagesByBook
         )
+    }
+
+    func queryAllPagesInBook(matchExpr: String, fingerprint: String) -> [CandidatePageRow] {
+        guard !matchExpr.isEmpty, !fingerprint.isEmpty else { return [] }
+        lock.lock()
+        defer { lock.unlock() }
+        guard openLocked().opened, let db, ftsAvailable else { return [] }
+
+        let sql = """
+        SELECT p.fingerprint, p.page_index, p.printed_label, p.raw_text, bm25(pages_fts) AS rank
+        FROM pages_fts
+        JOIN pages p ON p.id = pages_fts.rowid
+        WHERE pages_fts MATCH ?
+          AND p.page_state = 'text'
+          AND p.fingerprint = ?
+        ORDER BY p.page_index ASC;
+        """
+        var stmt: OpaquePointer?
+        let prepRC = sqlite3_prepare_v2(db, sql, -1, &stmt, nil)
+        guard prepRC == SQLITE_OK else {
+            _ = handleCorruptionIfNeededLocked(prepRC)
+            return []
+        }
+        defer { sqlite3_finalize(stmt) }
+        bindText(stmt, 1, matchExpr)
+        bindText(stmt, 2, fingerprint)
+
+        var rows: [CandidatePageRow] = []
+        while true {
+            let rc = sqlite3_step(stmt)
+            if rc == SQLITE_ROW {
+                rows.append(CandidatePageRow(
+                    fingerprint: columnString(stmt, 0) ?? fingerprint,
+                    pageIndex: Int(sqlite3_column_int64(stmt, 1)),
+                    printedLabel: columnString(stmt, 2),
+                    rawText: columnString(stmt, 3) ?? "",
+                    rank: sqlite3_column_double(stmt, 4)
+                ))
+            } else if rc == SQLITE_DONE {
+                break
+            } else {
+                _ = handleCorruptionIfNeededLocked(rc)
+                break
+            }
+        }
+        return rows
     }
 
     func queryCandidates(matchExpr: String, fingerprints: [String], limit: Int) -> [CandidatePageRow] {

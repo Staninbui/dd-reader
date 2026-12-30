@@ -209,6 +209,15 @@ final class LibraryStore {
                 var item = items[index]
                 let oldFP = item.fingerprint
                 if item.fingerprint != record.fingerprint {
+                    // If the file on disk currently matches `item.fingerprint` (e.g. replaced on disk and updated by
+                    // `checkFiles()`), ignore the stale ReadingRecord at the same path so the fingerprint does not ping-pong.
+                    let itemURL = URL(fileURLWithPath: item.path)
+                    if !item.path.isEmpty,
+                       LibraryFiles.isOnThisMac(itemURL),
+                       let diskFP = try? ReadingHistory.fingerprint(of: itemURL),
+                       diskFP == item.fingerprint {
+                        continue
+                    }
                     // Same file, new content: read it again, keep what the reader typed.
                     replacedFingerprints.insert(oldFP)
                     item.fingerprint = record.fingerprint

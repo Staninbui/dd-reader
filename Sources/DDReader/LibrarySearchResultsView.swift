@@ -11,6 +11,7 @@ final class LibrarySearchResultsView: NSView {
 
     var onOpenMatch: ((LibraryItem, PageSearchHit) -> Void)?
     var onIndexLockedBook: ((LibraryItem) -> Void)?
+    var onShowAllForBook: ((LibraryItem) -> Void)?
     var menuProvider: ((UUID) -> NSMenu?)?
 
     private let scroll = NSScrollView()
@@ -73,6 +74,25 @@ final class LibrarySearchResultsView: NSView {
         rebuildModels()
     }
 
+    func replaceGroup(_ updated: BookSearchGroup) {
+        guard let idx = result.groups.firstIndex(where: {
+            $0.item.id == updated.item.id || $0.item.fingerprint == updated.item.fingerprint
+        }) else {
+            return
+        }
+        let savedOrigin = scroll.contentView.bounds.origin
+        result.groups[idx] = updated
+        groups = result.groups
+        let anyGroupTruncated = result.groups.contains(where: \.isTruncated)
+        let missingBooks = result.groups.count < result.totalMatchingBooks
+        result.isTruncated = anyGroupTruncated || missingBooks
+        if !result.isTruncated {
+            result.totalMatchingPages = result.groups.reduce(0) { $0 + $1.totalMatchingPages }
+        }
+        pendingScrollOrigin = savedOrigin
+        rebuildModels()
+    }
+
     private func rebuildModels() {
         for view in mounted.values { view.removeFromSuperview() }
         mounted.removeAll(keepingCapacity: true)
@@ -84,7 +104,7 @@ final class LibrarySearchResultsView: NSView {
         if totalHits > 0 {
             let headerTitle: String
             if result.isTruncated {
-                headerTitle = tr("正文中匹配 \(result.totalMatchingBooks) 本书共 \(result.totalMatchingPages) 页（当前展示前 \(totalHits) 处，缩小范围可看全部）")
+                headerTitle = tr("正文中匹配 \(result.totalMatchingBooks) 本书共 \(result.totalMatchingPages) 页（当前展示前 \(totalHits) 处，可点「显示全部」看全本）")
             } else {
                 headerTitle = tr("正文中找到 \(totalHits) 处")
             }
@@ -240,6 +260,7 @@ final class LibrarySearchResultsView: NSView {
             return SectionHeaderView(title: title)
         case let .bookHeader(group):
             let bookRow = BookHeaderView(group: group)
+            bookRow.onShowAll = { [weak self] in self?.onShowAllForBook?(group.item) }
             bookRow.menuProvider = { [weak self] in self?.menuProvider?(group.item.id) }
             return bookRow
         case let .hit(item, hit, striped):
@@ -307,18 +328,44 @@ final class LibrarySearchResultsView: NSView {
 
     private final class BookHeaderView: NSView {
         private let group: BookSearchGroup
+        private var showAllButton: PillButton?
+        var onShowAll: (() -> Void)?
         var menuProvider: (() -> NSMenu?)?
 
         init(group: BookSearchGroup) {
             self.group = group
             super.init(frame: .zero)
-            setAccessibilityElement(true)
-            setAccessibilityRole(.staticText)
-            setAccessibilityLabel("\(group.item.shownTitle), \(tr("正文中找到 \(group.hits.count) 处"))")
+            if group.isTruncated {
+                let button = PillButton(title: tr("显示全部"), target: self, action: #selector(showAllClicked))
+                button.controlSize = .small
+                button.restyle()
+                addSubview(button)
+                showAllButton = button
+            } else {
+                setAccessibilityElement(true)
+                setAccessibilityRole(.staticText)
+                setAccessibilityLabel("\(group.item.shownTitle), \(tr("正文中找到 \(group.hits.count) 处"))")
+            }
         }
 
         required init?(coder: NSCoder) { fatalError("Programmatic view") }
         override var isFlipped: Bool { true }
+
+        override func layout() {
+            super.layout()
+            if let button = showAllButton {
+                let size = button.intrinsicContentSize
+                let btnWidth = min(bounds.width * 0.35, ceil(size.width))
+                let btnHeight = min(bounds.height - 4, ceil(size.height))
+                button.frame = CGRect(
+                    x: max(24, bounds.width - btnWidth),
+                    y: max(1, (bounds.height - btnHeight) / 2),
+                    width: btnWidth,
+                    height: btnHeight
+                )
+                needsDisplay = true
+            }
+        }
 
         override func draw(_ dirtyRect: NSRect) {
             let item = group.item
@@ -326,12 +373,14 @@ final class LibrarySearchResultsView: NSView {
                 icon.draw(in: CGRect(x: 2, y: bounds.midY - icon.size.height / 2, width: icon.size.width, height: icon.size.height),
                           from: .zero, operation: .sourceOver, fraction: 1, respectFlipped: true, hints: nil)
             }
+            let rightEdge = showAllButton.map { $0.frame.minX - 8 } ?? bounds.width
             let badgeText = tr("正文中找到 \(group.hits.count) 处")
             let badge = LibraryDrawing.text(badgeText, .monospacedDigitSystemFont(ofSize: 11.5, weight: .medium), Theme.textSecondary)
             let badgeWidth = ceil(badge.size().width) + 2
-            LibraryDrawing.draw(badge, in: CGRect(x: max(24, bounds.width - badgeWidth), y: 7, width: badgeWidth, height: 16))
+            let badgeX = max(24, rightEdge - badgeWidth)
+            LibraryDrawing.draw(badge, in: CGRect(x: badgeX, y: 7, width: badgeWidth, height: 16))
 
-            let titleWidth = max(40, bounds.width - badgeWidth - 32)
+            let titleWidth = max(40, badgeX - 32)
             let meta = [item.authorLine, item.shownYear.map(String.init) ?? ""].filter { !$0.isEmpty }.joined(separator: " · ")
             let titleLine = meta.isEmpty ? item.shownTitle : "\(item.shownTitle)  ·  \(meta)"
             LibraryDrawing.draw(LibraryDrawing.text(titleLine, .systemFont(ofSize: 13, weight: .semibold), .labelColor),
@@ -341,6 +390,7 @@ final class LibrarySearchResultsView: NSView {
             CGRect(x: 0, y: bounds.height - 1, width: bounds.width, height: 0.5).fill()
         }
 
+        @objc private func showAllClicked() { onShowAll?() }
         override func menu(for event: NSEvent) -> NSMenu? { menuProvider?() }
     }
 

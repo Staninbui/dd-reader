@@ -109,6 +109,22 @@ struct BookSearchGroup: Equatable, Sendable {
     let item: LibraryItem
     let hits: [PageSearchHit]
     let unsearchablePages: UnsearchableBookSummary?
+    let totalMatchingPages: Int
+    let isTruncated: Bool
+
+    init(
+        item: LibraryItem,
+        hits: [PageSearchHit],
+        unsearchablePages: UnsearchableBookSummary?,
+        totalMatchingPages: Int? = nil,
+        isTruncated: Bool = false
+    ) {
+        self.item = item
+        self.hits = hits
+        self.unsearchablePages = unsearchablePages
+        self.totalMatchingPages = totalMatchingPages ?? Set(hits.map(\.pageIndex)).count
+        self.isTruncated = isTruncated
+    }
 }
 
 struct LibraryTextSearchResult: Equatable, Sendable {
@@ -808,6 +824,8 @@ final class LibrarySearchIndex {
                 let item: LibraryItem
                 var bestRank: Double
                 var hits: [PageSearchHit] = []
+                var matchedPageCount: Int = 0
+                var pageHitCapped: Bool = false
             }
 
             var grouped: [String: GroupAccumulator] = [:]
@@ -844,10 +862,20 @@ final class LibrarySearchIndex {
                 }
 
                 if grouped[candidate.fingerprint] == nil {
-                    grouped[candidate.fingerprint] = GroupAccumulator(item: item, bestRank: candidate.rank, hits: pageHits)
+                    grouped[candidate.fingerprint] = GroupAccumulator(
+                        item: item,
+                        bestRank: candidate.rank,
+                        hits: pageHits,
+                        matchedPageCount: 1,
+                        pageHitCapped: matched.hasMore
+                    )
                     orderedFPs.append(candidate.fingerprint)
                 } else {
                     grouped[candidate.fingerprint]?.hits.append(contentsOf: pageHits)
+                    grouped[candidate.fingerprint]?.matchedPageCount += 1
+                    if matched.hasMore {
+                        grouped[candidate.fingerprint]?.pageHitCapped = true
+                    }
                     if let cur = grouped[candidate.fingerprint]?.bestRank, candidate.rank < cur {
                         grouped[candidate.fingerprint]?.bestRank = candidate.rank
                     }
@@ -859,10 +887,14 @@ final class LibrarySearchIndex {
                 acc.hits.sort {
                     $0.pageIndex != $1.pageIndex ? $0.pageIndex < $1.pageIndex : $0.matchOffset < $1.matchOffset
                 }
+                let bookTotalPages = max(acc.matchedPageCount, queryOutcome.matchingPagesByBook[fp] ?? acc.matchedPageCount)
+                let bookTruncated = acc.matchedPageCount < bookTotalPages || acc.pageHitCapped
                 return BookSearchGroup(
                     item: acc.item,
                     hits: acc.hits,
-                    unsearchablePages: summaryByFP[fp]
+                    unsearchablePages: summaryByFP[fp],
+                    totalMatchingPages: bookTotalPages,
+                    isTruncated: bookTruncated
                 )
             }
             .sorted { a, b in
@@ -887,6 +919,85 @@ final class LibrarySearchIndex {
                 totalMatchingBooks: totalMatchingBooks,
                 totalMatchingPages: totalMatchingPages,
                 isTruncated: truncated
+            )
+        }
+    }
+
+    /// Loads every matching page and occurrence for a single book (triggered by "显示全部").
+    func searchAllInBook(_ rawQuery: String, item: LibraryItem) async -> BookSearchGroup {
+        guard !isShutDown else {
+            return BookSearchGroup(item: item, hits: [], unsearchablePages: nil, totalMatchingPages: 0, isTruncated: false)
+        }
+        let clauses = SearchQueryParser.parse(rawQuery)
+        guard !clauses.isEmpty else {
+            return BookSearchGroup(item: item, hits: [], unsearchablePages: nil, totalMatchingPages: 0, isTruncated: false)
+        }
+        let db = self.db
+        let expander = self.expander
+        let matchExpr = SearchQueryParser.ftsMatchExpression(for: clauses, expander: expander)
+
+        return await runOnSearchQueue {
+            let unsearchableMap = db.unsearchablePages(for: [item.fingerprint])
+            let summary: UnsearchableBookSummary?
+            if let info = unsearchableMap[item.fingerprint] {
+                let allEmpty = info.pageCount > 0 && info.emptyPages.count == info.pageCount
+                if info.isLockedSkipped || info.isUnreadable || !info.scannedPages.isEmpty || !info.notAllowedPages.isEmpty || allEmpty {
+                    summary = UnsearchableBookSummary(
+                        item: item,
+                        scannedPages: info.scannedPages,
+                        notAllowedPages: info.notAllowedPages,
+                        emptyPages: info.emptyPages,
+                        isLockedSkipped: info.isLockedSkipped,
+                        isUnreadable: info.isUnreadable
+                    )
+                } else {
+                    summary = nil
+                }
+            } else {
+                summary = nil
+            }
+
+            guard let matchExpr else {
+                return BookSearchGroup(item: item, hits: [], unsearchablePages: summary, totalMatchingPages: 0, isTruncated: false)
+            }
+
+            let compiled = SearchPageMatcher.compile(clauses: clauses, expander: expander)
+            let candidates = db.queryAllPagesInBook(matchExpr: matchExpr, fingerprint: item.fingerprint)
+            var allHits: [PageSearchHit] = []
+            var matchedPages = 0
+
+            for candidate in candidates {
+                let matched = SearchPageMatcher.findHits(compiled: compiled, in: candidate.rawText, maxHits: 24)
+                guard !matched.hits.isEmpty else { continue }
+                matchedPages += 1
+                var termCounts: [String: Int] = [:]
+                for surface in matched.hits {
+                    let key = surface.matchedText.folding(options: [.caseInsensitive, .widthInsensitive], locale: nil)
+                    let occ = termCounts[key, default: 0]
+                    termCounts[key] = occ + 1
+                    let snippet = SearchSnippetBuilder.build(around: surface.range, in: candidate.rawText)
+                    allHits.append(PageSearchHit(
+                        pageIndex: candidate.pageIndex,
+                        printedLabel: candidate.printedLabel,
+                        matchedText: surface.matchedText,
+                        matchOffset: surface.range.location,
+                        occurrenceIndex: occ,
+                        snippet: snippet.text,
+                        highlightRanges: snippet.highlightRanges
+                    ))
+                }
+            }
+
+            allHits.sort {
+                $0.pageIndex != $1.pageIndex ? $0.pageIndex < $1.pageIndex : $0.matchOffset < $1.matchOffset
+            }
+
+            return BookSearchGroup(
+                item: item,
+                hits: allHits,
+                unsearchablePages: summary,
+                totalMatchingPages: matchedPages,
+                isTruncated: false
             )
         }
     }
