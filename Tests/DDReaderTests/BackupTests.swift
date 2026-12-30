@@ -132,6 +132,11 @@ struct BackupTests {
     }
 
     private func wire(_ manager: BackupManager, notes: NoteStore, vocab: VocabularyStore, history: ReadingHistory, library: LibraryStore) {
+        let allow: () -> Bool = { [weak manager] in manager?.allowStoreWrite() ?? true }
+        notes.shouldAllowWrite = allow
+        vocab.shouldAllowWrite = allow
+        history.shouldAllowWrite = allow
+        library.shouldAllowWrite = allow
         let hook: () -> Void = { [weak manager] in manager?.backupIfNeededBeforeMutation() }
         notes.onBeforeWrite = hook
         vocab.onBeforeWrite = hook
@@ -1587,10 +1592,33 @@ struct BackupTests {
         let preNotes = NoteStore(storageURL: preRestoreSnap.url.appendingPathComponent("notes.json")); preNotes.load()
         #expect(Set(preNotes.pageItems.map(\.text)) == ["便签甲", "便签丙"])
 
-        // Unlocking and writing a new note followed by restart must NOT silently wipe the new note.
+        // Partial rollback failure MUST engage fail-closed write lock: unlocking disk files alone must
+        // NOT allow writes until the user explicitly resolves by restoring a snapshot.
+        #expect(manager.isWriteLocked)
         try fm.setAttributes([.immutable: false], ofItemAtPath: sandbox.notesURL.path)
         try fm.setAttributes([.immutable: false], ofItemAtPath: sandbox.libraryURL.path)
         reloadAll(notes: stores.notes, vocab: stores.vocab, history: stores.history, library: stores.library)
+        let lockedNotesData = try Data(contentsOf: sandbox.notesURL)
+        stores.notes.upsertPageItem(
+            PageItem(documentFingerprint: fp, pageIndex: 0, kind: .sticky,
+                     frame: CGRect(x: 120, y: 520, width: 22, height: 22), text: "被阻止便签", createdAt: today),
+            displayName: "Part.pdf", pageCount: 10, lastPath: "/tmp/Part.pdf"
+        )
+        #expect(try Data(contentsOf: sandbox.notesURL) == lockedNotesData)
+
+        // Resolving via preRestoreSnap clears the write lock; subsequent writes persist and survive restart.
+        clock.now = Self.makeDate(year: 2026, month: 12, day: 27, hour: 10, minute: 5)
+        try BackupRestoreCoordinator.restore(
+            snapshot: preRestoreSnap,
+            manager: manager,
+            notes: stores.notes,
+            vocabulary: stores.vocab,
+            history: stores.history,
+            library: stores.library,
+            reader: nil,
+            notesSidebar: nil
+        )
+        #expect(!manager.isWriteLocked)
         stores.notes.upsertPageItem(
             PageItem(documentFingerprint: fp, pageIndex: 0, kind: .sticky,
                      frame: CGRect(x: 120, y: 520, width: 22, height: 22), text: "便签戊", createdAt: today),
@@ -1598,6 +1626,7 @@ struct BackupTests {
         )
         let restarted = makeManager(in: sandbox, clock: clock)
         restarted.recoverIncompleteRestoreIfNeeded()
+        #expect(!restarted.isWriteLocked)
         reloadAll(notes: stores.notes, vocab: stores.vocab, history: stores.history, library: stores.library)
         #expect(stores.notes.pageItems.contains { $0.text == "便签戊" })
     }
@@ -1833,6 +1862,287 @@ struct BackupTests {
         #expect(labels.contains { $0.contains("2 条笔记") })
         #expect(!labels.contains { $0.contains("0 条笔记") })
         #expect(!labels.contains { $0.contains("3 条笔记") })
+    }
+
+    // MARK: - P3 Round-3 Acceptance Regression: Unsettled launch recovery & fail-closed write lock
+
+    @Test func launchRecoveryFailureLocksWritesNotifiesImmediatelyAndNeverOverwritesPostFailureData() throws {
+        let sandbox = try Sandbox()
+        defer { sandbox.cleanup() }
+
+        let dayBefore = Self.makeDate(year: 2026, month: 12, day: 25, hour: 10)
+        let yesterday = Self.makeDate(year: 2026, month: 12, day: 26, hour: 10)
+        let today = Self.makeDate(year: 2026, month: 12, day: 27, hour: 10)
+        let clock = FakeClock(dayBefore)
+        let stores = makeStores(in: sandbox)
+
+        let fp = "fp-r3-kill"
+        let rec = ReadingRecord(
+            id: UUID(), fingerprint: fp, displayName: "Kill.pdf", lastPath: "/tmp/Kill.pdf",
+            bookmarkData: nil, pageCount: 10,
+            location: ReadingLocation(pageIndex: 0, pointX: 0, pointY: 0, fractionX: 0.5, fractionY: 0.5,
+                                      scale: 1, fitsWidth: true, chapterY: nil, anchor: nil),
+            lastOpenedAt: dayBefore
+        )
+        try JSONEncoder.iso8601Pretty.encode(TestHistoryPayload(version: 1, records: [rec])).write(to: sandbox.historyURL)
+        stores.history.load()
+        stores.library.sync(with: [rec])
+        let libID = try #require(stores.library.items.first?.id)
+        stores.library.setDetails(title: "Yesterday Book", authors: "", year: "2024", for: libID)
+        stores.library.flush()
+        stores.notes.upsertPageItem(
+            PageItem(documentFingerprint: fp, pageIndex: 0, kind: .sticky,
+                     frame: CGRect(x: 40, y: 600, width: 22, height: 22), text: "便签甲", createdAt: dayBefore),
+            displayName: "Kill.pdf", pageCount: 10, lastPath: "/tmp/Kill.pdf"
+        )
+
+        let manager = makeManager(in: sandbox, clock: clock)
+        wire(manager, notes: stores.notes, vocab: stores.vocab, history: stores.history, library: stores.library)
+
+        // Create Yesterday snapshot (便签甲, Yesterday Book), then mutate Today (便签乙, Today Book).
+        clock.now = yesterday
+        stores.notes.upsertPageItem(
+            PageItem(documentFingerprint: fp, pageIndex: 0, kind: .sticky,
+                     frame: CGRect(x: 80, y: 560, width: 22, height: 22), text: "便签乙", createdAt: yesterday),
+            displayName: "Kill.pdf", pageCount: 10, lastPath: "/tmp/Kill.pdf"
+        )
+        manager.flush()
+        clock.now = today
+        stores.library.setDetails(title: "Today Book", authors: "", year: "2026", for: libID)
+        stores.library.flush()
+        manager.flush()
+
+        let yesterdaySnap = try #require(manager.listSnapshots().first { $0.url.lastPathComponent == "2026-12-26" })
+
+        // Simulate SIGKILL right before writing library.json (step 3 finishes history, crashes before step 4 library).
+        struct SimulatedKill: Error {}
+        manager.onRestoreCommitStepForTesting = { stepIndex in
+            if stepIndex == 3 { throw SimulatedKill() }
+        }
+        manager.isRestoring = true
+        suspendAndDrain(notes: stores.notes, vocab: stores.vocab, history: stores.history, library: stores.library, manager: manager)
+        #expect(throws: SimulatedKill.self) {
+            try manager.restore(snapshot: yesterdaySnap)
+        }
+        manager.onRestoreCommitStepForTesting = nil
+        manager.isRestoring = false
+        #expect(manager.hasPendingCommitTransaction)
+
+        // Lock library.json before restart (reproducing r3 P3 #4).
+        let fm = FileManager.default
+        try fm.setAttributes([.immutable: true], ofItemAtPath: sandbox.libraryURL.path)
+        defer { try? fm.setAttributes([.immutable: false], ofItemAtPath: sandbox.libraryURL.path) }
+
+        let restarted = makeManager(in: sandbox, clock: clock)
+        var launchNotices: [String] = []
+        restarted.onErrorNotice = { launchNotices.append($0) }
+        wire(restarted, notes: stores.notes, vocab: stores.vocab, history: stores.history, library: stores.library)
+
+        restarted.recoverIncompleteRestoreIfNeeded()
+        // 1. Launch MUST immediately notify, clear `.restore-tx`, and engage fail-closed write lock!
+        #expect(restarted.isWriteLocked)
+        #expect(!restarted.hasPendingCommitTransaction)
+        #expect(!launchNotices.isEmpty, "Failed launch recovery must notify user immediately at launch")
+        #expect(restarted.lastErrorMessage != nil)
+
+        // 2. While write-locked, adding "便签丁" MUST NOT write to disk!
+        reloadAll(notes: stores.notes, vocab: stores.vocab, history: stores.history, library: stores.library)
+        let notesDiskBefore = try Data(contentsOf: sandbox.notesURL)
+        var blockedNotices: [String] = []
+        restarted.onWriteBlocked = { blockedNotices.append($0) }
+        stores.notes.upsertPageItem(
+            PageItem(documentFingerprint: fp, pageIndex: 0, kind: .sticky,
+                     frame: CGRect(x: 120, y: 520, width: 22, height: 22), text: "便签丁", createdAt: today),
+            displayName: "Kill.pdf", pageCount: 10, lastPath: "/tmp/Kill.pdf"
+        )
+        let notesDiskAfter = try Data(contentsOf: sandbox.notesURL)
+        #expect(notesDiskAfter == notesDiskBefore, "Notes store must NOT write to disk while write-locked")
+        #expect(!blockedNotices.isEmpty)
+
+        // 3. Even if notes.json WERE externally edited while unsettled, unlocking + next launch MUST NOT
+        //    silently overwrite live files with the old backup; it stays write-locked and notifies on launch.
+        let externalNote = NoteStore(storageURL: sandbox.notesURL, debounceInterval: 0)
+        externalNote.load()
+        externalNote.upsertPageItem(
+            PageItem(documentFingerprint: fp, pageIndex: 0, kind: .sticky,
+                     frame: CGRect(x: 140, y: 480, width: 22, height: 22), text: "便签外改", createdAt: today),
+            displayName: "Kill.pdf", pageCount: 10, lastPath: "/tmp/Kill.pdf"
+        )
+
+        try fm.setAttributes([.immutable: false], ofItemAtPath: sandbox.libraryURL.path)
+        clock.now = Self.makeDate(year: 2026, month: 12, day: 27, hour: 10, minute: 5)
+        let secondRestart = makeManager(in: sandbox, clock: clock)
+        var secondNotices: [String] = []
+        secondRestart.onErrorNotice = { secondNotices.append($0) }
+        wire(secondRestart, notes: stores.notes, vocab: stores.vocab, history: stores.history, library: stores.library)
+        secondRestart.recoverIncompleteRestoreIfNeeded()
+        #expect(secondRestart.isWriteLocked)
+        #expect(!secondNotices.isEmpty)
+
+        let diskAfterSecondLaunch = NoteStore(storageURL: sandbox.notesURL)
+        diskAfterSecondLaunch.load()
+        #expect(diskAfterSecondLaunch.pageItems.contains { $0.text == "便签外改" },
+                "Subsequent launch must NEVER silently overwrite post-failure disk contents with old backup")
+
+        // 4. When user explicitly resolves via Backup & Restore, current disk state (including 便签外改) is
+        //    snapshotted into pre-restore before replacing live files, and the write lock is cleared.
+        try BackupRestoreCoordinator.restore(
+            snapshot: yesterdaySnap,
+            manager: secondRestart,
+            notes: stores.notes,
+            vocabulary: stores.vocab,
+            history: stores.history,
+            library: stores.library,
+            reader: nil,
+            notesSidebar: nil
+        )
+        #expect(!secondRestart.isWriteLocked)
+        let preSnapshots = secondRestart.listSnapshots().filter { $0.manifest.kind == .preRestore }
+        let preserved = preSnapshots.contains { snap in
+            let s = NoteStore(storageURL: snap.url.appendingPathComponent("notes.json"))
+            s.load()
+            return s.pageItems.contains { $0.text == "便签外改" }
+        }
+        #expect(preserved, "Explicit restore after failed launch recovery must snapshot current disk state first")
+    }
+
+    @Test func partialRollbackFailureLocksAllStoreWritesAcrossRestartUntilResolved() throws {
+        let sandbox = try Sandbox()
+        defer { sandbox.cleanup() }
+
+        let dayBefore = Self.makeDate(year: 2026, month: 12, day: 25, hour: 10)
+        let yesterday = Self.makeDate(year: 2026, month: 12, day: 26, hour: 10)
+        let today = Self.makeDate(year: 2026, month: 12, day: 27, hour: 10)
+        let clock = FakeClock(dayBefore)
+        let stores = makeStores(in: sandbox)
+
+        let fp = "fp-r3-lock"
+        let rec = ReadingRecord(
+            id: UUID(), fingerprint: fp, displayName: "Lock.pdf", lastPath: "/tmp/Lock.pdf",
+            bookmarkData: nil, pageCount: 10,
+            location: ReadingLocation(pageIndex: 0, pointX: 0, pointY: 0, fractionX: 0.5, fractionY: 0.5,
+                                      scale: 1, fitsWidth: true, chapterY: nil, anchor: nil),
+            lastOpenedAt: dayBefore
+        )
+        try JSONEncoder.iso8601Pretty.encode(TestHistoryPayload(version: 1, records: [rec])).write(to: sandbox.historyURL)
+        stores.history.load()
+        stores.library.sync(with: [rec])
+        let libID = try #require(stores.library.items.first?.id)
+        stores.library.setDetails(title: "Yesterday Book", authors: "", year: "2024", for: libID)
+        stores.library.flush()
+        stores.notes.upsertPageItem(
+            PageItem(documentFingerprint: fp, pageIndex: 0, kind: .sticky,
+                     frame: CGRect(x: 40, y: 600, width: 22, height: 22), text: "便签甲", createdAt: dayBefore),
+            displayName: "Lock.pdf", pageCount: 10, lastPath: "/tmp/Lock.pdf"
+        )
+        stores.vocab.record(term: "oldterm", definition: "old", source: "dict",
+                            context: makeWordContext(fingerprint: fp, sentence: "Old.", surface: "oldterm", at: dayBefore))
+        stores.vocab.flush()
+        stores.vocab.drainWriter()
+
+        let manager = makeManager(in: sandbox, clock: clock)
+        wire(manager, notes: stores.notes, vocab: stores.vocab, history: stores.history, library: stores.library)
+
+        clock.now = yesterday
+        stores.notes.upsertPageItem(
+            PageItem(documentFingerprint: fp, pageIndex: 0, kind: .sticky,
+                     frame: CGRect(x: 80, y: 560, width: 22, height: 22), text: "便签乙", createdAt: yesterday),
+            displayName: "Lock.pdf", pageCount: 10, lastPath: "/tmp/Lock.pdf"
+        )
+        manager.flush()
+        clock.now = today
+        stores.library.setDetails(title: "Today Book", authors: "", year: "2026", for: libID)
+        stores.library.flush()
+        manager.flush()
+
+        let yesterdaySnap = try #require(manager.listSnapshots().first { $0.url.lastPathComponent == "2026-12-26" })
+
+        let fm = FileManager.default
+        try fm.setAttributes([.immutable: true], ofItemAtPath: sandbox.libraryURL.path)
+        defer {
+            try? fm.setAttributes([.immutable: false], ofItemAtPath: sandbox.libraryURL.path)
+            try? fm.setAttributes([.immutable: false], ofItemAtPath: sandbox.notesURL.path)
+        }
+        manager.onRestoreCommitStepForTesting = { stepIndex in
+            if stepIndex == 0 {
+                try fm.setAttributes([.immutable: true], ofItemAtPath: sandbox.notesURL.path)
+            }
+        }
+
+        #expect(throws: BackupManager.BackupError.self) {
+            try BackupRestoreCoordinator.restore(
+                snapshot: yesterdaySnap,
+                manager: manager,
+                notes: stores.notes,
+                vocabulary: stores.vocab,
+                history: stores.history,
+                library: stores.library,
+                reader: nil,
+                notesSidebar: nil
+            )
+        }
+        manager.onRestoreCommitStepForTesting = nil
+        #expect(manager.isWriteLocked, "Partial rollback failure must engage fail-closed write lock")
+
+        // Unlock files on disk; app MUST STILL refuse writes across all 4 stores until user resolves via restore!
+        try fm.setAttributes([.immutable: false], ofItemAtPath: sandbox.notesURL.path)
+        try fm.setAttributes([.immutable: false], ofItemAtPath: sandbox.libraryURL.path)
+
+        let notesBefore = try Data(contentsOf: sandbox.notesURL)
+        let vocabBefore = try Data(contentsOf: sandbox.vocabularyURL)
+        let historyBefore = try Data(contentsOf: sandbox.historyURL)
+        let libraryBefore = try Data(contentsOf: sandbox.libraryURL)
+
+        stores.notes.upsertPageItem(
+            PageItem(documentFingerprint: fp, pageIndex: 0, kind: .sticky,
+                     frame: CGRect(x: 120, y: 520, width: 22, height: 22), text: "被拦下的便签", createdAt: today),
+            displayName: "Lock.pdf", pageCount: 10, lastPath: "/tmp/Lock.pdf"
+        )
+        stores.vocab.record(term: "blockedterm", definition: "blocked", source: "dict",
+                            context: makeWordContext(fingerprint: fp, sentence: "Blocked.", surface: "blockedterm", at: today))
+        stores.vocab.flush()
+        stores.vocab.drainWriter()
+        stores.history.saveNow()
+        stores.library.setDetails(title: "Blocked Book", authors: "", year: "2099", for: libID)
+        stores.library.flush()
+
+        #expect(try Data(contentsOf: sandbox.notesURL) == notesBefore)
+        #expect(try Data(contentsOf: sandbox.vocabularyURL) == vocabBefore)
+        #expect(!fm.fileExists(atPath: VocabularyJournal(beside: sandbox.vocabularyURL).url.path))
+        #expect(try Data(contentsOf: sandbox.historyURL) == historyBefore)
+        #expect(try Data(contentsOf: sandbox.libraryURL) == libraryBefore)
+
+        // Restarting without resolving MUST preserve the write lock and alert on launch.
+        let restarted = makeManager(in: sandbox, clock: clock)
+        var launchNotices: [String] = []
+        restarted.onErrorNotice = { launchNotices.append($0) }
+        wire(restarted, notes: stores.notes, vocab: stores.vocab, history: stores.history, library: stores.library)
+        restarted.recoverIncompleteRestoreIfNeeded()
+        #expect(restarted.isWriteLocked)
+        #expect(!launchNotices.isEmpty)
+
+        // Resolving by restoring the pre-restore snapshot clears the write lock and restores normal writes.
+        let preSnap = try #require(restarted.listSnapshots().first { $0.manifest.kind == .preRestore })
+        clock.now = Self.makeDate(year: 2026, month: 12, day: 27, hour: 10, minute: 5)
+        try BackupRestoreCoordinator.restore(
+            snapshot: preSnap,
+            manager: restarted,
+            notes: stores.notes,
+            vocabulary: stores.vocab,
+            history: stores.history,
+            library: stores.library,
+            reader: nil,
+            notesSidebar: nil
+        )
+        #expect(!restarted.isWriteLocked)
+        stores.notes.upsertPageItem(
+            PageItem(documentFingerprint: fp, pageIndex: 0, kind: .sticky,
+                     frame: CGRect(x: 160, y: 480, width: 22, height: 22), text: "解除锁定后便签", createdAt: today),
+            displayName: "Lock.pdf", pageCount: 10, lastPath: "/tmp/Lock.pdf"
+        )
+        let verifyNotes = NoteStore(storageURL: sandbox.notesURL)
+        verifyNotes.load()
+        #expect(verifyNotes.pageItems.contains { $0.text == "解除锁定后便签" })
     }
 
     private func visibleTextLabelsRespectingContainers(in view: NSView) -> [String] {

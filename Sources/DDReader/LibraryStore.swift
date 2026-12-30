@@ -31,6 +31,7 @@ final class LibraryStore {
     private(set) var unreadable: [String] = []
     var onChange: (() -> Void)?
     var onBeforeWrite: (() -> Void)?
+    var shouldAllowWrite: (() -> Bool)?
 
     private enum Job {
         case add(LibraryFiles.Found)
@@ -111,10 +112,12 @@ final class LibraryStore {
 
     private func scheduleSave() {
         guard pendingSave == nil else { return }
+        guard shouldAllowWrite?() ?? true else { return }
         let work = DispatchWorkItem { [weak self] in
             MainActor.assumeIsolated {
                 guard let self else { return }
                 self.pendingSave = nil
+                guard self.shouldAllowWrite?() ?? true else { return }
                 self.onBeforeWrite?()
                 let payload = self.payload, url = self.storageURL
                 self.writer.async { Self.write(payload, to: url) }
@@ -126,6 +129,12 @@ final class LibraryStore {
 
     /// Writes what is still waiting, before the app quits.
     func flush() {
+        guard shouldAllowWrite?() ?? true else {
+            pendingSave?.cancel()
+            pendingSave = nil
+            writer.sync {}
+            return
+        }
         guard pendingSave != nil else {
             writer.sync {}
             return

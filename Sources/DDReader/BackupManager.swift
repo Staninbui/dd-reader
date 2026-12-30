@@ -180,6 +180,13 @@ private struct RestoreTransaction: Codable, Equatable, Sendable {
     let targets: [RestoreTarget]
 }
 
+private struct RestoreWriteLock: Codable, Equatable, Sendable {
+    var version: Int = 1
+    let preRestoreSnapshotName: String?
+    let isIncompleteRecovery: Bool
+    let createdAt: Date
+}
+
 @MainActor
 final class BackupManager {
     private enum BackupOutcome: Sendable {
@@ -208,6 +215,7 @@ final class BackupManager {
         case restoreFailed
         case restoreFailedRolledBack
         case restorePartiallyFailed(preRestoreSnapshotName: String?)
+        case restoreIncompleteWriteStopped(preRestoreSnapshotName: String?)
         case folderOpenFailed
 
         var errorDescription: String? {
@@ -218,9 +226,15 @@ final class BackupManager {
                 tr("恢复失败，已回退到恢复前的数据。请检查文件权限或磁盘空间。")
             case let .restorePartiallyFailed(snapshotName):
                 if let snapshotName, !snapshotName.isEmpty {
-                    tr("恢复中途失败，部分文件未能回退。恢复前的备份已保存在「\(snapshotName)」，请检查磁盘空间或文件权限后重试。")
+                    tr("恢复中途失败，部分文件未能回退，已停止写入以保护数据。恢复前的备份已保存在「\(snapshotName)」，请检查磁盘空间或文件权限后在「备份与恢复」中处理。")
                 } else {
-                    tr("恢复中途失败，部分文件未能完成。请从「恢复前备份」恢复，并检查磁盘空间或文件权限。")
+                    tr("恢复中途失败，部分文件未能完成，已停止写入以保护数据。请检查磁盘空间或文件权限后，在「备份与恢复」中从「恢复前备份」恢复。")
+                }
+            case let .restoreIncompleteWriteStopped(snapshotName):
+                if let snapshotName, !snapshotName.isEmpty {
+                    tr("上次恢复未能完成，已停止写入以保护数据。恢复前的备份已保存在「\(snapshotName)」，请检查文件权限或磁盘空间后在「备份与恢复」中处理。")
+                } else {
+                    tr("上次恢复未能完成，已停止写入以保护数据。请检查文件权限或磁盘空间后，在「备份与恢复」中重新恢复。")
                 }
             case .folderOpenFailed:
                 tr("无法打开备份文件夹，请检查文件夹权限。")
@@ -238,6 +252,7 @@ final class BackupManager {
     private nonisolated static let restoreTxDirName = ".restore-tx"
     private nonisolated static let pendingTxFilename = "pending.json"
     private nonisolated static let stagedTxDirName = "staged"
+    private nonisolated static let writeLockFilename = ".restore-write-lock.json"
 
     static func defaultBackupDirectory(
         environment: [String: String] = ProcessInfo.processInfo.environment
@@ -268,11 +283,27 @@ final class BackupManager {
 
     private(set) var lastBackupDate: Date?
     private(set) var lastErrorMessage: String?
+    private(set) var isWriteLocked = false
     var onErrorNotice: ((String) -> Void)?
+    var onWriteBlocked: ((String) -> Void)?
     var onStateChange: (() -> Void)?
     var isRestoring = false
     var onRestorePrepareCompletedForTesting: (() throws -> Void)?
     var onRestoreCommitStepForTesting: ((Int) throws -> Void)?
+
+    private var writeLockURL: URL {
+        backupDirectory.appendingPathComponent(Self.writeLockFilename)
+    }
+
+    func allowStoreWrite() -> Bool {
+        guard !isWriteLocked else {
+            if let message = lastErrorMessage {
+                onWriteBlocked?(message)
+            }
+            return false
+        }
+        return true
+    }
 
     private let queue = DispatchQueue(label: "DDReader.backup", qos: .utility)
     private let pendingOutcomes = OSAllocatedUnfairLock<[BackupOutcome]>(initialState: [])
@@ -325,7 +356,7 @@ final class BackupManager {
     }
 
     func backupIfNeededBeforeMutation() {
-        guard !isRestoring else { return }
+        guard !isRestoring, !isWriteLocked else { return }
         let currentNow = now()
         let today = BackupRetention.dayString(from: currentNow, calendar: calendar)
         guard inFlightDay != today, completedDay != today, failedAttemptDay != today else { return }
@@ -553,6 +584,7 @@ final class BackupManager {
 
             // 4. Phase 3 — .done
             removeRestoreTxDirectory(txDir, pendingURL: pendingURL)
+            clearWriteLock()
             failedAttemptDay = nil
             lastErrorMessage = nil
             refreshStateFromDisk()
@@ -576,12 +608,20 @@ final class BackupManager {
 
             let rolledBackCleanly = rollbackTargets(txTargets[0...failedIndex], from: preRestore.capture)
             removeRestoreTxDirectory(txDir, pendingURL: pendingURL)
-            refreshStateFromDisk()
-            onStateChange?()
             if rolledBackCleanly {
+                refreshStateFromDisk()
+                onStateChange?()
                 throw BackupError.restoreFailedRolledBack
             } else {
-                throw BackupError.restorePartiallyFailed(preRestoreSnapshotName: preRestore.name)
+                let err = BackupError.restorePartiallyFailed(preRestoreSnapshotName: preRestore.name)
+                engageWriteLock(
+                    preRestoreSnapshotName: preRestore.name,
+                    isIncompleteRecovery: false,
+                    message: err.localizedDescription
+                )
+                refreshStateFromDisk()
+                onStateChange?()
+                throw err
             }
         } catch let backupError as BackupError {
             removeRestoreTxDirectory(txDir, pendingURL: pendingURL)
@@ -601,39 +641,77 @@ final class BackupManager {
         Self.cleanOrphanedStaging(in: backupDirectory)
 
         let txDir = backupDirectory.appendingPathComponent(Self.restoreTxDirName, isDirectory: true)
-        guard fm.fileExists(atPath: txDir.path) else {
-            refreshStateFromDisk()
-            return
-        }
+        if fm.fileExists(atPath: txDir.path) {
+            let pendingURL = txDir.appendingPathComponent(Self.pendingTxFilename)
+            let stagedDir = txDir.appendingPathComponent(Self.stagedTxDirName, isDirectory: true)
 
-        let pendingURL = txDir.appendingPathComponent(Self.pendingTxFilename)
-        let stagedDir = txDir.appendingPathComponent(Self.stagedTxDirName, isDirectory: true)
-
-        guard let data = try? Data(contentsOf: pendingURL),
-              let tx = try? Self.decoder().decode(RestoreTransaction.self, from: data) else {
-            try? fm.removeItem(at: txDir)
-            refreshStateFromDisk()
-            onStateChange?()
-            return
-        }
-
-        switch tx.phase {
-        case .preparing:
-            try? fm.removeItem(at: txDir)
-        case .committing:
-            do {
-                try applyTargets(tx.targets, stagedDir: stagedDir, onStep: nil)
-                removeRestoreTxDirectory(txDir, pendingURL: pendingURL)
-                failedAttemptDay = nil
-                lastErrorMessage = nil
-            } catch {
-                lastErrorMessage = BackupError.restorePartiallyFailed(
-                    preRestoreSnapshotName: tx.preRestoreSnapshotName
-                ).localizedDescription
+            if let data = try? Data(contentsOf: pendingURL),
+               let tx = try? Self.decoder().decode(RestoreTransaction.self, from: data) {
+                switch tx.phase {
+                case .preparing:
+                    try? fm.removeItem(at: txDir)
+                case .committing:
+                    do {
+                        try applyTargets(tx.targets, stagedDir: stagedDir, onStep: nil)
+                        removeRestoreTxDirectory(txDir, pendingURL: pendingURL)
+                        clearWriteLock()
+                        failedAttemptDay = nil
+                        lastErrorMessage = nil
+                    } catch {
+                        // Do not keep `.restore-tx` around to silently overwrite live files on a later launch;
+                        // remove it and engage the persistent fail-closed write lock until the user explicitly
+                        // resolves it in Backup & Restore (which always snapshots current data before restoring).
+                        removeRestoreTxDirectory(txDir, pendingURL: pendingURL)
+                        let msg = BackupError.restoreIncompleteWriteStopped(
+                            preRestoreSnapshotName: tx.preRestoreSnapshotName
+                        ).localizedDescription
+                        engageWriteLock(
+                            preRestoreSnapshotName: tx.preRestoreSnapshotName,
+                            isIncompleteRecovery: true,
+                            message: msg
+                        )
+                    }
+                }
+            } else {
+                try? fm.removeItem(at: txDir)
             }
         }
+
+        // Restore persisted fail-closed write lock if an earlier partial rollback or recovery failure was not resolved.
+        if !isWriteLocked,
+           let lockData = try? Data(contentsOf: writeLockURL),
+           let lock = try? Self.decoder().decode(RestoreWriteLock.self, from: lockData) {
+            isWriteLocked = true
+            let err: BackupError = lock.isIncompleteRecovery
+                ? .restoreIncompleteWriteStopped(preRestoreSnapshotName: lock.preRestoreSnapshotName)
+                : .restorePartiallyFailed(preRestoreSnapshotName: lock.preRestoreSnapshotName)
+            let msg = err.localizedDescription
+            lastErrorMessage = msg
+            onErrorNotice?(msg)
+        }
+
         refreshStateFromDisk()
         onStateChange?()
+    }
+
+    private func engageWriteLock(preRestoreSnapshotName: String?, isIncompleteRecovery: Bool, message: String) {
+        isWriteLocked = true
+        lastErrorMessage = message
+        let lock = RestoreWriteLock(
+            preRestoreSnapshotName: preRestoreSnapshotName,
+            isIncompleteRecovery: isIncompleteRecovery,
+            createdAt: now()
+        )
+        if let encoded = try? Self.encoder().encode(lock) {
+            try? FileManager.default.createDirectory(at: backupDirectory, withIntermediateDirectories: true)
+            try? encoded.write(to: writeLockURL, options: .atomic)
+        }
+        onErrorNotice?(message)
+    }
+
+    private func clearWriteLock() {
+        isWriteLocked = false
+        try? FileManager.default.removeItem(at: writeLockURL)
     }
 
     // MARK: - Private helpers
@@ -1033,16 +1111,20 @@ enum BackupRestoreCoordinator {
         }
 
         // 1. Flush active editors & debounced saves so the pre-restore snapshot captures
-        //    uncommitted sidebar edits, page items, form values, and drafts.
-        notesSidebar?.flushPendingEdits()
-        reader?.finishPageItemEditing()
-        reader?.finishFormEditing()
-        reader?.dismissPreview()
-        notes.flushDrafts()
-        history.flushCurrent()
+        //    uncommitted sidebar edits, page items, form values, and drafts (skip while write-locked).
+        if !manager.isWriteLocked {
+            notesSidebar?.flushPendingEdits()
+            reader?.finishPageItemEditing()
+            reader?.finishFormEditing()
+            reader?.dismissPreview()
+            notes.flushDrafts()
+            history.flushCurrent()
+            vocabulary.flush()
+        } else {
+            reader?.dismissPreview()
+        }
 
         // 2. Drain async store writers/workers.
-        vocabulary.flush()
         vocabulary.drainWriter()
         library.suspendAndDrainForRestore()
         manager.flush()

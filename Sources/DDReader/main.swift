@@ -55,6 +55,7 @@ final class Application: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
     private var lastBackupMenuItem: NSMenuItem?
     private var fileMenu: NSMenu?
     private var backupNotice: NSView?
+    private var writeLockBanner: NSView?
     private var suppressHistoryLibrarySync = false
     private lazy var welcome = WelcomeView(openTarget: self, openAction: #selector(choose), sampleAction: #selector(openSample))
     private lazy var libraryView = LibraryView(store: library, notes: notes, welcome: welcome)
@@ -69,23 +70,36 @@ final class Application: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
     func applicationDidFinishLaunching(_ notification: Notification) {
         applyFallbackIcon()
         ScanReadiness().repairIfAsked()
-        backupManager.recoverIncompleteRestoreIfNeeded()
+        let allowWriteHook: () -> Bool = { [weak self] in
+            self?.backupManager.allowStoreWrite() ?? true
+        }
         let backupHook: () -> Void = { [weak self] in
             self?.backupManager.backupIfNeededBeforeMutation()
         }
+        notes.shouldAllowWrite = allowWriteHook
+        vocabulary.shouldAllowWrite = allowWriteHook
+        history.shouldAllowWrite = allowWriteHook
+        library.shouldAllowWrite = allowWriteHook
         notes.onBeforeWrite = backupHook
         vocabulary.onBeforeWrite = backupHook
         history.onBeforeWrite = backupHook
         library.onBeforeWrite = backupHook
         backupManager.onErrorNotice = { [weak self] message in
+            self?.syncWriteLockBanner()
+            self?.showBackupNotice(message, success: false)
+        }
+        backupManager.onWriteBlocked = { [weak self] message in
+            self?.syncWriteLockBanner()
             self?.showBackupNotice(message, success: false)
         }
         backupManager.onStateChange = { [weak self] in
             self?.refreshLastBackupMenuItem()
+            self?.syncWriteLockBanner()
             if self?.backupWindow?.window?.isVisible == true {
                 self?.backupWindow?.reload()
             }
         }
+        backupManager.recoverIncompleteRestoreIfNeeded()
         history.load()
         notes.load()
         library.load()
@@ -389,6 +403,7 @@ final class Application: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         assistantSession.bookChanged()
         window.makeKeyAndOrderFront(nil)
         NSApp.activate(ignoringOtherApps: true)
+        syncWriteLockBanner()
         if let path = ProcessInfo.processInfo.environment["DDREADER_OPEN_PATH"], !path.isEmpty {
             open(URL(fileURLWithPath: path))
         }
@@ -480,7 +495,7 @@ final class Application: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
 
     func windowWillClose(_ notification: Notification) {
         opening.cancel()
-        if !backupManager.hasPendingCommitTransaction {
+        if !backupManager.hasPendingCommitTransaction && !backupManager.isWriteLocked {
             workspace?.notesSidebar.flushPendingEdits()
             history.flushCurrent()
             notes.flushDrafts()
@@ -493,7 +508,7 @@ final class Application: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
 
     func applicationWillTerminate(_ notification: Notification) {
         opening.cancel()
-        if !backupManager.hasPendingCommitTransaction {
+        if !backupManager.hasPendingCommitTransaction && !backupManager.isWriteLocked {
             workspace?.notesSidebar.flushPendingEdits()
             history.flushCurrent()
             notes.flushDrafts()
@@ -507,7 +522,7 @@ final class Application: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
     }
 
     @objc private func flushProgress() {
-        guard !backupManager.hasPendingCommitTransaction else { return }
+        guard !backupManager.hasPendingCommitTransaction && !backupManager.isWriteLocked else { return }
         workspace?.notesSidebar.flushPendingEdits()
         history.flushCurrent()
         notes.flushDrafts()
@@ -1311,6 +1326,38 @@ final class Application: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
             label = formatter.string(from: snapshot.manifest.createdAt)
         }
         showBackupNotice(tr("已恢复到「\(label)」，恢复前的数据已另存"), success: true)
+    }
+
+    private func syncWriteLockBanner() {
+        writeLockBanner?.removeFromSuperview()
+        writeLockBanner = nil
+        guard backupManager.isWriteLocked,
+              let message = backupManager.lastErrorMessage, !message.isEmpty,
+              let content = window.contentView else {
+            return
+        }
+        let label = AssistantStyle.label(message, color: Theme.statusRed, font: .systemFont(ofSize: 12, weight: .medium))
+        label.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+        let actionButton = NSButton(title: tr("备份与恢复…"), target: self, action: #selector(openBackupWindow))
+        actionButton.controlSize = .small
+        actionButton.setContentHuggingPriority(.required, for: .horizontal)
+        actionButton.setContentCompressionResistancePriority(.required, for: .horizontal)
+        let row = NSStackView(views: [label, actionButton])
+        row.orientation = .horizontal
+        row.alignment = .centerY
+        row.spacing = 12
+        let status = StatusBanner(content: row)
+        status.show(symbol: "exclamationmark.triangle.fill", color: Theme.statusRed)
+        let backdrop = SurfaceView(fill: Theme.chrome, stroke: .clear, radius: 10)
+        backdrop.embed(status, insets: NSEdgeInsets(top: 0, left: 0, bottom: 0, right: 0))
+        backdrop.translatesAutoresizingMaskIntoConstraints = false
+        content.addSubview(backdrop)
+        NSLayoutConstraint.activate([
+            backdrop.topAnchor.constraint(equalTo: content.safeAreaLayoutGuide.topAnchor, constant: 8),
+            backdrop.leadingAnchor.constraint(equalTo: content.leadingAnchor, constant: 16),
+            backdrop.trailingAnchor.constraint(equalTo: content.trailingAnchor, constant: -16)
+        ])
+        writeLockBanner = backdrop
     }
 
     private func showBackupNotice(_ message: String, success: Bool) {

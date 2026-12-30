@@ -101,14 +101,24 @@ extension LanguageTable {
         en Restore failed and your previous data was restored. Check file permissions or disk space.
         ja 復元に失敗したため、復元前のデータに戻しました。アクセス権や空き容量を確認してください。
 
-        恢复中途失败，部分文件未能回退。恢复前的备份已保存在「{0}」，请检查磁盘空间或文件权限后重试。
-        繁 還原中途失敗，部分檔案未能回退。還原前的備份已儲存在「{0}」，請檢查磁碟空間或檔案權限後重試。
-        en Restore failed mid-way and some files could not be rolled back. Your pre-restore backup is saved in “{0}”. Check disk space or file permissions and try again.
-        ja 復元の途中で失敗し、一部のファイルを元に戻せませんでした。復元前のバックアップは「{0}」に保存されています。空き容量やアクセス権を確認してから再試行してください。
+        恢复中途失败，部分文件未能回退，已停止写入以保护数据。恢复前的备份已保存在「{0}」，请检查磁盘空间或文件权限后在「备份与恢复」中处理。
+        繁 還原中途失敗，部分檔案未能回退，已停止寫入以保護資料。還原前的備份已儲存在「{0}」，請檢查磁碟空間或檔案權限後在「備份與還原」中處理。
+        en Restore failed mid-way and some files could not be rolled back. Writing is stopped to protect your data. Your pre-restore backup is saved in “{0}”. Check disk space or permissions and resolve it in Backups & Restore.
+        ja 復元の途中で失敗し、一部のファイルを元に戻せなかったため、データ保護のため書き込みを停止しました。復元前のバックアップは「{0}」に保存されています。空き容量や権限を確認のうえ、「バックアップと復元」から対処してください。
 
-        恢复中途失败，部分文件未能完成。请从「恢复前备份」恢复，并检查磁盘空间或文件权限。
-        繁 還原中途失敗，部分檔案未能完成。請從「還原前備份」還原，並檢查磁碟空間或檔案權限。
-        en Restore failed mid-way and could not finish. Restore from a pre-restore snapshot after checking disk space or file permissions.
-        ja 復元の途中で失敗し、完了できませんでした。空き容量やアクセス権を確認のうえ、復元前のスナップショットから復元してください。
+        恢复中途失败，部分文件未能完成，已停止写入以保护数据。请检查磁盘空间或文件权限后，在「备份与恢复」中从「恢复前备份」恢复。
+        繁 還原中途失敗，部分檔案未能完成，已停止寫入以保護資料。請檢查磁碟空間或檔案權限後，在「備份與還原」中從「還原前備份」還原。
+        en Restore failed mid-way and could not finish. Writing is stopped to protect your data. Check disk space or permissions, then restore from a pre-restore snapshot in Backups & Restore.
+        ja 復元の途中で失敗し完了できなかったため、データ保護のため書き込みを停止しました。空き容量や権限を確認のうえ、「バックアップと復元」で復元前のスナップショットから復元してください。
+
+        上次恢复未能完成，已停止写入以保护数据。恢复前的备份已保存在「{0}」，请检查文件权限或磁盘空间后在「备份与恢复」中处理。
+        繁 上次還原未能完成，已停止寫入以保護資料。還原前的備份已儲存在「{0}」，請檢查檔案權限或磁碟空間後在「備份與還原」中處理。
+        en The previous restore did not finish, so writing is stopped to protect your data. Your pre-restore backup is saved in “{0}”. Check file permissions or disk space and resolve it in Backups & Restore.
+        ja 前回の復元が完了していないため、データ保護のため書き込みを停止しました。復元前のバックアップは「{0}」に保存されています。権限や空き容量を確認のうえ、「バックアップと復元」から対処してください。
+
+        上次恢复未能完成，已停止写入以保护数据。请检查文件权限或磁盘空间后，在「备份与恢复」中重新恢复。
+        繁 上次還原未能完成，已停止寫入以保護資料。請檢查檔案權限或磁碟空間後，在「備份與還原」中重新還原。
+        en The previous restore did not finish, so writing is stopped to protect your data. Check file permissions or disk space, then restore again in Backups & Restore.
+        ja 前回の復元が完了していないため、データ保護のため書き込みを停止しました。権限や空き容量を確認のうえ、「バックアップと復元」から再度復元してください。
         """#
 }

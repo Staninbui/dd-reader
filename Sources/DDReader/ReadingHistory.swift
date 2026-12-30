@@ -148,6 +148,7 @@ final class ReadingHistory: NSObject {
     private(set) var earlierVisit: EarlierVisit?
     var onChange: (() -> Void)?
     var onBeforeWrite: (() -> Void)?
+    var shouldAllowWrite: (() -> Bool)?
 
     private weak var reader: Reader?
     private weak var clip: NSClipView?
@@ -292,6 +293,7 @@ final class ReadingHistory: NSObject {
     }
 
     func saveNow() {
+        guard shouldAllowWrite?() ?? true else { return }
         onBeforeWrite?()
         do {
             let dir = storageURL.deletingLastPathComponent()

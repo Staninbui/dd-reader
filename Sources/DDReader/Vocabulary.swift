@@ -213,6 +213,7 @@ final class VocabularyStore {
     private var saveCount = 0
     private var observers: [@MainActor () -> Void] = []
     var onBeforeWrite: (() -> Void)?
+    var shouldAllowWrite: (() -> Bool)?
 
     /// Told after a word was added, changed or removed.
     func addObserver(_ observer: @escaping @MainActor () -> Void) { observers.append(observer) }
@@ -241,11 +242,16 @@ final class VocabularyStore {
         saveCount += 1
         loadWholeFile()
         // What the last run did not get to write whole, because it crashed.
-        journal.mend()
+        let canWrite = shouldAllowWrite?() ?? true
+        if canWrite {
+            journal.mend()
+        }
         if journal.length > 0 {
             VocabularyChange.replay(journal.changes(), entries: &entries, terms: &terms)
-            isDirty = true
-            planWholeSave()
+            if canWrite {
+                isDirty = true
+                planWholeSave()
+            }
         }
         observers.forEach { $0() }
     }
@@ -409,6 +415,7 @@ final class VocabularyStore {
 
     /// Keeps a change: in the journal now, in the whole file later.
     private func keep(_ change: VocabularyChange) {
+        guard shouldAllowWrite?() ?? true else { return }
         defer { observers.forEach { $0() } }
         onBeforeWrite?()
         isDirty = true
@@ -438,9 +445,10 @@ final class VocabularyStore {
     private var payload: Payload { Payload(entries: entries, terms: terms.isEmpty ? nil : terms) }
 
     private func saveInBackground() {
-        onBeforeWrite?()
         pendingSave?.cancel()
         pendingSave = nil
+        guard shouldAllowWrite?() ?? true else { return }
+        onBeforeWrite?()
         saveCount += 1
         let save = saveCount, changes = changeCount, covered = journal.length
         let payload = payload, url = storageURL
@@ -470,9 +478,10 @@ final class VocabularyStore {
 
     @discardableResult
     func saveNow() -> Bool {
-        onBeforeWrite?()
         pendingSave?.cancel()
         pendingSave = nil
+        guard shouldAllowWrite?() ?? true else { return false }
+        onBeforeWrite?()
         saveCount += 1
         let payload = payload, url = storageURL
         // After one that is being written in the background, which is older.

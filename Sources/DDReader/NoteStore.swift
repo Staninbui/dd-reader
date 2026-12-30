@@ -423,6 +423,7 @@ final class NoteStore {
     private(set) var writeCount = 0
     var onChange: (() -> Void)?
     var onBeforeWrite: (() -> Void)?
+    var shouldAllowWrite: (() -> Bool)?
     var onNoteDeleted: ((ReadingNote) -> Void)?
     var onNoteRestored: ((ReadingNote) -> Void)?
     private var observers: [@MainActor () -> Void] = []
@@ -564,10 +565,11 @@ final class NoteStore {
     }
 
     func saveNow() {
-        onBeforeWrite?()
         pendingDraftSave?.cancel()
         pendingDraftSave = nil
         hasDirtyDrafts = false
+        guard shouldAllowWrite?() ?? true else { return }
+        onBeforeWrite?()
         do {
             let dir = storageURL.deletingLastPathComponent()
             try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
@@ -600,6 +602,7 @@ final class NoteStore {
     }
 
     private func scheduleDraftSave() {
+        guard shouldAllowWrite?() ?? true else { return }
         hasDirtyDrafts = true
         pendingDraftSave?.cancel()
         let work = DispatchWorkItem { [weak self] in
