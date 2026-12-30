@@ -248,6 +248,24 @@ enum ActiveDocumentKind: Equatable, Sendable {
 
 @MainActor
 struct ReaderDocumentState {
+    /// App-level PDF/Step-3/Step-4 menu actions disabled while an EPUB is on screen.
+    static let pdfOnlyApplicationActionsInEPUB: Set<String> = [
+        "previousLocation",
+        "nextLocation",
+        "toggleOutline",
+        "editPage",
+        "toggleNightPages",
+        "openGlossary",
+        "toggleWordMarks",
+        "exportBookToObsidian",
+        "exportAnnotatedPDF",
+        "exportBookToAnki",
+        "toggleAssistant",
+        "newAssistantChat",
+        "toggleLive2DPrototype",
+        "talkToCompanion"
+    ]
+
     private(set) var activeDocument: ActiveDocumentKind = .none
 
     var isViewingEPUB: Bool { activeDocument == .epub }

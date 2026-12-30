@@ -257,6 +257,7 @@ final class MainToolbar: NSObject, NSToolbarDelegate {
             item.paletteLabel = tr("DD助手")
             item.toolTip = tr("DD助手 ⌘J")
             if flag {
+                assistantButton.isEnabled = inLibrary || pdfControlsEnabled || !documentOpen
                 item.view = assistantButton
             } else {
                 item.image = Self.symbol("text.bubble", tr("DD助手"))
@@ -315,6 +316,7 @@ final class MainToolbar: NSObject, NSToolbarDelegate {
         findItem.isEnabled = pdfActive || inLibrary
         findItem.toolTip = inLibrary ? tr("搜索书库 ⌘F") : tr("文内查找 ⌘F")
         notesButton.isEnabled = !inLibrary && (pdfControlsEnabled || !documentOpen)
+        assistantButton.isEnabled = inLibrary || pdfControlsEnabled || !documentOpen
         modeGroup?.isEnabled = pdfActive
         applyHistoryState()
         let name = documentName.map {

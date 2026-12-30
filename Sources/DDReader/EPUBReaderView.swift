@@ -252,7 +252,7 @@ final class EPUBReaderView: NSView, WKNavigationDelegate {
         registerForDraggedTypes([.fileURL])
 
         wv.navigationDelegate = self
-        wv.setValue(false, forKey: "drawsBackground")
+        wv.underPageBackgroundColor = .textBackgroundColor
 
         setupUI()
         setupLookupUI()
@@ -809,7 +809,7 @@ final class EPUBReaderView: NSView, WKNavigationDelegate {
         let ancestor = node.parentElement;
         while (ancestor && ancestor !== document.body) {
           const tag = ancestor.tagName ? ancestor.tagName.toUpperCase() : '';
-          if (tag === 'RT' || tag === 'RP' || tag === 'SCRIPT' || tag === 'STYLE') return null;
+          if (tag === 'RT' || tag === 'RP' || tag === 'SCRIPT' || tag === 'STYLE' || tag === 'NOSCRIPT') return null;
           ancestor = ancestor.parentElement;
         }
 
@@ -871,7 +871,7 @@ final class EPUBReaderView: NSView, WKNavigationDelegate {
             let cur = n.parentElement;
             while (cur && cur !== block) {
               const t = cur.tagName ? cur.tagName.toUpperCase() : '';
-              if (t === 'RT' || t === 'RP' || t === 'SCRIPT' || t === 'STYLE') {
+              if (t === 'RT' || t === 'RP' || t === 'SCRIPT' || t === 'STYLE' || t === 'NOSCRIPT' || preferredBlocks.has(t) || containerBlocks.has(t)) {
                 return NodeFilter.FILTER_REJECT;
               }
               cur = cur.parentElement;

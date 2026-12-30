@@ -19,6 +19,13 @@ enum EPUBSanitizer {
         "<meta http-equiv=\"Content-Security-Policy\" content=\"\(strictCSPContent)\"/>"
     }
 
+    private static let colorSchemeHeader =
+        "<meta name=\"color-scheme\" content=\"light dark\"/><style id=\"dd-epub-color-scheme\">:root{color-scheme:light dark;}html{background-color:Canvas;color:CanvasText;}</style>"
+
+    private static var headInjection: String {
+        strictCSPMetaTag + colorSchemeHeader
+    }
+
     private static let voidTags: Set<String> = [
         "area", "base", "br", "col", "embed", "hr", "img", "input",
         "link", "meta", "param", "source", "track", "wbr"
@@ -49,6 +56,8 @@ enum EPUBSanitizer {
 
         var skippingTag: String?
         var skippingDepth = 0
+        var svgDepth = 0
+        var mathDepth = 0
         var inStyleTag = false
         var styleBuffer = ""
 
@@ -155,8 +164,13 @@ enum EPUBSanitizer {
                 if dangerousVoidTags.contains(closeName) || dangerousContainerTags.contains(closeName) {
                     continue
                 }
+                if closeName == "svg" {
+                    svgDepth = max(0, svgDepth - 1)
+                } else if closeName == "math" {
+                    mathDepth = max(0, mathDepth - 1)
+                }
                 if closeName == "body", !injectedCSP {
-                    out += "<head>\(strictCSPMetaTag)</head>"
+                    out += "<head>\(headInjection)</head>"
                     injectedCSP = true
                 }
                 out += token
@@ -272,20 +286,37 @@ enum EPUBSanitizer {
             }
 
             if lowerName == "body", !injectedCSP {
-                out += "<head>\(strictCSPMetaTag)</head>"
+                out += "<head>\(headInjection)</head>"
                 injectedCSP = true
             }
 
-            out += renderTag(name: parsedTag.name, attributes: keptAttrs, isSelfClosing: parsedTag.isSelfClosing)
+            let inForeignContent = svgDepth > 0 || mathDepth > 0
+            let expandSelfClosing = parsedTag.isSelfClosing && !voidTags.contains(lowerName) && !inForeignContent
 
-            if lowerName == "head" && !parsedTag.isSelfClosing && !injectedCSP {
-                out += strictCSPMetaTag
-                injectedCSP = true
-            }
-
-            if lowerName == "style" && !parsedTag.isSelfClosing {
-                inStyleTag = true
-                styleBuffer = ""
+            if expandSelfClosing {
+                out += renderTag(name: parsedTag.name, attributes: keptAttrs, isSelfClosing: false)
+                if lowerName == "head" && !injectedCSP {
+                    out += headInjection
+                    injectedCSP = true
+                }
+                out += "</\(parsedTag.name)>"
+            } else {
+                out += renderTag(name: parsedTag.name, attributes: keptAttrs, isSelfClosing: parsedTag.isSelfClosing)
+                if !parsedTag.isSelfClosing {
+                    if lowerName == "svg" {
+                        svgDepth += 1
+                    } else if lowerName == "math" {
+                        mathDepth += 1
+                    }
+                    if lowerName == "head" && !injectedCSP {
+                        out += headInjection
+                        injectedCSP = true
+                    }
+                    if lowerName == "style" {
+                        inStyleTag = true
+                        styleBuffer = ""
+                    }
+                }
             }
         }
 
@@ -297,7 +328,7 @@ enum EPUBSanitizer {
         }
 
         if !injectedCSP {
-            out = strictCSPMetaTag + out
+            out = headInjection + out
         }
 
         return EPUBSanitizedHTML(

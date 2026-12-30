@@ -432,12 +432,13 @@ final class Application: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         // These work on the page, which the library covers.
         let onPage = [#selector(previousLocation), #selector(nextLocation), #selector(toggleOutline), #selector(editPage),
                       #selector(toggleNightPages)]
-        let pdfOnlyInEPUB = onPage + [#selector(openGlossary), #selector(toggleWordMarks),
-                                      #selector(exportBookToObsidian), #selector(exportAnnotatedPDF), #selector(exportBookToAnki)]
         if menuItem.action == #selector(toggleWordMarks) { menuItem.state = WordMarkChoice.shared.isOn ? .on : .off }
         if menuItem.action == #selector(openGlossary) { return !epubActive && reader.view.document != nil }
         if menuItem.action == #selector(toggleNightPages) { menuItem.state = reader.view.isDimmed ? .on : .off }
-        if epubActive, let action = menuItem.action, pdfOnlyInEPUB.contains(action) { return false }
+        if epubActive, let action = menuItem.action,
+           ReaderDocumentState.pdfOnlyApplicationActionsInEPUB.contains(NSStringFromSelector(action)) {
+            return false
+        }
         if window.showsLibrary, let action = menuItem.action, onPage.contains(action) { return false }
         return true
     }
@@ -563,9 +564,10 @@ final class Application: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
     }
 
     private func updateNotesButton() {
-        let showing = workspace.map { $0.panel.pinned && $0.sidebarTab == .notes } ?? false
+        let epubActive = activeDocument == .epub && !window.showsLibrary
+        let showing = !epubActive && (workspace.map { $0.panel.pinned && $0.sidebarTab == .notes } ?? false)
         toolbar.updateNotes(count: notesCount, showing: showing)
-        toolbar.updateAssistant(waiting: assistantSession.waiting, showing: workspace?.assistantOpen ?? false)
+        toolbar.updateAssistant(waiting: assistantSession.waiting, showing: !epubActive && (workspace?.assistantOpen ?? false))
     }
 
     // MARK: - DD助手
@@ -674,6 +676,7 @@ final class Application: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
 
     /// DD助手 (⌘J): opens the panel ready for typing, or puts it away.
     @objc private func toggleAssistant() {
+        guard activeDocument != .epub || window.showsLibrary else { return }
         if workspace?.assistantOpen == true { closeAssistant() } else { showAssistant() }
     }
 
@@ -706,6 +709,7 @@ final class Application: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
     }
 
     @objc private func newAssistantChat() {
+        guard activeDocument != .epub || window.showsLibrary else { return }
         assistantSession.startNew()
         showAssistant()
     }
@@ -900,6 +904,7 @@ final class Application: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
             libraryView: libraryView
         )
         let viewingEPUB = documentState.isViewingEPUB
+        if viewingEPUB, live2DPanel?.isShown == true { live2DPanel?.hide() }
         placeAssistant()
         assistantSession.bookChanged()
         window.title = windowTitle
@@ -1058,6 +1063,7 @@ final class Application: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
                 view = created
             }
             session.open(book)
+            if live2DPanel?.isShown == true { live2DPanel?.hide() }
             workspace?.notesSidebar.flushPendingEdits()
             history.flushCurrent()
             documentState.activateEPUB(
@@ -1290,6 +1296,7 @@ final class Application: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
     /// Prototype: a Live2D character standing on the reading window, from the sample
     /// models the reader installed.
     @objc private func toggleLive2DPrototype() {
+        guard activeDocument != .epub || window.showsLibrary else { return }
         if let panel = live2DPanel, panel.isShown {
             panel.hide()
             return
@@ -1299,6 +1306,7 @@ final class Application: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
 
     /// Open her speech balloon for typing, showing her first if she is hidden.
     @objc private func talkToCompanion() {
+        guard activeDocument != .epub || window.showsLibrary else { return }
         companionPanel().talk()
     }
 
