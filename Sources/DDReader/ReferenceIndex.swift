@@ -56,8 +56,8 @@ struct ReferenceIndex: Sendable {
     }
 
     private enum TargetBucket: Sendable {
-        case single(IndexedAnchor)
-        case ambiguous
+        case single(IndexedAnchor, strong: Bool)
+        case ambiguous(hasStrong: Bool)
     }
 
     private struct PageParseState {
@@ -77,6 +77,7 @@ struct ReferenceIndex: Sendable {
         let aliasNumber: String?
         let pageIndex: Int
         let box: CGRect
+        let isStrong: Bool
     }
 
     private var scopeBoundaries: [ScopeBoundary]
@@ -194,7 +195,7 @@ struct ReferenceIndex: Sendable {
                 }
             }
             switch citationTargets[Self.normalizeKey(normalized)] {
-            case let .single(anchor): return .unique(anchor)
+            case let .single(anchor, _): return .unique(anchor)
             case .ambiguous: return .ambiguous
             case nil: return .missing
             }
@@ -206,7 +207,7 @@ struct ReferenceIndex: Sendable {
             let key = Self.normalizeKey(keyNumber)
             if let bucket = scopedTargets[s]?[kind]?[key] {
                 switch bucket {
-                case let .single(anchor): return .unique(anchor)
+                case let .single(anchor, _): return .unique(anchor)
                 case .ambiguous: return .ambiguous
                 }
             }
@@ -215,7 +216,7 @@ struct ReferenceIndex: Sendable {
                 let baseKey = Self.normalizeKey(base)
                 if let bucket = scopedTargets[s]?[kind]?[baseKey] {
                     switch bucket {
-                    case let .single(anchor): return .unique(anchor)
+                    case let .single(anchor, _): return .unique(anchor)
                     case .ambiguous: return .ambiguous
                     }
                 }
@@ -396,7 +397,7 @@ struct ReferenceIndex: Sendable {
             for kindKey in Array((scopedTargets[scopeKey] ?? [:]).keys) {
                 var dict = scopedTargets[scopeKey]?[kindKey] ?? [:]
                 for (numKey, bucket) in dict {
-                    if case let .single(anchor) = bucket, anchor.pageIndex == pageIndex {
+                    if case let .single(anchor, _) = bucket, anchor.pageIndex == pageIndex {
                         dict.removeValue(forKey: numKey)
                     }
                 }
@@ -404,7 +405,7 @@ struct ReferenceIndex: Sendable {
             }
         }
         for (numKey, bucket) in citationTargets {
-            if case let .single(anchor) = bucket, anchor.pageIndex == pageIndex {
+            if case let .single(anchor, _) = bucket, anchor.pageIndex == pageIndex {
                 citationTargets.removeValue(forKey: numKey)
             }
         }
@@ -437,7 +438,7 @@ struct ReferenceIndex: Sendable {
                 box: cap.box,
                 scope: sc
             )
-            insert(anchor: anchor, keyNumber: cap.canonicalNumber)
+            insert(anchor: anchor, keyNumber: cap.canonicalNumber, strong: cap.isStrong)
             if let alias = cap.aliasNumber {
                 insertAliasIfAbsent(anchor: anchor, aliasNumber: alias)
             }
@@ -476,18 +477,44 @@ struct ReferenceIndex: Sendable {
         rebuildAppendixKinds()
     }
 
-    private mutating func insert(anchor: IndexedAnchor, keyNumber: String) {
+    private mutating func insert(anchor: IndexedAnchor, keyNumber: String, strong: Bool = true) {
         let key = Self.normalizeKey(keyNumber)
         var byKind = scopedTargets[anchor.scope] ?? [:]
         var byNumber = byKind[anchor.kind] ?? [:]
         if let existing = byNumber[key] {
-            if case let .single(prev) = existing, prev.pageIndex == anchor.pageIndex,
-               abs(prev.box.midY - anchor.box.midY) < 4, abs(prev.box.minX - anchor.box.minX) < 4 {
-                return
+            switch existing {
+            case let .single(prev, prevStrong):
+                if prev.pageIndex == anchor.pageIndex,
+                   abs(prev.box.midY - anchor.box.midY) < 4, abs(prev.box.minX - anchor.box.minX) < 4 {
+                    if strong && !prevStrong {
+                        byNumber[key] = .single(anchor, strong: true)
+                        byKind[anchor.kind] = byNumber
+                        scopedTargets[anchor.scope] = byKind
+                    }
+                    return
+                }
+                // A genuine delimited caption beats a weak undelimited prose candidate rather than causing false ambiguity.
+                if strong && !prevStrong {
+                    byNumber[key] = .single(anchor, strong: true)
+                    byKind[anchor.kind] = byNumber
+                    scopedTargets[anchor.scope] = byKind
+                    return
+                }
+                if !strong && prevStrong {
+                    return
+                }
+                byNumber[key] = .ambiguous(hasStrong: strong || prevStrong)
+            case let .ambiguous(hasStrong):
+                // If earlier ambiguity came solely from weak undelimited prose candidates,
+                // a single genuine delimited caption still wins unambiguously.
+                if strong && !hasStrong {
+                    byNumber[key] = .single(anchor, strong: true)
+                } else {
+                    byNumber[key] = .ambiguous(hasStrong: hasStrong || strong)
+                }
             }
-            byNumber[key] = .ambiguous
         } else {
-            byNumber[key] = .single(anchor)
+            byNumber[key] = .single(anchor, strong: strong)
         }
         byKind[anchor.kind] = byNumber
         scopedTargets[anchor.scope] = byKind
@@ -498,7 +525,7 @@ struct ReferenceIndex: Sendable {
         var byKind = scopedTargets[anchor.scope] ?? [:]
         var byNumber = byKind[anchor.kind] ?? [:]
         if byNumber[key] == nil {
-            byNumber[key] = .single(anchor)
+            byNumber[key] = .single(anchor, strong: true)
             byKind[anchor.kind] = byNumber
             scopedTargets[anchor.scope] = byKind
         }
@@ -507,13 +534,13 @@ struct ReferenceIndex: Sendable {
     private mutating func insertCitation(_ anchor: IndexedAnchor) {
         let key = Self.normalizeKey(anchor.canonicalNumber)
         if let existing = citationTargets[key] {
-            if case let .single(prev) = existing, prev.pageIndex == anchor.pageIndex,
+            if case let .single(prev, _) = existing, prev.pageIndex == anchor.pageIndex,
                abs(prev.box.midY - anchor.box.midY) < 4, abs(prev.box.minX - anchor.box.minX) < 4 {
                 return
             }
-            citationTargets[key] = .ambiguous
+            citationTargets[key] = .ambiguous(hasStrong: true)
         } else {
-            citationTargets[key] = .single(anchor)
+            citationTargets[key] = .single(anchor, strong: true)
         }
         if let num = Int(anchor.canonicalNumber), num > maxCitationNumber {
             maxCitationNumber = num
@@ -521,11 +548,22 @@ struct ReferenceIndex: Sendable {
     }
 
     private mutating func rebuildAppendixKinds() {
+        // Only block appendix -> mainBody fallback for kinds that actually RENUMBER in an appendix
+        // (e.g., Appendix A defines "Figure 1" colliding with Main Body "Figure 1").
+        // Appendices that continue main-body numbering (e.g., Main Body Eq. (1)-(6), Appendix Eq. (7)-(8))
+        // must still allow references like "Eq. (6)" in the appendix to resolve back to Main Body.
         var kinds: Set<ReferenceKind> = []
+        let mainByKind = scopedTargets[.mainBody] ?? [:]
         for (scope, byKind) in scopedTargets {
             if case .appendix = scope {
                 for (kind, byNumber) in byKind where !byNumber.isEmpty {
-                    kinds.insert(kind)
+                    let mainKeys = Set((mainByKind[kind] ?? [:]).keys)
+                    let renumbers = byNumber.keys.contains { key in
+                        !Self.isAppendixPrefixed(key) && (mainKeys.contains(key) || (key == "1" || key == "I"))
+                    }
+                    if renumbers {
+                        kinds.insert(kind)
+                    }
                 }
             }
         }
@@ -567,8 +605,12 @@ struct ReferenceIndex: Sendable {
     )
 
     private static let proseFollowRegex = try! NSRegularExpression(
-        pattern: #"^\s+(?:shows?|illustrates?|presents?|lists?|summarizes?|compares?|demonstrates?|depicts?|displays?|plots?|reports?|gives?|contains?|provides?|indicates?|reveals?|is|are|was|were|can|will|has|have|in|on|of|for|with|and|to|also|further|表明|显示|展示|列出|总结|比较|给出|说明|可见|是|为|中|的|と|は|が|を|に|で)(?=$|[\s,.;:!?，。；：、])"#,
+        pattern: #"^\s+(?:shows?|illustrates?|presents?|lists?|summarizes?|compares?|demonstrates?|depicts?|displays?|plots?|reports?|gives?|contains?|provides?|indicates?|reveals?|evaluates?|examines?|investigates?|analyzes?|analyses?|explores?|studies?|describes?|highlights?|contrasts?|visualizes?|measures?|tracks?|checks?|verifies?|confirms?|suggests?|implies?|proves?|validates?|achieves?|attains?|obtains?|yields?|reaches?|outperforms?|improves?|reduces?|increases?|decreases?|varies?|depends?|uses?|applies?|employs?|considers?|follows?|corresponds?|refers?|focuses?|covers?|includes?|combines?|is|are|was|were|can|will|has|have|in|on|of|for|with|and|or|to|also|further|we|our|here|there|where|when|while|as|since|because|although|though|however|moreover|furthermore|therefore|thus|hence|表明|显示|展示|列出|总结|比较|给出|说明|可见|是|为|中|的|と|は|が|を|に|で)(?=$|[\s,.;:!?，。；：、])"#,
         options: [.caseInsensitive]
+    )
+
+    private static let parenSubfigurePrefixRegex = try! NSRegularExpression(
+        pattern: #"^\s*\([^)]{1,18}\)"#
     )
 
     private static let trailingBibInitialRegex = try! NSRegularExpression(
@@ -695,19 +737,38 @@ struct ReferenceIndex: Sendable {
                 let normalizedNumber = normalizeNumber(rawNumber)
                 let afterMatchLoc = NSMaxRange(capMatch.range)
                 let tail = afterMatchLoc < trimmedNS.length ? trimmedNS.substring(from: afterMatchLoc) : ""
+                let trimmedTail = tail.trimmingCharacters(in: .whitespaces)
 
-                // Check prose-line rejection
-                var hasDelimiter = false
-                if let firstChar = tail.trimmingCharacters(in: .whitespaces).first {
-                    hasDelimiter = ".:：—–-|".contains(firstChar)
-                } else {
-                    hasDelimiter = true // standalone caption line like "Figure 4"
+                // Reject punctuation that only appears after inline prose mentions ("Table 6, we...", "(see Figure 4)").
+                if let firstChar = trimmedTail.first, ",;)]'’".contains(firstChar) {
+                    continue
                 }
 
-                if !hasDelimiter {
+                // Check explicit caption delimiter (e.g. "Figure 4:", "Figure 4.", "Table 6 —") vs standalone line.
+                let hasExplicitDelimiter: Bool
+                let isStandaloneLabel: Bool
+                if let firstChar = trimmedTail.first {
+                    hasExplicitDelimiter = ".:：—–-|".contains(firstChar)
+                    isStandaloneLabel = false
+                } else {
+                    hasExplicitDelimiter = false
+                    isStandaloneLabel = true // standalone caption header like "Figure 4" / "TABLE I"
+                }
+
+                if !hasExplicitDelimiter && !isStandaloneLabel {
                     let tailNS = tail as NSString
                     if proseFollowRegex.firstMatch(in: tail, range: NSRange(location: 0, length: tailNS.length)) != nil {
                         continue
+                    }
+                    // Also reject "Figure 4 (left) evaluates..." / "Figure 4 (a) shows..."
+                    if let paren = parenSubfigurePrefixRegex.firstMatch(in: tail, range: NSRange(location: 0, length: tailNS.length)) {
+                        let afterParen = tailNS.substring(from: NSMaxRange(paren.range))
+                        if let afterFirst = afterParen.trimmingCharacters(in: .whitespaces).first, ",;)]".contains(afterFirst) {
+                            continue
+                        }
+                        if proseFollowRegex.firstMatch(in: afterParen, range: NSRange(location: 0, length: (afterParen as NSString).length)) != nil {
+                            continue
+                        }
                     }
                 }
 
@@ -721,17 +782,18 @@ struct ReferenceIndex: Sendable {
                 let box = sel.bounds(for: page)
                 guard !box.isNull && !box.isEmpty else { continue }
 
-                // Reject continuation of running paragraph above at same column minX
-                if !hasDelimiter, idx > 0 {
+                // Reject mid-sentence wrap from the immediately preceding body line in the same column,
+                // EVEN when this line starts with "Table 6." or "Figure 4." (e.g. "...summarized in\nTable 6. We observe...").
+                if idx > 0 {
                     let prevRange = lineRanges[idx - 1]
                     let prevText = ns.substring(with: prevRange).trimmingCharacters(in: .whitespacesAndNewlines)
-                    if prevText.count >= 35,
-                       let lastChar = prevText.last, !".。!?:：".contains(lastChar),
+                    if prevText.count >= 20,
+                       let lastChar = prevText.last, !".。!?:：;；".contains(lastChar),
                        let prevBox = page.selection(for: prevRange)?.bounds(for: page),
-                       !prevBox.isNull, prevBox.width > 120,
-                       abs(prevBox.minX - box.minX) < 4,
+                       !prevBox.isNull, prevBox.width > 100,
+                       abs(prevBox.minX - box.minX) < 6,
                        prevBox.midY - box.midY > 0,
-                       prevBox.midY - box.midY < box.height * 1.75 {
+                       prevBox.midY - box.midY < box.height * 1.85 {
                         continue
                     }
                 }
@@ -741,7 +803,8 @@ struct ReferenceIndex: Sendable {
                     canonicalNumber: normalizedNumber,
                     aliasNumber: alias,
                     pageIndex: pageIndex,
-                    box: box
+                    box: box,
+                    isStrong: hasExplicitDelimiter || isStandaloneLabel
                 ))
             }
         }
@@ -997,7 +1060,7 @@ struct ReferenceIndex: Sendable {
                     box: cap.box,
                     scope: sc
                 )
-                index.insert(anchor: anchor, keyNumber: cap.canonicalNumber)
+                index.insert(anchor: anchor, keyNumber: cap.canonicalNumber, strong: cap.isStrong)
                 if let alias = cap.aliasNumber {
                     index.insertAliasIfAbsent(anchor: anchor, aliasNumber: alias)
                 }
@@ -1007,20 +1070,25 @@ struct ReferenceIndex: Sendable {
         // Pass 2 on candidate equation pages
         for pageIndex in pageStates.keys.sorted() {
             if isCancelled() { return .empty }
-            guard pageStates[pageIndex]?.candidateEquationPage == true,
-                  let page = document.page(at: pageIndex),
-                  let p2 = getPass2(pageIndex: pageIndex) else { continue }
-            let pageBox = page.bounds(for: .cropBox)
-            let eqs = extractEquations(
-                regionPage: p2.regionPage,
-                columns: p2.columns,
-                pageIndex: pageIndex,
-                pageBox: pageBox,
-                isInReferences: { y, x in index.isInReferences(pageIndex: pageIndex, y: y, x: x) },
-                scopeAt: { y, x in index.scope(atPage: pageIndex, y: y, x: x) }
-            )
-            for eq in eqs {
-                index.insert(anchor: eq, keyNumber: eq.canonicalNumber)
+            guard pageStates[pageIndex]?.candidateEquationPage == true else { continue }
+            autoreleasepool {
+                guard let page = document.page(at: pageIndex) else { return }
+                let p2 = pass2Pages[pageIndex] ?? {
+                    let rp = regionPage(for: page)
+                    return (rp, ReferenceRegion.columns(of: rp))
+                }()
+                let pageBox = page.bounds(for: .cropBox)
+                let eqs = extractEquations(
+                    regionPage: p2.regionPage,
+                    columns: p2.columns,
+                    pageIndex: pageIndex,
+                    pageBox: pageBox,
+                    isInReferences: { y, x in index.isInReferences(pageIndex: pageIndex, y: y, x: x) },
+                    scopeAt: { y, x in index.scope(atPage: pageIndex, y: y, x: x) }
+                )
+                for eq in eqs {
+                    index.insert(anchor: eq, keyNumber: eq.canonicalNumber)
+                }
             }
         }
 
@@ -1112,8 +1180,13 @@ struct ReferenceIndex: Sendable {
                 }
                 for token in tokens.matches(in: text, range: range) {
                     guard let box = page.selection(for: token.range)?.bounds(for: page), !box.isEmpty else { continue }
-                    if let last = pieces.last, box.minX - last.box.maxX > 1.4 * box.height {
-                        finish()
+                    if let last = pieces.last {
+                        let gap = box.minX - last.box.maxX
+                        let tokenStr = source.substring(with: token.range)
+                        let isTagToken = marginTagRegex.firstMatch(in: tokenStr, range: NSRange(location: 0, length: (tokenStr as NSString).length)) != nil
+                        if gap > 1.4 * box.height || (isTagToken && gap > 0.35 * box.height) {
+                            finish()
+                        }
                     }
                     pieces.append((token.range, box))
                 }
@@ -1174,7 +1247,15 @@ struct ReferenceIndex: Sendable {
     private static let trailingMarginTagRegex = try! NSRegularExpression(
         pattern: #"(?:^|\s)\(\s*(\d+(?:[.\-–]\d+)*[a-z]?|[A-Z]\.?\d+(?:[.\-–]\d+)*)\s*\)$"#
     )
-    private static let mathChars = CharacterSet(charactersIn: "=+-−*×/÷<>≤≥≈∼~∈∉⊂⊆∑∏∫√^_{}[]|")
+    private static let gluedTrailingMarginTagRegex = try! NSRegularExpression(
+        pattern: #"\(\s*(\d+(?:[.\-–]\d+)*[a-z]?|[A-Z]\.?\d+(?:[.\-–]\d+)*)\s*\)$"#
+    )
+    private static let mathChars: CharacterSet = {
+        var set = CharacterSet(charactersIn: "=+-−*×/÷<>≤≥≈∼~∈∉⊂⊆∑∏∫√^_{}[]|")
+        set.insert(charactersIn: Unicode.Scalar(0x2200)!...Unicode.Scalar(0x22FF)!) // Math operators
+        set.insert(charactersIn: Unicode.Scalar(0x0391)!...Unicode.Scalar(0x03C9)!) // Greek letters
+        return set
+    }()
 
     private static func extractEquations(
         regionPage: ReferenceRegion.Page,
@@ -1198,13 +1279,13 @@ struct ReferenceIndex: Sendable {
                 searchRange = col
             }
             let rows = ReferenceRegion.rows(regionPage, in: searchRange)
-            for row in rows {
+            for (rowIndex, row) in rows.enumerated() {
                 guard !isInReferences(row.box.midY, row.box.midX) else { continue }
                 // Skip running headers / page numbers in margins
                 if row.box.minY > pageBox.maxY - pageBox.height * 0.085 || row.box.maxY < pageBox.minY + pageBox.height * 0.075 {
                     continue
                 }
-                guard let tag = equationTag(in: row, column: col) else { continue }
+                guard let tag = equationTag(in: row, column: col, rows: rows, rowIndex: rowIndex) else { continue }
                 guard !isFourDigitYear(tag) else { continue }
                 found.append(IndexedAnchor(
                     kind: .equation,
@@ -1218,7 +1299,12 @@ struct ReferenceIndex: Sendable {
         return found
     }
 
-    private static func equationTag(in row: ReferenceRegion.Row, column: ClosedRange<CGFloat>) -> String? {
+    private static func equationTag(
+        in row: ReferenceRegion.Row,
+        column: ClosedRange<CGFloat>,
+        rows: [ReferenceRegion.Row],
+        rowIndex: Int
+    ) -> String? {
         func exactTag(_ piece: ReferenceRegion.Line) -> String? {
             let t = piece.text.trimmingCharacters(in: .whitespaces)
             let ns = t as NSString
@@ -1232,14 +1318,16 @@ struct ReferenceIndex: Sendable {
             return words.count <= 4
         }
 
+        let colWidth = max(1, column.upperBound - column.lowerBound)
+
         if row.pieces.count >= 2 {
             // Trailing tag piece
             if let last = row.pieces.last, let tag = exactTag(last) {
                 let prev = row.pieces[row.pieces.count - 2]
                 let gap = last.box.minX - prev.box.maxX
-                let nearMargin = last.box.maxX > column.upperBound - 24
+                let nearMargin = last.box.maxX > column.upperBound - 32
                 let exprText = row.pieces.dropLast().map(\.text).joined(separator: " ")
-                if (nearMargin && (gap >= 8 || isNonProseMath(exprText))) || (gap >= 24 && isNonProseMath(exprText)) {
+                if (nearMargin && (gap >= 6 || isNonProseMath(exprText))) || (gap >= 24 && isNonProseMath(exprText)) {
                     return tag
                 }
             }
@@ -1247,20 +1335,50 @@ struct ReferenceIndex: Sendable {
             if let first = row.pieces.first, let tag = exactTag(first) {
                 let next = row.pieces[1]
                 let gap = next.box.minX - first.box.maxX
-                let nearMargin = first.box.minX < column.lowerBound + 24
+                let nearMargin = first.box.minX < column.lowerBound + 32
                 let exprText = row.pieces.dropFirst().map(\.text).joined(separator: " ")
-                if (nearMargin && (gap >= 8 || isNonProseMath(exprText))) || (gap >= 24 && isNonProseMath(exprText)) {
+                if (nearMargin && (gap >= 6 || isNonProseMath(exprText))) || (gap >= 24 && isNonProseMath(exprText)) {
                     return tag
                 }
             }
         } else if let only = row.pieces.first {
+            // Case 1: Standalone margin tag `(N)` vertically centered beside a multi-line fraction / summation / align block.
+            if let tag = exactTag(only) {
+                let isRightMarginTag = only.box.maxX > column.upperBound - 36 && only.box.minX > column.lowerBound + colWidth * 0.55
+                let isLeftMarginTag = only.box.minX < column.lowerBound + 32 && only.box.maxX < column.lowerBound + colWidth * 0.35
+                if isRightMarginTag || isLeftMarginTag {
+                    // Require adjacent non-prose/math/centered display lines within ±38pt vertically (not an isolated footnote or list marker).
+                    let hasAdjacentEquationLine = [rowIndex - 1, rowIndex + 1].contains { neighborIdx in
+                        guard rows.indices.contains(neighborIdx) else { return false }
+                        let neighbor = rows[neighborIdx]
+                        let vDist = abs(neighbor.box.midY - only.box.midY)
+                        guard vDist <= 38 else { return false }
+                        if isNonProseMath(neighbor.text) { return true }
+                        // Centered / indented short formula piece (numerator/denominator/limit).
+                        return neighbor.box.minX > column.lowerBound + 18 && neighbor.box.width < colWidth * 0.85
+                    }
+                    if hasAdjacentEquationLine {
+                        return tag
+                    }
+                }
+            }
+
             let t = only.text.trimmingCharacters(in: .whitespaces)
             let ns = t as NSString
+            let nearMargin = only.box.maxX > column.upperBound - 32
             if let m = trailingMarginTagRegex.firstMatch(in: t, range: NSRange(location: 0, length: ns.length)) {
                 let tag = normalizeNumber(ns.substring(with: m.range(at: 1)))
                 let expr = ns.substring(to: m.range.location).trimmingCharacters(in: .whitespaces)
-                let nearMargin = only.box.maxX > column.upperBound - 24
                 if !expr.isEmpty, nearMargin, isNonProseMath(expr) {
+                    return tag
+                }
+            } else if nearMargin,
+                      let m = gluedTrailingMarginTagRegex.firstMatch(in: t, range: NSRange(location: 0, length: ns.length)) {
+                // Tight 2-column equation where PDF text stream omitted whitespace before `(N)` (e.g. `... + b)(13)`).
+                let tag = normalizeNumber(ns.substring(with: m.range(at: 1)))
+                let expr = ns.substring(to: m.range.location).trimmingCharacters(in: .whitespaces)
+                let hasExplicitMathOp = expr.unicodeScalars.contains(where: { mathChars.contains($0) })
+                if !expr.isEmpty, hasExplicitMathOp, isNonProseMath(expr) {
                     return tag
                 }
             }

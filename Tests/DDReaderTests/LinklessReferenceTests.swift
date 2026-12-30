@@ -955,6 +955,275 @@ struct LinklessReferenceTests {
         }
         #expect(stage.previews.current === card, "Unpinned hover card dismissed after clicking '>' because card shrank away from pointer")
     }
+
+    // MARK: P7 Acceptance Fixes (补2, #1, #6 & 补1)
+
+    @Test func chineseCompoundWordsDoNotTriggerFalseEquationOrTablePreviews() async throws {
+        let pdf = LinklessPDFBuilder.build(pages: [
+            .init { ctx, _, _, _ in
+                let font = NSFont(name: "HiraginoSans-W3", size: 11) ?? .systemFont(ofSize: 11)
+                func drawCJK(_ text: String, x: CGFloat, y: CGFloat) {
+                    let attr = NSAttributedString(string: text, attributes: [.font: font])
+                    ctx.textPosition = CGPoint(x: x, y: y)
+                    CTLineDraw(CTLineCreateWithAttributedString(attr), ctx)
+                }
+                // False-positive traps from P7 补2 & common Chinese compounds (MUST stay silent!)
+                drawCJK("我们采用方式 2 来处理输入，并代表 2 个样本进行对比。", x: 72, y: 740)
+                drawCJK("形式 2 与模式 2 以及格式 2 都不应触发公式预览，式 2 无括号也不弹。", x: 72, y: 712)
+                drawCJK("列表 2、报表 2、图表 2、意图 2、截图 2、中式 2 和式 2 均非引用，表 2 个样本亦非表。", x: 72, y: 684)
+                // Valid CJK mentions (MUST still resolve!)
+                drawCJK("对比结果见图 2 和如图 2，详细数值见表 2 或表 2 列出，推导由式 (2)、公式 (2) 和公式 2 给出。", x: 72, y: 640)
+            },
+            .init { ctx, _, _, _ in
+                let font = NSFont(name: "HiraginoSans-W3", size: 11) ?? .systemFont(ofSize: 11)
+                func drawCJK(_ text: String, x: CGFloat, y: CGFloat) {
+                    let attr = NSAttributedString(string: text, attributes: [.font: font])
+                    ctx.textPosition = CGPoint(x: x, y: y)
+                    CTLineDraw(CTLineCreateWithAttributedString(attr), ctx)
+                }
+                ctx.setFillColor(red: 0.2, green: 0.45, blue: 0.85, alpha: 1)
+                ctx.fill(CGRect(x: 170, y: 620, width: 200, height: 90))
+                ctx.setFillColor(gray: 0, alpha: 1)
+                drawCJK("图 2：模型结构示意图。", x: 160, y: 596)
+                drawCJK("表 2：各方法在测试集上的准确率。", x: 160, y: 520)
+                ctx.fill(CGRect(x: 160, y: 506, width: 240, height: 1))
+                drawCJK("方法 A   91.2   方法 B   94.5", x: 160, y: 488)
+                ctx.fill(CGRect(x: 160, y: 478, width: 240, height: 1))
+                LinklessPDFBuilder.drawEquation("L = x + 2y", tag: "(2)", y: 390, in: ctx)
+            }
+        ])
+
+        let stage = try await LinklessStage.open(pdfData: pdf)
+        defer { stage.cleanup() }
+
+        let page0 = try #require(stage.reader.view.document?.page(at: 0))
+        let parsed = ReferenceMentionParser.parse(page: page0, pageIndex: 0)
+
+        // None of the compound traps should emit any mention or hover card.
+        for trap in ["方式 2", "代表 2", "形式 2", "模式 2", "格式 2", "式 2", "列表 2", "报表 2", "图表 2", "意图 2", "截图 2", "中式 2", "和式 2", "表 2 个"] {
+            stage.clearHover()
+            let card = try await stage.hover(trap, onPage: 0)
+            #expect(card == nil, "Chinese false positive triggered for '\(trap)' -> \(String(describing: card?.reading.target.kind))")
+        }
+
+        // Valid CJK mentions must still resolve accurately.
+        // Page 0 text contains earlier false-positive substrings:
+        //   "图 2": occ 0 in "意图 2", occ 1 in "截图 2", occ 2 in "见图 2", occ 3 in "如图 2"
+        //   "表 2": occ 0..4 in "代表 2"/"列表 2"/"报表 2"/"图表 2"/"表 2 个", occ 5 in "见表 2", occ 6 in "或表 2"
+        let validTargets: [(mention: String, occurrence: Int, kind: ReferenceKind)] = [
+            ("图 2", 2, .figure),
+            ("图 2", 3, .figure),
+            ("表 2", 5, .table),
+            ("表 2", 6, .table),
+            ("式 (2)", 0, .equation),
+            ("公式 (2)", 0, .equation),
+            ("公式 2", 0, .equation),
+        ]
+        for target in validTargets {
+            #expect(parsed.contains { $0.kind == target.kind && $0.numbers == ["2"] }, "Missing valid CJK mention '\(target.mention)'")
+            stage.clearHover()
+            let card = try #require(
+                try await stage.hover(target.mention, onPage: 0, occurrence: target.occurrence),
+                "Expected valid preview for '\(target.mention)' (occ \(target.occurrence))"
+            )
+            #expect(card.reading.target.kind == target.kind)
+            #expect(card.reading.pageIndex == 1)
+        }
+    }
+
+    @Test func wrappedProseLinesDoNotMakeRealFigureOrTableCaptionsAmbiguous() async throws {
+        let pdf = LinklessPDFBuilder.build(pages: [
+            .init { ctx, _, _, _ in
+                // Left column: wrapped prose sentences that happen to start a line with "Table 6." and "Figure 4."
+                LinklessPDFBuilder.drawText("We report feature-based results summarized in", x: 54, y: 740, in: ctx)
+                LinklessPDFBuilder.drawText("Table 6. We observe that BERT performs well", x: 54, y: 726, in: ctx)
+                LinklessPDFBuilder.drawText("even without fine-tuning all model layers.", x: 54, y: 712, in: ctx)
+                LinklessPDFBuilder.drawText("Training error curves are also illustrated in", x: 54, y: 686, in: ctx)
+                LinklessPDFBuilder.drawText("Figure 4. In contrast to plain networks, our", x: 54, y: 672, in: ctx)
+                LinklessPDFBuilder.drawText("residual networks converge significantly faster.", x: 54, y: 658, in: ctx)
+                // Prose lines starting with Table 6 / Figure 4 with comma or parenthetical + verb
+                LinklessPDFBuilder.drawText("Table 6, we compare several layer combinations.", x: 54, y: 626, in: ctx)
+                LinklessPDFBuilder.drawText("Figure 4 (left) evaluates thin plain networks.", x: 54, y: 602, in: ctx)
+
+                // Right column: body mentions citing Table 6 and Figure 4
+                LinklessPDFBuilder.drawText("Check Table 6 for the exact F1 breakdown.", x: 324, y: 740, in: ctx)
+                LinklessPDFBuilder.drawText("See Figure 4 for the ImageNet training curves.", x: 324, y: 712, in: ctx)
+                LinklessPDFBuilder.drawText(LinklessPDFBuilder.rightColLine, x: 324, y: 684, in: ctx)
+                LinklessPDFBuilder.drawText(LinklessPDFBuilder.rightColLine, x: 324, y: 656, in: ctx)
+            },
+            .init { ctx, _, _, _ in
+                LinklessPDFBuilder.drawTable(caption: "Table 6: Feature-based approach with BERT.", x: 140, y: 680, in: ctx)
+                LinklessPDFBuilder.drawFigure(caption: "Figure 4. Training on ImageNet with residual nets.", x: 150, y: 420, in: ctx)
+            }
+        ])
+
+        let stage = try await LinklessStage.open(pdfData: pdf)
+        defer { stage.cleanup() }
+
+        let tab6 = try #require(try await stage.hover("Table 6", onPage: 0, occurrence: 2),
+                                "Table 6 was falsely marked ambiguous by wrapped prose line")
+        #expect(tab6.reading.target.kind == .table)
+        #expect(tab6.reading.target.number == "6")
+        #expect(tab6.reading.pageIndex == 1)
+
+        stage.clearHover()
+        let fig4 = try #require(try await stage.hover("Figure 4", onPage: 0, occurrence: 2),
+                                "Figure 4 was falsely marked ambiguous by wrapped prose line")
+        #expect(fig4.reading.target.kind == .figure)
+        #expect(fig4.reading.target.number == "4")
+        #expect(fig4.reading.pageIndex == 1)
+    }
+
+    @Test func standaloneFractionEquationsAndContinuedAppendixEquationsResolve() async throws {
+        let pdf = LinklessPDFBuilder.build(pages: [
+            // Page 0: Body mentions (Bahdanau Eq. 4/5/6 & Pointer-Generator Eq. 11/13 styles)
+            .init { ctx, _, _, _ in
+                LinklessPDFBuilder.drawText("Attention context uses Eq. (4) and weights in Eq. (5).", x: 72, y: 740, in: ctx)
+                LinklessPDFBuilder.drawText("Combined coverage loss is given in Eq. (11) and Eq. 13.", x: 72, y: 712, in: ctx)
+                LinklessPDFBuilder.drawText("Together Eqs. (4), (5), and (6) define alignment.", x: 72, y: 684, in: ctx)
+                LinklessPDFBuilder.drawText("See also Eqs. 11 and 13 for training objective details.", x: 72, y: 656, in: ctx)
+            },
+            // Page 1: Equations including tall fraction / sum where (N) sits vertically centered alone on its row
+            .init { ctx, _, _, _ in
+                LinklessPDFBuilder.drawText(LinklessPDFBuilder.bodyLine, x: 72, y: 748, in: ctx)
+                // Eq. (4): summation with limits above/below and (4) alone at right margin
+                LinklessPDFBuilder.drawText("Tx", x: 232, y: 706, size: 8, in: ctx)
+                LinklessPDFBuilder.drawText("c_i = sum alpha_ij h_j", x: 200, y: 694, in: ctx)
+                LinklessPDFBuilder.drawText("(4)", x: 515, y: 699, in: ctx)
+                LinklessPDFBuilder.drawText("j=1", x: 232, y: 682, size: 8, in: ctx)
+
+                LinklessPDFBuilder.drawText(LinklessPDFBuilder.bodyLine, x: 72, y: 646, in: ctx)
+                // Eq. (5): tall fraction where numerator is above and denominator is below, leaving "(5)" alone on its row!
+                LinklessPDFBuilder.drawText("exp(e_ij)", x: 255, y: 604, in: ctx)
+                ctx.fill(CGRect(x: 225, y: 594, width: 110, height: 0.8))
+                LinklessPDFBuilder.drawText("(5)", x: 515, y: 590, in: ctx)
+                LinklessPDFBuilder.drawText("sum_k exp(e_ik)", x: 235, y: 576, in: ctx)
+
+                LinklessPDFBuilder.drawText(LinklessPDFBuilder.bodyLine, x: 72, y: 536, in: ctx)
+                // Eq. (6): standard displayed equation
+                LinklessPDFBuilder.drawEquation("e_ij = a(s_{i-1}, h_j)", tag: "(6)", y: 496, in: ctx)
+
+                LinklessPDFBuilder.drawText(LinklessPDFBuilder.bodyLine, x: 72, y: 456, in: ctx)
+                // Eq. (11): long equation with tight gap to right-margin (11)
+                LinklessPDFBuilder.drawText("loss_t = -log P(w_t*) + lambda sum_i min(a_i^t, c_i^t)", x: 165, y: 416, in: ctx)
+                LinklessPDFBuilder.drawText("(11)", x: 512, y: 416, in: ctx)
+
+                LinklessPDFBuilder.drawText(LinklessPDFBuilder.bodyLine, x: 72, y: 376, in: ctx)
+                // Eq. (13): glued without space in PDF text stream
+                LinklessPDFBuilder.drawText("P_gen = sigma(w_h h_t + w_s s_t + w_x x_t + b)(13)", x: 270, y: 336, in: ctx)
+                LinklessPDFBuilder.drawText(LinklessPDFBuilder.bodyLine, x: 72, y: 296, in: ctx)
+            },
+            // Page 2: References + Appendix A continuing equation numbering (7) and referring back to main-body Eq. (6)
+            .init { ctx, _, _, _ in
+                LinklessPDFBuilder.drawText("References", x: 72, y: 740, size: 13, bold: true, in: ctx)
+                LinklessPDFBuilder.drawText("[1] First paper, 2014.", x: 72, y: 710, in: ctx)
+                LinklessPDFBuilder.drawText("Appendix A Model Architecture", x: 72, y: 650, size: 13, bold: true, in: ctx)
+                LinklessPDFBuilder.drawText("We compute alignment score as defined in Eq. (6) above.", x: 72, y: 616, in: ctx)
+                LinklessPDFBuilder.drawEquation("z_t = sigma(W_z x_t + U_z s_{t-1})", tag: "(7)", y: 560, in: ctx)
+                LinklessPDFBuilder.drawText("The update gate uses Eq. (7) during decoding.", x: 72, y: 520, in: ctx)
+            }
+        ])
+
+        let stage = try await LinklessStage.open(pdfData: pdf)
+        defer { stage.cleanup() }
+
+        for (mention, expectedNum) in [("Eq. (4)", "4"), ("Eq. (5)", "5"), ("Eq. (11)", "11"), ("Eq. 13", "13")] {
+            stage.clearHover()
+            let card = try #require(try await stage.hover(mention, onPage: 0), "Missed equation mention '\(mention)'")
+            #expect(card.reading.target.kind == .equation)
+            #expect(card.reading.target.number == expectedNum)
+            #expect(card.reading.pageIndex == 1)
+        }
+
+        // Oxford comma ", and (6)" in "Eqs. (4), (5), and (6)" and bare "13" in "Eqs. 11 and 13"
+        stage.clearHover()
+        let eq6Oxford = try #require(try await stage.hover("(6)", onPage: 0), "Missed Oxford-comma '(6)' in 'Eqs. (4), (5), and (6)'")
+        #expect(eq6Oxford.reading.target.kind == .equation && eq6Oxford.reading.target.number == "6")
+        stage.clearHover()
+        let eq13Cont = try #require(try await stage.hover("13", onPage: 0, occurrence: 1), "Missed bare '13' in 'Eqs. 11 and 13'")
+        #expect(eq13Cont.reading.target.kind == .equation && eq13Cont.reading.target.number == "13")
+
+        // Appendix A continues equation numbering at (7), so Eq. (6) in Appendix A must resolve to main-body Eq. (6)!
+        stage.reader.jump("3")
+        stage.clearHover()
+        let appEq6 = try #require(try await stage.hover("Eq. (6)", onPage: 2),
+                                  "Appendix A with continued numbering (7) blocked main-body Eq. (6)")
+        #expect(appEq6.reading.target.kind == .equation)
+        #expect(appEq6.reading.target.number == "6")
+        #expect(appEq6.reading.pageIndex == 1)
+
+        stage.clearHover()
+        let appEq7 = try #require(try await stage.hover("Eq. (7)", onPage: 2))
+        #expect(appEq7.reading.target.kind == .equation && appEq7.reading.target.number == "7" && appEq7.reading.pageIndex == 2)
+    }
+
+    @Test func threeHundredPageOpenAndImmediateMouseMoveStaysUnderMainThreadBudget() async throws {
+        var pages: [LinklessPDFBuilder.PageSpec] = []
+        pages.reserveCapacity(300)
+        for idx in 0..<300 {
+            pages.append(.init { ctx, _, _, _ in
+                LinklessPDFBuilder.drawText("Page \(idx + 1) discusses Fig. 1, Table 1, Eq. (1), and [1].", x: 72, y: 740, in: ctx)
+                for row in 1..<28 {
+                    let y = 740 - CGFloat(row) * 22
+                    if idx == 10 && row >= 8 && row <= 15 { continue }
+                    if idx == 20 && row >= 6 && row <= 12 { continue }
+                    if idx == 30 && row >= 8 && row <= 10 { continue }
+                    if idx == 299 && row >= 3 { continue }
+                    LinklessPDFBuilder.drawText("Section \(idx + 1).\(row): \(LinklessPDFBuilder.bodyLine)", x: 72, y: y, in: ctx)
+                }
+                if idx == 10 {
+                    LinklessPDFBuilder.drawFigure(caption: "Figure 1: Sample diagram.", x: 150, y: 420, in: ctx)
+                } else if idx == 20 {
+                    LinklessPDFBuilder.drawTable(caption: "Table 1: Sample table.", x: 140, y: 580, in: ctx)
+                } else if idx == 30 {
+                    LinklessPDFBuilder.drawEquation("y = ax + b", tag: "(1)", y: 560, in: ctx)
+                } else if idx == 299 {
+                    LinklessPDFBuilder.drawText("References", x: 72, y: 660, size: 13, bold: true, in: ctx)
+                    LinklessPDFBuilder.drawText("[1] Sample citation entry, 2024.", x: 72, y: 630, in: ctx)
+                }
+            })
+        }
+        let pdf300 = LinklessPDFBuilder.build(pages: pages)
+        let stage = try await LinklessStage.open(pdfData: pdf300, immediateIndex: false)
+        defer { stage.cleanup() }
+        stage.finder.indexStartDelay = .milliseconds(40)
+
+        var maxStall: Duration = .zero
+        let monitor = Task { @MainActor in
+            let clock = ContinuousClock()
+            while !Task.isCancelled {
+                let t0 = clock.now
+                try? await Task.sleep(for: .milliseconds(10))
+                if Task.isCancelled { break }
+                let dt = clock.now - t0
+                let stall = dt > .milliseconds(10) ? dt - .milliseconds(10) : .zero
+                if stall > maxStall { maxStall = stall }
+            }
+        }
+
+        // Simulate immediate mouse movement across page 0 while 300-page background indexing runs and finishes.
+        let hoverClock = ContinuousClock()
+        let hoverTime = hoverClock.measure {
+            for step in 0..<25 {
+                let pt = CGPoint(x: 100 + CGFloat(step * 12), y: 740)
+                let winPt = stage.reader.view.convert(pt, to: nil)
+                stage.previews.pointerMoved(to: winPt, over: stage.reader.view, flags: [])
+            }
+        }
+
+        await stage.finder.waitUntilIndexed()
+        try? await Task.sleep(for: .milliseconds(30))
+        monitor.cancel()
+        await monitor.value
+
+        let stallMs = Double(maxStall.components.seconds) * 1000.0 + Double(maxStall.components.attoseconds) / 1e15
+        let hoverMs = Double(hoverTime.components.seconds) * 1000.0 + Double(hoverTime.components.attoseconds) / 1e15
+        print(String(format: "[P7-300P-BENCH] pages=300 maxMainActorStall=%.1fms hover25Moves=%.1fms", stallMs, hoverMs))
+
+        #expect(stage.finder.isIndexReady)
+        #expect(maxStall < .milliseconds(100), "300-page indexing stalled @MainActor for \(String(format: "%.1f", stallMs)) ms (must be < 100 ms)")
+        #expect(hoverTime < .milliseconds(100), "25 immediate mouse moves took \(String(format: "%.1f", hoverMs)) ms (must be < 100 ms)")
+    }
 }
 
 // MARK: - Env-Gated Real Public Linkless Papers Evaluation Harness (Acceptance #1)

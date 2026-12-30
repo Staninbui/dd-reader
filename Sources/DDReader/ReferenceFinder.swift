@@ -226,16 +226,12 @@ final class ReferenceFinder {
             if let url {
                 built = await withCheckedContinuation { continuation in
                     Self.indexQueue.async {
-                        guard !flag.isCancelled else {
-                            continuation.resume(returning: nil)
-                            return
+                        let result: ReferenceIndex? = autoreleasepool {
+                            guard !flag.isCancelled else { return nil }
+                            guard let copy = PDFProtection.document(at: url, protection),
+                                  copy.pageCount == expectedCount else { return nil }
+                            return ReferenceIndex.build(document: copy, isCancelled: { flag.isCancelled })
                         }
-                        guard let copy = PDFProtection.document(at: url, protection),
-                              copy.pageCount == expectedCount else {
-                            continuation.resume(returning: nil)
-                            return
-                        }
-                        let result = ReferenceIndex.build(document: copy, isCancelled: { flag.isCancelled })
                         continuation.resume(returning: result)
                     }
                 }
@@ -264,7 +260,9 @@ final class ReferenceFinder {
                 return
             }
 
-            for pageIndex in 0..<doc.pageCount {
+            // Only touch pages that actually received OCR text instead of faulting all N pages on @MainActor.
+            let ocrIndices = Set(self.pendingOCRPages.keys).union(self.reader.scans.recognizedPageIndices)
+            for pageIndex in ocrIndices.sorted() where pageIndex >= 0 && pageIndex < doc.pageCount {
                 if let ocrPage = self.pendingOCRPages[pageIndex], ocrPage.document === doc {
                     finalIndex.updatePage(ocrPage, at: pageIndex, document: doc)
                 } else if let livePage = doc.page(at: pageIndex), self.reader.scans.isRecognized(livePage) {
@@ -364,7 +362,7 @@ final class ReferenceFinder {
     }
 
     private func mentions(on page: PDFPage, at pageIndex: Int) -> [ReferenceMention] {
-        if isIndexReady, let cached = mentionCache[pageIndex] { return cached }
+        if let cached = mentionCache[pageIndex] { return cached }
         guard page.rotation % 360 == 0, reader.hasTextLayer(page) else { return [] }
         let parsed = ReferenceMentionParser.parse(
             page: page,
@@ -372,10 +370,8 @@ final class ReferenceFinder {
             isInReferences: isIndexReady ? { [index] p, y, x in index.isInReferences(pageIndex: p, y: y, x: x) } : nil,
             maxCitationNumber: isIndexReady ? max(999, index.maxCitationNumber) : 999
         )
-        if isIndexReady {
-            if mentionCache.count >= 12 { mentionCache.removeAll() }
-            mentionCache[pageIndex] = parsed
-        }
+        if mentionCache.count >= 12 { mentionCache.removeAll() }
+        mentionCache[pageIndex] = parsed
         return parsed
     }
 

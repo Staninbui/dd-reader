@@ -93,6 +93,8 @@ final class ScannedPages: NSObject {
     private var ownCounts: [Int: Int] = [:]
     private var pictures: [Int: Bool] = [:]
     private var recognized: Set<Int> = []
+    /// Zero-based indices of pages that have already received live OCR text in this session.
+    var recognizedPageIndices: Set<Int> { recognized }
     private var upright: Set<Int> = []
     private var toldUpright = false
     private var missed: Set<Int> = []

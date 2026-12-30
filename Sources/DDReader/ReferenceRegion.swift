@@ -523,7 +523,7 @@ struct ReferenceRegion {
             return row.pieces.contains { piece in
                 let text = piece.text.replacingOccurrences(of: " ", with: "")
                 let ends = [text.hasSuffix("(\(number))"), text.hasPrefix("(\(number))") && text.count < number.count + 40]
-                return ends.contains(true) && (piece.box.maxX > column.upperBound - 24 || piece.box.minX < column.lowerBound + 24)
+                return ends.contains(true) && (piece.box.maxX > column.upperBound - 36 || piece.box.minX < column.lowerBound + 32)
             }
         }
         func isText(_ row: Row) -> Bool {

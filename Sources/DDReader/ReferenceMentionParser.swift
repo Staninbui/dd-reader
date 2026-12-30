@@ -37,11 +37,11 @@ enum ReferenceMentionParser {
 
     // kept: begin
     private static let figureRegex = try! NSRegularExpression(
-        pattern: #"(?<![A-Za-z0-9])(?:(?i:Supplementary\s+Figures?|Supplementary\s+Figs?\.?|Figures?|Figs?\.?)|图|圖|図)\s*([A-Z]\.?\d+(?:[.\-–—]\d+)*|\d+(?:[.\-–—]\d+)*)(?:\(?([a-z])\)?)?(?!\.\d|\d)"#
+        pattern: #"(?<![A-Za-z0-9])((?i:Supplementary\s+Figures?|Supplementary\s+Figs?\.?|Figures?|Figs?\.?)|图|圖|図)\s*([A-Z]\.?\d+(?:[.\-–—]\d+)*|\d+(?:[.\-–—]\d+)*)(?:\(?([a-z])\)?)?(?!\.\d|\d)"#
     )
 
     private static let tableRegex = try! NSRegularExpression(
-        pattern: #"(?<![A-Za-z0-9])(?:(?i:Tables?|Tabs?\.?)|表)\s*([A-Z]\.?\d+(?:[.\-–—]\d+)*|\d+(?:[.\-–—]\d+)*|[IVXL]+)(?![\dA-Za-z]|\.\d)"#
+        pattern: #"(?<![A-Za-z0-9])((?i:Tables?|Tabs?\.?)|表)\s*([A-Z]\.?\d+(?:[.\-–—]\d+)*|\d+(?:[.\-–—]\d+)*|[IVXL]+)(?![\dA-Za-z]|\.\d)"#
     )
 
     private static let equationCueStartRegex = try! NSRegularExpression(
@@ -49,15 +49,31 @@ enum ReferenceMentionParser {
     )
 
     private static let equationRangeTailRegex = try! NSRegularExpression(
-        pattern: #"^\s*(?:\(\s*(\d+)\s*\)\s*[-–—~]\s*\(\s*(\d+)\s*\)|\(\s*(\d+)\s*[-–—~]\s*(\d+)\s*\))"#
+        pattern: #"^\s*(?:[\(（]\s*(\d+)\s*[\)）]\s*[-–—~]\s*[\(（]\s*(\d+)\s*[\)）]|[\(（]\s*(\d+)\s*[-–—~]\s*(\d+)\s*[\)）]|(\d+)\s*[-–—~]\s*(\d+)(?!\.\d|\d))"#
     )
 
     private static let equationSingleTailRegex = try! NSRegularExpression(
-        pattern: #"^\s*(?:\(\s*([A-Z]\.?\d+(?:[.\-–—]\d+)*|\d+(?:[.\-–—]\d+)*[a-z]?)\s*\)|([A-Z]\.?\d+(?:[.\-–—]\d+)*|\d+(?:[.\-–—]\d+)*[a-z]?)(?!\.\d|\d))"#
+        pattern: #"^\s*(?:[\(（]\s*([A-Z]\.?\d+(?:[.\-–—]\d+)*|\d+(?:[.\-–—]\d+)*[a-z]?)\s*[\)）]|([A-Z]\.?\d+(?:[.\-–—]\d+)*|\d+(?:[.\-–—]\d+)*[a-z]?)(?!\.\d|\d))"#
     )
 
     private static let equationContinueRegex = try! NSRegularExpression(
-        pattern: #"^\s*(?:,|;|(?i:and|or)|&|、|和|与)\s*(\(\s*([A-Z]\.?\d+(?:[.\-–—]\d+)*|\d+(?:[.\-–—]\d+)*[a-z]?)\s*\))"#
+        pattern: #"^\s*(?:,\s*(?i:and|or)\b|[,;]|(?i:and|or)\b|&|、|和|与)\s*(?:([\(（]\s*([A-Z]\.?\d+(?:[.\-–—]\d+)*|\d+(?:[.\-–—]\d+)*[a-z]?)\s*[\)）])|([A-Z]\.?\d+(?:[.\-–—]\d+)*|\d+(?:[.\-–—]\d+)*[a-z]?)(?![\dA-Za-z]|\.\d))"#
+    )
+
+    /// Curated preceding CJK ideographs that legitimately introduce a single-character figure/table cue
+    /// (e.g. "见图 2", "如表 2", "下图 1"), rejecting compound words like "代表 2", "列表 2", "意图 2".
+    private static let cjkFigTabIntroducers: Set<Unicode.Scalar> = Set(
+        "见見如看由从從在按据據依与與和及或参參详詳对對比该該此本下上右左附".unicodeScalars
+    )
+    /// Curated preceding CJK ideographs that legitimately introduce bare "式 (N)"
+    /// (strictly excluding "方式", "形式", "模式", "格式", "中式", "和式", etc.).
+    private static let cjkEqIntroducers: Set<Unicode.Scalar> = Set(
+        "见見如看由从從在按据據依与與及或参參详詳对對比该該此".unicodeScalars
+    )
+    /// Chinese quantity classifiers immediately following a single-character CJK cue + number
+    /// indicate a noun phrase ("表 2 个样本"), not a figure/table/equation reference.
+    private static let cjkQuantityClassifiers: Set<Unicode.Scalar> = Set(
+        "个個种種次倍名位台件家天年月岁歲元万萬亿億%％".unicodeScalars
     )
 
     private static let citationRegex = try! NSRegularExpression(
@@ -393,35 +409,53 @@ enum ReferenceMentionParser {
         // 1. Equations (require explicit cue)
         let cueMatches = equationCueStartRegex.matches(in: text, range: fullRange)
         for cue in cueMatches {
+            let cueText = ns.substring(with: cue.range)
+            let isBareCJKShi = cueText == "式" // kept
             let afterCue = NSMaxRange(cue.range)
             guard afterCue < ns.length else { continue }
             let tailRange = NSRange(location: afterCue, length: ns.length - afterCue)
 
             if let rangeMatch = equationRangeTailRegex.firstMatch(in: text, range: tailRange) {
-                let g1 = rangeMatch.range(at: 1).location != NSNotFound ? rangeMatch.range(at: 1) : rangeMatch.range(at: 3)
-                let g2 = rangeMatch.range(at: 2).location != NSNotFound ? rangeMatch.range(at: 2) : rangeMatch.range(at: 4)
+                let isParenthesizedRange = rangeMatch.range(at: 1).location != NSNotFound || rangeMatch.range(at: 3).location != NSNotFound
+                if isBareCJKShi && !isParenthesizedRange { continue }
+                let g1 = rangeMatch.range(at: 1).location != NSNotFound ? rangeMatch.range(at: 1)
+                    : (rangeMatch.range(at: 3).location != NSNotFound ? rangeMatch.range(at: 3) : rangeMatch.range(at: 5))
+                let g2 = rangeMatch.range(at: 2).location != NSNotFound ? rangeMatch.range(at: 2)
+                    : (rangeMatch.range(at: 4).location != NSNotFound ? rangeMatch.range(at: 4) : rangeMatch.range(at: 6))
+                let span = NSRange(location: cue.range.location, length: NSMaxRange(rangeMatch.range) - cue.range.location)
+                if isBareCJKShi, !passesSingleCharCJKGuard(cueRange: cue.range, fullMatch: span, in: ns, kind: .equation) {
+                    continue
+                }
                 if let a = Int(ns.substring(with: g1)), let b = Int(ns.substring(with: g2)),
                    a >= 1, b > a, b - a <= 50 {
                     let expanded = (a...b).map(String.init)
-                    let span = NSRange(location: cue.range.location, length: NSMaxRange(rangeMatch.range) - cue.range.location)
                     emit(range: span, kind: .equation, numbers: expanded, clusterKey: "eq:\(a)-\(b)")
                 }
                 continue
             }
 
             if let singleMatch = equationSingleTailRegex.firstMatch(in: text, range: tailRange) {
-                let numRange = singleMatch.range(at: 1).location != NSNotFound ? singleMatch.range(at: 1) : singleMatch.range(at: 2)
+                let hasParens = singleMatch.range(at: 1).location != NSNotFound
+                // Bare single-char CJK "式" requires parentheses ("式 (2)" / "式（2）") so "方式 2" / "式 2" never false-triggers.
+                if isBareCJKShi && !hasParens { continue }
+                let numRange = hasParens ? singleMatch.range(at: 1) : singleMatch.range(at: 2)
                 let num = ReferenceIndex.normalizeNumber(ns.substring(with: numRange))
                 let firstSpan = NSRange(location: cue.range.location, length: NSMaxRange(singleMatch.range) - cue.range.location)
+                if isBareCJKShi, !passesSingleCharCJKGuard(cueRange: cue.range, fullMatch: firstSpan, in: ns, kind: .equation) {
+                    continue
+                }
                 emit(range: firstSpan, kind: .equation, numbers: [num], clusterKey: "eq:\(num)")
 
                 var cursor = NSMaxRange(singleMatch.range)
                 while cursor < ns.length {
                     let remRange = NSRange(location: cursor, length: ns.length - cursor)
                     guard let cont = equationContinueRegex.firstMatch(in: text, range: remRange) else { break }
-                    let parenSpan = cont.range(at: 1)
-                    let contNum = ReferenceIndex.normalizeNumber(ns.substring(with: cont.range(at: 2)))
-                    emit(range: parenSpan, kind: .equation, numbers: [contNum], clusterKey: "eq:\(contNum)")
+                    let contHasParens = cont.range(at: 1).location != NSNotFound
+                    if isBareCJKShi && !contHasParens { break }
+                    let targetSpan = contHasParens ? cont.range(at: 1) : cont.range(at: 3)
+                    let numSpan = contHasParens ? cont.range(at: 2) : cont.range(at: 3)
+                    let contNum = ReferenceIndex.normalizeNumber(ns.substring(with: numSpan))
+                    emit(range: targetSpan, kind: .equation, numbers: [contNum], clusterKey: "eq:\(contNum)")
                     cursor = NSMaxRange(cont.range)
                 }
             }
@@ -429,15 +463,25 @@ enum ReferenceMentionParser {
 
         // 2. Figures
         for match in figureRegex.matches(in: text, range: fullRange) {
-            let base = ReferenceIndex.normalizeNumber(ns.substring(with: match.range(at: 1)))
-            let sub = match.range(at: 2).location != NSNotFound ? ns.substring(with: match.range(at: 2)) : ""
+            let cueRange = match.range(at: 1)
+            let cueText = ns.substring(with: cueRange)
+            if cueText.count == 1, !passesSingleCharCJKGuard(cueRange: cueRange, fullMatch: match.range, in: ns, kind: .figure) {
+                continue
+            }
+            let base = ReferenceIndex.normalizeNumber(ns.substring(with: match.range(at: 2)))
+            let sub = match.range(at: 3).location != NSNotFound ? ns.substring(with: match.range(at: 3)) : ""
             let num = base + sub
             emit(range: match.range, kind: .figure, numbers: [num], clusterKey: "fig:\(num)")
         }
 
         // 3. Tables
         for match in tableRegex.matches(in: text, range: fullRange) {
-            let num = ReferenceIndex.normalizeNumber(ns.substring(with: match.range(at: 1)))
+            let cueRange = match.range(at: 1)
+            let cueText = ns.substring(with: cueRange)
+            if cueText.count == 1, !passesSingleCharCJKGuard(cueRange: cueRange, fullMatch: match.range, in: ns, kind: .table) {
+                continue
+            }
+            let num = ReferenceIndex.normalizeNumber(ns.substring(with: match.range(at: 2)))
             emit(range: match.range, kind: .table, numbers: [num], clusterKey: "tab:\(num)")
         }
 
@@ -456,6 +500,35 @@ enum ReferenceMentionParser {
         }
 
         return results.sorted { $0.range.location < $1.range.location }.map(\.mention)
+    }
+
+    private static func passesSingleCharCJKGuard(
+        cueRange: NSRange,
+        fullMatch: NSRange,
+        in ns: NSString,
+        kind: ReferenceKind
+    ) -> Bool {
+        if cueRange.location > 0 {
+            let prevCode = ns.character(at: cueRange.location - 1)
+            if let prevScalar = UnicodeScalar(prevCode), prevScalar.properties.isIdeographic {
+                let allowed = (kind == .equation) ? cjkEqIntroducers : cjkFigTabIntroducers
+                guard allowed.contains(prevScalar) else { return false }
+            }
+        }
+        // Reject quantity classifiers right after the number ("表 2 个样本", "图 3 种").
+        var after = NSMaxRange(fullMatch)
+        while after < ns.length {
+            let ch = ns.character(at: after)
+            if ch == 0x20 || ch == 0x09 || ch == 0xA0 {
+                after += 1
+                continue
+            }
+            if let nextScalar = UnicodeScalar(ch), cjkQuantityClassifiers.contains(nextScalar) {
+                return false
+            }
+            break
+        }
+        return true
     }
 
     private static func passesBracketGuards(matchRange: NSRange, in ns: NSString) -> Bool {
