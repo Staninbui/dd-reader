@@ -25,6 +25,11 @@ struct ExplainRequest: Equatable, Sendable {
         selection.count + before.count + after.count + Glossary.promptCharacterCount(glossary)
     }
 
+    /// Same selected text and surrounding context, even when only the book's glossary changed.
+    func samePassage(as other: ExplainRequest) -> Bool {
+        selection == other.selection && before == other.before && after == other.after
+    }
+
     /// `pageText` is the page string; `range` is the selection's UTF-16 range on it.
     /// Context never crosses the page.
     static func make(selection: String, beforeIn startPage: String?, at start: Int,

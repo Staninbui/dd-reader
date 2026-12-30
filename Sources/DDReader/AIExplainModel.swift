@@ -22,6 +22,7 @@ final class AIExplainModel {
     private let online: OnlineAccess
     private(set) var request: ExplainRequest?
     private(set) var pending: Task<Void, Never>?
+    private var generation: UInt64 = 0
     private(set) var state = State.needsConsent { didSet { if state != oldValue { onChange?() } } }
     var onChange: (() -> Void)?
 
@@ -50,8 +51,17 @@ final class AIExplainModel {
     var isLocal: Bool { settings.endpoint.map(AIEndpoint.isLocal) ?? false }
 
     /// A new selection, or nil when the panel has none. Never sends anything.
+    /// When only the book's glossary changes for the same passage, keep any active or
+    /// finished explanation so the card does not lose its answer; the updated glossary
+    /// takes effect on the next explanation.
     func prepare(_ request: ExplainRequest?) {
         guard request != self.request else { return }
+        if let request, let current = self.request, request.samePassage(as: current) {
+            self.request = request
+            onChange?()
+            return
+        }
+        generation &+= 1
         pending?.cancel()
         pending = nil
         self.request = request
@@ -59,6 +69,7 @@ final class AIExplainModel {
     }
 
     func cancel() {
+        generation &+= 1
         pending?.cancel()
         pending = nil
         state = availability()
@@ -66,6 +77,7 @@ final class AIExplainModel {
 
     @discardableResult
     func explain() -> Task<Void, Never>? {
+        generation &+= 1
         pending?.cancel()
         pending = nil
         guard let request else { return nil }
@@ -93,6 +105,7 @@ final class AIExplainModel {
             }
             key = saved
         }
+        let id = generation
         state = .explaining
         let task = Task { [weak self, explainer] in
             let outcome: Result<String, any Error>
@@ -102,7 +115,8 @@ final class AIExplainModel {
                 outcome = .failure(error)
             }
             // A newer selection or a cancel owns the panel now.
-            guard !Task.isCancelled, let self, self.request == request else { return }
+            guard !Task.isCancelled, let self, self.generation == id,
+                  self.request?.samePassage(as: request) == true else { return }
             self.pending = nil
             switch outcome {
             case let .success(text): self.state = .result(text)
@@ -121,6 +135,7 @@ final class AIExplainModel {
         case .explaining, .result:
             // Turning the feature off or changing the service stops and clears the answer.
             if available != .ready {
+                generation &+= 1
                 pending?.cancel()
                 pending = nil
                 state = available

@@ -78,9 +78,17 @@ final class AIExplainBar: NSStackView {
     override func draw(_ dirtyRect: NSRect) { Theme.drawInsetCard(in: bounds) }
 
     func show(_ request: ExplainRequest?) {
-        if request != model.request { asked = false }
+        if !samePassage(request, model.request) { asked = false }
         model.prepare(request)
         render()
+    }
+
+    private func samePassage(_ a: ExplainRequest?, _ b: ExplainRequest?) -> Bool {
+        switch (a, b) {
+        case (nil, nil): true
+        case let (lhs?, rhs?): lhs.samePassage(as: rhs)
+        default: false
+        }
     }
 
     /// 问 AI: explains the selection at once. An answer that is already there stays, so pressing
@@ -98,7 +106,7 @@ final class AIExplainBar: NSStackView {
         let request = model.request
         model.explain()
         if model.state == .needsConsent {
-            if onAskConsent?() == true, model.request == request {
+            if onAskConsent?() == true, samePassage(model.request, request) {
                 model.explain()
             } else {
                 asked = false
@@ -153,7 +161,7 @@ final class AIExplainBar: NSStackView {
         if case .result = model.state { more.isHidden = onContinue == nil } else { more.isHidden = true }
         action.toolTip = model.request.map(Self.preview)
         scroll.isHidden = message.isEmpty
-        if let text = scroll.documentView as? NSTextView {
+        if let text = scroll.documentView as? NSTextView, text.string != message {
             text.string = message
             text.scrollToBeginningOfDocument(nil)
         }

@@ -57,6 +57,48 @@ private actor StubExplainer: AIExplaining {
     }
 }
 
+/// Holds each explanation in flight until `releaseNext(with:)` is called, so tests can
+/// edit the glossary mid-request without sleep races.
+private actor GatedExplainer: AIExplaining {
+    private(set) var requests: [ExplainRequest] = []
+    private var waiters: [CheckedContinuation<String, any Error>] = []
+    private var arrived: [CheckedContinuation<Void, Never>] = []
+
+    func explain(_ request: ExplainRequest, endpoint: URL, model: String, key: String?) async throws -> String {
+        requests.append(request)
+        for waiter in arrived { waiter.resume() }
+        arrived.removeAll()
+        return try await withTaskCancellationHandler {
+            try await withCheckedThrowingContinuation { continuation in
+                if Task.isCancelled {
+                    continuation.resume(throwing: CancellationError())
+                } else {
+                    waiters.append(continuation)
+                }
+            }
+        } onCancel: {
+            Task { await self.cancelAll() }
+        }
+    }
+
+    func waitForRequest(count: Int) async {
+        while requests.count < count {
+            await withCheckedContinuation { arrived.append($0) }
+        }
+    }
+
+    func releaseNext(with reply: String) {
+        guard !waiters.isEmpty else { return }
+        waiters.removeFirst().resume(returning: reply)
+    }
+
+    private func cancelAll() {
+        let pending = waiters
+        waiters.removeAll()
+        for waiter in pending { waiter.resume(throwing: CancellationError()) }
+    }
+}
+
 private final class ScriptedLines: AILineTransport, @unchecked Sendable {
     private let lock = NSLock()
     private var replies: [String]
@@ -118,7 +160,7 @@ private final class AskAIRig {
     let languages: TranslationLanguages
     let settings: AISettingsStore
     let online: OnlineAccess
-    let explainer = StubExplainer()
+    let explainer: StubExplainer
     let ai: AIExplainModel
     let reader: Reader
     let session: DictionarySession
@@ -127,7 +169,8 @@ private final class AskAIRig {
     var panel: PreviewBar { workspace.panel }
     var aiRow: AIExplainBar? { panel.arrangedSubviews.compactMap { $0 as? AIExplainBar }.first }
 
-    init(service: AIServiceSettings = AIServiceSettings(baseURL: "http://127.0.0.1:11434/v1", model: "qwen3:8b")) throws {
+    init(service: AIServiceSettings? = AIServiceSettings(baseURL: "http://127.0.0.1:11434/v1", model: "qwen3:8b"),
+         customExplainer: (any AIExplaining)? = nil) throws {
         _ = NSApplication.shared
         dir = try makeTempDir()
         notes = NoteStore(storageURL: dir.appendingPathComponent("notes.json"))
@@ -135,9 +178,10 @@ private final class AskAIRig {
         languages = TranslationLanguages(storageURL: dir.appendingPathComponent("translation-languages.json"))
         languages.setTarget("zh-Hans")
         settings = AISettingsStore(storageURL: dir.appendingPathComponent("ai-service.json"))
-        settings.save(service)
+        if let service { settings.save(service) }
         online = OnlineAccess(storageURL: dir.appendingPathComponent("online-access.json"))
-        ai = AIExplainModel(explainer: explainer, settings: settings, keys: HeldKeys(["api.deepseek.com": "k"]), online: online)
+        explainer = StubExplainer()
+        ai = AIExplainModel(explainer: customExplainer ?? explainer, settings: settings, keys: HeldKeys(["api.deepseek.com": "k"]), online: online)
         reader = Reader(notes: notes)
         session = DictionarySession(service: TestDictionary(["throughput": "throughput noun 生产量"]), speaker: Speaker(), languages: languages)
         session.vocabulary = vocabulary
@@ -170,6 +214,47 @@ private final class AskAIRig {
     func askAndWait() async throws {
         panel.askButton.performClick(nil)
         await ai.pending?.value
+        workspace.layoutSubtreeIfNeeded()
+    }
+
+    func button(titled title: String, in root: NSView) -> NSButton? {
+        guard !root.isHidden else { return nil }
+        if let button = root as? NSButton, button.title == title { return button }
+        for subview in root.subviews {
+            if let found = button(titled: title, in: subview) { return found }
+        }
+        return nil
+    }
+
+    var reexplainButton: NSButton? {
+        guard let aiRow else { return nil }
+        return button(titled: "重新解释", in: aiRow)
+    }
+
+    var aiDisplayedText: String? {
+        guard let aiRow else { return nil }
+        func find(_ view: NSView) -> NSTextView? {
+            if let text = view as? NSTextView { return text }
+            for subview in view.subviews {
+                if let found = find(subview) { return found }
+            }
+            return nil
+        }
+        return find(aiRow)?.string
+    }
+
+    func reexplainAndWait() async throws {
+        let button = try #require(reexplainButton)
+        button.performClick(nil)
+        await ai.pending?.value
+        workspace.layoutSubtreeIfNeeded()
+    }
+
+    func settleLayout() async throws {
+        for _ in 0..<2 {
+            workspace.layoutSubtreeIfNeeded()
+            try await Task.sleep(for: .milliseconds(50))
+        }
         workspace.layoutSubtreeIfNeeded()
     }
 }
@@ -374,15 +459,21 @@ struct GlossaryAskAITests {
                 #expect(!body.contains("スループット") && !body.contains("别书吞吐"), "\(address)")
             }
 
-            // Switching target language excludes zh-Hans terms and uses ja terms for Book A.
+            // Switching target language preserves the displayed answer, updates the prepared glossary to ja,
+            // and 重新解释 sends the ja terms for Book A (excluding zh-Hans terms).
             rig.languages.setTarget("ja")
-            try await rig.askAndWait()
+            #expect(rig.ai.state == .result("解释结果。") && rig.aiRow?.isHidden == false)
+            #expect(rig.ai.request?.glossary.map(\.translation) == ["スループット"])
+            try await rig.reexplainAndWait()
             let reqJa = try #require(await rig.explainer.requests.last)
             #expect(reqJa.glossary.map(\.translation) == ["スループット"])
 
-            // Switching to a target language with no matching term sends no glossary.
+            // Switching to a target language with no matching term preserves the displayed answer
+            // and 重新解释 sends no glossary.
             rig.languages.setTarget("ko")
-            try await rig.askAndWait()
+            #expect(rig.ai.state == .result("解释结果。") && rig.aiRow?.isHidden == false)
+            #expect(rig.ai.request?.glossary.isEmpty == true)
+            try await rig.reexplainAndWait()
             let reqKo = try #require(await rig.explainer.requests.last)
             #expect(reqKo.glossary.isEmpty)
             let wireKo = try explainer.makeRequest(reqKo, endpoint: try #require(URL(string: "http://127.0.0.1:11434/v1/chat/completions")), model: "m", key: nil)
@@ -753,6 +844,168 @@ struct GlossaryAskAITests {
             rig.vocabulary.fixTerm("throughput", as: "吞吐量", target: "zh-Hans", book: fp, title: "BookA")
             #expect(rig.ai.request == nil)
             #expect(rig.aiRow?.isHidden == true)
+        }
+    }
+
+    @Test func editingTermRowPreservesDisplayedAIResultCardFrameAndUpdatesReexplain() async throws {
+        try await AppLanguage.$forNow.withValue(.simplified) {
+            let rig = try AskAIRig()
+            let fp = try rig.openSample(.rows, named: "BookA.pdf")
+            rig.vocabulary.fixTerm("throughput", as: "吞吐量", target: "zh-Hans", book: fp, title: "BookA")
+
+            try await rig.select("throughput")
+            rig.panel.showDetails(true)
+            rig.workspace.layoutSubtreeIfNeeded()
+            try await rig.askAndWait()
+            try await rig.settleLayout()
+
+            let aiRow = try #require(rig.aiRow)
+            #expect(rig.ai.state == .result("解释结果。"))
+            #expect(aiRow.asked && !aiRow.isHidden && aiRow.extraHeight > 0)
+            #expect(rig.aiDisplayedText == "解释结果。")
+            let frameBefore = rig.workspace.card.frame
+            let heightBefore = rig.panel.preferredHeight
+            #expect(await rig.explainer.requests.count == 1)
+
+            // Edit 本书译法 in TermRow and press Return (P4 #10 repro).
+            rig.panel.termRow.field.stringValue = "吞吐速率"
+            _ = rig.panel.termRow.control(rig.panel.termRow.field, textView: NSTextView(),
+                                          doCommandBy: #selector(NSResponder.insertNewline(_:)))
+            try await rig.settleLayout()
+
+            // Existing AI explanation stays visible, card does not collapse or jump, and no paid call is made.
+            #expect(rig.vocabulary.terms.first?.translation == "吞吐速率")
+            #expect(rig.panel.lead.content.fixed == "本书译法：吞吐速率")
+            #expect(rig.ai.state == .result("解释结果。"))
+            #expect(aiRow.asked && !aiRow.isHidden && aiRow.extraHeight > 0)
+            #expect(rig.aiDisplayedText == "解释结果。")
+            #expect(rig.panel.preferredHeight == heightBefore)
+            #expect(rig.workspace.card.frame == frameBefore)
+            #expect(await rig.explainer.requests.count == 1)
+
+            // Both 问 AI and 重新解释 tooltips reflect the updated glossary immediately.
+            #expect(rig.ai.request?.glossary.map(\.translation) == ["吞吐速率"])
+            let askTip = try #require(rig.panel.askButton.toolTip)
+            #expect(askTip.contains("术语：throughput → 吞吐速率") && !askTip.contains("吞吐量"))
+            let reexplain = try #require(rig.reexplainButton)
+            let reexplainTip = try #require(reexplain.toolTip)
+            #expect(reexplainTip.contains("术语：throughput → 吞吐速率") && !reexplainTip.contains("吞吐量"))
+
+            // Clicking 问 AI again still does not pay twice for the displayed answer.
+            rig.panel.askButton.performClick(nil)
+            await rig.ai.pending?.value
+            #expect(await rig.explainer.requests.count == 1)
+
+            // Clicking 重新解释 sends the updated glossary.
+            try await rig.reexplainAndWait()
+            #expect(await rig.explainer.requests.count == 2)
+            #expect((await rig.explainer.requests.last)?.glossary.map(\.translation) == ["吞吐速率"])
+            #expect(rig.ai.state == .result("解释结果。") && !aiRow.isHidden)
+
+            // Emptying 本书译法 also preserves the answer and clears glossary on 重新解释.
+            rig.panel.termRow.field.stringValue = ""
+            _ = rig.panel.termRow.control(rig.panel.termRow.field, textView: NSTextView(),
+                                          doCommandBy: #selector(NSResponder.insertNewline(_:)))
+            try await rig.settleLayout()
+            #expect(rig.ai.state == .result("解释结果。") && aiRow.asked && !aiRow.isHidden)
+            #expect(rig.ai.request?.glossary.isEmpty == true)
+            #expect(try #require(rig.reexplainButton?.toolTip).contains("术语：") == false)
+            try await rig.reexplainAndWait()
+            #expect(await rig.explainer.requests.count == 3)
+            #expect((await rig.explainer.requests.last)?.glossary.isEmpty == true)
+
+            // Adding a brand-new 本书译法 preserves the answer and sends the new term on 重新解释.
+            rig.panel.termRow.field.stringValue = "处理能力"
+            _ = rig.panel.termRow.control(rig.panel.termRow.field, textView: NSTextView(),
+                                          doCommandBy: #selector(NSResponder.insertNewline(_:)))
+            try await rig.settleLayout()
+            #expect(rig.ai.state == .result("解释结果。") && aiRow.asked && !aiRow.isHidden)
+            #expect(rig.ai.request?.glossary.map(\.translation) == ["处理能力"])
+            try await rig.reexplainAndWait()
+            #expect(await rig.explainer.requests.count == 4)
+            #expect((await rig.explainer.requests.last)?.glossary.map(\.translation) == ["处理能力"])
+
+            // Selecting a different word still resets the AI explanation as before.
+            try await rig.select("levels")
+            #expect(!aiRow.asked && aiRow.isHidden)
+            #expect(rig.ai.state == .ready)
+        }
+    }
+
+    @Test func editingGlossaryWhileAIExplainingKeepsInFlightTaskAndDeliversResult() async throws {
+        try await AppLanguage.$forNow.withValue(.simplified) {
+            let gated = GatedExplainer()
+            let rig = try AskAIRig(customExplainer: gated)
+            let fp = try rig.openSample(.rows, named: "BookA.pdf")
+            rig.vocabulary.fixTerm("throughput", as: "吞吐量", target: "zh-Hans", book: fp, title: "BookA")
+
+            try await rig.select("throughput")
+            rig.panel.showDetails(true)
+            rig.workspace.layoutSubtreeIfNeeded()
+
+            // Start explaining and wait until the explainer has received the in-flight request.
+            rig.panel.askButton.performClick(nil)
+            await gated.waitForRequest(count: 1)
+            let aiRow = try #require(rig.aiRow)
+            #expect(rig.ai.state == .explaining && aiRow.asked && !aiRow.isHidden)
+
+            // Edit 本书译法 while the request is still in flight.
+            rig.panel.termRow.field.stringValue = "吞吐速率"
+            _ = rig.panel.termRow.control(rig.panel.termRow.field, textView: NSTextView(),
+                                          doCommandBy: #selector(NSResponder.insertNewline(_:)))
+            rig.workspace.layoutSubtreeIfNeeded()
+
+            // Must stay in .explaining (not cancelled or hidden) while updating prepared request & tooltip.
+            #expect(rig.ai.state == .explaining && aiRow.asked && !aiRow.isHidden)
+            #expect(rig.ai.pending != nil && rig.ai.pending?.isCancelled == false)
+            #expect(rig.ai.request?.glossary.map(\.translation) == ["吞吐速率"])
+            #expect(try #require(rig.panel.askButton.toolTip).contains("术语：throughput → 吞吐速率"))
+
+            // When the in-flight request finishes, its result must be delivered (not dropped!).
+            await gated.releaseNext(with: "首次完整解释。")
+            await rig.ai.pending?.value
+            #expect(rig.ai.state == .result("首次完整解释。") && aiRow.asked && !aiRow.isHidden)
+            #expect(rig.aiDisplayedText == "首次完整解释。")
+
+            // Clicking 重新解释 now sends the updated glossary.
+            try #require(rig.reexplainButton).performClick(nil)
+            await gated.waitForRequest(count: 2)
+            #expect((await gated.requests.last)?.glossary.map(\.translation) == ["吞吐速率"])
+            await gated.releaseNext(with: "更新术语后的解释。")
+            await rig.ai.pending?.value
+            #expect(rig.ai.state == .result("更新术语后的解释。"))
+        }
+    }
+
+    @Test func editingGlossaryBeforeAskingUpdatesTooltipInNeedsConsentAndNeedsSetup() async throws {
+        try await AppLanguage.$forNow.withValue(.simplified) {
+            // Cloud service without consent (.needsConsent): tooltip updates live without showing aiRow.
+            let cloudRig = try AskAIRig(service: AIServiceSettings(baseURL: "https://api.deepseek.com", model: "deepseek-chat"))
+            let fpCloud = try cloudRig.openSample(.rows, named: "BookA.pdf")
+            try await cloudRig.select("throughput")
+            let cloudRow = try #require(cloudRig.aiRow)
+            #expect(cloudRig.ai.state == .needsConsent && !cloudRow.asked && cloudRow.isHidden)
+            cloudRig.vocabulary.fixTerm("throughput", as: "吞吐速率", target: "zh-Hans", book: fpCloud, title: "BookA")
+            #expect(cloudRig.ai.state == .needsConsent && !cloudRow.asked && cloudRow.isHidden)
+            #expect(try #require(cloudRig.panel.askButton.toolTip).contains("术语：throughput → 吞吐速率"))
+
+            // Unconfigured service (.needsSetup): prepared request updates live without showing aiRow.
+            let unsetRig = try AskAIRig(service: nil)
+            let fpUnset = try unsetRig.openSample(.rows, named: "BookA.pdf")
+            try await unsetRig.select("throughput")
+            let unsetRow = try #require(unsetRig.aiRow)
+            guard case .needsSetup = unsetRig.ai.state else {
+                Issue.record("expected needsSetup, got \(unsetRig.ai.state)")
+                return
+            }
+            #expect(!unsetRow.asked && unsetRow.isHidden)
+            unsetRig.vocabulary.fixTerm("throughput", as: "吞吐速率", target: "zh-Hans", book: fpUnset, title: "BookA")
+            guard case .needsSetup = unsetRig.ai.state else {
+                Issue.record("expected needsSetup after glossary edit, got \(unsetRig.ai.state)")
+                return
+            }
+            #expect(!unsetRow.asked && unsetRow.isHidden)
+            #expect(unsetRig.ai.request?.glossary.map(\.translation) == ["吞吐速率"])
         }
     }
 
