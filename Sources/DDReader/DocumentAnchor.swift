@@ -369,13 +369,63 @@ enum ChapterMatcher {
         return container
     }
 
+    // kept: begin
+    private static let partLabelRegex = try! NSRegularExpression(
+        pattern: #"^(?:(?:part|book|volume|vol\.?|unit)\s+(?:[IVXLCDM]+|\d+|one|two|three|four|five|six|seven|eight|nine|ten)\b|第\s*[一二三四五六七八九十百零〇两兩\d]+\s*[部篇卷编編册冊]|[上下中][篇卷编編册冊部]|[部篇卷编編]\s*(?:[IVXLCDM]+|\d+|[一二三四五六七八九十]+))"#,
+        options: [.caseInsensitive]
+    )
+
+    private static let chapterLabelRegex = try! NSRegularExpression(
+        pattern: #"^(?:(?:chapter|ch\.?)\s+(?:[IVXLCDM]+|\d+)\b|第\s*[一二三四五六七八九十百零〇两兩\d]+\s*章)"#,
+        options: [.caseInsensitive]
+    )
+    // kept: end
+
+    private static func matchesRegex(_ regex: NSRegularExpression, label: String?) -> Bool {
+        guard let trimmed = label?.trimmingCharacters(in: .whitespacesAndNewlines), !trimmed.isEmpty else {
+            return false
+        }
+        let ns = trimmed as NSString
+        return regex.firstMatch(in: trimmed, range: NSRange(location: 0, length: ns.length)) != nil
+    }
+
+    private static func isPartContainer(_ node: PDFOutline) -> Bool {
+        guard node.numberOfChildren > 0 else { return false }
+        if matchesRegex(chapterLabelRegex, label: node.label) {
+            return false
+        }
+        if matchesRegex(partLabelRegex, label: node.label) {
+            return true
+        }
+        for idx in 0..<node.numberOfChildren {
+            if let child = node.child(at: idx), matchesRegex(chapterLabelRegex, label: child.label) {
+                return true
+            }
+        }
+        return false
+    }
+
     private static func directChapterEntries(of container: PDFOutline, in doc: PDFDocument) -> [OutlineChapterEntry] {
         var result: [OutlineChapterEntry] = []
         result.reserveCapacity(container.numberOfChildren)
         for idx in 0..<container.numberOfChildren {
-            guard let child = container.child(at: idx),
-                  let entry = resolveChapterEntry(for: child, in: doc) else { continue }
-            result.append(entry)
+            guard let child = container.child(at: idx) else { continue }
+            if isPartContainer(child) {
+                var expanded: [OutlineChapterEntry] = []
+                expanded.reserveCapacity(child.numberOfChildren)
+                for subIdx in 0..<child.numberOfChildren {
+                    guard let grandChild = child.child(at: subIdx),
+                          let entry = resolveChapterEntry(for: grandChild, in: doc) else { continue }
+                    expanded.append(entry)
+                }
+                if !expanded.isEmpty {
+                    result.append(contentsOf: expanded)
+                    continue
+                }
+            }
+            if let entry = resolveChapterEntry(for: child, in: doc) {
+                result.append(entry)
+            }
         }
         return result
     }

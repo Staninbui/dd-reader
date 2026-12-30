@@ -1619,4 +1619,171 @@ struct LaterToUnderstandTests {
         #expect(flatAvgMs < 5.0, "600-entry flat chapterEntries too slow: \(flatAvgMs) ms")
         #expect(nestedAvgMs < 2.0, "600-entry nested chapterEntries too slow: \(nestedAvgMs) ms")
     }
+
+    @Test func partChapterSectionOutlinesGroupAndRemindByChapterWhileChapterSectionSubsectionStaysByChapter() throws {
+        _ = NSApplication.shared
+        let dir = try makeTempDir()
+        defer { try? FileManager.default.removeItem(at: dir) }
+
+        // 1. Part > Chapter > Section (exact topology from r3 P5.md)
+        let pdfURL = dir.appendingPathComponent("PartChapterSection.pdf")
+        try makePDF(
+            pages: [
+                [(text: "Part I Overview", y: 740), (text: "Chapter 1 Intro", y: 700), (text: "1.1 First tricky point.", y: 650)],
+                [(text: "1.2 Second tricky point.", y: 740)],
+                [(text: "Chapter 2 Methods", y: 740), (text: "2.1 Third tricky point.", y: 680)],
+                [(text: "2.2 Fourth tricky point.", y: 740), (text: "Chapter 2 tail fifth point.", y: 620)],
+                [(text: "Part II Applications", y: 740), (text: "Chapter 3 Results", y: 700), (text: "3.1 Final section.", y: 650)]
+            ],
+            nestedOutline: [
+                OutlineSpec("Part I: Foundations", page: 0, y: 760, children: [
+                    OutlineSpec("Chapter 1", page: 0, y: 720, children: [
+                        OutlineSpec("1.1 Setup", page: 0, y: 670),
+                        OutlineSpec("1.2 Details", page: 1, y: 760)
+                    ]),
+                    OutlineSpec("Chapter 2", page: 2, y: 760, children: [
+                        OutlineSpec("2.1 Core", page: 2, y: 700),
+                        OutlineSpec("2.2 Analysis", page: 3, y: 760)
+                    ])
+                ]),
+                OutlineSpec("Part II: Practice", page: 4, y: 760, children: [
+                    OutlineSpec("Chapter 3", page: 4, y: 720, children: [
+                        OutlineSpec("3.1 Benchmarks", page: 4, y: 670)
+                    ])
+                ])
+            ],
+            to: pdfURL
+        )
+
+        let doc = try #require(PDFDocument(url: pdfURL))
+        let resolved = ChapterMatcher.chapterEntries(in: doc)
+        #expect(resolved.map(\.title) == ["Chapter 1", "Chapter 2", "Chapter 3"])
+
+        let store = NoteStore(storageURL: dir.appendingPathComponent("notes.json"))
+        let r = Reader(notes: store)
+        let w = host(r, size: CGSize(width: 1000, height: 700))
+        defer { w.close() }
+        w.orderFront(nil)
+        let space = try #require(w.contentView as? ReadingWorkspace)
+
+        let suite = "DDReader-P5-Part-\(UUID().uuidString)"
+        let defaults = try #require(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        defaults.set(CompanionVoiceMode.off.rawValue, forKey: "live2d.voice")
+        defaults.set(CompanionInitiative.Frequency.off.rawValue, forKey: "live2d.initiative")
+        defaults.set(CompanionLanguage.chinese.rawValue, forKey: Live2DPanelController.languageKey)
+
+        let nowhere = dir.appendingPathComponent("no-ai")
+        let panel = Live2DPanelController(
+            library: Live2DLibrary(root: nowhere),
+            pixels: PixelLibrary(root: nowhere),
+            host: w,
+            pdfView: r.view,
+            defaults: defaults,
+            aiSettings: AISettingsStore(storageURL: nowhere.appendingPathComponent("ai.json")),
+            online: OnlineAccess(storageURL: nowhere.appendingPathComponent("online.json")),
+            memory: UserMemoryStore(storageURL: nowhere.appendingPathComponent("memory.json"))
+        )
+        panel.glides = false
+        panel.reader = r
+        defer { panel.hide() }
+
+        panel.showWindow(nil)
+        try r.open(pdfURL)
+        let liveDoc = try #require(r.view.document)
+
+        // Mark 2 items in Chapter 1 (1.1, 1.2) and 3 items in Chapter 2 (2.1, 2.2, Ch2 tail)
+        try selectText("1.1 First tricky point.", on: try #require(liveDoc.page(at: 0)), in: r)
+        _ = try #require(r.markSelectionLater(undoManager: nil))
+        try selectText("1.2 Second tricky point.", on: try #require(liveDoc.page(at: 1)), in: r)
+        _ = try #require(r.markSelectionLater(undoManager: nil))
+        try selectText("2.1 Third tricky point.", on: try #require(liveDoc.page(at: 2)), in: r)
+        _ = try #require(r.markSelectionLater(undoManager: nil))
+        try selectText("2.2 Fourth tricky point.", on: try #require(liveDoc.page(at: 3)), in: r)
+        _ = try #require(r.markSelectionLater(undoManager: nil))
+        try selectText("Chapter 2 tail fifth point.", on: try #require(liveDoc.page(at: 3)), in: r)
+        _ = try #require(r.markSelectionLater(undoManager: nil))
+
+        // Sidebar "稍后弄懂" filter MUST group by Chapter 1 (2) and Chapter 2 (3), NOT Part I (5).
+        space.showNotesSidebar()
+        selectSidebarFilter(1, on: space.notesSidebar)
+        space.notesSidebar.reload()
+        space.layoutSubtreeIfNeeded()
+        let rows = renderedRows(in: space.notesSidebar)
+        // Header Ch1 + 2 items + Header Ch2 + 3 items = 7 rows
+        #expect(rows.count == 7, "Expected 2 chapter headers + 5 items = 7 rows, got \(rows.count)")
+        if rows.count == 7 {
+            let h1Labels = allVisibleLabels(in: rows[0])
+            let h2Labels = allVisibleLabels(in: rows[3])
+            #expect(h1Labels.contains("Chapter 1") && h1Labels.contains("2"))
+            #expect(h2Labels.contains("Chapter 2") && h2Labels.contains("3"))
+        }
+
+        // Re-seed companion on Chapter 1 -> advancing to Chapter 2 reminds 2 items; advancing to Chapter 3 reminds 3 items.
+        r.jump("1")
+        try r.open(pdfURL)
+        #expect(!panel.bubble.isBusy)
+
+        r.jump("3") // Page 3 (index 2): Chapter 2
+        #expect(panel.bubble.isBusy)
+        #expect(panel.bubble.currentLine == "这章还有 2 处没弄懂。")
+
+        panel.bubble.hide()
+        r.jump("5") // Page 5 (index 4): Part II / Chapter 3
+        #expect(panel.bubble.isBusy)
+        #expect(panel.bubble.currentLine == "这章还有 3 处没弄懂。")
+
+        // 2. Chinese "第一部 > 第一章 > 1.1" + single Book wrapper around Parts + Preface/Appendix siblings
+        let zhURL = dir.appendingPathComponent("ChineseParts.pdf")
+        try makePDF(
+            pages: [
+                [(text: "前言", y: 740)],
+                [(text: "第一部 第一章", y: 740)],
+                [(text: "第二章", y: 740)],
+                [(text: "第二部 第三章", y: 740)],
+                [(text: "附录", y: 740)]
+            ],
+            nestedOutline: [
+                OutlineSpec("全书总标题", page: 0, y: 760, children: [
+                    OutlineSpec("前言", page: 0, y: 760),
+                    OutlineSpec("第一部 基础篇", page: 1, y: 760, children: [
+                        OutlineSpec("第一章 导论", page: 1, y: 720, children: [OutlineSpec("1.1 背景", page: 1, y: 660)]),
+                        OutlineSpec("第二章 原理", page: 2, y: 760, children: [OutlineSpec("2.1 模型", page: 2, y: 700)])
+                    ]),
+                    OutlineSpec("第二部 实践篇", page: 3, y: 760, children: [
+                        OutlineSpec("第三章 工程", page: 3, y: 720)
+                    ]),
+                    OutlineSpec("附录", page: 4, y: 760)
+                ])
+            ],
+            to: zhURL
+        )
+        let zhDoc = try #require(PDFDocument(url: zhURL))
+        #expect(ChapterMatcher.chapterEntries(in: zhDoc).map(\.title) == ["前言", "第一章 导论", "第二章 原理", "第三章 工程", "附录"])
+
+        // 3. Chapter > Section > Subsection (depth 3 WITHOUT Parts) MUST stay at Chapter level!
+        let threeLevelChURL = dir.appendingPathComponent("ChapterSectionSubsection.pdf")
+        try makePDF(
+            pages: [
+                [(text: "Ch1", y: 740)],
+                [(text: "Ch2", y: 740)]
+            ],
+            nestedOutline: [
+                OutlineSpec("Chapter 1", page: 0, y: 760, children: [
+                    OutlineSpec("1.1 Section", page: 0, y: 700, children: [
+                        OutlineSpec("1.1.1 Subsection", page: 0, y: 640)
+                    ]),
+                    OutlineSpec("1.2 Section", page: 0, y: 580)
+                ]),
+                OutlineSpec("Chapter 2", page: 1, y: 760, children: [
+                    OutlineSpec("2.1 Section", page: 1, y: 700, children: [
+                        OutlineSpec("2.1.1 Subsection", page: 1, y: 640)
+                    ])
+                ])
+            ],
+            to: threeLevelChURL
+        )
+        let threeLevelChDoc = try #require(PDFDocument(url: threeLevelChURL))
+        #expect(ChapterMatcher.chapterEntries(in: threeLevelChDoc).map(\.title) == ["Chapter 1", "Chapter 2"])
+    }
 }
