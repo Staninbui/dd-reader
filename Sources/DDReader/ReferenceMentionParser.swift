@@ -60,20 +60,37 @@ enum ReferenceMentionParser {
         pattern: #"^\s*(?:,\s*(?i:and|or)\b|[,;]|(?i:and|or)\b|&|、|和|与)\s*(?:([\(（]\s*([A-Z]\.?\d+(?:[.\-–—]\d+)*|\d+(?:[.\-–—]\d+)*[a-z]?)\s*[\)）])|([A-Z]\.?\d+(?:[.\-–—]\d+)*|\d+(?:[.\-–—]\d+)*[a-z]?)(?![\dA-Za-z]|\.\d))"#
     )
 
-    /// Curated preceding CJK ideographs that legitimately introduce a single-character figure/table cue
-    /// (e.g. "见图 2", "如表 2", "下图 1"), rejecting compound words like "代表 2", "列表 2", "意图 2".
-    private static let cjkFigTabIntroducers: Set<Unicode.Scalar> = Set(
-        "见見如看由从從在按据據依与與和及或参參详詳对對比该該此本下上右左附".unicodeScalars
-    )
-    /// Curated preceding CJK ideographs that legitimately introduce bare "式 (N)"
-    /// (strictly excluding "方式", "形式", "模式", "格式", "中式", "和式", etc.).
-    private static let cjkEqIntroducers: Set<Unicode.Scalar> = Set(
-        "见見如看由从從在按据據依与與及或参參详詳对對比该該此".unicodeScalars
-    )
+    /// Two-character CJK compound nouns ending in a single-character cue (`图`/`表`/`式`) that are
+    /// ordinary prose words rather than figure/table/equation references (e.g. "方式(2)", "代表 2", "地图 2").
+    /// Natural Chinese connectors ("在", "和", "将", "把", "代入", "利用", "列于", "绘于", "的", "了", "是", "中"...)
+    /// are NOT blocked, so normal prose references resolve reliably.
+    private static let blockedCJKFigureCompounds: Set<String> = [
+        "地图", "地圖", "地図", "试图", "試圖", "意图", "意圖", "意図", "企图", "企圖",
+        "截图", "截圖", "草图", "草圖", "蓝图", "藍圖", "拼图", "拼圖", "构图", "構圖",
+        "绘图", "繪圖", "制图", "製圖", "修图", "修圖", "抠图", "摳圖", "配图", "配圖",
+        "插图", "插圖", "视图", "視圖", "版图", "版圖", "宏图", "宏圖", "鸿图", "鴻圖",
+        "贪图", "貪圖", "妄图", "妄圖", "力图", "力圖", "图图", "美图", "原图", "略图",
+        "程图", "状图", "线图", "点图", "饼图", "热图", "星图", "星圖", "云图", "雲圖",
+        "挂图", "贴图", "底图"
+    ]
+    private static let blockedCJKTableCompounds: Set<String> = [
+        "代表", "发表", "發表", "列表", "报表", "報表", "图表", "圖表", "地表", "外表",
+        "仪表", "儀表", "手表", "手錶", "钟表", "鐘錶", "电表", "電表", "水表", "课表",
+        "課表", "年表", "词表", "詞表", "字表", "码表", "碼表", "量表", "总表", "總表",
+        "简表", "簡表", "细表", "細表", "详表", "詳表", "体表", "體表", "师表", "師表",
+        "秒表", "度表", "雨表"
+    ]
+    private static let blockedCJKEquationCompounds: Set<String> = [
+        "方式", "形式", "模式", "格式", "样式", "樣式", "款式", "正式", "中式", "西式",
+        "日式", "美式", "欧式", "歐式", "法式", "韩式", "韓式", "港式", "台式", "新式",
+        "旧式", "舊式", "老式", "古式", "复式", "複式", "单式", "單式", "制式", "仪式",
+        "儀式", "招式", "架式", "把式", "程式", "图式", "圖式", "句式", "范式", "範式",
+        "版式", "变式", "變式", "定式"
+    ]
     /// Chinese quantity classifiers immediately following a single-character CJK cue + number
-    /// indicate a noun phrase ("表 2 个样本"), not a figure/table/equation reference.
+    /// indicate a noun phrase ("表 2 个样本", "发表 3 篇", "试图 3 次"), not a reference.
     private static let cjkQuantityClassifiers: Set<Unicode.Scalar> = Set(
-        "个個种種次倍名位台件家天年月岁歲元万萬亿億%％".unicodeScalars
+        "个個种種次倍名位台件家天年月岁歲元万萬亿億篇%％".unicodeScalars
     )
 
     private static let citationRegex = try! NSRegularExpression(
@@ -511,8 +528,16 @@ enum ReferenceMentionParser {
         if cueRange.location > 0 {
             let prevCode = ns.character(at: cueRange.location - 1)
             if let prevScalar = UnicodeScalar(prevCode), prevScalar.properties.isIdeographic {
-                let allowed = (kind == .equation) ? cjkEqIntroducers : cjkFigTabIntroducers
-                guard allowed.contains(prevScalar) else { return false }
+                let cueStr = ns.substring(with: cueRange)
+                let compound = String(prevScalar) + cueStr
+                let blocked: Set<String>
+                switch kind {
+                case .figure: blocked = blockedCJKFigureCompounds
+                case .table: blocked = blockedCJKTableCompounds
+                case .equation: blocked = blockedCJKEquationCompounds
+                default: blocked = []
+                }
+                if blocked.contains(compound) { return false }
             }
         }
         // Reject quantity classifiers right after the number ("表 2 个样本", "图 3 种").

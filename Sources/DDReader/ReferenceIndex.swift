@@ -609,6 +609,14 @@ struct ReferenceIndex: Sendable {
         options: [.caseInsensitive]
     )
 
+    // kept: begin
+    /// CJK prose continuations after a line-leading `图 N` / `表 N` without delimiter (no trailing space required
+    /// because Chinese/Japanese prose does not separate words with spaces, e.g. "图 2 和表 3 给出...").
+    private static let cjkProseFollowRegex = try! NSRegularExpression(
+        pattern: #"^\s*(?:和|与|與|及|或|以及|并|並|均|都|也|还|還|则|則|分别|分別|共同|表明|显示|顯示|展示|列出|总结|總結|比较|比較|给出|給出|说明|說明|可见|可見|反映|描述|揭示|验证|驗證|是|为|為|中|的|里|裡|内|內|可|能|会|會|已|と|は|が|を|に|で)"#
+    )
+    // kept: end
+
     private static let parenSubfigurePrefixRegex = try! NSRegularExpression(
         pattern: #"^\s*\([^)]{1,18}\)"#
     )
@@ -757,7 +765,9 @@ struct ReferenceIndex: Sendable {
 
                 if !hasExplicitDelimiter && !isStandaloneLabel {
                     let tailNS = tail as NSString
-                    if proseFollowRegex.firstMatch(in: tail, range: NSRange(location: 0, length: tailNS.length)) != nil {
+                    let tailRange = NSRange(location: 0, length: tailNS.length)
+                    if proseFollowRegex.firstMatch(in: tail, range: tailRange) != nil
+                        || cjkProseFollowRegex.firstMatch(in: tail, range: tailRange) != nil {
                         continue
                     }
                     // Also reject "Figure 4 (left) evaluates..." / "Figure 4 (a) shows..."

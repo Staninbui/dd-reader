@@ -1031,6 +1031,105 @@ struct LinklessReferenceTests {
         }
     }
 
+    @Test func chineseNaturalProseConnectorsResolveWhileCompoundsStaySilentAndLeadingMentionIsNotCaption() async throws {
+        let pdf = LinklessPDFBuilder.build(pages: [
+            .init { ctx, _, _, _ in
+                let font = NSFont(name: "HiraginoSans-W3", size: 11) ?? .systemFont(ofSize: 11)
+                func drawCJK(_ text: String, x: CGFloat, y: CGFloat) {
+                    let attr = NSAttributedString(string: text, attributes: [.font: font])
+                    ctx.textPosition = CGPoint(x: x, y: y)
+                    CTLineDraw(CTLineCreateWithAttributedString(attr), ctx)
+                }
+                // R3 P7 required valid connectors (all MUST trigger previews!)
+                drawCJK("由式 (2) 和式 (3) 可知结果，将式 (2) 代入可得式 (3)，结合式 (2) 并利用式 (3) 分析。", x: 54, y: 740)
+                drawCJK("在式 (2) 中我们代入式 (2)，再把表 1 与列于表 2 的文中表 1 对比。", x: 54, y: 712)
+                drawCJK("结果绘于图 2，本文的图 2 给出了图 2，其中图 2 是图 2 所示结构。", x: 54, y: 684)
+                // R3 P7 #2: Body line starting directly with "图 2 和表 3 给出..." MUST NOT become a caption!
+                drawCJK("图 2 和表 3 给出了全部对比结果。", x: 54, y: 656)
+                // R3 P7 forbidden compounds (all MUST remain silent!)
+                drawCJK("方式 2、方式(2)、形式(1)、模式 1、代表 2 个样本、发表 3 篇、地图 2、试图 3 次、和式 2。", x: 54, y: 616)
+            },
+            .init { ctx, _, _, _ in
+                let font = NSFont(name: "HiraginoSans-W3", size: 11) ?? .systemFont(ofSize: 11)
+                func drawCJK(_ text: String, x: CGFloat, y: CGFloat) {
+                    let attr = NSAttributedString(string: text, attributes: [.font: font])
+                    ctx.textPosition = CGPoint(x: x, y: y)
+                    CTLineDraw(CTLineCreateWithAttributedString(attr), ctx)
+                }
+                // Real caption WITHOUT colon (common in Chinese papers!) — must NOT collide with "图 2 和表 3 给出..."
+                ctx.setFillColor(red: 0.2, green: 0.45, blue: 0.85, alpha: 1)
+                ctx.fill(CGRect(x: 170, y: 650, width: 200, height: 70))
+                ctx.setFillColor(gray: 0, alpha: 1)
+                drawCJK("图 2 模型结构示意图", x: 160, y: 632)
+                drawCJK("表 1：基线对比结果。", x: 160, y: 560)
+                drawCJK("表 2：消融实验结果。", x: 160, y: 510)
+                drawCJK("表 3：汇总指标。", x: 160, y: 460)
+                LinklessPDFBuilder.drawEquation("y = ax + b", tag: "(2)", y: 390, in: ctx)
+                LinklessPDFBuilder.drawEquation("z = cy + d", tag: "(3)", y: 340, in: ctx)
+            }
+        ])
+
+        let stage = try await LinklessStage.open(pdfData: pdf)
+        defer { stage.cleanup() }
+
+        let page0 = try #require(stage.reader.view.document?.page(at: 0))
+        let parsed = ReferenceMentionParser.parse(page: page0, pageIndex: 0)
+
+        // Forbidden compounds MUST stay completely silent.
+        for trap in ["方式 2", "方式(2)", "形式(1)", "模式 1", "代表 2", "发表 3", "地图 2", "试图 3", "和式 2"] {
+            stage.clearHover()
+            let card = try await stage.hover(trap, onPage: 0)
+            #expect(card == nil, "Chinese compound false positive triggered for '\(trap)'")
+        }
+
+        // Required natural connectors MUST all parse AND hover to valid targets on page 1.
+        // Equation mentions on page 0:
+        //   occ 0: "由式 (2)", occ 1: "将式 (2)", occ 2: "结合式 (2)", occ 3: "在式 (2)", occ 4: "代入式 (2)"
+        for occ in 0..<5 {
+            stage.clearHover()
+            let card = try #require(try await stage.hover("式 (2)", onPage: 0, occurrence: occ),
+                                    "Expected valid preview for '式 (2)' occurrence \(occ)")
+            #expect(card.reading.target.kind == .equation)
+            #expect(card.reading.target.number == "2")
+            #expect(card.reading.pageIndex == 1)
+        }
+        //   occ 0: "和式 (3)", occ 1: "可得式 (3)", occ 2: "利用式 (3)"
+        for occ in 0..<3 {
+            stage.clearHover()
+            let card = try #require(try await stage.hover("式 (3)", onPage: 0, occurrence: occ),
+                                    "Expected valid preview for '式 (3)' occurrence \(occ)")
+            #expect(card.reading.target.kind == .equation)
+            #expect(card.reading.target.number == "3")
+            #expect(card.reading.pageIndex == 1)
+        }
+
+        // Table mentions on page 0: "把表 1" (occ 0), "文中表 1" (occ 1), "列于表 2" (occ 0), "表 3" (occ 0)
+        for occ in 0..<2 {
+            stage.clearHover()
+            let card = try #require(try await stage.hover("表 1", onPage: 0, occurrence: occ),
+                                    "Expected valid preview for '表 1' occurrence \(occ)")
+            #expect(card.reading.target.kind == .table)
+            #expect(card.reading.target.number == "1")
+            #expect(card.reading.pageIndex == 1)
+        }
+        stage.clearHover()
+        let tab2 = try #require(try await stage.hover("表 2", onPage: 0, occurrence: 0), "Expected valid preview for '列于表 2'")
+        #expect(tab2.reading.target.kind == .table && tab2.reading.pageIndex == 1)
+
+        // Figure mentions on page 0 (NOT broken by line-leading "图 2 和表 3 给出..."):
+        //   occ 0: "绘于图 2", occ 1: "本文的图 2", occ 2: "给出了图 2", occ 3: "其中图 2", occ 4: "是图 2", occ 5: "图 2 和表 3..."
+        //   (occ 6 is "地图 2" which must NOT trigger, verified above!)
+        for occ in 0..<6 {
+            stage.clearHover()
+            let card = try #require(try await stage.hover("图 2", onPage: 0, occurrence: occ),
+                                    "Expected valid preview for '图 2' occurrence \(occ) (may have been poisoned by leading prose line)")
+            #expect(card.reading.target.kind == .figure)
+            #expect(card.reading.target.number == "2")
+            #expect(card.reading.pageIndex == 1)
+        }
+        #expect(parsed.filter { $0.kind == .figure && $0.numbers == ["2"] }.count == 6)
+    }
+
     @Test func wrappedProseLinesDoNotMakeRealFigureOrTableCaptionsAmbiguous() async throws {
         let pdf = LinklessPDFBuilder.build(pages: [
             .init { ctx, _, _, _ in
