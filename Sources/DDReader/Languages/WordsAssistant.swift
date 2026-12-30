@@ -1315,5 +1315,15 @@ extension LanguageTable {
         繁 清空
         en Clear
         ja 消去
+
+        正在完成《{0}》的回答，完成后切到当前这本
+        繁 正在完成《{0}》的回答，完成後切到目前這本
+        en Finishing reply for “{0}”, then switching to the active book
+        ja 「{0}」の回答を完了してから現在の本に切り替えます
+
+        《{0}》的回答已保存
+        繁 《{0}》的回答已儲存
+        en Reply for “{0}” saved
+        ja 「{0}」の回答を保存しました
         """#
 }

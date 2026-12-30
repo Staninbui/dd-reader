@@ -98,6 +98,9 @@ final class AssistantPanel: NSView {
             case .streaming: self?.showStreaming()
             }
         }
+        session.onStatusNotice = { [weak self] text in
+            self?.flash(text)
+        }
         render()
     }
 
@@ -656,10 +659,13 @@ final class AssistantPanel: NSView {
 
     private func renderSendLine() {
         let flash = flashed.flatMap { $0.until > Date() ? $0.text : nil }
-        let line = flash ?? (session.busy ? "" : session.sendLine(for: input.string))
+        let deferred = session.busy && session.deferredBookSwitch
+            ? session.activeAskBookTitle.map { tr("正在完成《\($0)》的回答，完成后切到当前这本") }
+            : nil
+        let line = flash ?? deferred ?? (session.busy ? "" : session.sendLine(for: input.string))
         // An empty line keeps its height, so the box does not move while an answer comes in.
         sendLabel.stringValue = line.isEmpty ? " " : line
-        sendLabel.textColor = flash == nil ? Theme.textSecondary : .labelColor
+        sendLabel.textColor = (flash != nil || deferred != nil) ? .labelColor : Theme.textSecondary
         sendLabel.toolTip = line
         sendButton.show(busy: session.busy,
                         enabled: session.busy || !input.string.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)

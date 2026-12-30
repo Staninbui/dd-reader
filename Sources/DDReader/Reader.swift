@@ -550,9 +550,10 @@ final class Reader: NSObject {
         resize()
     }
 
-    // Keep the selected point (or the viewport center) in page coordinates.
-    // In manual zoom mode PDFKit may need horizontal scrolling after pinning.
-    func resizeViewport(to frame: CGRect, pinned: Bool, restoring origin: CGPoint?) {
+    // Keep the selected point (or the viewport center, or the top visible edge when exiting split)
+    // in page coordinates. In manual zoom mode PDFKit may need horizontal scrolling after pinning.
+    func resizeViewport(to frame: CGRect, pinned: Bool, restoring origin: CGPoint?,
+                        keepReadableFloor: Bool = true, anchorTop: Bool = false) {
         resizingViewport = true
         defer { resizingViewport = false }
         if let position = currentColumn() {
@@ -569,20 +570,46 @@ final class Reader: NSObject {
         let selected = lines.first { view.convert($0.rect, from: $0.page).intersects(view.bounds) }
         let point: CGPoint
         let page: PDFPage?
+        let target: CGPoint
         if let selected {
             let visible = view.convert(selected.rect, from: selected.page).intersection(view.bounds)
             point = CGPoint(x: visible.midX, y: visible.midY)
             page = selected.page
+            target = CGPoint(x: point.x * frame.width / max(1, view.bounds.width),
+                             y: point.y * frame.height / max(1, view.bounds.height))
+        } else if anchorTop {
+            // Preserve the top reading line (or top of the current page when already near it)
+            // so widening from split view does not push the top quarter of the page offscreen.
+            let topProbe = CGPoint(x: view.bounds.midX, y: max(view.bounds.minY, view.bounds.maxY - 2))
+            if let current = view.currentPage {
+                let currentBox = current.bounds(for: view.displayBox)
+                let currentTopInView = view.convert(CGPoint(x: currentBox.midX, y: currentBox.maxY), from: current).y
+                if currentTopInView <= view.bounds.maxY + 2 &&
+                    currentTopInView >= view.bounds.maxY - view.bounds.height * 0.25 {
+                    let topGap = min(12, max(0, view.bounds.maxY - currentTopInView))
+                    point = CGPoint(x: view.bounds.midX, y: currentTopInView)
+                    page = current
+                    target = CGPoint(x: frame.width / 2, y: frame.height - topGap)
+                } else {
+                    point = topProbe
+                    page = view.page(for: topProbe, nearest: false) ?? current
+                    target = CGPoint(x: frame.width / 2, y: max(0, frame.height - 2))
+                }
+            } else {
+                point = topProbe
+                page = view.page(for: topProbe, nearest: true)
+                target = CGPoint(x: frame.width / 2, y: max(0, frame.height - 2))
+            }
         } else {
             point = center
             page = view.page(for: center, nearest: true)
+            target = CGPoint(x: point.x * frame.width / max(1, view.bounds.width),
+                             y: point.y * frame.height / max(1, view.bounds.height))
         }
         let anchor = page.map { view.convert(point, to: $0) }
-        let target = CGPoint(x: point.x * frame.width / max(1, view.bounds.width),
-                             y: point.y * frame.height / max(1, view.bounds.height))
-        // Fitting a whole paper into a narrow sidebar split can make it
-        // illegible. Keep the current zoom up to 80% and pan to the selection.
-        let floor = pinned ? min(view.scaleFactor, 0.8) : 0
+        // Fitting a whole paper into a narrow query sidebar split can make a looked-up
+        // selection illegible. Keep the current zoom up to 80% only when panning to a selection.
+        let floor = (pinned && keepReadableFloor && selected != nil) ? min(view.scaleFactor, 0.8) : 0
         view.frame = frame
         resize(minimum: floor)
         view.layoutSubtreeIfNeeded()

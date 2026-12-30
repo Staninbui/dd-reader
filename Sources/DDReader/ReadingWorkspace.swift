@@ -56,6 +56,7 @@ final class ReadingWorkspace: NSView {
     private let rightDivider = SurfaceView(fill: Theme.divider)
     private var layingOut = false
     private var wasPinned = false
+    private var anchorTopOnNextLayout = false
     nonisolated(unsafe) private weak var notesStoreForCleanup: NoteStore?
     nonisolated(unsafe) private var notesSidebarObserverToken: UUID?
     var onPin: ((Bool) -> Void)?
@@ -433,6 +434,8 @@ final class ReadingWorkspace: NSView {
         survivingPane.container?.removeFromSuperview()
         survivingPane.container = nil
         activeSide = .left
+        anchorTopOnNextLayout = true
+        defer { anchorTopOnNextLayout = false }
 
         rebindUI(to: survivingPane)
         onSplitStateChange?()
@@ -838,7 +841,8 @@ final class ReadingWorkspace: NSView {
         }
     }
 
-    private func resizeReaderViewport(for pane: ReadingPane, to frame: CGRect, docked: Bool) {
+    private func resizeReaderViewport(for pane: ReadingPane, to frame: CGRect, docked: Bool,
+                                      anchorTop: Bool = false) {
         let view = pane.reader.view
         guard view.frame != frame else { return }
         view.returnMarker?.removeFromSuperview()
@@ -847,7 +851,9 @@ final class ReadingWorkspace: NSView {
         pane.returnPosition = nil
         let unchanged = wasPinned && !docked && pane.pinnedDocument === view.document &&
             saved?.pinned == pane.clip?.bounds && saved?.size == bounds.size && saved?.scale == view.scaleFactor
-        pane.reader.resizeViewport(to: frame, pinned: docked, restoring: unchanged ? saved?.original : nil)
+        let keepReadableFloor = !isSplit && panel.pinned && sidebarTab == .query
+        pane.reader.resizeViewport(to: frame, pinned: docked, restoring: unchanged ? saved?.original : nil,
+                                   keepReadableFloor: keepReadableFloor, anchorTop: anchorTop)
         if docked && !wasPinned, let before, let clip = pane.clip {
             pane.pinnedDocument = view.document
             pane.returnPosition = (before, clip.bounds, bounds.size, view.scaleFactor)
@@ -1136,7 +1142,11 @@ final class ReadingWorkspace: NSView {
             layoutPanes(leftPane: primaryPane, rightPane: secondary, docked: docked)
         } else {
             observeScroll(for: primaryPane)
-            resizeReaderViewport(for: primaryPane, to: frame, docked: docked)
+            let shouldAnchorTop = anchorTopOnNextLayout
+            if primaryPane.reader.view.frame != frame {
+                anchorTopOnNextLayout = false
+            }
+            resizeReaderViewport(for: primaryPane, to: frame, docked: docked, anchorTop: shouldAnchorTop)
             let searchWidth = min(340, max(200, frame.width - 20))
             let searchHeight: CGFloat = 36
             primaryPane.searchBar.frame = CGRect(

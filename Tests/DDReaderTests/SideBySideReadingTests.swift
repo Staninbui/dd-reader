@@ -1033,6 +1033,290 @@ struct SideBySideReadingTests {
         sLeft.reader.view.toggleNightPages()
         sRight.reader.view.repaintPages()
     }
+
+    // MARK: - P9 Acceptance Fixes (#9, 补1, 补2)
+
+    @Test func closingSplitPanePreservesTopVisiblePositionInFitWidth() throws {
+        let dir = try makeTempDir()
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let pdfURL = dir.appendingPathComponent("A4TenPages.pdf")
+        let a4 = CGRect(x: 0, y: 0, width: 595, height: 842)
+        let pages: [[String]] = (1...10).map { p in
+            (0..<24).map { line in
+                line == 0 ? "Page \(p) top heading line" : "Page \(p) body row \(line) text content"
+            }
+        }
+        try makePDF(pages, to: pdfURL, box: a4)
+
+        let rig = makeHost(dir: dir, size: CGSize(width: 1000, height: 700))
+        try rig.primaryReader.open(pdfURL)
+        rig.workspace.layoutSubtreeIfNeeded()
+        #expect(rig.primaryReader.fitsWidth)
+
+        rig.workspace.toggleSplit()
+        rig.workspace.layoutSubtreeIfNeeded()
+        let right = try #require(rig.workspace.pane(for: .right))
+        right.reader.jump("8")
+        rig.workspace.layoutSubtreeIfNeeded()
+
+        let page8 = try #require(right.reader.view.document?.page(at: 7))
+        let topText = try #require(page8.string as NSString?)
+        let headingRect = try #require(page8.selection(for: topText.range(of: "Page 8 top heading line"))).bounds(for: page8)
+        let topYBefore = right.reader.view.convert(CGPoint(x: right.reader.view.bounds.midX, y: right.reader.view.bounds.maxY - 2), to: page8).y
+        #expect(right.reader.view.bounds.intersects(right.reader.view.convert(headingRect, from: page8)))
+
+        // P9 #9: Closing Left pane expands Right pane to single-pane fit-width; top reading position must stay visible.
+        rig.workspace.closePane(.left)
+        rig.workspace.layoutSubtreeIfNeeded()
+
+        let survivor = rig.workspace.primaryPane.reader
+        #expect(survivor.pageNumber == 8)
+        let survivingPage8 = try #require(survivor.view.document?.page(at: 7))
+        let topYAfter = survivor.view.convert(CGPoint(x: survivor.view.bounds.midX, y: survivor.view.bounds.maxY - 2), to: survivingPage8).y
+        let headingAfter = survivor.view.convert(headingRect, from: survivingPage8)
+        #expect(survivor.view.bounds.contains(headingAfter),
+                "Top heading pushed offscreen after closing split pane: topY \(topYBefore) -> \(topYAfter), heading=\(headingAfter), bounds=\(survivor.view.bounds)")
+        #expect(topYAfter >= 800, "Expected top visible page Y near page top (>=800), got \(topYAfter)")
+
+        // Also check mid-page scroll position stays anchored at the top edge when closing split.
+        rig.workspace.toggleSplit()
+        rig.workspace.layoutSubtreeIfNeeded()
+        let right2 = try #require(rig.workspace.pane(for: .right))
+        let p8Second = try #require(right2.reader.view.document?.page(at: 7))
+        right2.reader.view.go(to: PDFDestination(page: p8Second, at: CGPoint(x: 0, y: 480)))
+        rig.workspace.layoutSubtreeIfNeeded()
+        let midTopBefore = right2.reader.view.convert(CGPoint(x: right2.reader.view.bounds.midX, y: right2.reader.view.bounds.maxY - 2), to: p8Second).y
+
+        rig.workspace.closePane(.left)
+        rig.workspace.layoutSubtreeIfNeeded()
+        let survivor2 = rig.workspace.primaryPane.reader
+        let p8Surv2 = try #require(survivor2.view.document?.page(at: 7))
+        let midTopAfter = survivor2.view.convert(CGPoint(x: survivor2.view.bounds.midX, y: survivor2.view.bounds.maxY - 2), to: p8Surv2).y
+        #expect(abs(midTopAfter - midTopBefore) < 30,
+                "Mid-page top edge shifted unexpectedly: \(midTopBefore) -> \(midTopAfter)")
+    }
+
+    @Test func openingAssistantWhileSplitReflowsBothPanesToFitWidth() throws {
+        let dir = try makeTempDir()
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let pdfURL = dir.appendingPathComponent("A4SplitAssistant.pdf")
+        let a4 = CGRect(x: 0, y: 0, width: 595, height: 842)
+        try makePDF([["Line 1 full width text across A4 page."], ["Line 2 second page."]], to: pdfURL, box: a4)
+
+        let rig = makeHost(dir: dir, size: CGSize(width: 1000, height: 700))
+        rig.workspace.installAssistant(NSView())
+        try rig.primaryReader.open(pdfURL)
+        rig.workspace.layoutSubtreeIfNeeded()
+
+        rig.workspace.toggleSplit()
+        rig.workspace.layoutSubtreeIfNeeded()
+        let left = try #require(rig.workspace.pane(for: .left))
+        let right = try #require(rig.workspace.pane(for: .right))
+        let leftScaleBefore = left.reader.view.scaleFactor
+        let rightScaleBefore = right.reader.view.scaleFactor
+        #expect(left.reader.fitsWidth && right.reader.fitsWidth)
+        #expect(leftScaleBefore > 0.70 && leftScaleBefore < 0.85)
+        #expect(rightScaleBefore > 0.70 && rightScaleBefore < 0.85)
+
+        // P9 补1: Opening DD助手 while split narrows panes (~500pt -> ~329pt); both fit-width panes must reflow instead of clipping at ~78%.
+        rig.workspace.showAssistant()
+        rig.workspace.layoutSubtreeIfNeeded()
+        #expect(rig.workspace.assistantOpen)
+        #expect(left.reader.view.frame.width < 380)
+        #expect(right.reader.view.frame.width < 380)
+
+        let leftPage = try #require(left.reader.view.currentPage)
+        let rightPage = try #require(right.reader.view.currentPage)
+        let leftPageWidth = left.reader.view.convert(leftPage.bounds(for: left.reader.view.displayBox), from: leftPage).width
+        let rightPageWidth = right.reader.view.convert(rightPage.bounds(for: right.reader.view.displayBox), from: rightPage).width
+        #expect(left.reader.view.scaleFactor < leftScaleBefore - 0.15,
+                "Left pane scale failed to reflow: \(leftScaleBefore) -> \(left.reader.view.scaleFactor)")
+        #expect(right.reader.view.scaleFactor < rightScaleBefore - 0.15,
+                "Right pane scale failed to reflow: \(rightScaleBefore) -> \(right.reader.view.scaleFactor)")
+        #expect(leftPageWidth <= left.reader.view.bounds.width + 1,
+                "Left page clipped horizontally: pageWidth=\(leftPageWidth), viewWidth=\(left.reader.view.bounds.width)")
+        #expect(rightPageWidth <= right.reader.view.bounds.width + 1,
+                "Right page clipped horizontally: pageWidth=\(rightPageWidth), viewWidth=\(right.reader.view.bounds.width)")
+
+        // Closing assistant expands panes back and restores fit-width scale.
+        rig.workspace.closeAssistant()
+        rig.workspace.layoutSubtreeIfNeeded()
+        #expect(abs(left.reader.view.scaleFactor - leftScaleBefore) < 0.03)
+        #expect(abs(right.reader.view.scaleFactor - rightScaleBefore) < 0.03)
+
+        // Manual zoom on one pane is still respected when opening assistant.
+        right.reader.fitsWidth = false
+        right.reader.view.scaleFactor = 1.35
+        rig.workspace.showAssistant()
+        rig.workspace.layoutSubtreeIfNeeded()
+        #expect(abs(right.reader.view.scaleFactor - 1.35) < 0.02)
+        #expect(left.reader.view.scaleFactor < leftScaleBefore - 0.15)
+    }
+
+    @Test func switchingPaneMidAssistantStreamKeepsReplyAliveAndSavesToAskingBook() async throws {
+        let dir = try makeTempDir()
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let bookAURL = dir.appendingPathComponent("BookAlpha.pdf")
+        let bookBURL = dir.appendingPathComponent("BookBeta.pdf")
+        try makePDF([["Alpha paper discusses attention mechanisms on page 1."]], to: bookAURL)
+        try makePDF([["Beta paper discusses pointer networks on page 1."]], to: bookBURL)
+
+        let rig = makeHost(dir: dir, size: CGSize(width: 1120, height: 760))
+        try rig.primaryReader.open(bookAURL)
+        rig.workspace.toggleSplit()
+        rig.workspace.layoutSubtreeIfNeeded()
+        let left = try #require(rig.workspace.pane(for: .left))
+        let right = try #require(rig.workspace.pane(for: .right))
+        try right.reader.open(bookBURL)
+        let fpA = try #require(left.reader.currentFingerprint)
+        let fpB = try #require(right.reader.currentFingerprint)
+        try #require(fpA != fpB)
+
+        let gated = P9GatedLineTransport()
+        let chatStore = AssistantChatStore(directory: dir.appendingPathComponent("chats"))
+        let settings = AISettingsStore(storageURL: dir.appendingPathComponent("ai.json"))
+        settings.save(AIServiceSettings(baseURL: "http://127.0.0.1:11434/v1", model: "qwen3"))
+        let session = AssistantSession(
+            client: AssistantClient(lines: gated),
+            store: chatStore,
+            settings: settings,
+            ownModel: AISettingsStore(storageURL: dir.appendingPathComponent("own.json")),
+            keys: P9MemoryKeys(),
+            online: OnlineAccess(storageURL: dir.appendingPathComponent("online.json")),
+            memory: UserMemoryStore(storageURL: dir.appendingPathComponent("memory.json"))
+        )
+        session.models.findOllamaApp = { nil }
+
+        let obsidianSettings = ObsidianExportSettingsStore(storageURL: dir.appendingPathComponent("obsidian.json"))
+        let ankiSettings = AnkiExportSettingsStore(storageURL: dir.appendingPathComponent("anki.json"))
+        let obsidian = ObsidianExportController(window: rig.window, reader: { rig.workspace.reader },
+                                                notes: rig.notes, settingsStore: obsidianSettings)
+        let anki = AnkiExportController(window: rig.window, reader: { rig.workspace.reader },
+                                        vocabulary: rig.vocabulary, settingsStore: ankiSettings)
+        let pdfExport = AnnotatedPDFExportController(window: rig.window, reader: { rig.workspace.reader })
+        let bridge = AssistantBridge(
+            reader: { rig.workspace.reader },
+            allReaders: { rig.workspace.panes.map(\.reader) },
+            notes: rig.notes, history: rig.history, vocabulary: rig.vocabulary,
+            obsidian: obsidian, anki: anki, annotatedPDF: pdfExport,
+            obsidianSettings: obsidianSettings, ankiSettings: ankiSettings
+        )
+        session.host = bridge
+        let panel = AssistantPanel(session: session)
+        rig.workspace.installAssistant(panel)
+        rig.workspace.onActivePaneChange = { _ in
+            session.bookChanged()
+            panel.pageOrSelectionChanged()
+        }
+        rig.workspace.setActiveSide(.left)
+        session.bookChanged()
+        rig.workspace.showAssistant()
+
+        // Start a streaming reply on Left pane (BookAlpha).
+        #expect(session.send("这一页讲什么？"))
+        let deadline1 = Date().addingTimeInterval(3)
+        while session.draft != "前半段回答" && Date() < deadline1 {
+            try await Task.sleep(for: .milliseconds(10))
+        }
+        #expect(session.busy)
+        #expect(session.draft == "前半段回答")
+
+        // P9 补2: Click Right pane (BookBeta) mid-stream -> must NOT abort BookAlpha's answer!
+        rig.workspace.setActiveSide(.right)
+        #expect(session.busy, "Clicking the other split pane mid-stream aborted DD Assistant!")
+        #expect(session.deferredBookSwitch)
+        #expect(bridge.book?.fingerprint == fpA, "Bridge must stay pinned to asking book while streaming")
+        #expect(session.messages.last?.stopped != true)
+
+        // Let the slow server finish streaming.
+        gated.finishSecondHalf()
+        let deadline2 = Date().addingTimeInterval(3)
+        while session.busy && Date() < deadline2 {
+            try await Task.sleep(for: .milliseconds(10))
+        }
+        #expect(!session.busy)
+        #expect(!session.deferredBookSwitch)
+        // After finishing, session switches cleanly to the active Right pane (BookBeta).
+        #expect(bridge.book?.fingerprint == fpB)
+        #expect(session.messages.isEmpty)
+
+        // BookAlpha's saved conversation has the full uninterrupted answer (NOT stopped!).
+        let savedA = chatStore.load(fpA)
+        let replyA = try #require(savedA.first?.messages.last)
+        #expect(replyA.role == .assistant)
+        #expect(replyA.text == "前半段回答，后半段回答")
+        #expect(replyA.stopped != true)
+        // BookBeta was not polluted by BookAlpha's reply.
+        #expect(chatStore.load(fpB).isEmpty)
+
+        // Switching back to Left pane displays BookAlpha's completed answer.
+        rig.workspace.setActiveSide(.left)
+        #expect(session.messages.last?.text == "前半段回答，后半段回答")
+        #expect(session.messages.last?.stopped != true)
+
+        // Closing the asking pane mid-stream stops & saves partial reply instead of dangling.
+        gated.resetForNextRequest()
+        #expect(session.send("第二问"))
+        let deadline3 = Date().addingTimeInterval(3)
+        while session.draft != "前半段回答" && Date() < deadline3 {
+            try await Task.sleep(for: .milliseconds(10))
+        }
+        #expect(session.busy)
+        rig.workspace.closePane(.left)
+        #expect(!session.busy)
+        #expect(bridge.book?.fingerprint == fpB)
+        let savedAAfterClose = chatStore.load(fpA)
+        #expect(savedAAfterClose.first?.messages.last?.stopped == true)
+    }
+}
+
+private final class P9MemoryKeys: AIKeyStore, @unchecked Sendable {
+    func loadKey(account: String) throws -> String? { nil }
+    func hasKey(account: String) -> Bool { false }
+    func saveKey(_ key: String, account: String) throws {}
+    func deleteKey(account: String) throws {}
+}
+
+private final class P9GatedLineTransport: AILineTransport, @unchecked Sendable {
+    private let lock = NSLock()
+    private var continuation: AsyncThrowingStream<AIStreamEvent, any Error>.Continuation?
+    private var finishedEarly = false
+
+    func resetForNextRequest() {
+        lock.withLock {
+            continuation = nil
+            finishedEarly = false
+        }
+    }
+
+    func stream(_ request: URLRequest) -> AsyncThrowingStream<AIStreamEvent, any Error> {
+        AsyncThrowingStream { cont in
+            cont.yield(.head(status: 200, eventStream: true))
+            cont.yield(.line(#"data: {"choices":[{"index":0,"delta":{"content":"前半段回答"}}]}"#))
+            let sendNow: Bool = lock.withLock {
+                if finishedEarly { return true }
+                self.continuation = cont
+                return false
+            }
+            if sendNow {
+                cont.yield(.line(#"data: {"choices":[{"index":0,"delta":{"content":"，后半段回答"}}]}"#))
+                cont.yield(.line("data: [DONE]"))
+                cont.finish()
+            }
+        }
+    }
+
+    func finishSecondHalf() {
+        let cont: AsyncThrowingStream<AIStreamEvent, any Error>.Continuation? = lock.withLock {
+            finishedEarly = true
+            let c = continuation
+            continuation = nil
+            return c
+        }
+        cont?.yield(.line(#"data: {"choices":[{"index":0,"delta":{"content":"，后半段回答"}}]}"#))
+        cont?.yield(.line("data: [DONE]"))
+        cont?.finish()
+    }
 }
 
 // MARK: - Local Reference Sample Helper

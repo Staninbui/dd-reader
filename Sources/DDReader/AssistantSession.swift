@@ -6,6 +6,12 @@ import Foundation
 protocol AssistantHosting: AnyObject {
     /// The book on screen. Nil in the library, also when a book is still open under it.
     var book: AssistantBook? { get }
+    /// Fingerprint of the currently focused pane's book, ignoring any in-flight stream pin.
+    var activeBookFingerprint: String? { get }
+    /// True when the book with `fingerprint` is still open in any visible pane.
+    func isBookStillOpen(_ fingerprint: String) -> Bool
+    /// Keeps tool/page queries bound to `fingerprint` while an answer streams across split panes.
+    func pinBook(_ fingerprint: String?)
     /// What is selected on the page now.
     var selection: SelectionSnapshot? { get }
     /// The text of a page counted from one; empty for a scan whose text is not recognized yet.
@@ -63,6 +69,9 @@ protocol AssistantHosting: AnyObject {
 }
 
 extension AssistantHosting {
+    var activeBookFingerprint: String? { book?.fingerprint }
+    func isBookStillOpen(_ fingerprint: String) -> Bool { activeBookFingerprint == fingerprint }
+    func pinBook(_ fingerprint: String?) {}
     func isRecognized(_ page: Int) -> Bool { false }
     var unreadScans: Int { 0 }
     var textRevision: Int { 0 }
@@ -111,6 +120,8 @@ final class AssistantSession {
     var onChange: ((Change) -> Void)?
     /// Something was written that ⌘Z should take back, with the name for the Undo menu.
     var onDone: ((UUID, String) -> Void)?
+    /// Short non-blocking notice shown in the panel when a background-finished reply is saved.
+    var onStatusNotice: ((String) -> Void)?
 
     private(set) var conversations: [AssistantConversation] = []
     private var currentID: UUID?
@@ -121,6 +132,10 @@ final class AssistantSession {
     static let resumeWithin: TimeInterval = 8 * 3600
 
     private(set) var busy = false
+    /// True when the reader clicked another split pane mid-stream and switching waits for the reply to finish.
+    private(set) var deferredBookSwitch = false
+    /// Title of the book currently being answered about, for deferred-switch notices.
+    private(set) var activeAskBookTitle: String?
     /// The reply being written, thinking left out.
     private(set) var draft = ""
     /// What it is doing right now, such as 正在搜全书….
@@ -231,12 +246,24 @@ final class AssistantSession {
 
     /// Call when another book was opened, the book was closed, or the library came or went.
     func bookChanged() {
-        let next = host?.book?.fingerprint ?? AssistantPlace.library
+        let next = host?.activeBookFingerprint ?? AssistantPlace.library
         guard next != place else {
+            if deferredBookSwitch {
+                deferredBookSwitch = false
+            }
             changed()
             return
         }
-        stop()
+        // In split view, clicking the other pane must not abort an in-flight answer for a book
+        // that is still open beside it. Keep streaming to completion, then switch cleanly.
+        if busy, let currentPlace = place, currentPlace != AssistantPlace.library,
+           host?.isBookStillOpen(currentPlace) == true {
+            deferredBookSwitch = true
+            changed()
+            return
+        }
+        deferredBookSwitch = false
+        stopCurrentReply()
         persist()
         place = next
         index = nil
@@ -301,7 +328,7 @@ final class AssistantSession {
             talks[at].archived = archived ? true : nil
         }
         if archived, row.id == currentID {
-            stop()
+            stopCurrentReply()
             currentID = nil
         }
         changed()
@@ -328,7 +355,7 @@ final class AssistantSession {
     }
 
     func startNew() {
-        stop()
+        stopCurrentReply()
         conversations.removeAll { $0.messages.isEmpty }
         currentID = nil
         changed()
@@ -349,7 +376,7 @@ final class AssistantSession {
 
     func select(_ id: UUID) {
         guard id != currentID, conversations.contains(where: { $0.id == id }) else { return }
-        stop()
+        stopCurrentReply()
         currentID = id
         changed()
     }
@@ -357,7 +384,7 @@ final class AssistantSession {
     /// Deletes one conversation for good. Notes and exports made from it stay.
     func delete(_ id: UUID) {
         if id == currentID {
-            stop()
+            stopCurrentReply()
             currentID = nil
         }
         conversations.removeAll { $0.id == id }
@@ -371,7 +398,7 @@ final class AssistantSession {
     }
 
     func flush() {
-        stop()
+        stopCurrentReply()
         persist()
     }
 
@@ -450,6 +477,9 @@ final class AssistantSession {
         let picked = memory.pick(for: text, budget: .assistant).map(\.text)
         append(question)
         busy = true
+        deferredBookSwitch = false
+        activeAskBookTitle = book?.title
+        if let fp = book?.fingerprint { host.pinBook(fp) }
         draft = ""
         activity = tr("正在想…")
         changed()
@@ -469,6 +499,17 @@ final class AssistantSession {
 
     /// Ends the reply where it is and keeps what is there.
     func stop() {
+        let shouldSwitch = deferredBookSwitch
+        stopCurrentReply()
+        if shouldSwitch {
+            bookChanged()
+        }
+    }
+
+    private func stopCurrentReply() {
+        deferredBookSwitch = false
+        activeAskBookTitle = nil
+        host?.pinBook(nil)
         guard busy else { return }
         pending?.cancel()
         pending = nil
@@ -541,6 +582,11 @@ final class AssistantSession {
         }
         // Stopped, or another book was opened: `stop` has already closed this reply.
         guard !Task.isCancelled, busy else { return }
+        let shouldSwitch = deferredBookSwitch
+        let finishedTitle = activeAskBookTitle ?? ask.book?.title
+        deferredBookSwitch = false
+        activeAskBookTitle = nil
+        host?.pinBook(nil)
         reply.steps = working.steps
         reply.actions = working.actions
         reply.memories = working.memories
@@ -554,6 +600,12 @@ final class AssistantSession {
         append(reply)
         changed()
         for action in reply.actions { announce(action) }
+        if shouldSwitch {
+            bookChanged()
+            if let finishedTitle {
+                onStatusNotice?(tr("《\(finishedTitle)》的回答已保存"))
+            }
+        }
     }
 
     private func converse(_ ask: Ask, tools useTools: Bool) async throws -> String {

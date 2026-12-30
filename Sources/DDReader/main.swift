@@ -47,6 +47,7 @@ final class Application: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         notes: #selector(ReadingWindow.toggleNotesSidebar), assistant: #selector(toggleAssistant)))
     private let assistantSession = AssistantSession()
     private lazy var assistantBridge = AssistantBridge(reader: { [weak self] in self?.reader ?? Reader() },
+                                                       allReaders: { [weak self] in self?.workspace?.panes.map(\.reader) ?? [] },
                                                        notes: notes, history: history, vocabulary: vocabulary,
                                                        obsidian: obsidianExport, anki: ankiExport, annotatedPDF: annotatedPDFExport)
     private lazy var assistantPanel = AssistantPanel(session: assistantSession)

@@ -5,7 +5,15 @@ import PDFKit
 @MainActor
 final class AssistantBridge: AssistantHosting {
     private let activeReader: @MainActor () -> Reader
-    private var reader: Reader { activeReader() }
+    private let openReaders: @MainActor () -> [Reader]
+    private var pinnedFingerprint: String?
+    private var reader: Reader {
+        if let fp = pinnedFingerprint,
+           let pinned = openReaders().first(where: { $0.currentFingerprint == fp && $0.view.document != nil }) {
+            return pinned
+        }
+        return activeReader()
+    }
     private let notes: NoteStore
     private let history: ReadingHistory
     private let vocabulary: VocabularyStore
@@ -42,10 +50,13 @@ final class AssistantBridge: AssistantHosting {
                   obsidianSettings: obsidianSettings, ankiSettings: ankiSettings)
     }
 
-    init(reader: @escaping @MainActor () -> Reader, notes: NoteStore, history: ReadingHistory, vocabulary: VocabularyStore,
+    init(reader: @escaping @MainActor () -> Reader,
+         allReaders: (@MainActor () -> [Reader])? = nil,
+         notes: NoteStore, history: ReadingHistory, vocabulary: VocabularyStore,
          obsidian: ObsidianExportController, anki: AnkiExportController, annotatedPDF: AnnotatedPDFExportController,
          obsidianSettings: ObsidianExportSettingsStore = .shared, ankiSettings: AnkiExportSettingsStore = .shared) {
         self.activeReader = reader
+        self.openReaders = allReaders ?? { [reader()] }
         self.notes = notes
         self.history = history
         self.vocabulary = vocabulary
@@ -63,6 +74,22 @@ final class AssistantBridge: AssistantHosting {
         return AssistantBook(fingerprint: fingerprint,
                              title: NotionNoteSendPayload.strippedBookName(from: reader.currentDisplayName),
                              currentPage: max(1, reader.pageNumber), pageCount: document.pageCount)
+    }
+
+    var activeBookFingerprint: String? {
+        guard !libraryIsShown() else { return nil }
+        let current = activeReader()
+        guard current.view.document != nil else { return nil }
+        return current.currentFingerprint
+    }
+
+    func isBookStillOpen(_ fingerprint: String) -> Bool {
+        guard !libraryIsShown() else { return false }
+        return openReaders().contains { $0.currentFingerprint == fingerprint && $0.view.document != nil }
+    }
+
+    func pinBook(_ fingerprint: String?) {
+        pinnedFingerprint = fingerprint
     }
 
     var selection: SelectionSnapshot? {
