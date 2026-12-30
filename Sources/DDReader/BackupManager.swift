@@ -24,6 +24,7 @@ struct BackupManifest: Codable, Equatable, Sendable {
     let termCount: Int?
     let historyCount: Int?
     let libraryCount: Int?
+    var pageItemCount: Int? = nil
 }
 
 struct BackupSnapshot: Equatable, Sendable {
@@ -175,6 +176,7 @@ private struct RestoreTransaction: Codable, Equatable, Sendable {
     var version: Int = 1
     var phase: RestorePhase
     let snapshotName: String
+    let preRestoreSnapshotName: String?
     let targets: [RestoreTarget]
 }
 
@@ -197,14 +199,29 @@ final class BackupManager {
         let libraryData: Data?
     }
 
-    enum BackupError: LocalizedError {
+    private enum RestoreControlFailure: Error {
+        case simulatedCrash(Error)
+        case targetIOError(index: Int, replacedCount: Int, underlying: Error)
+    }
+
+    enum BackupError: LocalizedError, Equatable {
         case restoreFailed
+        case restoreFailedRolledBack
+        case restorePartiallyFailed(preRestoreSnapshotName: String?)
         case folderOpenFailed
 
         var errorDescription: String? {
             switch self {
             case .restoreFailed:
                 tr("恢复失败，当前数据未被改动。请检查备份文件夹权限或磁盘空间。")
+            case .restoreFailedRolledBack:
+                tr("恢复失败，已回退到恢复前的数据。请检查文件权限或磁盘空间。")
+            case let .restorePartiallyFailed(snapshotName):
+                if let snapshotName, !snapshotName.isEmpty {
+                    tr("恢复中途失败，部分文件未能回退。恢复前的备份已保存在「\(snapshotName)」，请检查磁盘空间或文件权限后重试。")
+                } else {
+                    tr("恢复中途失败，部分文件未能完成。请从「恢复前备份」恢复，并检查磁盘空间或文件权限。")
+                }
             case .folderOpenFailed:
                 tr("无法打开备份文件夹，请检查文件夹权限。")
             }
@@ -447,14 +464,21 @@ final class BackupManager {
         Self.cleanOrphanedStaging(in: backupDirectory)
 
         // 1. Pre-restore snapshot of current live data via atomic staging.
-        try createPreRestoreSnapshot()
+        let preRestore: (name: String, capture: SnapshotCapture)
+        do {
+            preRestore = try createPreRestoreSnapshot()
+        } catch let backupError as BackupError {
+            throw backupError
+        } catch {
+            throw BackupError.restoreFailed
+        }
 
         // 2. Phase 1 — .preparing
         let txDir = backupDirectory.appendingPathComponent(Self.restoreTxDirName, isDirectory: true)
         let stagedDir = txDir.appendingPathComponent(Self.stagedTxDirName, isDirectory: true)
         let pendingURL = txDir.appendingPathComponent(Self.pendingTxFilename)
 
-        var pendingWritten = false
+        var txTargets: [RestoreTarget] = []
         do {
             if fm.fileExists(atPath: txDir.path) {
                 try fm.removeItem(at: txDir)
@@ -487,6 +511,7 @@ final class BackupManager {
                     deleteIfMissingInBackup: true
                 ))
             }
+            txTargets = targets
 
             // Pre-validate all staged files and live parent directories before committing.
             for target in targets {
@@ -507,12 +532,18 @@ final class BackupManager {
             var tx = RestoreTransaction(
                 phase: .preparing,
                 snapshotName: snapshot.url.lastPathComponent,
+                preRestoreSnapshotName: preRestore.name,
                 targets: targets
             )
             try Self.encoder().encode(tx).write(to: pendingURL, options: .atomic)
-            pendingWritten = true
 
-            try onRestorePrepareCompletedForTesting?()
+            if let onPrepareCompleted = onRestorePrepareCompletedForTesting {
+                do {
+                    try onPrepareCompleted()
+                } catch {
+                    throw RestoreControlFailure.simulatedCrash(error)
+                }
+            }
 
             // 3. Phase 2 — .committing
             tx.phase = .committing
@@ -521,16 +552,47 @@ final class BackupManager {
             try applyTargets(tx.targets, stagedDir: stagedDir, onStep: onRestoreCommitStepForTesting)
 
             // 4. Phase 3 — .done
-            try? fm.removeItem(at: txDir)
+            removeRestoreTxDirectory(txDir, pendingURL: pendingURL)
             failedAttemptDay = nil
             lastErrorMessage = nil
             refreshStateFromDisk()
             onStateChange?()
-        } catch {
-            if !pendingWritten {
-                try? fm.removeItem(at: txDir)
+        } catch let RestoreControlFailure.simulatedCrash(crashError) {
+            // Simulate abrupt process death (SIGKILL/power loss): leave .restore-tx untouched on disk
+            // so launch-time recoverIncompleteRestoreIfNeeded() can verify crash recovery.
+            throw crashError
+        } catch let RestoreControlFailure.targetIOError(failedIndex, replacedCount, _) {
+            let failedTarget = txTargets[failedIndex]
+            let failedUntouched = diskMatches(
+                target: failedTarget,
+                expected: originalData(for: failedTarget.key, in: preRestore.capture)
+            )
+            if replacedCount == 0 && failedUntouched {
+                removeRestoreTxDirectory(txDir, pendingURL: pendingURL)
+                refreshStateFromDisk()
+                onStateChange?()
+                throw BackupError.restoreFailed
             }
-            throw error
+
+            let rolledBackCleanly = rollbackTargets(txTargets[0...failedIndex], from: preRestore.capture)
+            removeRestoreTxDirectory(txDir, pendingURL: pendingURL)
+            refreshStateFromDisk()
+            onStateChange?()
+            if rolledBackCleanly {
+                throw BackupError.restoreFailedRolledBack
+            } else {
+                throw BackupError.restorePartiallyFailed(preRestoreSnapshotName: preRestore.name)
+            }
+        } catch let backupError as BackupError {
+            removeRestoreTxDirectory(txDir, pendingURL: pendingURL)
+            refreshStateFromDisk()
+            onStateChange?()
+            throw backupError
+        } catch {
+            removeRestoreTxDirectory(txDir, pendingURL: pendingURL)
+            refreshStateFromDisk()
+            onStateChange?()
+            throw BackupError.restoreFailed
         }
     }
 
@@ -561,11 +623,13 @@ final class BackupManager {
         case .committing:
             do {
                 try applyTargets(tx.targets, stagedDir: stagedDir, onStep: nil)
-                try? fm.removeItem(at: txDir)
+                removeRestoreTxDirectory(txDir, pendingURL: pendingURL)
                 failedAttemptDay = nil
                 lastErrorMessage = nil
             } catch {
-                lastErrorMessage = BackupError.restoreFailed.localizedDescription
+                lastErrorMessage = BackupError.restorePartiallyFailed(
+                    preRestoreSnapshotName: tx.preRestoreSnapshotName
+                ).localizedDescription
             }
         }
         refreshStateFromDisk()
@@ -608,15 +672,15 @@ final class BackupManager {
         onStateChange?()
     }
 
-    private func createPreRestoreSnapshot() throws {
+    private func createPreRestoreSnapshot() throws -> (name: String, capture: SnapshotCapture) {
         let fm = FileManager.default
         let createdAt = now()
         let day = BackupRetention.dayString(from: createdAt, calendar: calendar)
-        let notesData = fm.fileExists(atPath: notesURL.path) ? try? Data(contentsOf: notesURL) : nil
-        let vocabData = fm.fileExists(atPath: vocabularyURL.path) ? try? Data(contentsOf: vocabularyURL) : nil
-        let journalData = fm.fileExists(atPath: journalURL.path) ? try? Data(contentsOf: journalURL) : nil
-        let historyData = fm.fileExists(atPath: historyURL.path) ? try? Data(contentsOf: historyURL) : nil
-        let libraryData = fm.fileExists(atPath: libraryURL.path) ? try? Data(contentsOf: libraryURL) : nil
+        let notesData = try readLiveFileIfPresent(at: notesURL)
+        let vocabData = try readLiveFileIfPresent(at: vocabularyURL)
+        let journalData = try readLiveFileIfPresent(at: journalURL)
+        let historyData = try readLiveFileIfPresent(at: historyURL)
+        let libraryData = try readLiveFileIfPresent(at: libraryURL)
 
         let capture = SnapshotCapture(
             day: day,
@@ -640,6 +704,73 @@ final class BackupManager {
         }
         let targetDir = backupDirectory.appendingPathComponent(targetName, isDirectory: true)
         try Self.writeSnapshot(capture, kind: .preRestore, to: targetDir)
+        return (targetName, capture)
+    }
+
+    private func readLiveFileIfPresent(at url: URL) throws -> Data? {
+        guard FileManager.default.fileExists(atPath: url.path) else { return nil }
+        return try Data(contentsOf: url)
+    }
+
+    private func originalData(for key: String, in capture: SnapshotCapture) -> Data? {
+        switch key {
+        case "notes": capture.notesData
+        case "vocabulary": capture.vocabularyData
+        case "vocabularyJournal": capture.journalData
+        case "history": capture.historyData
+        case "library": capture.libraryData
+        default: nil
+        }
+    }
+
+    private func diskMatches(target: RestoreTarget, expected: Data?) -> Bool {
+        let fm = FileManager.default
+        let liveURL = URL(fileURLWithPath: target.livePath)
+        guard let expected else {
+            return !fm.fileExists(atPath: liveURL.path)
+        }
+        guard fm.fileExists(atPath: liveURL.path),
+              let current = try? Data(contentsOf: liveURL) else {
+            return false
+        }
+        return current == expected
+    }
+
+    private func rollbackTargets(
+        _ targets: ArraySlice<RestoreTarget>,
+        from capture: SnapshotCapture
+    ) -> Bool {
+        let fm = FileManager.default
+        var allRestored = true
+        for target in targets {
+            let expected = originalData(for: target.key, in: capture)
+            if diskMatches(target: target, expected: expected) {
+                continue
+            }
+            let liveURL = URL(fileURLWithPath: target.livePath)
+            do {
+                if let expected {
+                    try fm.createDirectory(at: liveURL.deletingLastPathComponent(), withIntermediateDirectories: true)
+                    try expected.write(to: liveURL, options: .atomic)
+                } else if fm.fileExists(atPath: liveURL.path) {
+                    try fm.removeItem(at: liveURL)
+                }
+                if !diskMatches(target: target, expected: expected) {
+                    allRestored = false
+                }
+            } catch {
+                allRestored = false
+            }
+        }
+        return allRestored
+    }
+
+    private func removeRestoreTxDirectory(_ txDir: URL, pendingURL: URL) {
+        let fm = FileManager.default
+        try? fm.removeItem(at: txDir)
+        if fm.fileExists(atPath: pendingURL.path) {
+            try? fm.removeItem(at: pendingURL)
+        }
     }
 
     private func applyTargets(
@@ -648,17 +779,30 @@ final class BackupManager {
         onStep: ((Int) throws -> Void)?
     ) throws {
         let fm = FileManager.default
+        var replacedCount = 0
         for (index, target) in targets.enumerated() {
-            let liveURL = URL(fileURLWithPath: target.livePath)
-            if let stagedFilename = target.stagedFilename {
-                let stagedURL = stagedDir.appendingPathComponent(stagedFilename)
-                let data = try Data(contentsOf: stagedURL)
-                try fm.createDirectory(at: liveURL.deletingLastPathComponent(), withIntermediateDirectories: true)
-                try data.write(to: liveURL, options: .atomic)
-            } else if target.deleteIfMissingInBackup, fm.fileExists(atPath: liveURL.path) {
-                try fm.removeItem(at: liveURL)
+            do {
+                let liveURL = URL(fileURLWithPath: target.livePath)
+                if let stagedFilename = target.stagedFilename {
+                    let stagedURL = stagedDir.appendingPathComponent(stagedFilename)
+                    let data = try Data(contentsOf: stagedURL)
+                    try fm.createDirectory(at: liveURL.deletingLastPathComponent(), withIntermediateDirectories: true)
+                    try data.write(to: liveURL, options: .atomic)
+                    replacedCount += 1
+                } else if target.deleteIfMissingInBackup, fm.fileExists(atPath: liveURL.path) {
+                    try fm.removeItem(at: liveURL)
+                    replacedCount += 1
+                }
+            } catch {
+                throw RestoreControlFailure.targetIOError(index: index, replacedCount: replacedCount, underlying: error)
             }
-            try onStep?(index)
+            if let onStep {
+                do {
+                    try onStep(index)
+                } catch {
+                    throw RestoreControlFailure.simulatedCrash(error)
+                }
+            }
         }
     }
 
@@ -692,6 +836,7 @@ final class BackupManager {
         var files: [String] = []
         var noteCount: Int?
         var highlightCount: Int?
+        var pageItemCount: Int?
         var wordCount: Int?
         var termCount: Int?
         var historyCount: Int?
@@ -703,6 +848,7 @@ final class BackupManager {
             if let counts = NoteStore.snapshotCounts(from: notesData) {
                 noteCount = counts.noteCount
                 highlightCount = counts.highlightCount
+                pageItemCount = counts.pageItemCount
             }
         }
 
@@ -750,7 +896,8 @@ final class BackupManager {
             wordCount: wordCount,
             termCount: termCount,
             historyCount: historyCount,
-            libraryCount: libraryCount
+            libraryCount: libraryCount,
+            pageItemCount: pageItemCount
         )
         let manifestData = try encoder().encode(manifest)
         try manifestData.write(to: stagingDir.appendingPathComponent(manifestFilename), options: .atomic)
@@ -857,5 +1004,87 @@ final class BackupManager {
         let dec = JSONDecoder()
         dec.dateDecodingStrategy = .iso8601
         return dec
+    }
+}
+
+@MainActor
+enum BackupRestoreCoordinator {
+    static func restore(
+        snapshot: BackupSnapshot,
+        manager: BackupManager,
+        notes: NoteStore,
+        vocabulary: VocabularyStore,
+        history: ReadingHistory,
+        library: LibraryStore,
+        reader: Reader?,
+        notesSidebar: NotesSidebarView?,
+        beforeStoreReload: (() -> Void)? = nil,
+        afterStoreReloadBeforeLibrary: (() -> Void)? = nil,
+        onUIStateReload: ((_ succeeded: Bool) -> Void)? = nil,
+        onFinished: (() -> Void)? = nil
+    ) throws {
+        try manager.validateSnapshotForRestore(snapshot)
+
+        manager.isRestoring = true
+        defer {
+            manager.isRestoring = false
+            manager.refreshStateFromDisk()
+            onFinished?()
+        }
+
+        // 1. Flush active editors & debounced saves so the pre-restore snapshot captures
+        //    uncommitted sidebar edits, page items, form values, and drafts.
+        notesSidebar?.flushPendingEdits()
+        reader?.finishPageItemEditing()
+        reader?.finishFormEditing()
+        reader?.dismissPreview()
+        notes.flushDrafts()
+        history.flushCurrent()
+
+        // 2. Drain async store writers/workers.
+        vocabulary.flush()
+        vocabulary.drainWriter()
+        library.suspendAndDrainForRestore()
+        manager.flush()
+
+        func reloadStoresAndViews(succeeded: Bool) {
+            // Reload all stores (suppressing history -> library sync during reload).
+            beforeStoreReload?()
+            notes.load()
+            vocabulary.load()
+            history.load()
+            afterStoreReloadBeforeLibrary?()
+            library.load()
+
+            // Rebind open document & overlays.
+            if let reader, reader.view.document != nil, reader.currentFingerprint != nil {
+                reader.rebindRecordAfterRestore(history: history, notes: notes)
+                reader.reloadStoredOverlays()
+            }
+
+            // Refresh all UI controllers/views.
+            notesSidebar?.cancelActiveEdit()
+            if let notesSidebar, let offFP = notesSidebar.offlineFingerprint {
+                let hasOfflineData = !notes.notes(for: offFP).isEmpty || !notes.pageItems(for: offFP).isEmpty
+                if reader?.view.document != nil || !hasOfflineData {
+                    notesSidebar.exitOfflineMode()
+                }
+            }
+            notesSidebar?.reload()
+            onUIStateReload?(succeeded)
+        }
+
+        // 3. Save pre-restore snapshot and execute crash-safe two-phase restore.
+        do {
+            try manager.restore(snapshot: snapshot)
+        } catch {
+            // Always reload stores and UI after a mid-restore failure so in-memory state
+            // matches disk reality (whether rolled back cleanly or partially modified).
+            reloadStoresAndViews(succeeded: false)
+            throw error
+        }
+
+        // 4. Reload all stores & views after successful restore.
+        reloadStoresAndViews(succeeded: true)
     }
 }

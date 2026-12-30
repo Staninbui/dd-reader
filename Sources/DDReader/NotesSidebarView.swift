@@ -610,9 +610,13 @@ final class NotesSidebarView: NSView, NSTableViewDataSource, NSTableViewDelegate
 
     func flushPendingEdits() {
         guard let id = editingNoteID else { return }
+        if inlineTextView.hasMarkedText() {
+            inlineTextView.unmarkText()
+        }
         let newThought = inlineTextView.string
         editingNoteID = nil
         inlineEditorContainer.isHidden = true
+        inlineTextView.string = ""
         editorUndoManager.removeAllActions()
         if newThought != editingOriginalThought {
             reader.updateNoteThought(id: id, thought: newThought, undoManager: window?.undoManager)

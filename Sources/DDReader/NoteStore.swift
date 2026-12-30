@@ -554,12 +554,13 @@ final class NoteStore {
         return backupURL
     }
 
-    nonisolated static func snapshotCounts(from data: Data) -> (noteCount: Int, highlightCount: Int)? {
+    nonisolated static func snapshotCounts(from data: Data) -> (noteCount: Int, highlightCount: Int, pageItemCount: Int)? {
         let decoder = JSONDecoder()
         decoder.dateDecodingStrategy = .iso8601
         guard let payload = try? decoder.decode(NotesPayload.self, from: data),
               payload.version == currentVersion else { return nil }
-        return (payload.notes.count, payload.highlights.count)
+        let writtenPageItems = (payload.pageItems ?? []).filter(\.isWritten).count
+        return (payload.notes.count, payload.highlights.count, writtenPageItems)
     }
 
     func saveNow() {

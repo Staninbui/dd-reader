@@ -191,7 +191,8 @@ final class BackupWindowController: NSWindowController {
         topRow.distribution = .fill
 
         let m = snapshot.manifest
-        let countsText = tr("\(m.noteCount ?? 0) 条笔记 · \(m.wordCount ?? 0) 个生词 · \(m.termCount ?? 0) 条术语 · \(m.libraryCount ?? 0) 本书")
+        let totalNotes = (m.noteCount ?? 0) + (m.pageItemCount ?? 0)
+        let countsText = tr("\(totalNotes) 条笔记 · \(m.wordCount ?? 0) 个生词 · \(m.termCount ?? 0) 条术语 · \(m.libraryCount ?? 0) 本书")
         let countsField = AssistantStyle.label(countsText, font: .systemFont(ofSize: 12))
 
         let content = fullWidthStack([topRow, countsField], spacing: 4)
@@ -261,18 +262,25 @@ final class BackupWindowController: NSWindowController {
         alert.addButton(withTitle: tr("取消"))
         alert.beginSheetModal(for: window) { [weak self] response in
             guard let self, response == .alertFirstButtonReturn else { return }
-            self.localErrorMessage = nil
-            do {
-                if let onRestore = self.onRestore {
-                    try onRestore(snapshot)
-                } else {
-                    try self.manager.restore(snapshot: snapshot)
-                }
-                self.reload()
-            } catch {
-                self.localErrorMessage = tr("恢复失败，当前数据未被改动。请检查备份文件夹权限或磁盘空间。")
-                self.reload()
+            self.executeRestore(snapshot)
+        }
+    }
+
+    func executeRestore(_ snapshot: BackupSnapshot) {
+        localErrorMessage = nil
+        do {
+            if let onRestore {
+                try onRestore(snapshot)
+            } else {
+                try manager.restore(snapshot: snapshot)
             }
+            reload()
+        } catch let backupError as BackupManager.BackupError {
+            localErrorMessage = backupError.localizedDescription
+            reload()
+        } catch {
+            localErrorMessage = BackupManager.BackupError.restoreFailed.localizedDescription
+            reload()
         }
     }
 }

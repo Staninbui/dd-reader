@@ -95,5 +95,20 @@ extension LanguageTable {
         繁 還原失敗，目前資料未被改動。請檢查備份檔案夾權限或磁碟空間。
         en Restore failed and current data was left unchanged. Check folder permissions or disk space.
         ja 復元に失敗しました（現在のデータは変更されていません）。アクセス権や空き容量を確認してください。
+
+        恢复失败，已回退到恢复前的数据。请检查文件权限或磁盘空间。
+        繁 還原失敗，已回退到還原前的資料。請檢查檔案權限或磁碟空間。
+        en Restore failed and your previous data was restored. Check file permissions or disk space.
+        ja 復元に失敗したため、復元前のデータに戻しました。アクセス権や空き容量を確認してください。
+
+        恢复中途失败，部分文件未能回退。恢复前的备份已保存在「{0}」，请检查磁盘空间或文件权限后重试。
+        繁 還原中途失敗，部分檔案未能回退。還原前的備份已儲存在「{0}」，請檢查磁碟空間或檔案權限後重試。
+        en Restore failed mid-way and some files could not be rolled back. Your pre-restore backup is saved in “{0}”. Check disk space or file permissions and try again.
+        ja 復元の途中で失敗し、一部のファイルを元に戻せませんでした。復元前のバックアップは「{0}」に保存されています。空き容量やアクセス権を確認してから再試行してください。
+
+        恢复中途失败，部分文件未能完成。请从「恢复前备份」恢复，并检查磁盘空间或文件权限。
+        繁 還原中途失敗，部分檔案未能完成。請從「還原前備份」還原，並檢查磁碟空間或檔案權限。
+        en Restore failed mid-way and could not finish. Restore from a pre-restore snapshot after checking disk space or file permissions.
+        ja 復元の途中で失敗し、完了できませんでした。空き容量やアクセス権を確認のうえ、復元前のスナップショットから復元してください。
         """#
 }

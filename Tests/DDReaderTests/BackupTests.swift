@@ -1368,6 +1368,484 @@ struct BackupTests {
         #expect(!fm.fileExists(atPath: sandbox.notesURL.path))
         #expect(manager.listSnapshots().filter { $0.manifest.kind == .preRestore }.count == 2)
     }
+
+    // MARK: - P3 Acceptance Regression: Mid-restore write failure rollback & partial failure
+
+    @Test func midRestoreUnwritableTargetRollsBackCleanlyAndPreservesSubsequentNotes() throws {
+        let sandbox = try Sandbox()
+        defer { sandbox.cleanup() }
+
+        let dayBefore = Self.makeDate(year: 2026, month: 12, day: 25, hour: 10)
+        let yesterday = Self.makeDate(year: 2026, month: 12, day: 26, hour: 10)
+        let today = Self.makeDate(year: 2026, month: 12, day: 27, hour: 10)
+        let clock = FakeClock(dayBefore)
+        let stores = makeStores(in: sandbox)
+
+        // Seed Yesterday state across all 4 stores (sticky note "便签甲", word "yesterdayword", page 1, "Yesterday Book").
+        let fp = "fp-midfail"
+        let recYesterday = ReadingRecord(
+            id: UUID(), fingerprint: fp, displayName: "Mid.pdf", lastPath: "/tmp/Mid.pdf",
+            bookmarkData: nil, pageCount: 10,
+            location: ReadingLocation(pageIndex: 0, pointX: 0, pointY: 0, fractionX: 0.5, fractionY: 0.5,
+                                      scale: 1, fitsWidth: true, chapterY: nil, anchor: nil),
+            lastOpenedAt: dayBefore
+        )
+        try JSONEncoder.iso8601Pretty.encode(TestHistoryPayload(version: 1, records: [recYesterday])).write(to: sandbox.historyURL)
+        stores.history.load()
+        stores.library.sync(with: [recYesterday])
+        let libID = try #require(stores.library.items.first?.id)
+        stores.library.setDetails(title: "Yesterday Book", authors: "Author A", year: "2024", for: libID)
+        stores.library.flush()
+
+        stores.notes.upsertPageItem(
+            PageItem(documentFingerprint: fp, pageIndex: 0, kind: .sticky,
+                     frame: CGRect(x: 40, y: 600, width: 22, height: 22), text: "便签甲", createdAt: dayBefore),
+            displayName: "Mid.pdf", pageCount: 10, lastPath: "/tmp/Mid.pdf"
+        )
+        stores.vocab.record(term: "yesterdayword", definition: "old", source: "dict",
+                            context: makeWordContext(fingerprint: fp, sentence: "Yesterday.", surface: "yesterdayword", at: dayBefore))
+        stores.vocab.flush()
+        stores.vocab.drainWriter()
+
+        // Wire BackupManager and trigger 2026-12-26 snapshot before mutating to Today state.
+        let manager = makeManager(in: sandbox, clock: clock)
+        wire(manager, notes: stores.notes, vocab: stores.vocab, history: stores.history, library: stores.library)
+
+        clock.now = yesterday
+        stores.notes.upsertPageItem(
+            PageItem(documentFingerprint: fp, pageIndex: 0, kind: .sticky,
+                     frame: CGRect(x: 80, y: 560, width: 22, height: 22), text: "便签丙", createdAt: yesterday),
+            displayName: "Mid.pdf", pageCount: 10, lastPath: "/tmp/Mid.pdf"
+        )
+        manager.flush()
+
+        clock.now = today
+        stores.vocab.record(term: "todayword", definition: "new", source: "dict",
+                            context: makeWordContext(fingerprint: fp, sentence: "Today.", surface: "todayword", at: today))
+        stores.vocab.flush()
+        stores.vocab.drainWriter()
+        let recToday = ReadingRecord(
+            id: recYesterday.id, fingerprint: fp, displayName: "Mid.pdf", lastPath: "/tmp/Mid.pdf",
+            bookmarkData: nil, pageCount: 10,
+            location: ReadingLocation(pageIndex: 4, pointX: 0, pointY: 0, fractionX: 0.5, fractionY: 0.5,
+                                      scale: 1, fitsWidth: true, chapterY: nil, anchor: nil),
+            lastOpenedAt: today
+        )
+        try JSONEncoder.iso8601Pretty.encode(TestHistoryPayload(version: 1, records: [recToday])).write(to: sandbox.historyURL)
+        stores.history.load()
+        stores.library.setDetails(title: "Today Book", authors: "Author B", year: "2026", for: libID)
+        stores.library.flush()
+        manager.flush()
+
+        let yesterdaySnap = try #require(manager.listSnapshots().first { $0.url.lastPathComponent == "2026-12-26" })
+
+        // Lock library.json (equivalent to `chflags uchg library.json`) so restore fails mid-commit after writing notes/vocab/history.
+        let fm = FileManager.default
+        try fm.setAttributes([.immutable: true], ofItemAtPath: sandbox.libraryURL.path)
+        defer { try? fm.setAttributes([.immutable: false], ofItemAtPath: sandbox.libraryURL.path) }
+
+        var caughtError: Error?
+        manager.isRestoring = true
+        suspendAndDrain(notes: stores.notes, vocab: stores.vocab, history: stores.history, library: stores.library, manager: manager)
+        do {
+            try manager.restore(snapshot: yesterdaySnap)
+        } catch {
+            caughtError = error
+        }
+        manager.isRestoring = false
+
+        let restoreErr = try #require(caughtError)
+        #expect(restoreErr.localizedDescription.contains("已回退"))
+        #expect(!restoreErr.localizedDescription.contains("当前数据未被改动"))
+        #expect(!manager.hasPendingCommitTransaction)
+        #expect(!fm.fileExists(atPath: sandbox.backupDir.appendingPathComponent(".restore-tx").path))
+
+        // Disk must NOT be half-old/half-new: all 4 stores must be cleanly rolled back to Today's state.
+        let diskNotes = NoteStore(storageURL: sandbox.notesURL); diskNotes.load()
+        let diskVocab = VocabularyStore(storageURL: sandbox.vocabularyURL); diskVocab.load()
+        let diskHistory = ReadingHistory(storageURL: sandbox.historyURL); diskHistory.load()
+        let diskLibrary = LibraryStore(storageURL: sandbox.libraryURL, coverDirectory: sandbox.coverDir); diskLibrary.load()
+        #expect(Set(diskNotes.pageItems.map(\.text)) == ["便签甲", "便签丙"])
+        #expect(Set(diskVocab.entries.map(\.key)) == ["yesterdayword", "todayword"])
+        #expect(diskHistory.records.first?.location.pageIndex == 4)
+        #expect(diskLibrary.items.first?.shownTitle == "Today Book")
+
+        // Without quitting, user adds a new sticky note "便签丁", then unlocks library.json and restarts.
+        reloadAll(notes: stores.notes, vocab: stores.vocab, history: stores.history, library: stores.library)
+        stores.notes.upsertPageItem(
+            PageItem(documentFingerprint: fp, pageIndex: 0, kind: .sticky,
+                     frame: CGRect(x: 120, y: 520, width: 22, height: 22), text: "便签丁", createdAt: today),
+            displayName: "Mid.pdf", pageCount: 10, lastPath: "/tmp/Mid.pdf"
+        )
+        try fm.setAttributes([.immutable: false], ofItemAtPath: sandbox.libraryURL.path)
+
+        let restarted = makeManager(in: sandbox, clock: clock)
+        #expect(!restarted.hasPendingCommitTransaction)
+        restarted.recoverIncompleteRestoreIfNeeded()
+        reloadAll(notes: stores.notes, vocab: stores.vocab, history: stores.history, library: stores.library)
+
+        // "便签丁" and all Today's data must survive restart cleanly!
+        #expect(Set(stores.notes.pageItems.map(\.text)) == ["便签甲", "便签丙", "便签丁"])
+        #expect(Set(stores.vocab.entries.map(\.key)) == ["yesterdayword", "todayword"])
+        #expect(stores.history.records.first?.location.pageIndex == 4)
+        #expect(stores.library.items.first?.shownTitle == "Today Book")
+    }
+
+    @Test func midRestoreRollbackFailureReportsHonestPartialFailureAndClearsPendingJournal() throws {
+        let sandbox = try Sandbox()
+        defer { sandbox.cleanup() }
+
+        let dayBefore = Self.makeDate(year: 2026, month: 12, day: 25, hour: 10)
+        let yesterday = Self.makeDate(year: 2026, month: 12, day: 26, hour: 10)
+        let today = Self.makeDate(year: 2026, month: 12, day: 27, hour: 10)
+        let clock = FakeClock(dayBefore)
+        let stores = makeStores(in: sandbox)
+
+        let fp = "fp-partialfail"
+        let recYesterday = ReadingRecord(
+            id: UUID(), fingerprint: fp, displayName: "Part.pdf", lastPath: "/tmp/Part.pdf",
+            bookmarkData: nil, pageCount: 10,
+            location: ReadingLocation(pageIndex: 0, pointX: 0, pointY: 0, fractionX: 0.5, fractionY: 0.5,
+                                      scale: 1, fitsWidth: true, chapterY: nil, anchor: nil),
+            lastOpenedAt: dayBefore
+        )
+        try JSONEncoder.iso8601Pretty.encode(TestHistoryPayload(version: 1, records: [recYesterday])).write(to: sandbox.historyURL)
+        stores.history.load()
+        stores.library.sync(with: [recYesterday])
+        let libID = try #require(stores.library.items.first?.id)
+        stores.library.setDetails(title: "Yesterday Book", authors: "", year: "2024", for: libID)
+        stores.library.flush()
+
+        stores.notes.upsertPageItem(
+            PageItem(documentFingerprint: fp, pageIndex: 0, kind: .sticky,
+                     frame: CGRect(x: 40, y: 600, width: 22, height: 22), text: "便签甲", createdAt: dayBefore),
+            displayName: "Part.pdf", pageCount: 10, lastPath: "/tmp/Part.pdf"
+        )
+        stores.vocab.record(term: "yesterdayword", definition: "old", source: "dict",
+                            context: makeWordContext(fingerprint: fp, sentence: "Yesterday.", surface: "yesterdayword", at: dayBefore))
+        stores.vocab.flush()
+        stores.vocab.drainWriter()
+
+        let manager = makeManager(in: sandbox, clock: clock)
+        wire(manager, notes: stores.notes, vocab: stores.vocab, history: stores.history, library: stores.library)
+
+        clock.now = yesterday
+        stores.notes.upsertPageItem(
+            PageItem(documentFingerprint: fp, pageIndex: 0, kind: .sticky,
+                     frame: CGRect(x: 80, y: 560, width: 22, height: 22), text: "便签丙", createdAt: yesterday),
+            displayName: "Part.pdf", pageCount: 10, lastPath: "/tmp/Part.pdf"
+        )
+        manager.flush()
+
+        clock.now = today
+        stores.vocab.record(term: "todayword", definition: "new", source: "dict",
+                            context: makeWordContext(fingerprint: fp, sentence: "Today.", surface: "todayword", at: today))
+        stores.vocab.flush()
+        stores.vocab.drainWriter()
+        stores.library.setDetails(title: "Today Book", authors: "", year: "2026", for: libID)
+        stores.library.flush()
+        manager.flush()
+
+        let yesterdaySnap = try #require(manager.listSnapshots().first { $0.url.lastPathComponent == "2026-12-26" })
+
+        let fm = FileManager.default
+        try fm.setAttributes([.immutable: true], ofItemAtPath: sandbox.libraryURL.path)
+        defer {
+            try? fm.setAttributes([.immutable: false], ofItemAtPath: sandbox.libraryURL.path)
+            try? fm.setAttributes([.immutable: false], ofItemAtPath: sandbox.notesURL.path)
+        }
+
+        // Lock notes.json right after step 0 replaces it so rollback of notes.json also fails with EPERM.
+        manager.onRestoreCommitStepForTesting = { stepIndex in
+            if stepIndex == 0 {
+                try fm.setAttributes([.immutable: true], ofItemAtPath: sandbox.notesURL.path)
+            }
+        }
+
+        var caughtError: Error?
+        manager.isRestoring = true
+        suspendAndDrain(notes: stores.notes, vocab: stores.vocab, history: stores.history, library: stores.library, manager: manager)
+        do {
+            try manager.restore(snapshot: yesterdaySnap)
+        } catch {
+            caughtError = error
+        }
+        manager.onRestoreCommitStepForTesting = nil
+        manager.isRestoring = false
+
+        let err = try #require(caughtError)
+        let preRestoreSnap = try #require(manager.listSnapshots().first { $0.manifest.kind == .preRestore })
+        #expect(!err.localizedDescription.contains("当前数据未被改动"))
+        #expect(!err.localizedDescription.contains("已回退到恢复前的数据"))
+        #expect(err.localizedDescription.contains(preRestoreSnap.url.lastPathComponent))
+        #expect(!manager.hasPendingCommitTransaction)
+        #expect(!fm.fileExists(atPath: sandbox.backupDir.appendingPathComponent(".restore-tx").path))
+
+        // Unblocked stores rolled back; pre-restore snapshot still preserves complete Today data.
+        let diskVocab = VocabularyStore(storageURL: sandbox.vocabularyURL); diskVocab.load()
+        #expect(Set(diskVocab.entries.map(\.key)) == ["yesterdayword", "todayword"])
+        let preNotes = NoteStore(storageURL: preRestoreSnap.url.appendingPathComponent("notes.json")); preNotes.load()
+        #expect(Set(preNotes.pageItems.map(\.text)) == ["便签甲", "便签丙"])
+
+        // Unlocking and writing a new note followed by restart must NOT silently wipe the new note.
+        try fm.setAttributes([.immutable: false], ofItemAtPath: sandbox.notesURL.path)
+        try fm.setAttributes([.immutable: false], ofItemAtPath: sandbox.libraryURL.path)
+        reloadAll(notes: stores.notes, vocab: stores.vocab, history: stores.history, library: stores.library)
+        stores.notes.upsertPageItem(
+            PageItem(documentFingerprint: fp, pageIndex: 0, kind: .sticky,
+                     frame: CGRect(x: 120, y: 520, width: 22, height: 22), text: "便签戊", createdAt: today),
+            displayName: "Part.pdf", pageCount: 10, lastPath: "/tmp/Part.pdf"
+        )
+        let restarted = makeManager(in: sandbox, clock: clock)
+        restarted.recoverIncompleteRestoreIfNeeded()
+        reloadAll(notes: stores.notes, vocab: stores.vocab, history: stores.history, library: stores.library)
+        #expect(stores.notes.pageItems.contains { $0.text == "便签戊" })
+    }
+
+    // MARK: - P3 Acceptance Regression: Sidebar uncommitted edit flushed before pre-restore & BackupWindow honest failure reload
+
+    @Test func uncommittedSidebarInlineEditIsFlushedIntoPreRestoreBackupBeforeRestore() throws {
+        _ = NSApplication.shared
+        let sandbox = try Sandbox()
+        defer { sandbox.cleanup() }
+
+        let pdfURL = sandbox.root.appendingPathComponent("EditDoc.pdf")
+        try makePDF([["Page 1 alpha beta gamma."]], to: pdfURL)
+        let fp = try ReadingHistory.fingerprint(of: pdfURL)
+
+        let dayBefore = Self.makeDate(year: 2026, month: 12, day: 25, hour: 10)
+        let yesterday = Self.makeDate(year: 2026, month: 12, day: 26, hour: 10)
+        let today = Self.makeDate(year: 2026, month: 12, day: 27, hour: 10)
+        let clock = FakeClock(dayBefore)
+        let stores = makeStores(in: sandbox)
+
+        let reader = Reader(history: stores.history, notes: stores.notes)
+        let window = host(reader)
+        defer { window.close() }
+        let workspace = try #require(window.contentView as? ReadingWorkspace)
+
+        try reader.open(pdfURL)
+        stores.history.flushCurrent()
+        stores.library.sync(with: stores.history.records)
+        stores.library.flush()
+
+        let note = stores.notes.addNote(
+            documentFingerprint: fp, documentTitle: "EditDoc.pdf", pageCount: 1,
+            lastPath: pdfURL.path, source: makeSnapshot(quote: "alpha"),
+            thought: "昨天原文想法", translation: nil, translationSource: nil
+        )
+
+        let manager = makeManager(in: sandbox, clock: clock)
+        wire(manager, notes: stores.notes, vocab: stores.vocab, history: stores.history, library: stores.library)
+
+        // Trigger Yesterday snapshot (2026-12-26) holding "昨天原文想法".
+        clock.now = yesterday
+        _ = stores.notes.addHighlight(documentFingerprint: fp, displayName: "EditDoc.pdf", pageCount: 1,
+                                      lastPath: pdfURL.path, source: makeSnapshot(quote: "beta"))
+        manager.flush()
+
+        // Today: open inline editor in NotesSidebarView (clicking pencil) and type new text WITHOUT pressing ⌘↩.
+        clock.now = today
+        workspace.notesSidebar.reload()
+        workspace.notesSidebar.beginEditing(noteID: note.id)
+        workspace.notesSidebar.inlineTextView.string = "改到一半未按确认的新想法"
+
+        let yesterdaySnap = try #require(manager.listSnapshots().first { $0.url.lastPathComponent == "2026-12-26" })
+        try BackupRestoreCoordinator.restore(
+            snapshot: yesterdaySnap,
+            manager: manager,
+            notes: stores.notes,
+            vocabulary: stores.vocab,
+            history: stores.history,
+            library: stores.library,
+            reader: reader,
+            notesSidebar: workspace.notesSidebar
+        )
+
+        // Live data reverted to Yesterday.
+        #expect(stores.notes.notes.first(where: { $0.id == note.id })?.thought == "昨天原文想法")
+        #expect(workspace.notesSidebar.inlineEditorContainer.isHidden)
+
+        // The pre-restore snapshot created during restore MUST contain the uncommitted inline edit!
+        let preRestoreSnap = try #require(manager.listSnapshots().first { $0.manifest.kind == .preRestore })
+        let preNotes = NoteStore(storageURL: preRestoreSnap.url.appendingPathComponent("notes.json"))
+        preNotes.load()
+        #expect(preNotes.notes.first(where: { $0.id == note.id })?.thought == "改到一半未按确认的新想法")
+
+        // Restoring the pre-restore snapshot brings the edited thought back into stores & sidebar.
+        try BackupRestoreCoordinator.restore(
+            snapshot: preRestoreSnap,
+            manager: manager,
+            notes: stores.notes,
+            vocabulary: stores.vocab,
+            history: stores.history,
+            library: stores.library,
+            reader: reader,
+            notesSidebar: workspace.notesSidebar
+        )
+        #expect(stores.notes.notes.first(where: { $0.id == note.id })?.thought == "改到一半未按确认的新想法")
+        #expect(workspace.notesSidebar.displayedNotes.first(where: { $0.id == note.id })?.thought == "改到一半未按确认的新想法")
+    }
+
+    @Test func backupWindowShowsHonestErrorAndReloadsStoresWhenMidRestoreFails() throws {
+        _ = NSApplication.shared
+        let sandbox = try Sandbox()
+        defer { sandbox.cleanup() }
+
+        let pdfURL = sandbox.root.appendingPathComponent("WinFail.pdf")
+        try makePDF([["Page 1 alpha beta."]], to: pdfURL)
+        let fp = try ReadingHistory.fingerprint(of: pdfURL)
+
+        let dayBefore = Self.makeDate(year: 2026, month: 12, day: 25, hour: 10)
+        let yesterday = Self.makeDate(year: 2026, month: 12, day: 26, hour: 10)
+        let today = Self.makeDate(year: 2026, month: 12, day: 27, hour: 10)
+        let clock = FakeClock(dayBefore)
+        let stores = makeStores(in: sandbox)
+
+        let reader = Reader(history: stores.history, notes: stores.notes)
+        let window = host(reader)
+        defer { window.close() }
+        let workspace = try #require(window.contentView as? ReadingWorkspace)
+
+        try reader.open(pdfURL)
+        stores.history.flushCurrent()
+        stores.library.sync(with: stores.history.records)
+        let libID = try #require(stores.library.items.first?.id)
+        stores.library.setDetails(title: "Yesterday Book", authors: "", year: "2024", for: libID)
+        stores.library.flush()
+
+        let note = stores.notes.addNote(
+            documentFingerprint: fp, documentTitle: "WinFail.pdf", pageCount: 1,
+            lastPath: pdfURL.path, source: makeSnapshot(quote: "alpha"),
+            thought: "昨天想法", translation: nil, translationSource: nil
+        )
+        let manager = makeManager(in: sandbox, clock: clock)
+        wire(manager, notes: stores.notes, vocab: stores.vocab, history: stores.history, library: stores.library)
+
+        clock.now = yesterday
+        _ = stores.notes.updateNoteThought(id: note.id, thought: "今天想法", updatedAt: yesterday)
+        manager.flush()
+
+        clock.now = today
+        stores.library.setDetails(title: "Today Book", authors: "", year: "2026", for: libID)
+        stores.library.flush()
+        manager.flush()
+
+        let backupWindow = BackupWindowController(manager: manager)
+        backupWindow.onRestore = { snap in
+            try BackupRestoreCoordinator.restore(
+                snapshot: snap,
+                manager: manager,
+                notes: stores.notes,
+                vocabulary: stores.vocab,
+                history: stores.history,
+                library: stores.library,
+                reader: reader,
+                notesSidebar: workspace.notesSidebar
+            )
+        }
+        backupWindow.showWindow(nil)
+        defer { backupWindow.close() }
+
+        let yesterdaySnap = try #require(manager.listSnapshots().first { $0.url.lastPathComponent == "2026-12-26" })
+        let fm = FileManager.default
+        try fm.setAttributes([.immutable: true], ofItemAtPath: sandbox.libraryURL.path)
+        defer {
+            try? fm.setAttributes([.immutable: false], ofItemAtPath: sandbox.libraryURL.path)
+            try? fm.setAttributes([.immutable: false], ofItemAtPath: sandbox.notesURL.path)
+        }
+
+        // Subcase A: Rolled back cleanly -> BackupWindow banner shows rollback wording (not "当前数据未被改动").
+        backupWindow.executeRestore(yesterdaySnap)
+        let contentA = try #require(backupWindow.window?.contentView)
+        let visibleA = visibleTextLabelsRespectingContainers(in: contentA)
+        #expect(visibleA.contains { $0.contains("已回退") })
+        #expect(!visibleA.contains { $0.contains("当前数据未被改动") })
+        #expect(stores.notes.notes.first(where: { $0.id == note.id })?.thought == "今天想法")
+        #expect(stores.library.items.first?.shownTitle == "Today Book")
+
+        // Subcase B: Rollback also fails on notes.json -> BackupWindow shows partial failure with pre-restore name,
+        // AND in-memory NoteStore is reloaded to match actual disk state ("昨天想法") instead of stale memory!
+        clock.now = Self.makeDate(year: 2026, month: 12, day: 27, hour: 10, minute: 1)
+        manager.onRestoreCommitStepForTesting = { stepIndex in
+            if stepIndex == 0 {
+                try fm.setAttributes([.immutable: true], ofItemAtPath: sandbox.notesURL.path)
+            }
+        }
+        backupWindow.executeRestore(yesterdaySnap)
+        manager.onRestoreCommitStepForTesting = nil
+
+        let latestPreRestore = try #require(manager.listSnapshots().first { $0.manifest.kind == .preRestore })
+        let visibleB = visibleTextLabelsRespectingContainers(in: contentA)
+        #expect(visibleB.contains { $0.contains(latestPreRestore.url.lastPathComponent) })
+        #expect(!visibleB.contains { $0.contains("当前数据未被改动") })
+        // Memory MUST match disk reality after partial failure reload!
+        #expect(stores.notes.notes.first(where: { $0.id == note.id })?.thought == "昨天想法")
+        #expect(workspace.notesSidebar.displayedNotes.first(where: { $0.id == note.id })?.thought == "昨天想法")
+        #expect(stores.library.items.first?.shownTitle == "Today Book")
+    }
+
+    @Test func backupSummaryCountsWrittenStickyNotesAndTextBoxes() throws {
+        _ = NSApplication.shared
+        let sandbox = try Sandbox()
+        defer { sandbox.cleanup() }
+
+        let day1 = Self.makeDate(year: 2026, month: 12, day: 26, hour: 10)
+        let day2 = Self.makeDate(year: 2026, month: 12, day: 27, hour: 10)
+        let clock = FakeClock(day1)
+        let stores = makeStores(in: sandbox)
+
+        // Seed only page items (1 written sticky, 1 written text box, 1 blank sticky) and 0 selection notes.
+        let fp = "fp-sticky-count"
+        stores.notes.upsertPageItem(
+            PageItem(documentFingerprint: fp, pageIndex: 0, kind: .sticky,
+                     frame: CGRect(x: 40, y: 600, width: 22, height: 22), text: "便签一", createdAt: day1),
+            displayName: "StickyOnly.pdf", pageCount: 1, lastPath: "/tmp/StickyOnly.pdf"
+        )
+        stores.notes.upsertPageItem(
+            PageItem(documentFingerprint: fp, pageIndex: 0, kind: .textBox,
+                     frame: CGRect(x: 90, y: 560, width: 120, height: 40), text: "文本框一", createdAt: day1),
+            displayName: "StickyOnly.pdf", pageCount: 1, lastPath: "/tmp/StickyOnly.pdf"
+        )
+        stores.notes.upsertPageItem(
+            PageItem(documentFingerprint: fp, pageIndex: 0, kind: .sticky,
+                     frame: CGRect(x: 140, y: 520, width: 22, height: 22), text: "   \n ", createdAt: day1),
+            displayName: "StickyOnly.pdf", pageCount: 1, lastPath: "/tmp/StickyOnly.pdf"
+        )
+
+        let manager = makeManager(in: sandbox, clock: clock)
+        wire(manager, notes: stores.notes, vocab: stores.vocab, history: stores.history, library: stores.library)
+
+        clock.now = day2
+        stores.notes.upsertPageItem(
+            PageItem(documentFingerprint: fp, pageIndex: 0, kind: .sticky,
+                     frame: CGRect(x: 180, y: 480, width: 22, height: 22), text: "今天新增", createdAt: day2),
+            displayName: "StickyOnly.pdf", pageCount: 1, lastPath: "/tmp/StickyOnly.pdf"
+        )
+        manager.flush()
+
+        let backupWindow = BackupWindowController(manager: manager)
+        backupWindow.showWindow(nil)
+        defer { backupWindow.close() }
+
+        let content = try #require(backupWindow.window?.contentView)
+        let labels = visibleTextLabelsRespectingContainers(in: content)
+        #expect(labels.contains { $0.contains("2 条笔记") })
+        #expect(!labels.contains { $0.contains("0 条笔记") })
+        #expect(!labels.contains { $0.contains("3 条笔记") })
+    }
+
+    private func visibleTextLabelsRespectingContainers(in view: NSView) -> [String] {
+        guard !view.isHidden else { return [] }
+        var result: [String] = []
+        if let field = view as? NSTextField, !field.stringValue.isEmpty {
+            result.append(field.stringValue)
+        }
+        for sub in view.subviews {
+            result.append(contentsOf: visibleTextLabelsRespectingContainers(in: sub))
+        }
+        return result
+    }
 }
 
 private struct TestHistoryPayload: Codable {

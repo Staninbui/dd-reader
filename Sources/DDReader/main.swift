@@ -1267,64 +1267,37 @@ final class Application: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
     }
 
     private func restoreFromBackup(_ snapshot: BackupSnapshot) throws {
-        try backupManager.validateSnapshotForRestore(snapshot)
-
-        backupManager.isRestoring = true
-        defer {
-            backupManager.isRestoring = false
-            backupManager.refreshStateFromDisk()
-            refreshLastBackupMenuItem()
-        }
-
-        // 1. Flush/cancel active editors & debounced saves.
-        workspace?.notesSidebar.cancelActiveEdit()
-        reader.finishPageItemEditing()
-        reader.finishFormEditing()
-        reader.dismissPreview()
-        notes.flushDrafts()
-        history.flushCurrent()
-
-        // 2. Drain async store writers/workers.
-        vocabulary.flush()
-        vocabulary.drainWriter()
-        library.suspendAndDrainForRestore()
-        backupManager.flush()
-
-        // 3. Save pre-restore snapshot and execute crash-safe two-phase restore.
-        try backupManager.restore(snapshot: snapshot)
-
-        // 4. Reload all stores (suppressing history -> library sync during reload).
-        suppressHistoryLibrarySync = true
-        notes.load()
-        vocabulary.load()
-        history.load()
-        suppressHistoryLibrarySync = false
-        library.load()
-
-        // 5. Rebind open document & overlays.
-        if reader.view.document != nil, reader.currentFingerprint != nil {
-            reader.rebindRecordAfterRestore(history: history, notes: notes)
-            reader.reloadStoredOverlays()
-        }
-
-        // 6. Refresh all UI controllers/views.
-        window.undoManager?.removeAllActions()
-        workspace?.notesSidebar.cancelActiveEdit()
-        if let offFP = workspace?.notesSidebar.offlineFingerprint {
-            let hasOfflineData = !notes.notes(for: offFP).isEmpty || !notes.pageItems(for: offFP).isEmpty
-            if reader.view.document != nil || !hasOfflineData {
-                workspace?.notesSidebar.exitOfflineMode()
+        try BackupRestoreCoordinator.restore(
+            snapshot: snapshot,
+            manager: backupManager,
+            notes: notes,
+            vocabulary: vocabulary,
+            history: history,
+            library: library,
+            reader: reader,
+            notesSidebar: workspace?.notesSidebar,
+            beforeStoreReload: { [weak self] in
+                self?.suppressHistoryLibrarySync = true
+            },
+            afterStoreReloadBeforeLibrary: { [weak self] in
+                self?.suppressHistoryLibrarySync = false
+            },
+            onUIStateReload: { [weak self] _ in
+                guard let self else { return }
+                self.window.undoManager?.removeAllActions()
+                self.assistantSession.bookChanged()
+                self.assistantPanel.notesChanged()
+                self.libraryView.reload()
+                self.rebuildRecentUI()
+                self.refresh()
+                self.wordBookWindow?.reload()
+                self.glossaryWindow?.reload()
+                self.backupWindow?.reload()
+            },
+            onFinished: { [weak self] in
+                self?.refreshLastBackupMenuItem()
             }
-        }
-        workspace?.notesSidebar.reload()
-        assistantSession.bookChanged()
-        assistantPanel.notesChanged()
-        libraryView.reload()
-        rebuildRecentUI()
-        refresh()
-        wordBookWindow?.reload()
-        glossaryWindow?.reload()
-        backupWindow?.reload()
+        )
 
         let label: String
         if snapshot.manifest.kind == .daily {
