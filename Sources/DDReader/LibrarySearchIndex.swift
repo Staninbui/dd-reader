@@ -59,9 +59,26 @@ struct UnsearchableBookSummary: Equatable, Sendable {
     /// 1-based page numbers.
     let emptyPages: [Int]
     let isLockedSkipped: Bool
+    let isUnreadable: Bool
+
+    init(
+        item: LibraryItem,
+        scannedPages: [Int],
+        notAllowedPages: [Int],
+        emptyPages: [Int],
+        isLockedSkipped: Bool,
+        isUnreadable: Bool = false
+    ) {
+        self.item = item
+        self.scannedPages = scannedPages
+        self.notAllowedPages = notAllowedPages
+        self.emptyPages = emptyPages
+        self.isLockedSkipped = isLockedSkipped
+        self.isUnreadable = isUnreadable
+    }
 
     var hasActionableGap: Bool {
-        isLockedSkipped || !scannedPages.isEmpty || !notAllowedPages.isEmpty
+        isLockedSkipped || isUnreadable || !scannedPages.isEmpty || !notAllowedPages.isEmpty
     }
 
     var totalUnsearchableCount: Int {
@@ -97,10 +114,22 @@ struct BookSearchGroup: Equatable, Sendable {
 struct LibraryTextSearchResult: Equatable, Sendable {
     var groups: [BookSearchGroup]
     var unsearchable: [UnsearchableBookSummary]
+    var totalMatchingBooks: Int
+    var totalMatchingPages: Int
+    var isTruncated: Bool
 
-    init(groups: [BookSearchGroup] = [], unsearchable: [UnsearchableBookSummary] = []) {
+    init(
+        groups: [BookSearchGroup] = [],
+        unsearchable: [UnsearchableBookSummary] = [],
+        totalMatchingBooks: Int? = nil,
+        totalMatchingPages: Int? = nil,
+        isTruncated: Bool = false
+    ) {
         self.groups = groups
         self.unsearchable = unsearchable
+        self.totalMatchingBooks = totalMatchingBooks ?? groups.count
+        self.totalMatchingPages = totalMatchingPages ?? groups.reduce(0) { $0 + Set($1.hits.map(\.pageIndex)).count }
+        self.isTruncated = isTruncated
     }
 }
 
@@ -746,7 +775,7 @@ final class LibrarySearchIndex {
             for item in itemsSnapshot {
                 guard let info = unsearchableMap[item.fingerprint] else { continue }
                 let allEmpty = info.pageCount > 0 && info.emptyPages.count == info.pageCount
-                guard info.isLockedSkipped || !info.scannedPages.isEmpty || !info.notAllowedPages.isEmpty || allEmpty else {
+                guard info.isLockedSkipped || info.isUnreadable || !info.scannedPages.isEmpty || !info.notAllowedPages.isEmpty || allEmpty else {
                     continue
                 }
                 let summary = UnsearchableBookSummary(
@@ -754,7 +783,8 @@ final class LibrarySearchIndex {
                     scannedPages: info.scannedPages,
                     notAllowedPages: info.notAllowedPages,
                     emptyPages: info.emptyPages,
-                    isLockedSkipped: info.isLockedSkipped
+                    isLockedSkipped: info.isLockedSkipped,
+                    isUnreadable: info.isUnreadable
                 )
                 unsearchableSummaries.append(summary)
                 summaryByFP[item.fingerprint] = summary
@@ -764,8 +794,15 @@ final class LibrarySearchIndex {
                 return LibraryTextSearchResult(groups: [], unsearchable: unsearchableSummaries)
             }
 
-            let candidateLimit = max(limit * 8, 300)
-            let candidates = db.queryCandidates(matchExpr: matchExpr, fingerprints: fingerprints, limit: candidateLimit)
+            let compiled = SearchPageMatcher.compile(clauses: clauses, expander: expander)
+            let uncappedPageLimit = 200
+            let queryOutcome = db.queryCandidatesFair(
+                matchExpr: matchExpr,
+                fingerprints: fingerprints,
+                bookLimit: limit,
+                uncappedPageLimit: uncappedPageLimit
+            )
+            let perPageHitCap = queryOutcome.isTruncated ? 2 : 24
 
             struct GroupAccumulator {
                 let item: LibraryItem
@@ -775,17 +812,21 @@ final class LibrarySearchIndex {
 
             var grouped: [String: GroupAccumulator] = [:]
             var orderedFPs: [String] = []
+            var verifiedPageCount = 0
+            var anyPageHitCapped = false
 
-            for candidate in candidates {
+            for candidate in queryOutcome.candidates {
                 guard let item = itemByFP[candidate.fingerprint] else { continue }
-                let verified = SearchPageMatcher.findHits(clauses: clauses, in: candidate.rawText, expander: expander)
-                guard !verified.isEmpty else { continue }
+                let matched = SearchPageMatcher.findHits(compiled: compiled, in: candidate.rawText, maxHits: perPageHitCap)
+                guard !matched.hits.isEmpty else { continue }
+                verifiedPageCount += 1
+                if matched.hasMore { anyPageHitCapped = true }
 
                 var termCounts: [String: Int] = [:]
                 var pageHits: [PageSearchHit] = []
-                pageHits.reserveCapacity(min(verified.count, 24))
+                pageHits.reserveCapacity(matched.hits.count)
 
-                for surface in verified.prefix(24) {
+                for surface in matched.hits {
                     let key = surface.matchedText.folding(options: [.caseInsensitive, .widthInsensitive], locale: nil)
                     let occ = termCounts[key, default: 0]
                     termCounts[key] = occ + 1
@@ -831,9 +872,21 @@ final class LibrarySearchIndex {
                 return a.item.lastTouched > b.item.lastTouched
             }
 
+            let displayedGroups = Array(sortedGroups.prefix(limit))
+            let truncated = queryOutcome.isTruncated || sortedGroups.count > limit || anyPageHitCapped
+            let totalMatchingBooks = queryOutcome.isTruncated
+                ? max(sortedGroups.count, queryOutcome.totalMatchingBooks)
+                : sortedGroups.count
+            let totalMatchingPages = queryOutcome.isTruncated
+                ? max(verifiedPageCount, queryOutcome.totalMatchingPages)
+                : verifiedPageCount
+
             return LibraryTextSearchResult(
-                groups: Array(sortedGroups.prefix(limit)),
-                unsearchable: unsearchableSummaries
+                groups: displayedGroups,
+                unsearchable: unsearchableSummaries,
+                totalMatchingBooks: totalMatchingBooks,
+                totalMatchingPages: totalMatchingPages,
+                isTruncated: truncated
             )
         }
     }
@@ -858,6 +911,9 @@ final class LibrarySearchIndex {
         let notices = result.unsearchable.compactMap { summary -> String? in
             if summary.isLockedSkipped {
                 return tr("《\(summary.item.shownTitle)》为加密 PDF，尚未建立全文索引")
+            }
+            if summary.isUnreadable {
+                return tr("《\(summary.item.shownTitle)》当前无法读取，未建立全文索引")
             }
             let combined = summary.scannedPages + summary.notAllowedPages
             guard !combined.isEmpty else { return nil }

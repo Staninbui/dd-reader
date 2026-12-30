@@ -48,7 +48,15 @@ final class SearchSQLite: @unchecked Sendable {
         var notAllowedPages: [Int] = []
         var emptyPages: [Int] = []
         var isLockedSkipped: Bool = false
+        var isUnreadable: Bool = false
         var pageCount: Int = 0
+    }
+
+    struct CandidateQueryOutcome: Sendable {
+        let candidates: [CandidatePageRow]
+        let totalMatchingPages: Int
+        let totalMatchingBooks: Int
+        let isTruncated: Bool
     }
 
     let storageURL: URL
@@ -354,6 +362,28 @@ final class SearchSQLite: @unchecked Sendable {
                     pageCount: adjusted.pageCount,
                     indexedPages: adjusted.indexedPages,
                     status: adjusted.status,
+                    lockedOptedIn: adjusted.lockedOptedIn,
+                    tokenizerVersion: adjusted.tokenizerVersion,
+                    updatedAt: now
+                )
+            }
+            if adjusted.status == "unreadable",
+               let live = itemMap[adjusted.fingerprint],
+               !live.path.isEmpty,
+               FileManager.default.isReadableFile(atPath: live.path),
+               LibraryFiles.isOnThisMac(URL(fileURLWithPath: live.path)) {
+                resetUnreadableToPendingLocked(fingerprint: adjusted.fingerprint, updatedAt: now, on: db)
+                adjusted = BookRow(
+                    fingerprint: adjusted.fingerprint,
+                    itemID: adjusted.itemID,
+                    path: adjusted.path,
+                    fileName: adjusted.fileName,
+                    fileSize: adjusted.fileSize,
+                    fileMtimeNs: adjusted.fileMtimeNs,
+                    fileCtimeNs: adjusted.fileCtimeNs,
+                    pageCount: adjusted.pageCount,
+                    indexedPages: adjusted.indexedPages,
+                    status: "pending",
                     lockedOptedIn: adjusted.lockedOptedIn,
                     tokenizerVersion: adjusted.tokenizerVersion,
                     updatedAt: now
@@ -670,15 +700,195 @@ final class SearchSQLite: @unchecked Sendable {
 
     // MARK: - Search & Unsearchable Pages
 
+    func queryCandidatesFair(
+        matchExpr: String,
+        fingerprints: [String],
+        bookLimit: Int,
+        uncappedPageLimit: Int = 200
+    ) -> CandidateQueryOutcome {
+        guard !matchExpr.isEmpty, !fingerprints.isEmpty, bookLimit > 0, uncappedPageLimit > 0 else {
+            return CandidateQueryOutcome(candidates: [], totalMatchingPages: 0, totalMatchingBooks: 0, isTruncated: false)
+        }
+        lock.lock()
+        defer { lock.unlock() }
+        guard openLocked().opened, let db, ftsAvailable else {
+            return CandidateQueryOutcome(candidates: [], totalMatchingPages: 0, totalMatchingBooks: 0, isTruncated: false)
+        }
+
+        let useFilter = fingerprints.count <= 900
+        let allowedSet = useFilter ? nil : Set(fingerprints)
+        let placeholders = useFilter ? Array(repeating: "?", count: fingerprints.count).joined(separator: ",") : ""
+        let filterClause = useFilter ? "AND p.fingerprint IN (\(placeholders))" : ""
+
+        // Step 1: Single lightweight FTS5 pass fetching ONLY (id, fingerprint, page_index, bm25 rank) — zero raw_text I/O.
+        let scanSQL = """
+        SELECT p.id, p.fingerprint, p.page_index, bm25(pages_fts) AS rank
+        FROM pages_fts
+        JOIN pages p ON p.id = pages_fts.rowid
+        WHERE pages_fts MATCH ?
+          AND p.page_state = 'text'
+          \(filterClause)
+        ORDER BY rank ASC, p.page_index ASC;
+        """
+
+        var scanStmt: OpaquePointer?
+        let prepRC = sqlite3_prepare_v2(db, scanSQL, -1, &scanStmt, nil)
+        guard prepRC == SQLITE_OK else {
+            _ = handleCorruptionIfNeededLocked(prepRC)
+            return CandidateQueryOutcome(candidates: [], totalMatchingPages: 0, totalMatchingBooks: 0, isTruncated: false)
+        }
+        defer { sqlite3_finalize(scanStmt) }
+
+        var idx: Int32 = 1
+        bindText(scanStmt, idx, matchExpr); idx += 1
+        if useFilter {
+            for fp in fingerprints {
+                bindText(scanStmt, idx, fp)
+                idx += 1
+            }
+        }
+
+        struct LightHit {
+            let rowID: Int64
+            let fingerprint: String
+            let pageIndex: Int
+            let rank: Double
+        }
+
+        var totalPages = 0
+        var bookOrder: [String] = []
+        var hitsByBook: [String: [LightHit]] = [:]
+        var allUncapped: [LightHit] = []
+        allUncapped.reserveCapacity(min(uncappedPageLimit, 64))
+        // Keep enough top pages per book so round-robin selection can fairly cover up to `bookLimit` books.
+        let maxRetainedPerBook = 4
+
+        while true {
+            let rc = sqlite3_step(scanStmt)
+            if rc == SQLITE_ROW {
+                let fp = columnString(scanStmt, 1) ?? ""
+                if let allowedSet, !allowedSet.contains(fp) { continue }
+                let hit = LightHit(
+                    rowID: sqlite3_column_int64(scanStmt, 0),
+                    fingerprint: fp,
+                    pageIndex: Int(sqlite3_column_int64(scanStmt, 2)),
+                    rank: sqlite3_column_double(scanStmt, 3)
+                )
+                totalPages += 1
+                if totalPages <= uncappedPageLimit {
+                    allUncapped.append(hit)
+                }
+                if hitsByBook[fp] == nil {
+                    bookOrder.append(fp)
+                    hitsByBook[fp] = [hit]
+                } else if (hitsByBook[fp]?.count ?? 0) < maxRetainedPerBook {
+                    hitsByBook[fp]?.append(hit)
+                }
+            } else if rc == SQLITE_DONE {
+                break
+            } else {
+                _ = handleCorruptionIfNeededLocked(rc)
+                break
+            }
+        }
+
+        let totalBooks = bookOrder.count
+        guard totalPages > 0 else {
+            return CandidateQueryOutcome(candidates: [], totalMatchingPages: 0, totalMatchingBooks: 0, isTruncated: false)
+        }
+
+        let isTruncated = totalPages > uncappedPageLimit
+        let selectedHits: [LightHit]
+        if !isTruncated {
+            selectedHits = allUncapped
+        } else {
+            // Fair round-robin across top `bookLimit` books (already ordered by best bm25 rank).
+            let chosenBooks = Array(bookOrder.prefix(bookLimit))
+            let perBookCap = max(1, min(3, uncappedPageLimit / max(1, chosenBooks.count)))
+            let totalBudget = max(chosenBooks.count, min(uncappedPageLimit, chosenBooks.count * perBookCap))
+            var picked: [LightHit] = []
+            picked.reserveCapacity(totalBudget)
+            for tier in 0..<perBookCap {
+                for fp in chosenBooks {
+                    if let list = hitsByBook[fp], tier < list.count {
+                        picked.append(list[tier])
+                        if picked.count >= totalBudget { break }
+                    }
+                }
+                if picked.count >= totalBudget { break }
+            }
+            selectedHits = picked
+        }
+
+        // Step 2: Point-lookup raw_text + printed_label ONLY for the winning `selectedHits` via primary key.
+        let idPlaceholders = Array(repeating: "?", count: selectedHits.count).joined(separator: ",")
+        let fetchSQL = "SELECT id, printed_label, raw_text FROM pages WHERE id IN (\(idPlaceholders));"
+        var fetchStmt: OpaquePointer?
+        let fetchPrepRC = sqlite3_prepare_v2(db, fetchSQL, -1, &fetchStmt, nil)
+        guard fetchPrepRC == SQLITE_OK else {
+            _ = handleCorruptionIfNeededLocked(fetchPrepRC)
+            return CandidateQueryOutcome(candidates: [], totalMatchingPages: totalPages, totalMatchingBooks: totalBooks, isTruncated: isTruncated)
+        }
+        defer { sqlite3_finalize(fetchStmt) }
+
+        for (i, hit) in selectedHits.enumerated() {
+            sqlite3_bind_int64(fetchStmt, Int32(i + 1), hit.rowID)
+        }
+
+        var payloadByID: [Int64: (printedLabel: String?, rawText: String)] = [:]
+        payloadByID.reserveCapacity(selectedHits.count)
+        while sqlite3_step(fetchStmt) == SQLITE_ROW {
+            let rowID = sqlite3_column_int64(fetchStmt, 0)
+            payloadByID[rowID] = (columnString(fetchStmt, 1), columnString(fetchStmt, 2) ?? "")
+        }
+
+        let rows: [CandidatePageRow] = selectedHits.compactMap { hit in
+            guard let payload = payloadByID[hit.rowID] else { return nil }
+            return CandidatePageRow(
+                fingerprint: hit.fingerprint,
+                pageIndex: hit.pageIndex,
+                printedLabel: payload.printedLabel,
+                rawText: payload.rawText,
+                rank: hit.rank
+            )
+        }
+
+        return CandidateQueryOutcome(
+            candidates: rows,
+            totalMatchingPages: totalPages,
+            totalMatchingBooks: totalBooks,
+            isTruncated: isTruncated
+        )
+    }
+
     func queryCandidates(matchExpr: String, fingerprints: [String], limit: Int) -> [CandidatePageRow] {
         guard !matchExpr.isEmpty, !fingerprints.isEmpty, limit > 0 else { return [] }
         lock.lock()
         defer { lock.unlock() }
         guard openLocked().opened, let db, ftsAvailable else { return [] }
-
         let useFilter = fingerprints.count <= 900
         let placeholders = useFilter ? Array(repeating: "?", count: fingerprints.count).joined(separator: ",") : ""
         let filterClause = useFilter ? "AND p.fingerprint IN (\(placeholders))" : ""
+        return queryCandidatesLocked(
+            db: db,
+            matchExpr: matchExpr,
+            fingerprints: fingerprints,
+            useFilter: useFilter,
+            allowedSet: useFilter ? nil : Set(fingerprints),
+            filterClause: filterClause,
+            limit: limit
+        )
+    }
+
+    private func queryCandidatesLocked(
+        db: OpaquePointer,
+        matchExpr: String,
+        fingerprints: [String],
+        useFilter: Bool,
+        allowedSet: Set<String>?,
+        filterClause: String,
+        limit: Int
+    ) -> [CandidatePageRow] {
         let sql = """
         SELECT p.fingerprint, p.page_index, p.printed_label, p.raw_text, bm25(pages_fts) AS rank
         FROM pages_fts
@@ -706,7 +916,6 @@ final class SearchSQLite: @unchecked Sendable {
                 idx += 1
             }
         }
-        let allowedSet = useFilter ? nil : Set(fingerprints)
         let sqlLimit = useFilter ? limit : max(limit * 4, 1000)
         sqlite3_bind_int64(stmt, idx, Int64(sqlLimit))
 
@@ -764,6 +973,8 @@ final class SearchSQLite: @unchecked Sendable {
                     info.pageCount = pageCount
                     if status == "locked_skipped" {
                         info.isLockedSkipped = true
+                    } else if status == "unreadable" {
+                        info.isUnreadable = true
                     }
                     result[fp] = info
                 }
@@ -910,6 +1121,16 @@ final class SearchSQLite: @unchecked Sendable {
 
     private func revertLockedOptInLocked(fingerprint: String, updatedAt: Double, on db: OpaquePointer) {
         let sql = "UPDATE books SET status = 'locked_skipped', locked_opted_in = 0, updated_at = ? WHERE fingerprint = ?;"
+        var stmt: OpaquePointer?
+        guard sqlite3_prepare_v2(db, sql, -1, &stmt, nil) == SQLITE_OK else { return }
+        defer { sqlite3_finalize(stmt) }
+        sqlite3_bind_double(stmt, 1, updatedAt)
+        bindText(stmt, 2, fingerprint)
+        sqlite3_step(stmt)
+    }
+
+    private func resetUnreadableToPendingLocked(fingerprint: String, updatedAt: Double, on db: OpaquePointer) {
+        let sql = "UPDATE books SET status = 'pending', updated_at = ? WHERE fingerprint = ? AND status = 'unreadable';"
         var stmt: OpaquePointer?
         guard sqlite3_prepare_v2(db, sql, -1, &stmt, nil) == SQLITE_OK else { return }
         defer { sqlite3_finalize(stmt) }

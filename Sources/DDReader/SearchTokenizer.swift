@@ -602,69 +602,124 @@ enum SearchPageMatcher {
         }
     }
 
-    nonisolated static func findHits(clauses: [SearchQueryParser.Clause], in rawText: String, expander: SearchWordExpander) -> [SurfaceHit] {
-        guard !clauses.isEmpty, !rawText.isEmpty else { return [] }
-        let collapsed = NormalizedView(rawText: rawText, bridgeLineHyphens: false)
-        let dehyphenated = NormalizedView(rawText: rawText, bridgeLineHyphens: true)
-        let rawNS = rawText as NSString
-
-        var allClauseHits: [[SurfaceHit]] = []
-        allClauseHits.reserveCapacity(clauses.count)
-
-        for clause in clauses {
-            let hits = hitsForClause(clause, collapsed: collapsed, dehyphenated: dehyphenated, rawNS: rawNS, expander: expander)
-            guard !hits.isEmpty else { return [] }
-            allClauseHits.append(hits)
-        }
-
-        // Primary occurrences come from the first clause (or merged unique hits sorted by offset).
-        var primary = allClauseHits[0]
-        primary.sort { $0.range.location < $1.range.location }
-        var deduped: [SurfaceHit] = []
-        for hit in primary {
-            if let last = deduped.last, NSIntersectionRange(last.range, hit.range).length > 0 { continue }
-            deduped.append(hit)
-        }
-        return deduped
+    enum CompiledClause: Sendable {
+        case exactPhrase(normPhrase: String, latinEdgeBoundary: Bool)
+        case cjk(String)
+        case literal(text: String, latinEdgeBoundary: Bool)
+        case english(forms: [String])
+        case mixed(collapsedToken: String)
     }
 
-    private nonisolated static func hitsForClause(
-        _ clause: SearchQueryParser.Clause,
-        collapsed: NormalizedView,
-        dehyphenated: NormalizedView,
+    nonisolated static func compile(clauses: [SearchQueryParser.Clause], expander: SearchWordExpander) -> [CompiledClause] {
+        clauses.map { clause in
+            switch clause {
+            case let .exactPhrase(phrase):
+                let norm = phrase.split(whereSeparator: \.isWhitespace).joined(separator: " ")
+                return .exactPhrase(normPhrase: norm, latinEdgeBoundary: hasLatinEdge(norm))
+            case let .cjk(sub):
+                return .cjk(sub)
+            case let .literal(lit):
+                return .literal(text: lit, latinEdgeBoundary: hasLatinEdge(lit))
+            case let .english(word):
+                return .english(forms: expander.expand(word))
+            case let .mixed(_, raw):
+                return .mixed(collapsedToken: raw.split(whereSeparator: \.isWhitespace).joined(separator: " "))
+            }
+        }
+    }
+
+    nonisolated static func findHits(clauses: [SearchQueryParser.Clause], in rawText: String, expander: SearchWordExpander) -> [SurfaceHit] {
+        let compiled = compile(clauses: clauses, expander: expander)
+        return findHits(compiled: compiled, in: rawText, maxHits: Int.max).hits
+    }
+
+    nonisolated static func findHits(
+        compiled: [CompiledClause],
+        in rawText: String,
+        maxHits: Int
+    ) -> (hits: [SurfaceHit], hasMore: Bool) {
+        guard !compiled.isEmpty, !rawText.isEmpty, maxHits > 0 else { return ([], false) }
+        let rawNS = rawText as NSString
+        var collapsedCache: NormalizedView?
+        var dehyphenatedCache: NormalizedView?
+
+        func collapsedView() -> NormalizedView {
+            if let collapsedCache { return collapsedCache }
+            let v = NormalizedView(rawText: rawText, bridgeLineHyphens: false)
+            collapsedCache = v
+            return v
+        }
+        func dehyphenatedView() -> NormalizedView {
+            if let dehyphenatedCache { return dehyphenatedCache }
+            let v = NormalizedView(rawText: rawText, bridgeLineHyphens: true)
+            dehyphenatedCache = v
+            return v
+        }
+
+        // Verify secondary clauses exist on the page first with limit = 1 (early exit).
+        for clause in compiled.dropFirst() {
+            let check = hitsForCompiled(clause, collapsed: collapsedView, dehyphenated: dehyphenatedView, rawNS: rawNS, limit: 1)
+            guard !check.hits.isEmpty else { return ([], false) }
+        }
+
+        // Collect primary hits up to `maxHits + 1` so we know accurately whether more occurrences exist.
+        let primaryLimit = maxHits == Int.max ? Int.max : maxHits + 1
+        let primaryResult = hitsForCompiled(compiled[0], collapsed: collapsedView, dehyphenated: dehyphenatedView, rawNS: rawNS, limit: primaryLimit)
+        guard !primaryResult.hits.isEmpty else { return ([], false) }
+
+        var primary = primaryResult.hits
+        primary.sort { $0.range.location < $1.range.location }
+        var deduped: [SurfaceHit] = []
+        deduped.reserveCapacity(min(primary.count, maxHits))
+        var hasMore = primaryResult.hasMore
+        for hit in primary {
+            if let last = deduped.last, NSIntersectionRange(last.range, hit.range).length > 0 { continue }
+            if deduped.count >= maxHits {
+                hasMore = true
+                break
+            }
+            deduped.append(hit)
+        }
+        return (deduped, hasMore)
+    }
+
+    private nonisolated static func hitsForCompiled(
+        _ clause: CompiledClause,
+        collapsed: () -> NormalizedView,
+        dehyphenated: () -> NormalizedView,
         rawNS: NSString,
-        expander: SearchWordExpander
-    ) -> [SurfaceHit] {
+        limit: Int
+    ) -> (hits: [SurfaceHit], hasMore: Bool) {
         switch clause {
-        case let .exactPhrase(phrase):
-            let normPhrase = phrase.split(whereSeparator: \.isWhitespace).joined(separator: " ")
-            let latinEdgeBoundary = hasLatinEdge(normPhrase)
-            let direct = substringHits(of: normPhrase, in: collapsed, rawNS: rawNS, requireWordBoundaryForASCII: latinEdgeBoundary, diacriticInsensitive: false)
-            if !direct.isEmpty { return direct }
-            return substringHits(of: normPhrase, in: dehyphenated, rawNS: rawNS, requireWordBoundaryForASCII: latinEdgeBoundary, diacriticInsensitive: false)
+        case let .exactPhrase(normPhrase, latinEdgeBoundary):
+            let direct = substringHits(of: normPhrase, in: collapsed(), rawNS: rawNS, requireWordBoundaryForASCII: latinEdgeBoundary, diacriticInsensitive: false, limit: limit)
+            if !direct.hits.isEmpty { return direct }
+            return substringHits(of: normPhrase, in: dehyphenated(), rawNS: rawNS, requireWordBoundaryForASCII: latinEdgeBoundary, diacriticInsensitive: false, limit: limit)
 
         case let .cjk(sub):
-            return substringHits(of: sub, in: collapsed, rawNS: rawNS, requireWordBoundaryForASCII: false, diacriticInsensitive: false)
+            return substringHits(of: sub, in: collapsed(), rawNS: rawNS, requireWordBoundaryForASCII: false, diacriticInsensitive: false, limit: limit)
 
-        case let .literal(lit):
-            let latinEdgeBoundary = hasLatinEdge(lit)
-            let direct = substringHits(of: lit, in: collapsed, rawNS: rawNS, requireWordBoundaryForASCII: latinEdgeBoundary, diacriticInsensitive: true)
-            if !direct.isEmpty { return direct }
-            return substringHits(of: lit, in: dehyphenated, rawNS: rawNS, requireWordBoundaryForASCII: latinEdgeBoundary, diacriticInsensitive: true)
+        case let .literal(lit, latinEdgeBoundary):
+            let direct = substringHits(of: lit, in: collapsed(), rawNS: rawNS, requireWordBoundaryForASCII: latinEdgeBoundary, diacriticInsensitive: true, limit: limit)
+            if !direct.hits.isEmpty { return direct }
+            return substringHits(of: lit, in: dehyphenated(), rawNS: rawNS, requireWordBoundaryForASCII: latinEdgeBoundary, diacriticInsensitive: true, limit: limit)
 
-        case let .english(word):
-            let forms = expander.expand(word)
+        case let .english(forms):
+            let view = dehyphenated()
             var found: [SurfaceHit] = []
+            var anyMore = false
             for form in forms {
-                found.append(contentsOf: substringHits(of: form, in: dehyphenated, rawNS: rawNS, requireWordBoundaryForASCII: true, diacriticInsensitive: true))
+                let res = substringHits(of: form, in: view, rawNS: rawNS, requireWordBoundaryForASCII: true, diacriticInsensitive: true, limit: limit)
+                found.append(contentsOf: res.hits)
+                if res.hasMore { anyMore = true }
+                if limit == 1 && !found.isEmpty { break }
             }
-            return found
+            return (found, anyMore)
 
-        case let .mixed(_, raw):
-            let collapsedToken = raw.split(whereSeparator: \.isWhitespace).joined(separator: " ")
-            let direct = substringHits(of: collapsedToken, in: collapsed, rawNS: rawNS, requireWordBoundaryForASCII: false, diacriticInsensitive: true)
-            if !direct.isEmpty { return direct }
-            return substringHits(of: collapsedToken, in: dehyphenated, rawNS: rawNS, requireWordBoundaryForASCII: false, diacriticInsensitive: true)
+        case let .mixed(collapsedToken):
+            let direct = substringHits(of: collapsedToken, in: collapsed(), rawNS: rawNS, requireWordBoundaryForASCII: false, diacriticInsensitive: true, limit: limit)
+            if !direct.hits.isEmpty { return direct }
+            return substringHits(of: collapsedToken, in: dehyphenated(), rawNS: rawNS, requireWordBoundaryForASCII: false, diacriticInsensitive: true, limit: limit)
         }
     }
 
@@ -673,9 +728,10 @@ enum SearchPageMatcher {
         in view: NormalizedView,
         rawNS: NSString,
         requireWordBoundaryForASCII: Bool,
-        diacriticInsensitive: Bool
-    ) -> [SurfaceHit] {
-        guard !needle.isEmpty, !view.text.isEmpty else { return [] }
+        diacriticInsensitive: Bool,
+        limit: Int
+    ) -> (hits: [SurfaceHit], hasMore: Bool) {
+        guard !needle.isEmpty, !view.text.isEmpty, limit > 0 else { return ([], false) }
         let hay = view.text as NSString
         var options: NSString.CompareOptions = [.caseInsensitive, .widthInsensitive]
         if diacriticInsensitive { options.insert(.diacriticInsensitive) }
@@ -687,10 +743,13 @@ enum SearchPageMatcher {
             from = found.location + max(1, found.length)
             if requireWordBoundaryForASCII, !isLatinWordBoundary(range: found, in: hay) { continue }
             if let orig = view.originalRange(for: found), NSMaxRange(orig) <= rawNS.length {
+                if results.count >= limit {
+                    return (results, true)
+                }
                 results.append(SurfaceHit(range: orig, matchedText: rawNS.substring(with: orig)))
             }
         }
-        return results
+        return (results, false)
     }
 
     private nonisolated static func isLatinAlphaNumCodeUnit(_ u: UInt16) -> Bool {
@@ -728,13 +787,33 @@ enum SearchSnippetBuilder {
     }
 
     nonisolated static func build(around rawRange: NSRange, in rawText: String, maxLength: Int = 220) -> Snippet {
-        let unified = ScanText.unified(rawText)
+        // Slice a local window around the hit before whitespace normalization & sentence splitting
+        // so common words on multi-kilobyte pages stay O(maxLength) instead of O(pageLength * hits).
+        let fullNS = rawText as NSString
+        let fullLen = fullNS.length
+        guard fullLen > 0 else { return Snippet(text: "", highlightRanges: []) }
+        let clampedStart = min(max(0, rawRange.location), fullLen)
+        let clampedEnd = min(max(clampedStart, NSMaxRange(rawRange)), fullLen)
+        let margin = max(240, maxLength + 40)
+        var winStart = max(0, clampedStart - margin)
+        var winEnd = min(fullLen, clampedEnd + margin)
+        // Avoid splitting a UTF-16 surrogate pair at the slice boundary.
+        if winStart > 0 && (0xDC00...0xDFFF).contains(fullNS.character(at: winStart)) {
+            winStart -= 1
+        }
+        if winEnd < fullLen && winEnd > 0 && (0xD800...0xDBFF).contains(fullNS.character(at: winEnd - 1)) {
+            winEnd += 1
+        }
+        let clippedLead = winStart > 0
+        let clippedTail = winEnd < fullLen
+        let windowRaw = fullNS.substring(with: NSRange(location: winStart, length: winEnd - winStart))
+        let localRange = NSRange(location: clampedStart - winStart, length: clampedEnd - clampedStart)
+
+        let unified = ScanText.unified(windowRaw)
         let units = Array(unified.utf16)
         var cleanUnits: [UInt16] = []
-        var cleanToRawStart: [Int] = []
         var rawToClean = [Int](repeating: 0, count: units.count + 1)
         cleanUnits.reserveCapacity(units.count)
-        cleanToRawStart.reserveCapacity(units.count)
 
         var inSpace = false
         for (idx, u) in units.enumerated() {
@@ -743,12 +822,10 @@ enum SearchSnippetBuilder {
             if isWS {
                 if !inSpace && !cleanUnits.isEmpty {
                     cleanUnits.append(32)
-                    cleanToRawStart.append(idx)
                     inSpace = true
                 }
             } else {
                 cleanUnits.append(u)
-                cleanToRawStart.append(idx)
                 inSpace = false
             }
         }
@@ -758,8 +835,8 @@ enum SearchSnippetBuilder {
         let displayNS = displayText as NSString
         guard displayNS.length > 0 else { return Snippet(text: "", highlightRanges: []) }
 
-        let safeStart = min(max(0, rawRange.location), units.count)
-        let safeEnd = min(max(safeStart, NSMaxRange(rawRange)), units.count)
+        let safeStart = min(max(0, localRange.location), units.count)
+        let safeEnd = min(max(safeStart, NSMaxRange(localRange)), units.count)
         let matchStart = rawToClean[safeStart]
         let matchEnd = max(matchStart + (safeEnd > safeStart ? 1 : 0), rawToClean[safeEnd])
         let cleanMatch = NSRange(location: matchStart, length: min(displayNS.length - matchStart, matchEnd - matchStart))
@@ -791,8 +868,8 @@ enum SearchSnippetBuilder {
         }
 
         let rawSnippet = displayNS.substring(with: span).trimmingCharacters(in: .whitespaces)
-        let leadEllipsis = span.location > 0 ? "…" : ""
-        let tailEllipsis = NSMaxRange(span) < displayNS.length ? "…" : ""
+        let leadEllipsis = (clippedLead || span.location > 0) ? "…" : ""
+        let tailEllipsis = (clippedTail || NSMaxRange(span) < displayNS.length) ? "…" : ""
         let snippetText = leadEllipsis + rawSnippet + tailEllipsis
 
         var highlights: [NSRange] = []

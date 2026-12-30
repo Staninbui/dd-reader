@@ -6,6 +6,7 @@ import AppKit
 final class LibrarySearchResultsView: NSView {
     private(set) var groups: [BookSearchGroup] = []
     private(set) var unsearchable: [UnsearchableBookSummary] = []
+    private(set) var result = LibraryTextSearchResult()
     private(set) var queryText = ""
 
     var onOpenMatch: ((LibraryItem, PageSearchHit) -> Void)?
@@ -14,24 +15,18 @@ final class LibrarySearchResultsView: NSView {
 
     private let scroll = NSScrollView()
     private let content = FlippedContent()
-    private var rows: [RowItem] = []
+    private var models: [RowModel] = []
+    private var frames: [CGRect] = []
+    private var mounted: [Int: NSView] = [:]
+    private var lastLayoutWidth: CGFloat = 0
+    private var pendingScrollOrigin: NSPoint?
 
-    private enum RowItem {
-        case sectionHeader(SectionHeaderView)
-        case bookHeader(BookHeaderView)
-        case hit(HitRowView)
-        case lockedNotice(LockedBookRowView)
-        case unsearchableNotice(UnsearchableRowView)
-
-        var view: NSView {
-            switch self {
-            case let .sectionHeader(v): v
-            case let .bookHeader(v): v
-            case let .hit(v): v
-            case let .lockedNotice(v): v
-            case let .unsearchableNotice(v): v
-            }
-        }
+    private enum RowModel {
+        case sectionHeader(String)
+        case bookHeader(BookSearchGroup)
+        case hit(item: LibraryItem, hit: PageSearchHit, striped: Bool)
+        case lockedNotice(LibraryItem)
+        case unsearchableNotice(item: LibraryItem, message: String)
     }
 
     private final class FlippedContent: NSView {
@@ -45,7 +40,18 @@ final class LibrarySearchResultsView: NSView {
         scroll.autohidesScrollers = true
         scroll.scrollerStyle = .overlay
         scroll.documentView = content
+        scroll.contentView.postsBoundsChangedNotifications = true
+        NotificationCenter.default.addObserver(
+            self,
+            selector: #selector(clipBoundsDidChange),
+            name: NSView.boundsDidChangeNotification,
+            object: scroll.contentView
+        )
         addSubview(scroll)
+    }
+
+    deinit {
+        NotificationCenter.default.removeObserver(self)
     }
 
     required init?(coder: NSCoder) { fatalError("Programmatic view") }
@@ -57,47 +63,55 @@ final class LibrarySearchResultsView: NSView {
     }
 
     func update(query: String, result: LibraryTextSearchResult) {
+        let sameQuery = !query.isEmpty && query == queryText
+        let savedOrigin = sameQuery ? scroll.contentView.bounds.origin : .zero
         queryText = query
+        self.result = result
         groups = result.groups
         unsearchable = result.unsearchable
-        rebuildRows()
+        pendingScrollOrigin = savedOrigin
+        rebuildModels()
     }
 
-    private func rebuildRows() {
-        rows.forEach { $0.view.removeFromSuperview() }
-        rows.removeAll()
+    private func rebuildModels() {
+        for view in mounted.values { view.removeFromSuperview() }
+        mounted.removeAll(keepingCapacity: true)
+        models.removeAll(keepingCapacity: true)
+        frames.removeAll(keepingCapacity: true)
+        lastLayoutWidth = 0
 
         let totalHits = groups.reduce(0) { $0 + $1.hits.count }
         if totalHits > 0 {
-            let header = SectionHeaderView(title: tr("正文中找到 \(totalHits) 处"))
-            rows.append(.sectionHeader(header))
+            let headerTitle: String
+            if result.isTruncated {
+                headerTitle = tr("正文中匹配 \(result.totalMatchingBooks) 本书共 \(result.totalMatchingPages) 页（当前展示前 \(totalHits) 处，缩小范围可看全部）")
+            } else {
+                headerTitle = tr("正文中找到 \(totalHits) 处")
+            }
+            models.append(.sectionHeader(headerTitle))
         }
 
         for group in groups {
-            let bookRow = BookHeaderView(group: group)
-            bookRow.menuProvider = { [weak self] in self?.menuProvider?(group.item.id) }
-            rows.append(.bookHeader(bookRow))
-
+            models.append(.bookHeader(group))
             for (idx, hit) in group.hits.enumerated() {
-                let hitRow = HitRowView(item: group.item, hit: hit, striped: idx % 2 == 1)
-                hitRow.onClick = { [weak self] in self?.onOpenMatch?(group.item, hit) }
-                hitRow.menuProvider = { [weak self] in self?.menuProvider?(group.item.id) }
-                rows.append(.hit(hitRow))
+                models.append(.hit(item: group.item, hit: hit, striped: idx % 2 == 1))
             }
         }
 
         let locked = unsearchable.filter(\.isLockedSkipped)
         if !locked.isEmpty {
-            rows.append(.sectionHeader(SectionHeaderView(title: tr("\(locked.count) 本加密 PDF 未建索引"))))
+            models.append(.sectionHeader(tr("\(locked.count) 本加密 PDF 未建索引")))
             for summary in locked {
-                let row = LockedBookRowView(item: summary.item)
-                row.onIndex = { [weak self] in self?.onIndexLockedBook?(summary.item) }
-                row.menuProvider = { [weak self] in self?.menuProvider?(summary.item.id) }
-                rows.append(.lockedNotice(row))
+                models.append(.lockedNotice(summary.item))
             }
         }
 
         for summary in unsearchable where !summary.isLockedSkipped {
+            if summary.isUnreadable {
+                let message = tr("《\(summary.item.shownTitle)》当前无法读取，未建立全文索引")
+                models.append(.unsearchableNotice(item: summary.item, message: message))
+                continue
+            }
             let primaryPages = summary.scannedPages + summary.notAllowedPages
             let pages: [Int]
             if !primaryPages.isEmpty {
@@ -110,47 +124,159 @@ final class LibrarySearchResultsView: NSView {
             guard !pages.isEmpty else { continue }
             let formatted = UnsearchableBookSummary.formatPageRanges(pages)
             let message = tr("《\(summary.item.shownTitle)》有 \(pages.count) 页无法搜索（\(formatted)）")
-            let notice = UnsearchableRowView(message: message)
-            notice.menuProvider = { [weak self] in self?.menuProvider?(summary.item.id) }
-            rows.append(.unsearchableNotice(notice))
+            models.append(.unsearchableNotice(item: summary.item, message: message))
         }
 
-        for row in rows {
-            content.addSubview(row.view)
+        if bounds.width > 0 && bounds.height > 0 {
+            relayoutFramesAndMount()
+        } else {
+            needsLayout = true
         }
-        scroll.contentView.scroll(to: .zero)
-        scroll.reflectScrolledClipView(scroll.contentView)
-        needsLayout = true
     }
 
     override func layout() {
         super.layout()
+        relayoutFramesAndMount()
+    }
+
+    @objc private func clipBoundsDidChange() {
+        syncVisibleRows()
+    }
+
+    private func relayoutFramesAndMount() {
         scroll.frame = bounds
         let width = max(200, scroll.contentSize.width)
         let inset = LibraryView.contentInset
         let rowWidth = max(40, width - inset * 2)
 
-        var y: CGFloat = 10
-        for row in rows {
-            let height: CGFloat
-            switch row {
-            case .sectionHeader:
-                if y > 10 { y += 10 }
-                height = 24
-            case .bookHeader:
-                if y > 34 { y += 8 }
-                height = 30
-            case let .hit(v):
-                height = v.preferredHeight(forWidth: rowWidth)
-            case let .lockedNotice(v):
-                height = v.preferredHeight(forWidth: rowWidth)
-            case let .unsearchableNotice(v):
-                height = v.preferredHeight(forWidth: rowWidth)
+        if abs(width - lastLayoutWidth) > 0.5 || frames.count != models.count {
+            lastLayoutWidth = width
+            frames.removeAll(keepingCapacity: true)
+            frames.reserveCapacity(models.count)
+
+            var y: CGFloat = 10
+            for model in models {
+                let height: CGFloat
+                switch model {
+                case .sectionHeader:
+                    if y > 10 { y += 10 }
+                    height = 24
+                case .bookHeader:
+                    if y > 34 { y += 8 }
+                    height = 30
+                case let .hit(_, hit, _):
+                    height = Self.estimatedHitHeight(snippet: hit.snippet, forWidth: rowWidth)
+                case .lockedNotice:
+                    height = 32
+                case let .unsearchableNotice(_, message):
+                    height = Self.estimatedNoticeHeight(message: message, forWidth: rowWidth)
+                }
+                frames.append(CGRect(x: inset, y: y, width: rowWidth, height: height))
+                y += height + 4
             }
-            row.view.frame = CGRect(x: inset, y: y, width: rowWidth, height: height)
-            y += height + 4
+            content.frame = CGRect(x: 0, y: 0, width: width, height: max(y + 12, scroll.contentSize.height))
+            for (idx, view) in mounted where idx < frames.count {
+                view.frame = frames[idx]
+            }
         }
-        content.frame = CGRect(x: 0, y: 0, width: width, height: max(y + 12, scroll.contentSize.height))
+
+        if let desired = pendingScrollOrigin {
+            pendingScrollOrigin = nil
+            let maxY = max(0, content.frame.height - scroll.contentView.bounds.height)
+            let clamped = NSPoint(x: 0, y: min(max(0, desired.y), maxY))
+            if scroll.contentView.bounds.origin != clamped {
+                scroll.contentView.scroll(to: clamped)
+                scroll.reflectScrolledClipView(scroll.contentView)
+            }
+        }
+        syncVisibleRows()
+    }
+
+    private func syncVisibleRows() {
+        guard !models.isEmpty, frames.count == models.count else { return }
+        let visible = scroll.contentView.bounds.insetBy(dx: 0, dy: -260)
+
+        // Binary-search first index whose maxY >= visible.minY.
+        var lo = 0
+        var hi = frames.count
+        while lo < hi {
+            let mid = (lo + hi) / 2
+            if frames[mid].maxY < visible.minY {
+                lo = mid + 1
+            } else {
+                hi = mid
+            }
+        }
+        var keep = IndexSet()
+        // Always keep the top summary header mounted for accessibility and instant header inspection.
+        if case .sectionHeader = models[0] {
+            keep.insert(0)
+        }
+        var idx = lo
+        while idx < frames.count && frames[idx].minY <= visible.maxY {
+            keep.insert(idx)
+            idx += 1
+        }
+
+        for (existingIdx, view) in mounted where !keep.contains(existingIdx) {
+            view.removeFromSuperview()
+            mounted.removeValue(forKey: existingIdx)
+        }
+        for i in keep {
+            if let existing = mounted[i] {
+                if existing.frame != frames[i] { existing.frame = frames[i] }
+            } else {
+                let view = makeView(for: models[i])
+                view.frame = frames[i]
+                content.addSubview(view)
+                mounted[i] = view
+            }
+        }
+    }
+
+    private func makeView(for model: RowModel) -> NSView {
+        switch model {
+        case let .sectionHeader(title):
+            return SectionHeaderView(title: title)
+        case let .bookHeader(group):
+            let bookRow = BookHeaderView(group: group)
+            bookRow.menuProvider = { [weak self] in self?.menuProvider?(group.item.id) }
+            return bookRow
+        case let .hit(item, hit, striped):
+            let hitRow = HitRowView(item: item, hit: hit, striped: striped)
+            hitRow.onClick = { [weak self] in self?.onOpenMatch?(item, hit) }
+            hitRow.menuProvider = { [weak self] in self?.menuProvider?(item.id) }
+            return hitRow
+        case let .lockedNotice(item):
+            let row = LockedBookRowView(item: item)
+            row.onIndex = { [weak self] in self?.onIndexLockedBook?(item) }
+            row.menuProvider = { [weak self] in self?.menuProvider?(item.id) }
+            return row
+        case let .unsearchableNotice(item, message):
+            let notice = UnsearchableRowView(message: message)
+            notice.menuProvider = { [weak self] in self?.menuProvider?(item.id) }
+            return notice
+        }
+    }
+
+    private static func estimatedTextUnits(_ text: String) -> CGFloat {
+        var units: CGFloat = 0
+        for scalar in text.unicodeScalars {
+            units += scalar.isASCII ? 7.2 : 13.0
+        }
+        return units
+    }
+
+    private static func estimatedHitHeight(snippet: String, forWidth width: CGFloat) -> CGFloat {
+        let textWidth = max(80, width - 96 - 26)
+        let lines = max(1, Int(ceil(estimatedTextUnits(snippet) / textWidth)))
+        return max(34, min(110, CGFloat(lines) * 18 + 16))
+    }
+
+    private static func estimatedNoticeHeight(message: String, forWidth width: CGFloat) -> CGFloat {
+        let textWidth = max(60, width - 20)
+        let lines = min(3, max(1, Int(ceil(estimatedTextUnits(message) / textWidth))))
+        return max(28, CGFloat(lines) * 16 + 14)
     }
 
     // MARK: - Row Views
