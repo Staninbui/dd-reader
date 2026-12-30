@@ -774,4 +774,253 @@ struct EPUBChallengeRegressionTests {
                 "Expected author sepia bg restored in Light mode, got \(lightP["bg"] ?? "")")
         #expect(wcagContrastRatio(fg: (lightFg.r, lightFg.g, lightFg.b), bg: (lightBg.r, lightBg.g, lightBg.b)) >= 4.5)
     }
+
+    // MARK: - P10 Round-3 Acceptance Fixes (Failing-First Reproductions)
+
+    @Test func darkAppearanceAdaptsModernCSSColorSpacesOklchColorFunctionAndLab() async throws {
+        let dir = try TestEPUBBuilder.makeTempDir(prefix: "DD-Reg-ModernColors")
+        defer { try? FileManager.default.removeItem(at: dir) }
+
+        let chapters: [(name: String, css: String)] = [
+            ("oklch-text", "body{font-size:20px} p,h2{color:oklch(0.2 0 0)} a{color:oklch(0.35 0.2 265)}"),
+            ("color-fn", "body{font-size:20px} p,h2{color:color(srgb 0.05 0.05 0.05)}"),
+            ("lab-text", "body{font-size:20px} p,h2{color:lab(8% 0 0)}"),
+            ("oklch-bg", "body{font-size:20px} body{background:oklch(0.98 0.01 90)}")
+        ]
+
+        let epubChapters = chapters.enumerated().map { idx, item in
+            let xhtml = """
+            <?xml version="1.0" encoding="UTF-8"?>
+            <html xmlns="http://www.w3.org/1999/xhtml" xml:lang="en">
+            <head><title>\(item.name)</title><style>\(item.css)</style></head>
+            <body>
+              <h2>\(item.name)</h2>
+              <p>Body paragraph with a <a href="#x">link here</a> and <em>emphasis</em>.</p>
+            </body>
+            </html>
+            """
+            return TestEPUBChapter(id: "m\(idx)", href: "m\(idx).xhtml", title: item.name, xhtml: xhtml)
+        }
+
+        let url = try TestEPUBBuilder.makeEPUB(
+            in: dir,
+            filename: "modern-colors.epub",
+            title: "Modern Colors",
+            chapters: epubChapters
+        )
+
+        let session = EPUBSession()
+        try session.open(url)
+        let readerView = EPUBReaderView(session: session)
+        let dark = try #require(NSAppearance(named: .darkAqua))
+        let window = hostInOffscreenWindow(readerView, appearance: dark)
+        defer { window.close() }
+
+        let inspectViaCanvasJS = """
+        (() => {
+          const cv = document.createElement('canvas');
+          cv.width = 1; cv.height = 1;
+          const ctx = cv.getContext('2d');
+          function toRGBA(str) {
+            if (!str || str === 'transparent' || str === 'rgba(0, 0, 0, 0)') return { r: 0, g: 0, b: 0, a: 0 };
+            ctx.clearRect(0, 0, 1, 1);
+            ctx.fillStyle = 'rgba(0, 0, 0, 0)';
+            ctx.fillStyle = str;
+            ctx.fillRect(0, 0, 1, 1);
+            const d = ctx.getImageData(0, 0, 1, 1).data;
+            return { r: d[0], g: d[1], b: d[2], a: d[3] / 255 };
+          }
+          function composite(top, bottom) {
+            const a = top.a + bottom.a * (1 - top.a);
+            if (a <= 0) return { r: 0, g: 0, b: 0, a: 0 };
+            return {
+              r: Math.round((top.r * top.a + bottom.r * bottom.a * (1 - top.a)) / a),
+              g: Math.round((top.g * top.a + bottom.g * bottom.a * (1 - top.a)) / a),
+              b: Math.round((top.b * top.a + bottom.b * bottom.a * (1 - top.a)) / a),
+              a: a
+            };
+          }
+          function effectiveBg(el) {
+            const chain = [];
+            let cur = el;
+            while (cur && cur.nodeType === 1) {
+              chain.push(toRGBA(getComputedStyle(cur).backgroundColor));
+              cur = cur.parentElement;
+            }
+            let bg = { r: 30, g: 30, b: 30, a: 1 };
+            for (let i = chain.length - 1; i >= 0; i--) {
+              if (chain[i].a > 0) bg = composite(chain[i], bg);
+            }
+            return bg;
+          }
+          const out = {};
+          for (const sel of ['h2', 'p', 'a']) {
+            const el = document.querySelector(sel);
+            if (!el) continue;
+            const fg = toRGBA(getComputedStyle(el).color);
+            const bg = effectiveBg(el);
+            out[sel] = {
+              fg: `rgb(${fg.r}, ${fg.g}, ${fg.b})`,
+              bg: `rgb(${bg.r}, ${bg.g}, ${bg.b})`
+            };
+          }
+          return out;
+        })()
+        """
+
+        for (idx, item) in chapters.enumerated() {
+            if idx > 0 { session.goToChapter(idx) }
+            let deadline = ContinuousClock().now + .seconds(5)
+            while ContinuousClock().now < deadline {
+                if let h2 = try? await readerView.webView.evaluateJavaScript(
+                    "document.querySelector('h2')?.textContent || ''",
+                    in: nil,
+                    contentWorld: EPUBReaderView.hostWorld
+                ) as? String, h2 == item.name {
+                    break
+                }
+                try await Task.sleep(for: .milliseconds(25))
+            }
+            try await Task.sleep(for: .milliseconds(80))
+
+            let map = try #require(await readerView.webView.evaluateJavaScript(
+                inspectViaCanvasJS,
+                in: nil,
+                contentWorld: EPUBReaderView.hostWorld
+            ) as? [String: Any])
+            for tag in ["h2", "p", "a"] {
+                let pair = try #require(map[tag] as? [String: String])
+                let fg = try #require(parseRGBAComponents(pair["fg"] ?? ""))
+                let bg = try #require(parseRGBAComponents(pair["bg"] ?? ""))
+                let ratio = wcagContrastRatio(fg: (fg.r, fg.g, fg.b), bg: (bg.r, bg.g, bg.b))
+                #expect(
+                    ratio >= 4.5,
+                    "Dark mode contrast too low for \(item.name) <\(tag)>: fg=\(pair["fg"] ?? "") on bg=\(pair["bg"] ?? "") (ratio=\(String(format: "%.2f", ratio)))"
+                )
+            }
+        }
+    }
+
+    @Test func darkAppearancePreservesBackgroundImagesAndGradientsWithReadableLightMode() async throws {
+        let dir = try TestEPUBBuilder.makeTempDir(prefix: "DD-Reg-DarkBgImages")
+        defer { try? FileManager.default.removeItem(at: dir) }
+
+        // 1x1 white PNG and 1x1 dark navy PNG as valid data URIs (allowed by EPUBSanitizer)
+        let lightPNG = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8/5+hHgAHggJ/PchI7wAAAABJRU5ErkJggg=="
+        let darkPNG = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYGD4DwABBAEAgPjicAAAAABJRU5ErkJggg=="
+
+        let chapters: [(name: String, css: String, body: String, expectDarkText: Bool)] = [
+            (
+                "light-image-body",
+                "body{font-size:20px;background:url(\(lightPNG))}",
+                "<h2>light-image-body</h2><p>Body paragraph on light image with <a href=\"#x\">link</a>.</p>",
+                true
+            ),
+            (
+                "dark-image-body",
+                "body{font-size:20px;background:url(\(darkPNG));color:#fff}",
+                "<h2>dark-image-body</h2><p>Body paragraph on dark image.</p>",
+                false
+            ),
+            (
+                "light-image-div",
+                "body{font-size:20px} .o{background:url(\(lightPNG));padding:20px}",
+                "<h2>light-image-div</h2><div class=\"o\"><p>Words placed over a light picture.</p></div><p class=\"after\">Plain after.</p>",
+                true
+            ),
+            (
+                "light-gradient-body",
+                "body{font-size:20px;background:linear-gradient(#fff,#eee);color:#111}",
+                "<h2>light-gradient-body</h2><p>Body paragraph on gradient with <a href=\"#x\">link</a>.</p>",
+                true
+            )
+        ]
+
+        let epubChapters = chapters.enumerated().map { idx, item in
+            let xhtml = """
+            <?xml version="1.0" encoding="UTF-8"?>
+            <html xmlns="http://www.w3.org/1999/xhtml" xml:lang="en">
+            <head><title>\(item.name)</title><style>\(item.css)</style></head>
+            <body>\(item.body)</body>
+            </html>
+            """
+            return TestEPUBChapter(id: "b\(idx)", href: "b\(idx).xhtml", title: item.name, xhtml: xhtml)
+        }
+
+        let url = try TestEPUBBuilder.makeEPUB(
+            in: dir,
+            filename: "bg-images-gradients.epub",
+            title: "Background Images and Gradients",
+            chapters: epubChapters
+        )
+
+        let session = EPUBSession()
+        try session.open(url)
+        let readerView = EPUBReaderView(session: session)
+        let dark = try #require(NSAppearance(named: .darkAqua))
+        let window = hostInOffscreenWindow(readerView, appearance: dark)
+        defer { window.close() }
+
+        let inspectBgChapterJS = """
+        (() => {
+          const p = document.querySelector('p');
+          const after = document.querySelector('.after');
+          const divO = document.querySelector('.o');
+          const bodyStyle = getComputedStyle(document.body);
+          const rootStyle = getComputedStyle(document.documentElement);
+          return {
+            colorScheme: rootStyle.colorScheme,
+            rootBg: rootStyle.backgroundColor,
+            bodyBgImg: bodyStyle.backgroundImage,
+            divBgImg: divO ? getComputedStyle(divO).backgroundImage : '',
+            pColor: p ? getComputedStyle(p).color : '',
+            afterColor: after ? getComputedStyle(after).color : ''
+          };
+        })()
+        """
+
+        for (idx, item) in chapters.enumerated() {
+            if idx > 0 { session.goToChapter(idx) }
+            let deadline = ContinuousClock().now + .seconds(5)
+            while ContinuousClock().now < deadline {
+                if let h2 = try? await readerView.webView.evaluateJavaScript(
+                    "document.querySelector('h2')?.textContent || ''",
+                    in: nil,
+                    contentWorld: EPUBReaderView.hostWorld
+                ) as? String, h2 == item.name {
+                    break
+                }
+                try await Task.sleep(for: .milliseconds(25))
+            }
+            try await Task.sleep(for: .milliseconds(80))
+
+            let info = try #require(await readerView.webView.evaluateJavaScript(
+                inspectBgChapterJS,
+                in: nil,
+                contentWorld: EPUBReaderView.hostWorld
+            ) as? [String: String])
+
+            let pColor = try #require(parseRGBAComponents(info["pColor"] ?? ""))
+            if item.expectDarkText {
+                #expect(pColor.r < 80 && pColor.g < 80 && pColor.b < 80,
+                        "Expected dark readable text over light bg image/gradient in \(item.name), got \(info["pColor"] ?? "")")
+                if let afterStr = info["afterColor"], !afterStr.isEmpty {
+                    let afterColor = try #require(parseRGBAComponents(afterStr))
+                    #expect(afterColor.r < 80 && afterColor.g < 80 && afterColor.b < 80,
+                            "Expected dark readable trailing text in \(item.name), got \(afterStr)")
+                }
+            } else {
+                #expect(pColor.r > 200 && pColor.g > 200 && pColor.b > 200,
+                        "Expected author white text preserved over dark bg image in \(item.name), got \(info["pColor"] ?? "")")
+            }
+
+            if item.name == "light-image-div" {
+                #expect((info["divBgImg"] ?? "").contains("url("), "Background image on .o must stay unchanged")
+            } else if item.name == "light-gradient-body" {
+                #expect((info["bodyBgImg"] ?? "").contains("gradient"), "Gradient background must stay unchanged")
+            } else {
+                #expect((info["bodyBgImg"] ?? "").contains("url("), "Background image on body must stay unchanged")
+            }
+        }
+    }
 }

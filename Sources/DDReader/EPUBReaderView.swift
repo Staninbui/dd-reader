@@ -752,16 +752,50 @@ final class EPUBReaderView: NSView, WKNavigationDelegate {
       const store = new Map();
       const skipSubtreeTags = new Set(['SVG', 'MATH', 'SCRIPT', 'STYLE', 'HEAD', 'META', 'LINK', 'TITLE', 'NOSCRIPT']);
       const skipSelfTags = new Set(['IMG', 'VIDEO', 'CANVAS', 'PICTURE', 'AUDIO', 'OBJECT', 'EMBED', 'IFRAME']);
+      const colorCanvas = document.createElement('canvas');
+      colorCanvas.width = 1;
+      colorCanvas.height = 1;
+      const colorCtx = colorCanvas.getContext('2d', { willReadFrequently: true });
+      const colorCache = new Map();
+      const rgbaRegex = /^rgba?\\(\\s*(\\d+(?:\\.\\d+)?)\\s*,\\s*(\\d+(?:\\.\\d+)?)\\s*,\\s*(\\d+(?:\\.\\d+)?)(?:\\s*,\\s*(\\d+(?:\\.\\d+)?))?\\s*\\)$/i;
 
-      function parseRGBA(str) {
-        const m = /rgba?\\(\\s*(\\d+(?:\\.\\d+)?)\\s*,\\s*(\\d+(?:\\.\\d+)?)\\s*,\\s*(\\d+(?:\\.\\d+)?)(?:\\s*,\\s*(\\d+(?:\\.\\d+)?))?\\s*\\)/i.exec(str || '');
-        if (!m) return { r: 0, g: 0, b: 0, a: 0 };
-        return {
-          r: parseFloat(m[1]),
-          g: parseFloat(m[2]),
-          b: parseFloat(m[3]),
-          a: m[4] !== undefined ? parseFloat(m[4]) : 1
-        };
+      function looksExplicitlyZeroAlpha(str) {
+        const s = str.trim().toLowerCase();
+        if (s === 'transparent' || s === 'none') return true;
+        return /(?:,|\\/)\\s*0(?:\\.0+)?%?\\s*\\)$/.test(s);
+      }
+
+      function parseColor(str) {
+        if (!str || str === 'transparent' || str === 'rgba(0, 0, 0, 0)') {
+          return { r: 0, g: 0, b: 0, a: 0, unrecognized: false };
+        }
+        const cached = colorCache.get(str);
+        if (cached) return cached;
+        const m = rgbaRegex.exec(str);
+        if (m) {
+          const res = {
+            r: parseFloat(m[1]),
+            g: parseFloat(m[2]),
+            b: parseFloat(m[3]),
+            a: m[4] !== undefined ? parseFloat(m[4]) : 1,
+            unrecognized: false
+          };
+          colorCache.set(str, res);
+          return res;
+        }
+        let res = { r: 0, g: 0, b: 0, a: 0, unrecognized: true };
+        if (colorCtx) {
+          colorCtx.clearRect(0, 0, 1, 1);
+          colorCtx.fillStyle = 'rgba(0, 0, 0, 0)';
+          colorCtx.fillStyle = str;
+          colorCtx.fillRect(0, 0, 1, 1);
+          const px = colorCtx.getImageData(0, 0, 1, 1).data;
+          const a = px[3] / 255;
+          const unrec = (a === 0 && !looksExplicitlyZeroAlpha(str));
+          res = { r: px[0], g: px[1], b: px[2], a: a, unrecognized: unrec };
+        }
+        colorCache.set(str, res);
+        return res;
       }
 
       function composite(top, bottom) {
@@ -843,6 +877,10 @@ final class EPUBReaderView: NSView, WKNavigationDelegate {
 
       function restoreAll() {
         for (const [el, saved] of store.entries()) {
+          if (saved.colorScheme !== undefined) {
+            if (saved.colorScheme[0]) el.style.setProperty('color-scheme', saved.colorScheme[0], saved.colorScheme[1]);
+            else el.style.removeProperty('color-scheme');
+          }
           if (saved.bg !== undefined) {
             if (saved.bg[0]) el.style.setProperty('background-color', saved.bg[0], saved.bg[1]);
             else el.style.removeProperty('background-color');
@@ -870,20 +908,6 @@ final class EPUBReaderView: NSView, WKNavigationDelegate {
         if (document.documentElement) list.push(document.documentElement);
         if (document.body) walk(document.body);
         return list;
-      }
-
-      function effectiveBackground(el, fallback) {
-        const chain = [];
-        let cur = el;
-        while (cur && cur.nodeType === 1) {
-          chain.push(parseRGBA(getComputedStyle(cur).backgroundColor));
-          cur = cur.parentElement;
-        }
-        let bg = fallback;
-        for (let i = chain.length - 1; i >= 0; i--) {
-          if (chain[i].a > 0) bg = composite(chain[i], bg);
-        }
-        return bg;
       }
 
       function adaptForegroundForDark(fg, bg, isLink) {
@@ -928,36 +952,73 @@ final class EPUBReaderView: NSView, WKNavigationDelegate {
         return { r: 29, g: 29, b: 31, a: 1 };
       }
 
+      function renderChapterAsLight() {
+        const root = document.documentElement;
+        if (!root) return;
+        saveAndSet(root, 'color-scheme', 'colorScheme', 'light');
+        saveAndSet(root, 'background-color', 'bg', 'rgb(255, 255, 255)');
+        saveAndSet(root, 'color', 'color', 'rgb(0, 0, 0)');
+      }
+
       globalThis.__ddAdaptAppearance = function(isDark) {
         restoreAll();
         if (!isDark) return;
         const darkCanvas = { r: 30, g: 30, b: 30, a: 1 };
         const elements = collectEligibleElements();
 
-        // Pass 1: remap glaring light backgrounds (white/sepia/light-gray pages and callout boxes) to dark surfaces.
-        for (const el of elements) {
-          const bg = parseRGBA(getComputedStyle(el).backgroundColor);
-          if (bg.a <= 0.1) continue;
-          const painted = bg.a >= 0.99 ? bg : composite(bg, darkCanvas);
-          if (luminance(painted) <= 0.18) continue;
-          if (el === document.documentElement || el === document.body) {
-            saveAndSet(el, 'background-color', 'bg', 'rgb(30, 30, 30)');
-          } else {
-            const hsl = rgbToHsl(painted.r, painted.g, painted.b);
-            if (hsl.chroma < 0.18) {
-              saveAndSet(el, 'background-color', 'bg', 'rgb(44, 44, 46)');
-            } else {
-              const darkAccent = hslToRgb(hsl.h, Math.min(hsl.s, 0.45), 0.17);
-              saveAndSet(el, 'background-color', 'bg', rgbCSS(darkAccent));
+        // Pre-scan: if any element uses a CSS background-image/gradient or an unrecognized color,
+        // display the whole chapter in light mode so images/gradients stay intact and text stays readable.
+        const initialBgs = new Array(elements.length);
+        for (let i = 0; i < elements.length; i++) {
+          const cs = getComputedStyle(elements[i]);
+          if (cs.backgroundImage && cs.backgroundImage !== 'none') {
+            renderChapterAsLight();
+            return;
+          }
+          const bg = parseColor(cs.backgroundColor);
+          const fg = parseColor(cs.color);
+          if (bg.unrecognized || fg.unrecognized) {
+            renderChapterAsLight();
+            return;
+          }
+          initialBgs[i] = bg;
+        }
+
+        // Pass 1: remap glaring light backgrounds (including oklch/lab/color()) to dark surfaces
+        // and cache each element's finalized effective background top-down in O(N).
+        const effBgMap = new Map();
+        for (let i = 0; i < elements.length; i++) {
+          const el = elements[i];
+          const parentBg = (el.parentElement && effBgMap.get(el.parentElement)) || darkCanvas;
+          let bg = initialBgs[i];
+          if (bg.a > 0.1) {
+            const painted = bg.a >= 0.99 ? bg : composite(bg, parentBg);
+            if (luminance(painted) > 0.18) {
+              if (el === document.documentElement || el === document.body) {
+                saveAndSet(el, 'background-color', 'bg', 'rgb(30, 30, 30)');
+                bg = darkCanvas;
+              } else {
+                const hsl = rgbToHsl(painted.r, painted.g, painted.b);
+                if (hsl.chroma < 0.18) {
+                  saveAndSet(el, 'background-color', 'bg', 'rgb(44, 44, 46)');
+                  bg = { r: 44, g: 44, b: 46, a: 1 };
+                } else {
+                  const darkAccent = hslToRgb(hsl.h, Math.min(hsl.s, 0.45), 0.17);
+                  saveAndSet(el, 'background-color', 'bg', rgbCSS(darkAccent));
+                  bg = darkAccent;
+                }
+              }
             }
           }
+          effBgMap.set(el, bg.a > 0 ? composite(bg, parentBg) : parentBg);
         }
 
         // Pass 2: guarantee readable WCAG contrast for every text and link element in top-down DOM order.
-        for (const el of elements) {
-          const fg = parseRGBA(getComputedStyle(el).color);
+        for (let i = 0; i < elements.length; i++) {
+          const el = elements[i];
+          const fg = parseColor(getComputedStyle(el).color);
           if (fg.a < 0.05) continue;
-          const bg = effectiveBackground(el, darkCanvas);
+          const bg = effBgMap.get(el) || darkCanvas;
           if (contrast(fg, bg) >= 5.5) continue;
           const isLink = el.tagName && el.tagName.toUpperCase() === 'A';
           const adapted = luminance(bg) < 0.25
