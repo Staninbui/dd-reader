@@ -610,10 +610,10 @@ struct ReferenceIndex: Sendable {
     )
 
     // kept: begin
-    /// CJK prose continuations after a line-leading `图 N` / `表 N` without delimiter (no trailing space required
-    /// because Chinese/Japanese prose does not separate words with spaces, e.g. "图 2 和表 3 给出...").
+    /// Rejects unambiguous CJK compound-reference prose at line start (e.g. "图 2 和表 3 给出..."),
+    /// without blocking punctuationless CJK captions whose titles begin with common words.
     private static let cjkProseFollowRegex = try! NSRegularExpression(
-        pattern: #"^\s*(?:和|与|與|及|或|以及|并|並|均|都|也|还|還|则|則|分别|分別|共同|表明|显示|顯示|展示|列出|总结|總結|比较|比較|给出|給出|说明|說明|可见|可見|反映|描述|揭示|验证|驗證|是|为|為|中|的|里|裡|内|內|可|能|会|會|已|と|は|が|を|に|で)"#
+        pattern: #"^\s*(?:和|与|與|及|、)\s*(?:图|圖|図|表|公式|式)\s*(?:[(（]\s*)?(?:(?:[A-Z]{1,2}\.?)?\d+|[IVXL]+)"#
     )
     // kept: end
 

@@ -1130,6 +1130,129 @@ struct LinklessReferenceTests {
         #expect(parsed.filter { $0.kind == .figure && $0.numbers == ["2"] }.count == 6)
     }
 
+    @Test func punctuationlessChineseCaptionsWithCommonLeadingWordsAllResolve() async throws {
+        let requiredFigureCaptions: [(number: String, caption: String)] = [
+            ("1", "图 1 会议流程"),
+            ("2", "图 2 可视化结果"),
+            ("3", "图 3 中国人口分布"),
+            ("4", "图 4 能量变化"),
+            ("6", "图 6 内部结构"),
+            ("7", "图 7 中文分词流程"),
+            ("8", "图 8 共同作者网络"),
+        ]
+        let requiredTableCaptions: [(number: String, caption: String)] = [
+            ("1", "表 1 描述统计"),
+            ("2", "表 2 比较实验"),
+            ("3", "表 3 验证集准确率"),
+            ("5", "表 5 总结与对比"),
+            ("6", "表 6 分别在两个数据集上的结果"),
+            ("7", "表 7 可训练参数量"),
+        ]
+
+        let pdf = LinklessPDFBuilder.build(pages: [
+            // Page 0: body prose citing all 13 captions + line-leading prose + natural connectors + compound traps
+            .init { ctx, _, _, _ in
+                let font = NSFont(name: "HiraginoSans-W3", size: 10.5) ?? .systemFont(ofSize: 10.5)
+                func drawCJK(_ text: String, x: CGFloat, y: CGFloat) {
+                    let attr = NSAttributedString(string: text, attributes: [.font: font])
+                    ctx.textPosition = CGPoint(x: x, y: y)
+                    CTLineDraw(CTLineCreateWithAttributedString(attr), ctx)
+                }
+                drawCJK("参见图 1、图 2、图 3、图 4、图 6、图 7、图 8 的分析。", x: 54, y: 740)
+                drawCJK("结果列于表 1、表 2、表 3、表 5、表 6、表 7。", x: 54, y: 712)
+                drawCJK("图 2 和表 3 给出核心结论。", x: 54, y: 684)
+                drawCJK("由式 (2) 和式 (3) 可知，将式 (2) 代入并把表 1 作为基线。", x: 54, y: 656)
+                drawCJK("方式 2、方式(2)、代表 2 个样本、模式 1、形式(1)、发表 3 篇、地图 2、试图 3 次。", x: 54, y: 628)
+            },
+            // Page 1: all 7 punctuationless Chinese figure captions
+            .init { ctx, _, _, _ in
+                let font = NSFont(name: "HiraginoSans-W3", size: 10.5) ?? .systemFont(ofSize: 10.5)
+                func drawCJK(_ text: String, x: CGFloat, y: CGFloat) {
+                    let attr = NSAttributedString(string: text, attributes: [.font: font])
+                    ctx.textPosition = CGPoint(x: x, y: y)
+                    CTLineDraw(CTLineCreateWithAttributedString(attr), ctx)
+                }
+                for (i, item) in requiredFigureCaptions.enumerated() {
+                    let y = CGFloat(740 - i * 95)
+                    ctx.setFillColor(red: 0.25, green: 0.45, blue: 0.8, alpha: 1)
+                    ctx.fill(CGRect(x: 160, y: y + 18, width: 160, height: 34))
+                    ctx.setFillColor(gray: 0, alpha: 1)
+                    drawCJK(item.caption, x: 160, y: y)
+                }
+            },
+            // Page 2: all 6 punctuationless Chinese table captions + equations (2), (3)
+            .init { ctx, _, _, _ in
+                let font = NSFont(name: "HiraginoSans-W3", size: 10.5) ?? .systemFont(ofSize: 10.5)
+                func drawCJK(_ text: String, x: CGFloat, y: CGFloat) {
+                    let attr = NSAttributedString(string: text, attributes: [.font: font])
+                    ctx.textPosition = CGPoint(x: x, y: y)
+                    CTLineDraw(CTLineCreateWithAttributedString(attr), ctx)
+                }
+                for (i, item) in requiredTableCaptions.enumerated() {
+                    let y = CGFloat(740 - i * 85)
+                    drawCJK(item.caption, x: 150, y: y)
+                    ctx.fill(CGRect(x: 150, y: y - 10, width: 220, height: 1))
+                    drawCJK("指标 A  92.1   指标 B  95.3", x: 150, y: y - 26)
+                }
+                LinklessPDFBuilder.drawEquation("y = ax + b", tag: "(2)", y: 170, in: ctx)
+                LinklessPDFBuilder.drawEquation("z = cy + d", tag: "(3)", y: 120, in: ctx)
+            }
+        ])
+
+        let stage = try await LinklessStage.open(pdfData: pdf)
+        defer { stage.cleanup() }
+
+        // All 7 figure captions MUST resolve cleanly to page 1.
+        for item in requiredFigureCaptions {
+            stage.clearHover()
+            let card = try #require(
+                try await stage.hover("图 \(item.number)", onPage: 0, occurrence: 0),
+                "Missing figure caption preview for '\(item.caption)'"
+            )
+            #expect(card.reading.target.kind == .figure)
+            #expect(card.reading.target.number == item.number)
+            #expect(card.reading.pageIndex == 1)
+        }
+
+        // All 6 table captions MUST resolve cleanly to page 2.
+        for item in requiredTableCaptions {
+            stage.clearHover()
+            let card = try #require(
+                try await stage.hover("表 \(item.number)", onPage: 0, occurrence: 0),
+                "Missing table caption preview for '\(item.caption)'"
+            )
+            #expect(card.reading.target.kind == .table)
+            #expect(card.reading.target.number == item.number)
+            #expect(card.reading.pageIndex == 2)
+        }
+
+        // 1. Line-leading "图 2 和表 3 给出" must NOT become a caption; hovering its mentions still jumps to pages 1 & 2.
+        stage.clearHover()
+        let leadingFig2 = try #require(try await stage.hover("图 2", onPage: 0, occurrence: 1))
+        #expect(leadingFig2.reading.target.kind == .figure && leadingFig2.reading.pageIndex == 1)
+        stage.clearHover()
+        let leadingTab3 = try #require(try await stage.hover("表 3", onPage: 0, occurrence: 1))
+        #expect(leadingTab3.reading.target.kind == .table && leadingTab3.reading.pageIndex == 2)
+
+        // 2. "和式 (3)", "将式 (2) 代入", "把表 1" MUST still resolve.
+        stage.clearHover()
+        let eq3 = try #require(try await stage.hover("式 (3)", onPage: 0, occurrence: 0))
+        #expect(eq3.reading.target.kind == .equation && eq3.reading.pageIndex == 2)
+        stage.clearHover()
+        let eq2 = try #require(try await stage.hover("式 (2)", onPage: 0, occurrence: 1))
+        #expect(eq2.reading.target.kind == .equation && eq2.reading.pageIndex == 2)
+        stage.clearHover()
+        let baTab1 = try #require(try await stage.hover("表 1", onPage: 0, occurrence: 1))
+        #expect(baTab1.reading.target.kind == .table && baTab1.reading.pageIndex == 2)
+
+        // 3. Compound traps MUST still stay silent.
+        for trap in ["方式 2", "方式(2)", "代表 2", "模式 1", "形式(1)", "发表 3", "地图 2", "试图 3"] {
+            stage.clearHover()
+            let card = try await stage.hover(trap, onPage: 0)
+            #expect(card == nil, "False positive triggered for '\(trap)'")
+        }
+    }
+
     @Test func wrappedProseLinesDoNotMakeRealFigureOrTableCaptionsAmbiguous() async throws {
         let pdf = LinklessPDFBuilder.build(pages: [
             .init { ctx, _, _, _ in
