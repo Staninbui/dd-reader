@@ -430,4 +430,348 @@ struct EPUBChallengeRegressionTests {
         #expect(hit.sentence == "親譲りの無鉄砲で小供の時から損ばかりしている。",
                 "Heading text leaked into bottom bar sentence: \(hit.sentence)")
     }
+
+    // MARK: - P10 Round-2 Acceptance Fixes (Failing-First Reproductions)
+
+    private func wcagContrastRatio(
+        fg: (r: Int, g: Int, b: Int),
+        bg: (r: Int, g: Int, b: Int)
+    ) -> Double {
+        func linearize(_ channel: Int) -> Double {
+            let s = Double(channel) / 255.0
+            return s <= 0.03928 ? (s / 12.92) : pow((s + 0.055) / 1.055, 2.4)
+        }
+        func luminance(_ c: (r: Int, g: Int, b: Int)) -> Double {
+            0.2126 * linearize(c.r) + 0.7152 * linearize(c.g) + 0.0722 * linearize(c.b)
+        }
+        let l1 = luminance(fg)
+        let l2 = luminance(bg)
+        return (max(l1, l2) + 0.05) / (min(l1, l2) + 0.05)
+    }
+
+    @Test func switchingPDFToEPUBAndBackToPDFWithAssistantOpenDoesNotConflict() throws {
+        _ = NSApplication.shared
+
+        @MainActor
+        final class StateHost {
+            var documentState = ReaderDocumentState()
+        }
+
+        let host = StateHost()
+        let window = ReadingWindow(
+            contentRect: NSRect(x: 0, y: 0, width: 940, height: 700),
+            styleMask: [.titled, .closable, .resizable],
+            backing: .buffered,
+            defer: false
+        )
+        window.isReleasedWhenClosed = false
+        defer { window.close() }
+
+        let dir = try TestEPUBBuilder.makeTempDir(prefix: "DD-Reg-PDFEPUBCrash")
+        defer { try? FileManager.default.removeItem(at: dir) }
+
+        let history = ReadingHistory(storageURL: dir.appendingPathComponent("history.json"))
+        let notes = NoteStore(storageURL: dir.appendingPathComponent("notes.json"))
+        let reader = Reader(history: history, notes: notes)
+        let workspace = ReadingWorkspace(reader: reader)
+        let assistantSession = AssistantSession()
+        let assistantPanel = AssistantPanel(session: assistantSession)
+
+        var observedOnWaiting: [ActiveDocumentKind] = []
+        assistantPanel.onWaiting = { _ in
+            // Mirrors Application.updateNotesButton() reading `activeDocument` synchronously during viewDidUnhide -> render().
+            observedOnWaiting.append(host.documentState.activeDocument)
+        }
+        workspace.installAssistant(assistantPanel)
+        workspace.showAssistant()
+
+        let epubSession = EPUBSession()
+        let epubView = EPUBReaderView(session: epubSession)
+        let libraryView = NSView(frame: NSRect(x: 0, y: 0, width: 940, height: 700))
+
+        let container = NSView(frame: NSRect(x: 0, y: 0, width: 940, height: 700))
+        workspace.frame = container.bounds
+        epubView.frame = container.bounds
+        libraryView.frame = container.bounds
+        container.addSubview(workspace)
+        container.addSubview(epubView)
+        container.addSubview(libraryView)
+        window.contentView = container
+
+        // 1. PDF open with DD助手 visible
+        host.documentState.activatePDF(window: window, workspace: workspace, epubReaderView: epubView, libraryView: libraryView)
+        #expect(host.documentState.activeDocument == .pdf)
+        #expect(!workspace.isHidden)
+        #expect(workspace.assistantOpen)
+
+        // 2. Switch to EPUB (hides workspace + assistantPanel)
+        host.documentState.activateEPUB(window: window, workspace: workspace, epubReaderView: epubView, libraryView: libraryView)
+        #expect(host.documentState.activeDocument == .epub)
+        #expect(workspace.isHidden)
+        #expect(!epubView.isHidden)
+
+        // 3. Switch back to PDF (unhides workspace -> AssistantPanel.viewDidUnhide -> render -> onWaiting reads activeDocument)
+        observedOnWaiting.removeAll()
+        host.documentState.activatePDF(window: window, workspace: workspace, epubReaderView: epubView, libraryView: libraryView)
+        #expect(host.documentState.activeDocument == .pdf)
+        #expect(!workspace.isHidden)
+        #expect(epubView.isHidden)
+        #expect(observedOnWaiting.contains(.pdf))
+
+        // 4. EPUB -> Library -> EPUB -> PDF round trip also stays safe
+        host.documentState.activateEPUB(window: window, workspace: workspace, epubReaderView: epubView, libraryView: libraryView)
+        host.documentState.showLibrary(window: window, workspace: workspace, epubReaderView: epubView, libraryView: libraryView)
+        host.documentState.hideLibrary(window: window, workspace: workspace, epubReaderView: epubView, libraryView: libraryView)
+        host.documentState.activatePDF(window: window, workspace: workspace, epubReaderView: epubView, libraryView: libraryView)
+        #expect(host.documentState.activeDocument == .pdf)
+        #expect(!workspace.isHidden)
+    }
+
+    @Test func hoverAndLookupAgreeAcrossNestedWrappersAndSublistItems() async throws {
+        let dir = try TestEPUBBuilder.makeTempDir(prefix: "DD-Reg-NestedHover")
+        defer { try? FileManager.default.removeItem(at: dir) }
+
+        let xhtml = """
+        <?xml version="1.0" encoding="UTF-8"?>
+        <html xmlns="http://www.w3.org/1999/xhtml" xml:lang="en">
+        <head><title>Nested</title><style>body{font-size:20px}</style></head>
+        <body>
+          <ul><li><p>Alpha the quick fox jumps.</p></li><li>Bravo a lazy dog sleeps.</li></ul>
+          <blockquote><p>Charlie quoted words appear.</p></blockquote>
+          <blockquote><div>Delta boxed quote speaks.</div></blockquote>
+          <ul><li><div>Echo wrapped item works.</div></li></ul>
+          <table><tr><td><div>Foxtrot cell content here.</div></td></tr></table>
+          <dl><dt>Golf term</dt><dd><div>Hotel definition body text.</div></dd></dl>
+          <ul><li><section><span>India section item text.</span></section></li></ul>
+          <blockquote><header>Juliett quote header line.</header></blockquote>
+          <ul><li>Kilo outer item<ul><li>Lima inner item.</li></ul>Mike trailing words.</li></ul>
+          <div><h3>November heading</h3>Oscar loose text after heading.<p>Papa paragraph follows.</p></div>
+          <figure><figcaption><div>Sierra caption text.</div></figcaption></figure>
+          <blockquote>Uniform direct quote.<p>Victor nested paragraph.</p></blockquote>
+          <p>Whiskey has <span>a nested <em>inline</em></span> part.</p>
+        </body>
+        </html>
+        """
+
+        let url = try TestEPUBBuilder.makeEPUB(
+            in: dir,
+            filename: "nested-hover.epub",
+            title: "Nested Structures",
+            chapters: [TestEPUBChapter(id: "c0", href: "c0.xhtml", title: "Chapter 1", xhtml: xhtml)]
+        )
+
+        let session = EPUBSession()
+        try session.open(url)
+        let readerView = EPUBReaderView(session: session)
+        let window = hostInOffscreenWindow(readerView, size: CGSize(width: 900, height: 1100))
+        defer { window.close() }
+
+        try await waitForLoadedText(in: readerView)
+
+        let cases: [(word: String, sentence: String)] = [
+            ("boxed", "Delta boxed quote speaks."),
+            ("wrapped", "Echo wrapped item works."),
+            ("cell", "Foxtrot cell content here."),
+            ("definition", "Hotel definition body text."),
+            ("section", "India section item text."),
+            ("header", "Juliett quote header line."),
+            ("caption", "Sierra caption text."),
+            ("outer", "Kilo outer item"),
+            ("inner", "Lima inner item."),
+            ("trailing", "Mike trailing words."),
+            ("loose", "Oscar loose text after heading."),
+            ("direct", "Uniform direct quote."),
+            ("nested", "Victor nested paragraph."),
+            ("inline", "Whiskey has a nested inline part.")
+        ]
+
+        for entry in cases {
+            let point = try #require(
+                await readerView.pointInView(forFirstOccurrenceOf: entry.word),
+                "Could not locate '\(entry.word)'"
+            )
+            let hoverHit = try #require(
+                await readerView.inspectWordAndSentence(at: point),
+                "Hover returned nil for '\(entry.word)'"
+            )
+            #expect(hoverHit.word == entry.word, "Hover word mismatch for '\(entry.word)': got '\(hoverHit.word)'")
+            #expect(hoverHit.sentence == entry.sentence,
+                    "Hover sentence mismatch for '\(entry.word)': got '\(hoverHit.sentence)' expected '\(entry.sentence)'")
+
+            let lookupTarget = try #require(
+                await readerView.inspectLookupTarget(at: point, isHover: false),
+                "Lookup returned nil for '\(entry.word)'"
+            )
+            #expect(lookupTarget.text == entry.word)
+            #expect(lookupTarget.sentence == entry.sentence,
+                    "Lookup sentence mismatch for '\(entry.word)': got '\(lookupTarget.sentence ?? "<nil>")' expected '\(entry.sentence)'")
+        }
+    }
+
+    @Test func darkAppearanceMaintainsReadableContrastForPartialAuthorColors() async throws {
+        let dir = try TestEPUBBuilder.makeTempDir(prefix: "DD-Reg-DarkColors")
+        defer { try? FileManager.default.removeItem(at: dir) }
+
+        let styles: [(name: String, css: String)] = [
+            ("none", ""),
+            ("bodyblack", "body{color:#000}"),
+            ("p222", "p{color:#222}"),
+            ("bgwhite", "body{background:#fff}"),
+            ("bgsepia", "body{background-color:#f4ecd8}"),
+            ("htmlwhite", "html{background-color:#ffffff}"),
+            ("linkblue", "a{color:#0000ee}"),
+            ("divbg", "div{background:#eee}"),
+            ("gutenberg", "body{margin:5%} h1,h2{text-align:center;color:#000000}")
+        ]
+
+        let chapters: [TestEPUBChapter] = styles.enumerated().map { idx, item in
+            let xhtml = """
+            <?xml version="1.0" encoding="UTF-8"?>
+            <html xmlns="http://www.w3.org/1999/xhtml" xml:lang="en">
+            <head><title>\(item.name)</title><style>\(item.css)</style></head>
+            <body>
+              <h2>\(item.name)</h2>
+              <p>Plain paragraph text should be readable.</p>
+              <p><a href="#a">A link to read</a></p>
+              <div><blockquote>Quoted line here.</blockquote></div>
+              <svg width="20" height="20" viewBox="0 0 20 20"><rect id="svg-rect" width="20" height="20" fill="#ffffff"/></svg>
+            </body>
+            </html>
+            """
+            return TestEPUBChapter(id: "c\(idx)", href: "c\(idx).xhtml", title: item.name, xhtml: xhtml)
+        }
+
+        let url = try TestEPUBBuilder.makeEPUB(
+            in: dir,
+            filename: "colors-contrast.epub",
+            title: "Colors Contrast",
+            chapters: chapters
+        )
+
+        let session = EPUBSession()
+        try session.open(url)
+        let readerView = EPUBReaderView(session: session)
+        let dark = try #require(NSAppearance(named: .darkAqua))
+        let window = hostInOffscreenWindow(readerView, appearance: dark)
+        defer { window.close() }
+
+        let inspectContrastJS = """
+        (() => {
+          function parseRGBA(str) {
+            const m = /rgba?\\(\\s*(\\d+(?:\\.\\d+)?)\\s*,\\s*(\\d+(?:\\.\\d+)?)\\s*,\\s*(\\d+(?:\\.\\d+)?)(?:\\s*,\\s*(\\d+(?:\\.\\d+)?))?\\s*\\)/i.exec(str || '');
+            if (!m) return { r: 0, g: 0, b: 0, a: 0 };
+            return { r: parseFloat(m[1]), g: parseFloat(m[2]), b: parseFloat(m[3]), a: m[4] !== undefined ? parseFloat(m[4]) : 1 };
+          }
+          function composite(top, bottom) {
+            const a = top.a + bottom.a * (1 - top.a);
+            if (a <= 0) return { r: 0, g: 0, b: 0, a: 0 };
+            return {
+              r: Math.round((top.r * top.a + bottom.r * bottom.a * (1 - top.a)) / a),
+              g: Math.round((top.g * top.a + bottom.g * bottom.a * (1 - top.a)) / a),
+              b: Math.round((top.b * top.a + bottom.b * bottom.a * (1 - top.a)) / a),
+              a: a
+            };
+          }
+          function effectiveBg(el, canvasFallback) {
+            const chain = [];
+            let cur = el;
+            while (cur && cur.nodeType === 1) {
+              chain.push(parseRGBA(getComputedStyle(cur).backgroundColor));
+              cur = cur.parentElement;
+            }
+            let bg = canvasFallback;
+            for (let i = chain.length - 1; i >= 0; i--) {
+              if (chain[i].a > 0) bg = composite(chain[i], bg);
+            }
+            return bg;
+          }
+          const isDark = window.matchMedia('(prefers-color-scheme: dark)').matches;
+          const fallback = isDark ? { r: 30, g: 30, b: 30, a: 1 } : { r: 255, g: 255, b: 255, a: 1 };
+          const result = {};
+          for (const sel of ['h2', 'p', 'a', 'blockquote']) {
+            const el = document.querySelector(sel);
+            if (!el) continue;
+            const fg = parseRGBA(getComputedStyle(el).color);
+            const bg = effectiveBg(el, fallback);
+            result[sel] = {
+              fg: `rgb(${Math.round(fg.r)}, ${Math.round(fg.g)}, ${Math.round(fg.b)})`,
+              bg: `rgb(${Math.round(bg.r)}, ${Math.round(bg.g)}, ${Math.round(bg.b)})`
+            };
+          }
+          const rect = document.getElementById('svg-rect');
+          result.svgFill = rect ? getComputedStyle(rect).fill : '';
+          return result;
+        })()
+        """
+
+        for (idx, item) in styles.enumerated() {
+            if idx > 0 {
+                session.goToChapter(idx)
+            }
+            let clock = ContinuousClock()
+            let deadline = clock.now + .seconds(5)
+            while clock.now < deadline {
+                if let h2 = try? await readerView.webView.evaluateJavaScript(
+                    "document.querySelector('h2')?.textContent || ''",
+                    in: nil,
+                    contentWorld: EPUBReaderView.hostWorld
+                ) as? String, h2 == item.name {
+                    break
+                }
+                try await Task.sleep(for: .milliseconds(25))
+            }
+            try await Task.sleep(for: .milliseconds(80))
+
+            let stylesMap = try #require(
+                await readerView.webView.evaluateJavaScript(
+                    inspectContrastJS,
+                    in: nil,
+                    contentWorld: EPUBReaderView.hostWorld
+                ) as? [String: Any]
+            )
+            for tag in ["h2", "p", "a", "blockquote"] {
+                let pair = try #require(stylesMap[tag] as? [String: String], "Missing \(tag) in \(item.name)")
+                let fg = try #require(parseRGBAComponents(pair["fg"] ?? ""))
+                let bg = try #require(parseRGBAComponents(pair["bg"] ?? ""))
+                let ratio = wcagContrastRatio(fg: (fg.r, fg.g, fg.b), bg: (bg.r, bg.g, bg.b))
+                #expect(
+                    ratio >= 4.5,
+                    "Dark mode contrast too low for \(item.name) <\(tag)>: fg=\(pair["fg"] ?? "") on bg=\(pair["bg"] ?? "") (ratio=\(String(format: "%.2f", ratio)))"
+                )
+            }
+            let svgFill = (stylesMap["svgFill"] as? String) ?? ""
+            #expect(svgFill.contains("255"), "SVG rect fill should remain untouched in \(item.name), got '\(svgFill)'")
+        }
+
+        // Switch dynamically to Light appearance on bgsepia (c4) and confirm author sepia bg + readable dark text restore
+        session.goToChapter(4)
+        let deadline = ContinuousClock().now + .seconds(5)
+        while ContinuousClock().now < deadline {
+            if let h2 = try? await readerView.webView.evaluateJavaScript(
+                "document.querySelector('h2')?.textContent || ''",
+                in: nil,
+                contentWorld: EPUBReaderView.hostWorld
+            ) as? String, h2 == "bgsepia" {
+                break
+            }
+            try await Task.sleep(for: .milliseconds(25))
+        }
+        window.appearance = NSAppearance(named: .aqua)
+        window.displayIfNeeded()
+        try await Task.sleep(for: .milliseconds(150))
+
+        let lightMap = try #require(
+            await readerView.webView.evaluateJavaScript(
+                inspectContrastJS,
+                in: nil,
+                contentWorld: EPUBReaderView.hostWorld
+            ) as? [String: Any]
+        )
+        let lightP = try #require(lightMap["p"] as? [String: String])
+        let lightFg = try #require(parseRGBAComponents(lightP["fg"] ?? ""))
+        let lightBg = try #require(parseRGBAComponents(lightP["bg"] ?? ""))
+        #expect(lightBg.r == 244 && lightBg.g == 236 && lightBg.b == 216,
+                "Expected author sepia bg restored in Light mode, got \(lightP["bg"] ?? "")")
+        #expect(wcagContrastRatio(fg: (lightFg.r, lightFg.g, lightFg.b), bg: (lightBg.r, lightBg.g, lightBg.b)) >= 4.5)
+    }
 }

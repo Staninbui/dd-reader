@@ -818,7 +818,7 @@ struct EPUBLookupTests {
         container.addSubview(libraryView)
         window.contentView = container
 
-        var state = ReaderDocumentState()
+        let state = ReaderDocumentState()
         state.activateEPUB(window: window, workspace: workspace, epubReaderView: epubView, libraryView: libraryView)
 
         func makeItem(_ selector: Selector) -> NSMenuItem {

@@ -507,7 +507,7 @@ struct EPUBTests {
         let queryMenuItem = NSMenuItem(title: "Query", action: #selector(ReadingWindow.querySelection), keyEquivalent: "d")
         queryMenuItem.target = window
 
-        var state = ReaderDocumentState()
+        let state = ReaderDocumentState()
         #expect(state.activeDocument == .none)
         #expect(!state.isViewingEPUB)
         #expect(!state.canReturnFromLibrary)

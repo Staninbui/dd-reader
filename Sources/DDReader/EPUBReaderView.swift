@@ -236,6 +236,12 @@ final class EPUBReaderView: NSView, WKNavigationDelegate {
         config.websiteDataStore = .nonPersistent()
         config.defaultWebpagePreferences.allowsContentJavaScript = false
         config.setURLSchemeHandler(schemeHandler, forURLScheme: EPUBSchemeHandler.scheme)
+        config.userContentController.addUserScript(WKUserScript(
+            source: Self.darkModeAdapterScriptSource,
+            injectionTime: .atDocumentEnd,
+            forMainFrameOnly: true,
+            in: Self.hostWorld
+        ))
 
         let wv = EPUBWebView(frame: .zero, configuration: config)
         self.webView = wv
@@ -702,13 +708,272 @@ final class EPUBReaderView: NSView, WKNavigationDelegate {
         decisionHandler(.cancel)
     }
 
+    override func viewDidChangeEffectiveAppearance() {
+        super.viewDidChangeEffectiveAppearance()
+        applyAppearanceAdaptation()
+    }
+
+    override func viewDidMoveToWindow() {
+        super.viewDidMoveToWindow()
+        if window != nil {
+            applyAppearanceAdaptation()
+        }
+    }
+
     func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
         applyFontSize()
+        applyAppearanceAdaptation()
         if let fragment = session.pendingFragment {
             scrollToFragment(fragment)
             session.clearPendingFragment()
         }
     }
+
+    private var isDarkEffectiveAppearance: Bool {
+        effectiveAppearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
+    }
+
+    private func applyAppearanceAdaptation() {
+        let isDark = isDarkEffectiveAppearance
+        Task { [weak self] in
+            guard let self else { return }
+            _ = try? await self.webView.callAsyncJavaScript(
+                "if (typeof globalThis.__ddAdaptAppearance === 'function') { globalThis.__ddAdaptAppearance(isDark); }",
+                arguments: ["isDark": isDark],
+                in: nil,
+                contentWorld: Self.hostWorld
+            )
+        }
+    }
+
+    private static let darkModeAdapterScriptSource = """
+    (() => {
+      if (typeof globalThis.__ddAdaptAppearance === 'function') return;
+      const store = new Map();
+      const skipSubtreeTags = new Set(['SVG', 'MATH', 'SCRIPT', 'STYLE', 'HEAD', 'META', 'LINK', 'TITLE', 'NOSCRIPT']);
+      const skipSelfTags = new Set(['IMG', 'VIDEO', 'CANVAS', 'PICTURE', 'AUDIO', 'OBJECT', 'EMBED', 'IFRAME']);
+
+      function parseRGBA(str) {
+        const m = /rgba?\\(\\s*(\\d+(?:\\.\\d+)?)\\s*,\\s*(\\d+(?:\\.\\d+)?)\\s*,\\s*(\\d+(?:\\.\\d+)?)(?:\\s*,\\s*(\\d+(?:\\.\\d+)?))?\\s*\\)/i.exec(str || '');
+        if (!m) return { r: 0, g: 0, b: 0, a: 0 };
+        return {
+          r: parseFloat(m[1]),
+          g: parseFloat(m[2]),
+          b: parseFloat(m[3]),
+          a: m[4] !== undefined ? parseFloat(m[4]) : 1
+        };
+      }
+
+      function composite(top, bottom) {
+        const a = top.a + bottom.a * (1 - top.a);
+        if (a <= 0) return { r: 0, g: 0, b: 0, a: 0 };
+        return {
+          r: (top.r * top.a + bottom.r * bottom.a * (1 - top.a)) / a,
+          g: (top.g * top.a + bottom.g * bottom.a * (1 - top.a)) / a,
+          b: (top.b * top.a + bottom.b * bottom.a * (1 - top.a)) / a,
+          a: a
+        };
+      }
+
+      function lin(c) {
+        const s = c / 255;
+        return s <= 0.03928 ? s / 12.92 : Math.pow((s + 0.055) / 1.055, 2.4);
+      }
+
+      function luminance(c) {
+        return 0.2126 * lin(c.r) + 0.7152 * lin(c.g) + 0.0722 * lin(c.b);
+      }
+
+      function contrast(c1, c2) {
+        const l1 = luminance(c1);
+        const l2 = luminance(c2);
+        return (Math.max(l1, l2) + 0.05) / (Math.min(l1, l2) + 0.05);
+      }
+
+      function rgbToHsl(r, g, b) {
+        const rn = r / 255, gn = g / 255, bn = b / 255;
+        const max = Math.max(rn, gn, bn), min = Math.min(rn, gn, bn);
+        const d = max - min;
+        let h = 0, s = 0;
+        const l = (max + min) / 2;
+        if (d > 0) {
+          s = l > 0.5 ? d / (2 - max - min) : d / (max + min);
+          if (max === rn) h = ((gn - bn) / d + (gn < bn ? 6 : 0)) / 6;
+          else if (max === gn) h = ((bn - rn) / d + 2) / 6;
+          else h = ((rn - gn) / d + 4) / 6;
+        }
+        return { h, s, l, chroma: d };
+      }
+
+      function hslToRgb(h, s, l) {
+        if (s === 0) {
+          const v = Math.round(l * 255);
+          return { r: v, g: v, b: v, a: 1 };
+        }
+        const q = l < 0.5 ? l * (1 + s) : l + s - l * s;
+        const p = 2 * l - q;
+        function hue2rgb(t) {
+          if (t < 0) t += 1;
+          if (t > 1) t -= 1;
+          if (t < 1 / 6) return p + (q - p) * 6 * t;
+          if (t < 1 / 2) return q;
+          if (t < 2 / 3) return p + (q - p) * (2 / 3 - t) * 6;
+          return p;
+        }
+        return {
+          r: Math.round(hue2rgb(h + 1 / 3) * 255),
+          g: Math.round(hue2rgb(h) * 255),
+          b: Math.round(hue2rgb(h - 1 / 3) * 255),
+          a: 1
+        };
+      }
+
+      function rgbCSS(c) {
+        return `rgb(${Math.round(c.r)}, ${Math.round(c.g)}, ${Math.round(c.b)})`;
+      }
+
+      function saveAndSet(el, prop, key, value) {
+        let rec = store.get(el);
+        if (!rec) { rec = {}; store.set(el, rec); }
+        if (rec[key] === undefined) {
+          rec[key] = [el.style.getPropertyValue(prop), el.style.getPropertyPriority(prop)];
+        }
+        el.style.setProperty(prop, value, 'important');
+      }
+
+      function restoreAll() {
+        for (const [el, saved] of store.entries()) {
+          if (saved.bg !== undefined) {
+            if (saved.bg[0]) el.style.setProperty('background-color', saved.bg[0], saved.bg[1]);
+            else el.style.removeProperty('background-color');
+          }
+          if (saved.color !== undefined) {
+            if (saved.color[0]) el.style.setProperty('color', saved.color[0], saved.color[1]);
+            else el.style.removeProperty('color');
+          }
+        }
+        store.clear();
+      }
+
+      function collectEligibleElements() {
+        const list = [];
+        function walk(el) {
+          if (!el || el.nodeType !== 1) return;
+          const tag = el.tagName ? el.tagName.toUpperCase() : '';
+          if (skipSubtreeTags.has(tag)) return;
+          if (el.namespaceURI && el.namespaceURI !== 'http://www.w3.org/1999/xhtml') return;
+          if (!skipSelfTags.has(tag)) list.push(el);
+          for (let child = el.firstElementChild; child; child = child.nextElementSibling) {
+            walk(child);
+          }
+        }
+        if (document.documentElement) list.push(document.documentElement);
+        if (document.body) walk(document.body);
+        return list;
+      }
+
+      function effectiveBackground(el, fallback) {
+        const chain = [];
+        let cur = el;
+        while (cur && cur.nodeType === 1) {
+          chain.push(parseRGBA(getComputedStyle(cur).backgroundColor));
+          cur = cur.parentElement;
+        }
+        let bg = fallback;
+        for (let i = chain.length - 1; i >= 0; i--) {
+          if (chain[i].a > 0) bg = composite(chain[i], bg);
+        }
+        return bg;
+      }
+
+      function adaptForegroundForDark(fg, bg, isLink) {
+        const hsl = rgbToHsl(fg.r, fg.g, fg.b);
+        if (isLink) {
+          if (hsl.chroma < 0.15) return { r: 158, g: 158, b: 255, a: 1 };
+          for (let l = Math.max(hsl.l, 0.62); l <= 0.92; l += 0.02) {
+            const cand = hslToRgb(hsl.h, Math.min(hsl.s, 1.0), l);
+            if (contrast(cand, bg) >= 6.5) return cand;
+          }
+          return { r: 158, g: 158, b: 255, a: 1 };
+        }
+        if (hsl.chroma < 0.12) {
+          const softWhite = { r: 232, g: 232, b: 232, a: 1 };
+          return contrast(softWhite, bg) >= 5.5 ? softWhite : { r: 255, g: 255, b: 255, a: 1 };
+        }
+        for (let l = Math.max(hsl.l, 0.58); l <= 0.96; l += 0.02) {
+          const cand = hslToRgb(hsl.h, Math.min(hsl.s, 0.85), l);
+          if (contrast(cand, bg) >= 6.5) return cand;
+        }
+        const softWhite = { r: 232, g: 232, b: 232, a: 1 };
+        return contrast(softWhite, bg) >= 5.5 ? softWhite : { r: 255, g: 255, b: 255, a: 1 };
+      }
+
+      function adaptForegroundForLight(fg, bg, isLink) {
+        const hsl = rgbToHsl(fg.r, fg.g, fg.b);
+        if (isLink) {
+          if (hsl.chroma < 0.15) return { r: 11, g: 87, b: 208, a: 1 };
+          for (let l = Math.min(hsl.l, 0.42); l >= 0.14; l -= 0.02) {
+            const cand = hslToRgb(hsl.h, Math.min(hsl.s, 1.0), l);
+            if (contrast(cand, bg) >= 6.5) return cand;
+          }
+          return { r: 11, g: 87, b: 208, a: 1 };
+        }
+        if (hsl.chroma < 0.12) {
+          return { r: 29, g: 29, b: 31, a: 1 };
+        }
+        for (let l = Math.min(hsl.l, 0.42); l >= 0.12; l -= 0.02) {
+          const cand = hslToRgb(hsl.h, Math.min(hsl.s, 0.85), l);
+          if (contrast(cand, bg) >= 6.5) return cand;
+        }
+        return { r: 29, g: 29, b: 31, a: 1 };
+      }
+
+      globalThis.__ddAdaptAppearance = function(isDark) {
+        restoreAll();
+        if (!isDark) return;
+        const darkCanvas = { r: 30, g: 30, b: 30, a: 1 };
+        const elements = collectEligibleElements();
+
+        // Pass 1: remap glaring light backgrounds (white/sepia/light-gray pages and callout boxes) to dark surfaces.
+        for (const el of elements) {
+          const bg = parseRGBA(getComputedStyle(el).backgroundColor);
+          if (bg.a <= 0.1) continue;
+          const painted = bg.a >= 0.99 ? bg : composite(bg, darkCanvas);
+          if (luminance(painted) <= 0.18) continue;
+          if (el === document.documentElement || el === document.body) {
+            saveAndSet(el, 'background-color', 'bg', 'rgb(30, 30, 30)');
+          } else {
+            const hsl = rgbToHsl(painted.r, painted.g, painted.b);
+            if (hsl.chroma < 0.18) {
+              saveAndSet(el, 'background-color', 'bg', 'rgb(44, 44, 46)');
+            } else {
+              const darkAccent = hslToRgb(hsl.h, Math.min(hsl.s, 0.45), 0.17);
+              saveAndSet(el, 'background-color', 'bg', rgbCSS(darkAccent));
+            }
+          }
+        }
+
+        // Pass 2: guarantee readable WCAG contrast for every text and link element in top-down DOM order.
+        for (const el of elements) {
+          const fg = parseRGBA(getComputedStyle(el).color);
+          if (fg.a < 0.05) continue;
+          const bg = effectiveBackground(el, darkCanvas);
+          if (contrast(fg, bg) >= 5.5) continue;
+          const isLink = el.tagName && el.tagName.toUpperCase() === 'A';
+          const adapted = luminance(bg) < 0.25
+            ? adaptForegroundForDark(fg, bg, isLink)
+            : adaptForegroundForLight(fg, bg, isLink);
+          saveAndSet(el, 'color', 'color', rgbCSS(adapted));
+        }
+      };
+
+      const mq = window.matchMedia('(prefers-color-scheme: dark)');
+      globalThis.__ddAdaptAppearance(mq.matches);
+      if (typeof mq.addEventListener === 'function') {
+        mq.addEventListener('change', (e) => globalThis.__ddAdaptAppearance(e.matches));
+      }
+    })();
+    """
 
     private func applyFontSize() {
         let px = Int(session.fontSize.rounded())
@@ -802,119 +1067,77 @@ final class EPUBReaderView: NSView, WKNavigationDelegate {
         let cssX = Double(pointInWeb.x)
         let cssY = Double(webView.isFlipped ? pointInWeb.y : (webView.bounds.height - pointInWeb.y))
 
-        let js = """
-        const range = document.caretRangeFromPoint(x, y);
-        if (!range || !range.startContainer || range.startContainer.nodeType !== 3) return null;
-        const node = range.startContainer;
-        let ancestor = node.parentElement;
-        while (ancestor && ancestor !== document.body) {
-          const tag = ancestor.tagName ? ancestor.tagName.toUpperCase() : '';
-          if (tag === 'RT' || tag === 'RP' || tag === 'SCRIPT' || tag === 'STYLE' || tag === 'NOSCRIPT') return null;
-          ancestor = ancestor.parentElement;
-        }
+        let js = Self.sharedChapterWalkerJS + """
+        if (!document.body) return null;
+        const hit = hitTestTextChar(x, y);
+        if (!hit) return null;
+        const targetNode = hit.node;
+        const chosen = hit.chosen;
 
-        const text = node.data || '';
-        if (text.length === 0) return null;
-        const offset = range.startOffset;
-
-        function isHighSurrogate(c) { return c >= 0xD800 && c <= 0xDBFF; }
-        function isLowSurrogate(c) { return c >= 0xDC00 && c <= 0xDFFF; }
-        function rectContains(r, px, py) {
-          return px >= r.left - 0.5 && px <= r.right + 0.5 && py >= r.top - 0.5 && py <= r.bottom + 0.5;
-        }
-        function testCharSpan(start, end) {
-          if (start < 0 || end > text.length || start >= end) return null;
-          const r = document.createRange();
-          r.setStart(node, start);
-          r.setEnd(node, end);
-          const rects = r.getClientRects();
-          for (let i = 0; i < rects.length; i++) {
-            const rect = rects[i];
-            if (rect.width > 0 && rect.height > 0 && rectContains(rect, x, y)) {
-              return { start, rect: { x: rect.left, y: rect.top, width: rect.width, height: rect.height } };
-            }
-          }
-          return null;
-        }
-
-        let chosen = null;
-        if (offset < text.length) {
-          const end = (isHighSurrogate(text.charCodeAt(offset)) && offset + 1 < text.length) ? offset + 2 : offset + 1;
-          chosen = testCharSpan(offset, end);
-        }
-        if (!chosen && offset > 0) {
-          const start = (offset >= 2 && isLowSurrogate(text.charCodeAt(offset - 1))) ? offset - 2 : offset - 1;
-          chosen = testCharSpan(start, offset);
-        }
-        if (!chosen) return null;
-
-        const preferredBlocks = new Set(['P', 'H1', 'H2', 'H3', 'H4', 'H5', 'H6', 'LI', 'BLOCKQUOTE', 'PRE', 'TD', 'TH', 'DT', 'DD', 'FIGCAPTION']);
-        const containerBlocks = new Set(['DIV', 'SECTION', 'ARTICLE', 'MAIN', 'ASIDE', 'HEADER', 'FOOTER']);
-        let block = node.parentElement;
-        let fallbackBlock = null;
-        while (block && block !== document.body && block !== document.documentElement) {
-          const tag = block.tagName ? block.tagName.toUpperCase() : '';
-          if (preferredBlocks.has(tag)) break;
-          if (!fallbackBlock && containerBlocks.has(tag)) fallbackBlock = block;
-          block = block.parentElement;
-        }
-        if (!block || block === document.body || block === document.documentElement) {
-          block = fallbackBlock || document.body;
-        }
-        if (!block) return null;
-
-        const allBlocks = document.body ? Array.from(document.body.querySelectorAll('p,h1,h2,h3,h4,h5,h6,li,blockquote,pre,td,th,dt,dd,figcaption')) : [];
-        const blockIndex = Math.max(0, allBlocks.indexOf(block));
-
-        const walker = document.createTreeWalker(block, NodeFilter.SHOW_TEXT, {
-          acceptNode(n) {
-            let cur = n.parentElement;
-            while (cur && cur !== block) {
-              const t = cur.tagName ? cur.tagName.toUpperCase() : '';
-              if (t === 'RT' || t === 'RP' || t === 'SCRIPT' || t === 'STYLE' || t === 'NOSCRIPT' || preferredBlocks.has(t) || containerBlocks.has(t)) {
-                return NodeFilter.FILTER_REJECT;
-              }
-              cur = cur.parentElement;
-            }
-            return NodeFilter.FILTER_ACCEPT;
-          }
-        });
-
-        let out = '';
+        let lastBlock = null;
+        let curBlockIndex = -1;
+        let curBlockText = '';
         let pendingSpace = false;
-        let mappedOffset = -1;
-        let curNode;
-        while ((curNode = walker.nextNode())) {
-          const s = curNode.data || '';
-          let isPre = false;
-          let el = curNode.parentElement;
-          while (el && el !== block.parentElement) {
-            const tag = el.tagName ? el.tagName.toUpperCase() : '';
-            const ws = getComputedStyle(el).whiteSpace;
-            if (tag === 'PRE' || ws === 'pre' || ws === 'pre-wrap') { isPre = true; break; }
-            el = el.parentElement;
-          }
-          for (let i = 0; i < s.length; i++) {
-            const ch = s[i];
-            const isTarget = (curNode === node && i === chosen.start);
-            if (!isPre && (ch === ' ' || ch === '\\t' || ch === '\\n' || ch === '\\r' || ch === '\\f')) {
-              if (out.length > 0) pendingSpace = true;
-              if (isTarget) mappedOffset = out.length;
-            } else {
-              if (pendingSpace) {
-                out += ' ';
-                pendingSpace = false;
+
+        let foundBlockIndex = -1;
+        let foundBlockText = '';
+        let offsetInBlock = -1;
+
+        walkChapterNodes(
+          () => {
+            if (foundBlockIndex === curBlockIndex && foundBlockIndex >= 0) {
+              foundBlockText = curBlockText;
+            }
+            lastBlock = null;
+          },
+          () => {
+            if (curBlockText.length > 0) pendingSpace = true;
+          },
+          (curNode) => {
+            const blk = blockFor(curNode);
+            const s = curNode.data || '';
+            const isPre = isPreNode(curNode, blk);
+            if (blk !== lastBlock) {
+              if (curNode !== targetNode && !isPre && /^\\s*$/.test(s)) return;
+              if (foundBlockIndex === curBlockIndex && foundBlockIndex >= 0) {
+                foundBlockText = curBlockText;
               }
-              if (isTarget) mappedOffset = out.length;
-              out += ch;
+              lastBlock = blk;
+              curBlockIndex += 1;
+              curBlockText = '';
+              pendingSpace = false;
+            }
+            for (let i = 0; i < s.length; i++) {
+              const ch = s[i];
+              const isTarget = (curNode === targetNode && i === chosen.start);
+              if (!isPre && (ch === ' ' || ch === '\\t' || ch === '\\n' || ch === '\\r' || ch === '\\f')) {
+                if (curBlockText.length > 0) pendingSpace = true;
+                if (isTarget) {
+                  foundBlockIndex = curBlockIndex;
+                  offsetInBlock = curBlockText.length;
+                }
+              } else {
+                if (pendingSpace) {
+                  curBlockText += ' ';
+                  pendingSpace = false;
+                }
+                if (isTarget) {
+                  foundBlockIndex = curBlockIndex;
+                  offsetInBlock = curBlockText.length;
+                }
+                curBlockText += ch;
+              }
             }
           }
+        );
+        if (foundBlockIndex === curBlockIndex && foundBlockIndex >= 0) {
+          foundBlockText = curBlockText;
         }
-        if (mappedOffset < 0 || out.length === 0) return null;
+        if (foundBlockIndex < 0 || offsetInBlock < 0 || foundBlockText.length === 0) return null;
         return {
-          blockText: out,
-          offsetInBlock: mappedOffset,
-          blockIndex: blockIndex,
+          blockText: foundBlockText,
+          offsetInBlock: offsetInBlock,
+          blockIndex: foundBlockIndex,
           rect: chosen.rect
         };
         """
@@ -1228,27 +1451,101 @@ final class EPUBReaderView: NSView, WKNavigationDelegate {
     // MARK: - Host-World DOM Inspection & Selection
 
     private static let sharedChapterWalkerJS = """
-    const preferredBlocks = new Set(['P','H1','H2','H3','H4','H5','H6','LI','BLOCKQUOTE','PRE','TD','TH','DT','DD','FIGCAPTION']);
-    const containerBlocks = new Set(['DIV','SECTION','ARTICLE','MAIN','ASIDE','HEADER','FOOTER']);
+    const blockTags = new Set([
+      'P','H1','H2','H3','H4','H5','H6','LI','BLOCKQUOTE','PRE','TD','TH','DT','DD','FIGCAPTION',
+      'DIV','SECTION','ARTICLE','MAIN','ASIDE','HEADER','FOOTER','NAV','FIGURE','UL','OL','DL',
+      'TABLE','TR','THEAD','TBODY','TFOOT','ADDRESS','DETAILS','SUMMARY','HR'
+    ]);
     function blockFor(textNode) {
       let el = textNode.parentElement;
-      let fallback = null;
       while (el && el !== document.body && el !== document.documentElement) {
         const tag = el.tagName ? el.tagName.toUpperCase() : '';
-        if (preferredBlocks.has(tag)) return el;
-        if (!fallback && containerBlocks.has(tag)) fallback = el;
+        if (blockTags.has(tag)) return el;
         el = el.parentElement;
       }
-      return fallback || document.body;
+      return document.body;
+    }
+    function isExcludedTag(tag) {
+      return tag === 'RT' || tag === 'RP' || tag === 'SCRIPT' || tag === 'STYLE' || tag === 'NOSCRIPT';
     }
     function isExcludedNode(n) {
       let cur = n.parentElement;
       while (cur && cur !== document.body) {
         const t = cur.tagName ? cur.tagName.toUpperCase() : '';
-        if (t === 'RT' || t === 'RP' || t === 'SCRIPT' || t === 'STYLE' || t === 'NOSCRIPT') return true;
+        if (isExcludedTag(t)) return true;
         cur = cur.parentElement;
       }
       return false;
+    }
+    function walkChapterNodes(onBlockBreak, onLineBreak, onTextNode) {
+      if (!document.body) return;
+      const walker = document.createTreeWalker(
+        document.body,
+        NodeFilter.SHOW_ELEMENT | NodeFilter.SHOW_TEXT,
+        {
+          acceptNode(n) {
+            if (n.nodeType === 1) {
+              const t = n.tagName ? n.tagName.toUpperCase() : '';
+              return isExcludedTag(t) ? NodeFilter.FILTER_REJECT : NodeFilter.FILTER_ACCEPT;
+            }
+            return isExcludedNode(n) ? NodeFilter.FILTER_REJECT : NodeFilter.FILTER_ACCEPT;
+          }
+        }
+      );
+      let node;
+      while ((node = walker.nextNode())) {
+        if (node.nodeType === 1) {
+          const t = node.tagName ? node.tagName.toUpperCase() : '';
+          if (blockTags.has(t)) {
+            onBlockBreak();
+          } else if (t === 'BR') {
+            onLineBreak();
+          }
+        } else {
+          onTextNode(node);
+        }
+      }
+    }
+    function hitTestTextChar(px, py) {
+      const range = document.caretRangeFromPoint(px, py);
+      if (!range || !range.startContainer || range.startContainer.nodeType !== 3) return null;
+      const targetNode = range.startContainer;
+      if (isExcludedNode(targetNode)) return null;
+      const text = targetNode.data || '';
+      if (text.length === 0) return null;
+      const offset = range.startOffset;
+
+      function isHighSurrogate(c) { return c >= 0xD800 && c <= 0xDBFF; }
+      function isLowSurrogate(c) { return c >= 0xDC00 && c <= 0xDFFF; }
+      function rectContains(r, cx, cy) {
+        return cx >= r.left - 0.5 && cx <= r.right + 0.5 && cy >= r.top - 0.5 && cy <= r.bottom + 0.5;
+      }
+      function testCharSpan(start, end) {
+        if (start < 0 || end > text.length || start >= end) return null;
+        const r = document.createRange();
+        r.setStart(targetNode, start);
+        r.setEnd(targetNode, end);
+        const rects = r.getClientRects();
+        for (let i = 0; i < rects.length; i++) {
+          const rect = rects[i];
+          if (rect.width > 0 && rect.height > 0 && rectContains(rect, px, py)) {
+            return { start, rect: { x: rect.left, y: rect.top, width: rect.width, height: rect.height } };
+          }
+        }
+        return null;
+      }
+
+      let chosen = null;
+      if (offset < text.length) {
+        const end = (isHighSurrogate(text.charCodeAt(offset)) && offset + 1 < text.length) ? offset + 2 : offset + 1;
+        chosen = testCharSpan(offset, end);
+      }
+      if (!chosen && offset > 0) {
+        const start = (offset >= 2 && isLowSurrogate(text.charCodeAt(offset - 1))) ? offset - 2 : offset - 1;
+        chosen = testCharSpan(start, offset);
+      }
+      if (!chosen) return null;
+      return { node: targetNode, chosen: chosen };
     }
     function isPreNode(n, block) {
       let el = n.parentElement;
@@ -1309,48 +1606,10 @@ final class EPUBReaderView: NSView, WKNavigationDelegate {
 
         let js = Self.sharedChapterWalkerJS + """
         if (!document.body) return null;
-        const range = document.caretRangeFromPoint(x, y);
-        if (!range || !range.startContainer || range.startContainer.nodeType !== 3) return null;
-        const targetNode = range.startContainer;
-        if (isExcludedNode(targetNode)) return null;
-        const text = targetNode.data || '';
-        if (text.length === 0) return null;
-        const offset = range.startOffset;
-
-        function isHighSurrogate(c) { return c >= 0xD800 && c <= 0xDBFF; }
-        function isLowSurrogate(c) { return c >= 0xDC00 && c <= 0xDFFF; }
-        function rectContains(r, px, py) {
-          return px >= r.left - 0.5 && px <= r.right + 0.5 && py >= r.top - 0.5 && py <= r.bottom + 0.5;
-        }
-        function testCharSpan(start, end) {
-          if (start < 0 || end > text.length || start >= end) return null;
-          const r = document.createRange();
-          r.setStart(targetNode, start);
-          r.setEnd(targetNode, end);
-          const rects = r.getClientRects();
-          for (let i = 0; i < rects.length; i++) {
-            const rect = rects[i];
-            if (rect.width > 0 && rect.height > 0 && rectContains(rect, x, y)) {
-              return { start, rect: { x: rect.left, y: rect.top, width: rect.width, height: rect.height } };
-            }
-          }
-          return null;
-        }
-
-        let chosen = null;
-        if (offset < text.length) {
-          const end = (isHighSurrogate(text.charCodeAt(offset)) && offset + 1 < text.length) ? offset + 2 : offset + 1;
-          chosen = testCharSpan(offset, end);
-        }
-        if (!chosen && offset > 0) {
-          const start = (offset >= 2 && isLowSurrogate(text.charCodeAt(offset - 1))) ? offset - 2 : offset - 1;
-          chosen = testCharSpan(start, offset);
-        }
-        if (!chosen) return null;
-
-        const walker = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT, {
-          acceptNode(n) { return isExcludedNode(n) ? NodeFilter.FILTER_REJECT : NodeFilter.FILTER_ACCEPT; }
-        });
+        const hit = hitTestTextChar(x, y);
+        if (!hit) return null;
+        const targetNode = hit.node;
+        const chosen = hit.chosen;
 
         let chapterOut = '';
         let lastBlock = null;
@@ -1364,48 +1623,59 @@ final class EPUBReaderView: NSView, WKNavigationDelegate {
         let foundBlockText = '';
         let offsetInBlock = -1;
 
-        let curNode;
-        while ((curNode = walker.nextNode())) {
-          const blk = blockFor(curNode);
-          if (blk !== lastBlock) {
+        walkChapterNodes(
+          () => {
             if (foundBlockIndex === curBlockIndex && foundBlockIndex >= 0) {
               foundBlockText = curBlockText;
             }
-            if (chapterOut.length > 0 && !chapterOut.endsWith(' ')) chapterOut += ' ';
-            lastBlock = blk;
-            curBlockIndex += 1;
-            curBlockStart = chapterOut.length;
-            curBlockText = '';
-            pendingSpace = false;
-          }
-          const s = curNode.data || '';
-          const isPre = isPreNode(curNode, blk);
-          for (let i = 0; i < s.length; i++) {
-            const ch = s[i];
-            const isTarget = (curNode === targetNode && i === chosen.start);
-            if (!isPre && (ch === ' ' || ch === '\\t' || ch === '\\n' || ch === '\\r' || ch === '\\f')) {
-              if (curBlockText.length > 0) pendingSpace = true;
-              if (isTarget) {
-                foundBlockIndex = curBlockIndex;
-                foundBlockStart = curBlockStart;
-                offsetInBlock = curBlockText.length;
+            lastBlock = null;
+          },
+          () => {
+            if (curBlockText.length > 0) pendingSpace = true;
+          },
+          (curNode) => {
+            const blk = blockFor(curNode);
+            const s = curNode.data || '';
+            const isPre = isPreNode(curNode, blk);
+            if (blk !== lastBlock) {
+              if (curNode !== targetNode && !isPre && /^\\s*$/.test(s)) return;
+              if (foundBlockIndex === curBlockIndex && foundBlockIndex >= 0) {
+                foundBlockText = curBlockText;
               }
-            } else {
-              if (pendingSpace) {
-                curBlockText += ' ';
-                chapterOut += ' ';
-                pendingSpace = false;
+              if (chapterOut.length > 0 && !chapterOut.endsWith(' ')) chapterOut += ' ';
+              lastBlock = blk;
+              curBlockIndex += 1;
+              curBlockStart = chapterOut.length;
+              curBlockText = '';
+              pendingSpace = false;
+            }
+            for (let i = 0; i < s.length; i++) {
+              const ch = s[i];
+              const isTarget = (curNode === targetNode && i === chosen.start);
+              if (!isPre && (ch === ' ' || ch === '\\t' || ch === '\\n' || ch === '\\r' || ch === '\\f')) {
+                if (curBlockText.length > 0) pendingSpace = true;
+                if (isTarget) {
+                  foundBlockIndex = curBlockIndex;
+                  foundBlockStart = curBlockStart;
+                  offsetInBlock = curBlockText.length;
+                }
+              } else {
+                if (pendingSpace) {
+                  curBlockText += ' ';
+                  chapterOut += ' ';
+                  pendingSpace = false;
+                }
+                if (isTarget) {
+                  foundBlockIndex = curBlockIndex;
+                  foundBlockStart = curBlockStart;
+                  offsetInBlock = curBlockText.length;
+                }
+                curBlockText += ch;
+                chapterOut += ch;
               }
-              if (isTarget) {
-                foundBlockIndex = curBlockIndex;
-                foundBlockStart = curBlockStart;
-                offsetInBlock = curBlockText.length;
-              }
-              curBlockText += ch;
-              chapterOut += ch;
             }
           }
-        }
+        );
         if (foundBlockIndex === curBlockIndex && foundBlockIndex >= 0) {
           foundBlockText = curBlockText;
         }
@@ -1476,10 +1746,6 @@ final class EPUBReaderView: NSView, WKNavigationDelegate {
         const rect = visibleUnionRect(range, false);
         if (!rect) return null;
 
-        const walker = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT, {
-          acceptNode(n) { return isExcludedNode(n) ? NodeFilter.FILTER_REJECT : NodeFilter.FILTER_ACCEPT; }
-        });
-
         let chapterOut = '';
         let lastBlock = null;
         let curBlockIndex = -1;
@@ -1496,66 +1762,77 @@ final class EPUBReaderView: NSView, WKNavigationDelegate {
         let selStartInBlock = -1;
         let selEndInBlock = -1;
 
-        let curNode;
-        while ((curNode = walker.nextNode())) {
-          const blk = blockFor(curNode);
-          if (blk !== lastBlock) {
+        walkChapterNodes(
+          () => {
             if (firstSelBlockIndex === curBlockIndex && firstSelBlockIndex >= 0) {
               firstSelBlockText = curBlockText;
             }
-            if (chapterOut.length > 0 && !chapterOut.endsWith(' ')) chapterOut += ' ';
-            lastBlock = blk;
-            curBlockIndex += 1;
-            curBlockStart = chapterOut.length;
-            curBlockText = '';
-            pendingSpace = false;
-          }
-          const s = curNode.data || '';
-          const isPre = isPreNode(curNode, blk);
-
-          let selLo = -1, selHi = -1;
-          try {
-            const cmpStart = range.comparePoint(curNode, 0);
-            const cmpEnd = range.comparePoint(curNode, s.length);
-            if (!(cmpEnd < 0 || cmpStart > 0)) {
-              selLo = (curNode === range.startContainer) ? range.startOffset : 0;
-              selHi = (curNode === range.endContainer) ? range.endOffset : s.length;
-            }
-          } catch (e) {
-            selLo = -1; selHi = -1;
-          }
-
-          for (let i = 0; i < s.length; i++) {
-            const ch = s[i];
-            const inSel = (selLo >= 0 && i >= selLo && i < selHi);
-            if (!isPre && (ch === ' ' || ch === '\\t' || ch === '\\n' || ch === '\\r' || ch === '\\f')) {
-              if (curBlockText.length > 0) pendingSpace = true;
-            } else {
-              if (pendingSpace) {
-                curBlockText += ' ';
-                chapterOut += ' ';
-                pendingSpace = false;
+            lastBlock = null;
+          },
+          () => {
+            if (curBlockText.length > 0) pendingSpace = true;
+          },
+          (curNode) => {
+            const blk = blockFor(curNode);
+            const s = curNode.data || '';
+            const isPre = isPreNode(curNode, blk);
+            if (blk !== lastBlock) {
+              if (!isPre && /^\\s*$/.test(s)) return;
+              if (firstSelBlockIndex === curBlockIndex && firstSelBlockIndex >= 0) {
+                firstSelBlockText = curBlockText;
               }
-              const chPosInChapter = chapterOut.length;
-              const chPosInBlock = curBlockText.length;
-              curBlockText += ch;
-              chapterOut += ch;
-              if (inSel) {
-                if (selStartInChapter < 0) {
-                  selStartInChapter = chPosInChapter;
-                  firstSelBlockIndex = curBlockIndex;
-                  firstSelBlockStart = curBlockStart;
-                  selStartInBlock = chPosInBlock;
+              if (chapterOut.length > 0 && !chapterOut.endsWith(' ')) chapterOut += ' ';
+              lastBlock = blk;
+              curBlockIndex += 1;
+              curBlockStart = chapterOut.length;
+              curBlockText = '';
+              pendingSpace = false;
+            }
+
+            let selLo = -1, selHi = -1;
+            try {
+              const cmpStart = range.comparePoint(curNode, 0);
+              const cmpEnd = range.comparePoint(curNode, s.length);
+              if (!(cmpEnd < 0 || cmpStart > 0)) {
+                selLo = (curNode === range.startContainer) ? range.startOffset : 0;
+                selHi = (curNode === range.endContainer) ? range.endOffset : s.length;
+              }
+            } catch (e) {
+              selLo = -1; selHi = -1;
+            }
+
+            for (let i = 0; i < s.length; i++) {
+              const ch = s[i];
+              const inSel = (selLo >= 0 && i >= selLo && i < selHi);
+              if (!isPre && (ch === ' ' || ch === '\\t' || ch === '\\n' || ch === '\\r' || ch === '\\f')) {
+                if (curBlockText.length > 0) pendingSpace = true;
+              } else {
+                if (pendingSpace) {
+                  curBlockText += ' ';
+                  chapterOut += ' ';
+                  pendingSpace = false;
                 }
-                selEndInChapter = chapterOut.length;
-                lastSelBlockIndex = curBlockIndex;
-                if (curBlockIndex === firstSelBlockIndex) {
-                  selEndInBlock = curBlockText.length;
+                const chPosInChapter = chapterOut.length;
+                const chPosInBlock = curBlockText.length;
+                curBlockText += ch;
+                chapterOut += ch;
+                if (inSel) {
+                  if (selStartInChapter < 0) {
+                    selStartInChapter = chPosInChapter;
+                    firstSelBlockIndex = curBlockIndex;
+                    firstSelBlockStart = curBlockStart;
+                    selStartInBlock = chPosInBlock;
+                  }
+                  selEndInChapter = chapterOut.length;
+                  lastSelBlockIndex = curBlockIndex;
+                  if (curBlockIndex === firstSelBlockIndex) {
+                    selEndInBlock = curBlockText.length;
+                  }
                 }
               }
             }
           }
-        }
+        );
         if (firstSelBlockIndex === curBlockIndex && firstSelBlockIndex >= 0) {
           firstSelBlockText = curBlockText;
         }
@@ -1633,10 +1910,6 @@ final class EPUBReaderView: NSView, WKNavigationDelegate {
         guard range.length > 0 else { return nil }
         let js = Self.sharedChapterWalkerJS + """
         if (!document.body) return null;
-        const walker = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT, {
-          acceptNode(n) { return isExcludedNode(n) ? NodeFilter.FILTER_REJECT : NodeFilter.FILTER_ACCEPT; }
-        });
-
         let lastBlock = null;
         let curBlockIndex = -1;
         let curBlockLen = 0;
@@ -1645,39 +1918,50 @@ final class EPUBReaderView: NSView, WKNavigationDelegate {
         let startNode = null, startOff = 0;
         let endNode = null, endOff = 0;
         const targetEnd = targetStart + targetLen;
+        let done = false;
 
-        let curNode;
-        while ((curNode = walker.nextNode())) {
-          const blk = blockFor(curNode);
-          if (blk !== lastBlock) {
-            if (curBlockIndex === targetBlock) break;
-            lastBlock = blk;
-            curBlockIndex += 1;
-            curBlockLen = 0;
-            pendingSpace = false;
-          }
-          if (curBlockIndex !== targetBlock) continue;
-          const s = curNode.data || '';
-          const isPre = isPreNode(curNode, blk);
-          for (let i = 0; i < s.length; i++) {
-            const ch = s[i];
-            if (!isPre && (ch === ' ' || ch === '\\t' || ch === '\\n' || ch === '\\r' || ch === '\\f')) {
-              if (curBlockLen > 0) pendingSpace = true;
-            } else {
-              if (pendingSpace) {
+        walkChapterNodes(
+          () => {
+            if (curBlockIndex === targetBlock) done = true;
+            lastBlock = null;
+          },
+          () => {
+            if (!done && curBlockIndex === targetBlock && curBlockLen > 0) pendingSpace = true;
+          },
+          (curNode) => {
+            if (done) return;
+            const blk = blockFor(curNode);
+            const s = curNode.data || '';
+            const isPre = isPreNode(curNode, blk);
+            if (blk !== lastBlock) {
+              if (!isPre && /^\\s*$/.test(s)) return;
+              if (curBlockIndex === targetBlock) { done = true; return; }
+              lastBlock = blk;
+              curBlockIndex += 1;
+              curBlockLen = 0;
+              pendingSpace = false;
+            }
+            if (curBlockIndex !== targetBlock) return;
+            for (let i = 0; i < s.length; i++) {
+              const ch = s[i];
+              if (!isPre && (ch === ' ' || ch === '\\t' || ch === '\\n' || ch === '\\r' || ch === '\\f')) {
+                if (curBlockLen > 0) pendingSpace = true;
+              } else {
+                if (pendingSpace) {
+                  curBlockLen += 1;
+                  pendingSpace = false;
+                }
+                const pos = curBlockLen;
                 curBlockLen += 1;
-                pendingSpace = false;
-              }
-              const pos = curBlockLen;
-              curBlockLen += 1;
-              if (pos >= targetStart && pos < targetEnd) {
-                if (!startNode) { startNode = curNode; startOff = i; }
-                endNode = curNode;
-                endOff = i + 1;
+                if (pos >= targetStart && pos < targetEnd) {
+                  if (!startNode) { startNode = curNode; startOff = i; }
+                  endNode = curNode;
+                  endOff = i + 1;
+                }
               }
             }
           }
-        }
+        );
         if (!startNode || !endNode) return null;
         const r = document.createRange();
         r.setStart(startNode, startOff);
@@ -1799,41 +2083,42 @@ final class EPUBReaderView: NSView, WKNavigationDelegate {
         guard !substring.isEmpty else { return false }
         let js = Self.sharedChapterWalkerJS + """
         if (!document.body) return false;
-        const walker = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT, {
-          acceptNode(n) { return isExcludedNode(n) ? NodeFilter.FILTER_REJECT : NodeFilter.FILTER_ACCEPT; }
-        });
         let text = '';
         const map = [];
         let lastBlock = null;
         let pendingSpace = false;
-        let curNode;
-        while ((curNode = walker.nextNode())) {
-          const blk = blockFor(curNode);
-          if (blk !== lastBlock) {
-            if (text.length > 0 && !text.endsWith(' ')) {
-              text += ' ';
-              map.push(null);
-            }
-            lastBlock = blk;
-            pendingSpace = false;
-          }
-          const s = curNode.data || '';
-          const isPre = isPreNode(curNode, blk);
-          for (let i = 0; i < s.length; i++) {
-            const ch = s[i];
-            if (!isPre && (ch === ' ' || ch === '\\t' || ch === '\\n' || ch === '\\r' || ch === '\\f')) {
-              if (text.length > 0) pendingSpace = true;
-            } else {
-              if (pendingSpace) {
+        walkChapterNodes(
+          () => { lastBlock = null; },
+          () => { if (text.length > 0) pendingSpace = true; },
+          (curNode) => {
+            const blk = blockFor(curNode);
+            const s = curNode.data || '';
+            const isPre = isPreNode(curNode, blk);
+            if (blk !== lastBlock) {
+              if (!isPre && /^\\s*$/.test(s)) return;
+              if (text.length > 0 && !text.endsWith(' ')) {
                 text += ' ';
                 map.push(null);
-                pendingSpace = false;
               }
-              text += ch;
-              map.push({ node: curNode, offset: i });
+              lastBlock = blk;
+              pendingSpace = false;
+            }
+            for (let i = 0; i < s.length; i++) {
+              const ch = s[i];
+              if (!isPre && (ch === ' ' || ch === '\\t' || ch === '\\n' || ch === '\\r' || ch === '\\f')) {
+                if (text.length > 0) pendingSpace = true;
+              } else {
+                if (pendingSpace) {
+                  text += ' ';
+                  map.push(null);
+                  pendingSpace = false;
+                }
+                text += ch;
+                map.push({ node: curNode, offset: i });
+              }
             }
           }
-        }
+        );
         const idx = text.indexOf(needle);
         if (idx < 0) return false;
         let startEntry = null, endEntry = null;

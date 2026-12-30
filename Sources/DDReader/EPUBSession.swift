@@ -247,7 +247,7 @@ enum ActiveDocumentKind: Equatable, Sendable {
 }
 
 @MainActor
-struct ReaderDocumentState {
+final class ReaderDocumentState {
     /// App-level PDF/Step-3/Step-4 menu actions disabled while an EPUB is on screen.
     static let pdfOnlyApplicationActionsInEPUB: Set<String> = [
         "previousLocation",
@@ -271,7 +271,7 @@ struct ReaderDocumentState {
     var isViewingEPUB: Bool { activeDocument == .epub }
     var canReturnFromLibrary: Bool { activeDocument != .none }
 
-    mutating func activatePDF(
+    func activatePDF(
         window: ReadingWindow,
         workspace: NSView?,
         epubReaderView: NSView?,
@@ -287,7 +287,7 @@ struct ReaderDocumentState {
         )
     }
 
-    mutating func activateEPUB(
+    func activateEPUB(
         window: ReadingWindow,
         workspace: NSView?,
         epubReaderView: NSView?,

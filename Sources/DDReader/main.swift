@@ -60,7 +60,7 @@ final class Application: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
     private var notesCount = 0
     private var workspace: ReadingWorkspace?
 
-    private var documentState = ReaderDocumentState()
+    private let documentState = ReaderDocumentState()
     private var activeDocument: ActiveDocumentKind { documentState.activeDocument }
     private var epubSession: EPUBSession?
     private var epubReaderView: EPUBReaderView?
