@@ -39,15 +39,31 @@ enum RegionCapture {
         if let reading = PageReading.of(page) {
             let expanded = target.insetBy(dx: -24, dy: -90).intersection(crop)
             let searchArea = (!expanded.isNull && !expanded.isEmpty) ? expanded : target
-            let raw = reading.text(intersecting: searchArea)
-            let cleaned = normalize(raw)
-            return (cleaned, true)
+            let expandedCleaned = cleanUnclipped(reading.text(intersecting: searchArea))
+            if expandedCleaned.count <= AssistantPrompt.regionTextLimit {
+                return (expandedCleaned, true)
+            }
+            let insideCleaned = cleanUnclipped(reading.text(intersecting: target))
+            if !insideCleaned.isEmpty {
+                return (clip(insideCleaned), true)
+            }
+            return (clip(expandedCleaned), true)
         }
 
         let source = (page.string ?? "") as NSString
         let captionPrefixes = ["fig.", "figure", "table", "algorithm", "eq.", "equation", "图", "圖", "表", "図", "式"] // kept
         let rows = ColumnSelection.rows(of: page)
-        var picked: [(line: ColumnSelection.Line, text: String)] = []
+
+        struct Entry {
+            let box: CGRect
+            let text: String
+            let inside: Bool
+            let isCaption: Bool
+            let verticalDistance: CGFloat
+        }
+
+        var insideEntries: [Entry] = []
+        var outsideEntries: [Entry] = []
 
         for line in rows {
             let lineText = line.words.map { word -> String in
@@ -62,25 +78,95 @@ enum RegionCapture {
             let lower = lineText.lowercased()
             let isCaptionLine = line.isCaption || captionPrefixes.contains(where: { lower.hasPrefix($0) })
 
-            if inside || (verticalDistance <= 90 && (horizontalOverlap || isCaptionLine)) {
-                picked.append((line, lineText))
+            if inside {
+                insideEntries.append(Entry(box: line.box, text: lineText, inside: true, isCaption: isCaptionLine, verticalDistance: 0))
+            } else if verticalDistance <= 90 && (horizontalOverlap || isCaptionLine) {
+                outsideEntries.append(Entry(box: line.box, text: lineText, inside: false, isCaption: isCaptionLine, verticalDistance: verticalDistance))
+            }
+        }
+
+        // Group into visual rows with a strictly transitive comparator so multi-column table cells stay left-to-right.
+        func visualOrder(_ entries: [Entry]) -> [Entry] {
+            let byY = entries.sorted {
+                if $0.box.midY != $1.box.midY { return $0.box.midY > $1.box.midY }
+                return $0.box.minX < $1.box.minX
+            }
+            var grouped: [[Entry]] = []
+            var anchorY: CGFloat = 0
+            for entry in byY {
+                if !grouped.isEmpty && abs(anchorY - entry.box.midY) <= 4 {
+                    grouped[grouped.count - 1].append(entry)
+                } else {
+                    grouped.append([entry])
+                    anchorY = entry.box.midY
+                }
+            }
+            return grouped.flatMap { row in row.sorted { $0.box.minX < $1.box.minX } }
+        }
+
+        // Also inspect PDFKit's direct selection for `target` so rotated pages or boxed tables/equations
+        // whose tokens were skipped by `ColumnSelection` still preserve readable interior text.
+        let directInside = cleanUnclipped(page.selection(for: target)?.string ?? "")
+        var orderedInside = visualOrder(insideEntries)
+        let insideFromRows = cleanUnclipped(orderedInside.map(\.text).joined(separator: "\n"))
+        if !directInside.isEmpty {
+            if orderedInside.isEmpty || page.rotation % 360 != 0 {
+                orderedInside = [Entry(box: target, text: directInside, inside: true, isCaption: false, verticalDistance: 0)]
+            } else {
+                let missing = directInside.split(whereSeparator: \.isWhitespace).filter { !insideFromRows.contains($0) }
+                if !missing.isEmpty {
+                    orderedInside.append(Entry(box: target, text: missing.joined(separator: " "), inside: true, isCaption: false, verticalDistance: 0))
+                }
+            }
+        }
+
+        // Deduplicate only outside lines so repeated table cells inside the boxed region stay intact.
+        var seenOutside: Set<String> = []
+        let uniqueOutside = visualOrder(outsideEntries).filter { seenOutside.insert($0.text).inserted }
+        let prioritizedOutside = uniqueOutside.sorted { a, b in
+            if a.isCaption != b.isCaption { return a.isCaption }
+            if a.verticalDistance != b.verticalDistance { return a.verticalDistance < b.verticalDistance }
+            if a.box.midY != b.box.midY { return a.box.midY > b.box.midY }
+            return a.box.minX < b.box.minX
+        }
+
+        // Admit boxed interior text first, then captions, then closest surrounding lines within the budget.
+        let limit = AssistantPrompt.regionTextLimit
+        var admitted: [Entry] = []
+        var usedChars = 0
+
+        for entry in orderedInside {
+            let cleaned = cleanUnclipped(entry.text)
+            guard !cleaned.isEmpty else { continue }
+            let added = admitted.isEmpty ? cleaned.count : cleaned.count + 1
+            if usedChars + added <= limit {
+                admitted.append(Entry(box: entry.box, text: cleaned, inside: true, isCaption: entry.isCaption, verticalDistance: 0))
+                usedChars += added
+            } else if usedChars < limit {
+                let remaining = limit - usedChars - (admitted.isEmpty ? 0 : 1)
+                if remaining > 0 {
+                    admitted.append(Entry(box: entry.box, text: String(cleaned.prefix(remaining)), inside: true, isCaption: entry.isCaption, verticalDistance: 0))
+                    usedChars = limit
+                }
+                break
+            } else {
+                break
+            }
+        }
+
+        for entry in prioritizedOutside where usedChars < limit {
+            let cleaned = cleanUnclipped(entry.text)
+            guard !cleaned.isEmpty else { continue }
+            let added = admitted.isEmpty ? cleaned.count : cleaned.count + 1
+            if usedChars + added <= limit {
+                admitted.append(Entry(box: entry.box, text: cleaned, inside: false, isCaption: entry.isCaption, verticalDistance: entry.verticalDistance))
+                usedChars += added
             }
         }
 
         var combined = ""
-        if !picked.isEmpty {
-            let sorted = picked.sorted {
-                if abs($0.line.box.midY - $1.line.box.midY) > 4 {
-                    return $0.line.box.midY > $1.line.box.midY
-                }
-                return $0.line.box.minX < $1.line.box.minX
-            }
-            var seen: Set<String> = []
-            var uniqueLines: [String] = []
-            for item in sorted where seen.insert(item.text).inserted {
-                uniqueLines.append(item.text)
-            }
-            combined = uniqueLines.joined(separator: "\n")
+        if !admitted.isEmpty {
+            combined = visualOrder(admitted).map(\.text).joined(separator: "\n")
         } else if page.rotation % 360 != 0 || source.length > 0 {
             let expanded = target.insetBy(dx: -12, dy: -60).intersection(crop)
             let area = (!expanded.isNull && !expanded.isEmpty) ? expanded : target
@@ -90,13 +176,19 @@ enum RegionCapture {
         return (normalize(combined), false)
     }
 
-    private static func normalize(_ raw: String) -> String {
-        let collapsed = ExplainRequest.collapse(AssistantIndex.clean(raw))
-        let safe = AssistantPrompt.neutralize(collapsed)
+    private static func cleanUnclipped(_ raw: String) -> String {
+        AssistantPrompt.neutralize(ExplainRequest.collapse(AssistantIndex.clean(raw)))
+    }
+
+    private static func clip(_ safe: String) -> String {
         if safe.count > AssistantPrompt.regionTextLimit {
             return String(safe.prefix(AssistantPrompt.regionTextLimit))
         }
         return safe
+    }
+
+    private static func normalize(_ raw: String) -> String {
+        clip(cleanUnclipped(raw))
     }
 
     @MainActor

@@ -83,6 +83,8 @@ final class AssistantPanel: NSView {
     private weak var modelMenu: NSMenu?
     private var flashed: (text: String, until: Date)?
     private var lastTyped = ""
+    /// Default prompt auto-filled after a region capture; cleared on × if still untouched.
+    private var autoFilledRegionPrompt: String?
 
     static var quickPage: String { tr("这一页讲什么") }
     static var quickSimpler: String { tr("讲简单点") }
@@ -549,10 +551,6 @@ final class AssistantPanel: NSView {
                 }
                 textButton.isEnabled = hasNearby
                 actions.append(textButton)
-            } else if retry.omitsHistoryImages {
-                actions.append(AssistantPill.make(tr("不带历史图片重问")) { [weak self] in
-                    self?.session.retryRegionTextOnly(messageID: id)
-                })
             }
             actions.append(AssistantPill.make(tr("换模型"), tint: Theme.textSecondary) { [weak self] in
                 self?.showModelMenu()
@@ -850,6 +848,7 @@ final class AssistantPanel: NSView {
     }
 
     private func typed() {
+        if input.string != autoFilledRegionPrompt { autoFilledRegionPrompt = nil }
         fitInput()
         renderSendLine()
         let text = input.string
@@ -926,16 +925,26 @@ final class AssistantPanel: NSView {
     }
 
     @objc private func removePendingRegion() {
+        let shouldClearDefault = autoFilledRegionPrompt != nil && input.string == autoFilledRegionPrompt
+        autoFilledRegionPrompt = nil
+        if shouldClearDefault {
+            input.string = ""
+            input.didChangeText()
+        }
         session.clearPendingRegion()
     }
 
     func prepareForCapturedRegion() {
         show(page: .talk)
         if input.string.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-            input.string = tr("请解释框选的公式或图表")
+            let prompt = tr("请解释框选的公式或图表")
+            autoFilledRegionPrompt = prompt
+            input.string = prompt
             input.didChangeText()
             fitInput()
             renderSendLine()
+        } else if input.string != autoFilledRegionPrompt {
+            autoFilledRegionPrompt = nil
         }
         focus()
     }
@@ -1264,12 +1273,14 @@ final class AssistantPanel: NSView {
 
     private func submit() {
         guard !session.busy, session.send(input.string) else { return }
+        autoFilledRegionPrompt = nil
         input.string = ""
         input.didChangeText()
     }
 
     /// Puts the beginning of a sentence in the box for the reader to go on with.
     private func fill(_ text: String) {
+        autoFilledRegionPrompt = nil
         input.string = text
         input.didChangeText()
         focus()

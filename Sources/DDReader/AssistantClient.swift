@@ -505,29 +505,14 @@ enum AssistantPrompt {
     }
 
     /// Earlier turns as plain words, with what became of each card.
-    static func history(_ messages: [AssistantMessage],
-                        allowImages: Bool = true,
-                        maxImageTurns: Int = 2,
-                        imageLoader: ((AssistantRegionAttachment) -> AssistantImagePayload?)? = nil) -> [AssistantTurn] {
-        let slice = Array(messages.suffix(historyTurns))
-        var loadedImages: [UUID: AssistantImagePayload] = [:]
-        if allowImages, maxImageTurns > 0, let imageLoader {
-            var remaining = maxImageTurns
-            for message in slice.reversed() where message.role == .user && remaining > 0 {
-                if let region = message.region, region.fileName != nil, let payload = imageLoader(region) {
-                    loadedImages[message.id] = payload
-                    remaining -= 1
-                }
-            }
-        }
-        return slice.compactMap { message in
+    /// Earlier screenshots stay on disk for history display and are never silently re-sent to the model.
+    static func history(_ messages: [AssistantMessage]) -> [AssistantTurn] {
+        messages.suffix(historyTurns).compactMap { message in
             var text = message.text
             if !message.actions.isEmpty {
                 text += "\n（" + message.actions.map(\.summary).joined(separator: "；") + "）"
             }
-            let payload = loadedImages[message.id]
-            let images = payload.map { [$0] } ?? []
-            if message.role == .user, let region = message.region, images.isEmpty {
+            if message.role == .user, let region = message.region {
                 text += "\n[第 \(region.page) 页框选区域]"
                 let nearby = clip(neutralize(ExplainRequest.collapse(region.nearbyText)), 400)
                 if !nearby.isEmpty, !text.contains(nearby) {
@@ -535,8 +520,8 @@ enum AssistantPrompt {
                 }
             }
             text = clip(text.trimmingCharacters(in: .whitespacesAndNewlines), historyClip)
-            guard !text.isEmpty || !images.isEmpty else { return nil }
-            return AssistantTurn(role: message.role == .user ? .user : .assistant, content: text, images: images)
+            guard !text.isEmpty else { return nil }
+            return AssistantTurn(role: message.role == .user ? .user : .assistant, content: text)
         }
     }
 

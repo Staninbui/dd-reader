@@ -390,6 +390,66 @@ struct RegionAskAICaptureTests {
         #expect(scanExtracted.recognized)
         #expect(scanExtracted.text.contains("守灯塔"))
     }
+
+    @Test func extractsBoxedTableTextAheadOfDenseSurroundingProseAndPreservesRepeatedCells() throws {
+        // Dense body prose sits immediately above the table (within 90pt), exceeding 1200 chars on its own.
+        var texts: [(String, CGPoint)] = []
+        for row in 0..<10 {
+            let y = CGFloat(665 - row * 8)
+            let filler = String(format: "Surrounding paragraph line %02d discusses background optimization details, tokenization trade-offs, and evaluation setup across datasets in extended prose.", row)
+            texts.append((filler, CGPoint(x: 60, y: y)))
+        }
+        // Table 1 inside rect (x: 60..520, y: 470..580) with wide column gaps and repeated "-" cells.
+        let tableRows: [(CGFloat, [(CGFloat, String)])] = [
+            (565, [(72, "Model"), (270, "ROUGE-1"), (350, "ROUGE-2"), (430, "METEOR")]),
+            (545, [(72, "Baseline"), (270, "35.46"), (350, "13.30"), (430, "-")]),
+            (525, [(72, "Pointer-Gen"), (270, "39.53"), (350, "17.28"), (430, "18.72")]),
+            (505, [(72, "Extractive"), (270, "39.60"), (350, "16.20"), (430, "-")])
+        ]
+        for (y, cells) in tableRows {
+            for (x, label) in cells {
+                texts.append((label, CGPoint(x: x, y: y)))
+            }
+        }
+        texts.append(("Table 1: ROUGE F1 and METEOR scores on the test set.", CGPoint(x: 72, y: 452)))
+
+        let pdfData = makeSamplePDF(
+            redRect: CGRect(x: 10, y: 10, width: 10, height: 10),
+            blueRect: CGRect(x: 20, y: 10, width: 10, height: 10),
+            texts: texts
+        )
+        let doc = try #require(PDFDocument(data: pdfData))
+        let page = try #require(doc.page(at: 0))
+        let tableRect = CGRect(x: 60, y: 495, width: 460, height: 85)
+        let extracted = RegionCapture.nearbyText(on: page, rect: tableRect)
+
+        #expect(!extracted.recognized)
+        #expect(extracted.text.count <= AssistantPrompt.regionTextLimit)
+        #expect(extracted.text.contains("Pointer-Gen"))
+        #expect(extracted.text.contains("39.53"))
+        #expect(extracted.text.contains("18.72"))
+        #expect(extracted.text.contains("Baseline"))
+        #expect(extracted.text.contains("Extractive"))
+        #expect(extracted.text.contains("Table 1: ROUGE F1"))
+        let dashTokens = extracted.text.split(separator: " ").filter { $0 == "-" }
+        #expect(dashTokens.count >= 2, "Repeated table cells should not be deduplicated away: \(extracted.text)")
+
+        // Rotated page (90°) with boxed table text and caption outside should still extract the boxed table text.
+        let rotatedPDF = makeSamplePDF(
+            rotation: 90,
+            redRect: CGRect(x: 10, y: 10, width: 10, height: 10),
+            blueRect: CGRect(x: 20, y: 10, width: 10, height: 10),
+            texts: [
+                ("RotatedRowAlpha 42.5 99.1", CGPoint(x: 180, y: 500)),
+                ("Table 2: Rotated benchmark summary.", CGPoint(x: 180, y: 470))
+            ]
+        )
+        let rotatedDoc = try #require(PDFDocument(data: rotatedPDF))
+        let rotatedPage = try #require(rotatedDoc.page(at: 0))
+        let rotatedExtracted = RegionCapture.nearbyText(on: rotatedPage, rect: CGRect(x: 160, y: 490, width: 240, height: 40))
+        #expect(rotatedExtracted.text.contains("RotatedRowAlpha"))
+        #expect(rotatedExtracted.text.contains("42.5"))
+    }
 }
 
 // MARK: - Item 2: All 5 Provider Wire Formats + System Prompt
@@ -641,20 +701,163 @@ struct RegionAskAISessionAndPersistenceTests {
         #expect(visionRejected.session.messages.last?.text == "按附近文字回答")
     }
 
-    @Test func followUpTurnReattachesStoredHistoryImage() async throws {
-        let bench = RegionBench([regionSays("第一轮解释"), regionSays("第二轮细节")],
+    private func responsesSays(_ text: String) -> ScriptedRegionLines.Answer {
+        ScriptedRegionLines.Answer(lines: [
+            "data: " + regionJSON(["type": "response.output_text.delta", "delta": text]),
+            "data: " + regionJSON(["type": "response.completed", "response": ["status": "completed"]])
+        ])
+    }
+
+    private func messagesSays(_ text: String) -> ScriptedRegionLines.Answer {
+        ScriptedRegionLines.Answer(lines: [
+            "data: " + regionJSON(["type": "content_block_start", "index": 0, "content_block": ["type": "text", "text": ""]]),
+            "data: " + regionJSON(["type": "content_block_delta", "index": 0, "delta": ["type": "text_delta", "text": text]]),
+            "data: " + regionJSON(["type": "message_delta", "delta": ["stop_reason": "end_turn"]])
+        ])
+    }
+
+    private func imageDataList(in body: [String: Any], wire: AIWire) -> [String] {
+        switch wire {
+        case .chat:
+            let messages = body["messages"] as? [[String: Any]] ?? []
+            return messages.flatMap { msg -> [String] in
+                guard let parts = msg["content"] as? [[String: Any]] else { return [] }
+                return parts.compactMap { part in
+                    guard part["type"] as? String == "image_url" else { return nil }
+                    return (part["image_url"] as? [String: Any])?["url"] as? String
+                }
+            }
+        case .responses:
+            let input = body["input"] as? [[String: Any]] ?? []
+            return input.flatMap { item -> [String] in
+                guard let parts = item["content"] as? [[String: Any]] else { return [] }
+                return parts.compactMap { part in
+                    guard part["type"] as? String == "input_image" else { return nil }
+                    return part["image_url"] as? String
+                }
+            }
+        case .messages:
+            let messages = body["messages"] as? [[String: Any]] ?? []
+            return messages.flatMap { msg -> [String] in
+                guard let parts = msg["content"] as? [[String: Any]] else { return [] }
+                return parts.compactMap { part in
+                    guard part["type"] as? String == "image" else { return nil }
+                    return (part["source"] as? [String: Any])?["data"] as? String
+                }
+            }
+        }
+    }
+
+    @Test func followUpTurnDoesNotResendHistoricalImagesAndMatchesSendLine() async throws {
+        // Turn 1: region image -> Turn 2: text-only follow-up -> Turn 3 & 4: two more region captures.
+        let bench = RegionBench([regionSays("第一轮解释"), regionSays("第二轮纯文字回答"),
+                                 regionSays("第三轮解释"), regionSays("第四轮解释")],
                                 base: "http://127.0.0.1:11434/v1",
                                 model: "gemma4:latest")
-        bench.session.attachRegion(bench.makePendingRegion(page: 1, nearbyText: "Figure 1"))
-        #expect(bench.session.send("这图是什么？"))
+        let region1 = bench.makePendingRegion(page: 1, nearbyText: "Eq. (4): p_gen = sigmoid(w_h h*)", width: 240, height: 140)
+        bench.session.attachRegion(region1)
+        #expect(bench.session.sendLine(for: "请解释这个公式").contains("框选截图（240×140）"))
+        #expect(bench.session.send("请解释这个公式"))
         try await waitUntil { !bench.session.busy }
 
-        #expect(bench.session.send("红线代表什么？"))
+        let savedRegion1 = try #require(bench.session.messages.first?.region)
+        #expect(bench.session.regionImage(for: savedRegion1) != nil)
+        #expect(imageDataList(in: bench.lines.bodies[0], wire: .chat).count == 1)
+
+        // Turn 2: text-only follow-up must NOT say anything about images in sendLine and must send 0 images.
+        let followPreview = bench.session.sendLine(for: "再用一句话讲讲这一页")
+        #expect(!followPreview.contains("框选截图"))
+        #expect(bench.session.send("再用一句话讲讲这一页"))
         try await waitUntil { !bench.session.busy }
+
         #expect(bench.lines.bodies.count == 2)
+        #expect(imageDataList(in: bench.lines.bodies[1], wire: .chat).isEmpty)
         let followMessages = try #require(bench.lines.bodies[1]["messages"] as? [[String: Any]])
-        let firstTurnParts = followMessages.compactMap { $0["content"] as? [[String: Any]] }.first
-        #expect(firstTurnParts?.contains(where: { $0["type"] as? String == "image_url" }) == true)
+        #expect(followMessages.allSatisfy { $0["content"] is String })
+        let historyUserText = followMessages.compactMap { $0["role"] as? String == "user" ? $0["content"] as? String : nil }.first ?? ""
+        #expect(historyUserText.contains("请解释这个公式"))
+        #expect(historyUserText.contains("[第 1 页框选区域]"))
+        #expect(historyUserText.contains("Eq. (4)"))
+        // Local thumbnail on disk remains intact for history display.
+        #expect(bench.session.regionImage(for: savedRegion1) != nil)
+
+        // Turn 3 & 4: repeated region captures must send ONLY the current turn's 1 image (never accumulating 2 or 3).
+        let region2 = bench.makePendingRegion(page: 1, nearbyText: "Figure 2", width: 120, height: 90)
+        bench.session.attachRegion(region2)
+        #expect(bench.session.send("看图二"))
+        try await waitUntil { !bench.session.busy }
+        #expect(imageDataList(in: bench.lines.bodies[2], wire: .chat) == [AssistantImagePayload(data: region2.imageData, mediaType: "image/png").dataURI])
+
+        let region3 = bench.makePendingRegion(page: 2, nearbyText: "Table 1", width: 160, height: 100)
+        bench.session.attachRegion(region3)
+        let thirdPreview = bench.session.sendLine(for: "看表一")
+        #expect(thirdPreview.contains("框选截图（160×100）"))
+        #expect(bench.session.send("看表一"))
+        try await waitUntil { !bench.session.busy }
+        #expect(imageDataList(in: bench.lines.bodies[3], wire: .chat) == [AssistantImagePayload(data: region3.imageData, mediaType: "image/png").dataURI])
+
+        // All 3 historical thumbnails still exist locally on disk.
+        let storedRegions = bench.session.messages.compactMap(\.region)
+        #expect(storedRegions.count == 3)
+        #expect(storedRegions.allSatisfy { bench.session.regionImage(for: $0) != nil })
+    }
+
+    @Test func responsesAndMessagesWiresAndTextOnlyModelFollowUpNeverResendHistoricalImages() async throws {
+        // OpenAI Responses wire
+        let responsesBench = RegionBench([responsesSays("图解"), responsesSays("纯文字追问"), responsesSays("第二张图")],
+                                         base: "https://api.openai.com/v1",
+                                         model: "gpt-4o",
+                                         keys: ["api.openai.com": "k"])
+        responsesBench.online.setEnabled(.ai, true)
+        responsesBench.session.attachRegion(responsesBench.makePendingRegion(page: 1, width: 100, height: 60))
+        #expect(responsesBench.session.send("解释图一"))
+        try await waitUntil { !responsesBench.session.busy }
+        #expect(imageDataList(in: responsesBench.lines.bodies[0], wire: .responses).count == 1)
+
+        #expect(responsesBench.session.send("追问一句"))
+        try await waitUntil { !responsesBench.session.busy }
+        #expect(imageDataList(in: responsesBench.lines.bodies[1], wire: .responses).isEmpty)
+
+        let respRegion2 = responsesBench.makePendingRegion(page: 2, width: 130, height: 70)
+        responsesBench.session.attachRegion(respRegion2)
+        #expect(responsesBench.session.send("解释图二"))
+        try await waitUntil { !responsesBench.session.busy }
+        #expect(imageDataList(in: responsesBench.lines.bodies[2], wire: .responses) == [AssistantImagePayload(data: respRegion2.imageData, mediaType: "image/png").dataURI])
+
+        // Anthropic Messages wire
+        let claudeBench = RegionBench([messagesSays("图解"), messagesSays("纯文字追问"), messagesSays("第二张图")],
+                                      base: "https://api.anthropic.com/v1",
+                                      model: "claude-sonnet-4-20250514",
+                                      keys: ["api.anthropic.com": "k"])
+        claudeBench.online.setEnabled(.ai, true)
+        claudeBench.session.attachRegion(claudeBench.makePendingRegion(page: 1, width: 100, height: 60))
+        #expect(claudeBench.session.send("解释图一"))
+        try await waitUntil { !claudeBench.session.busy }
+        #expect(imageDataList(in: claudeBench.lines.bodies[0], wire: .messages).count == 1)
+
+        #expect(claudeBench.session.send("追问一句"))
+        try await waitUntil { !claudeBench.session.busy }
+        #expect(imageDataList(in: claudeBench.lines.bodies[1], wire: .messages).isEmpty)
+
+        let claudeRegion2 = claudeBench.makePendingRegion(page: 2, width: 130, height: 70)
+        claudeBench.session.attachRegion(claudeRegion2)
+        #expect(claudeBench.session.send("解释图二"))
+        try await waitUntil { !claudeBench.session.busy }
+        #expect(imageDataList(in: claudeBench.lines.bodies[2], wire: .messages) == [claudeRegion2.imageData.base64EncodedString()])
+
+        // Switching to a non-vision model after a region turn still allows text-only follow-ups cleanly.
+        let switchBench = RegionBench([regionSays("第一轮图解"), regionSays("切到纯文字模型也能追问")],
+                                      base: "http://127.0.0.1:11434/v1",
+                                      model: "gemma4:latest")
+        switchBench.session.attachRegion(switchBench.makePendingRegion(page: 1))
+        #expect(switchBench.session.send("解释图"))
+        try await waitUntil { !switchBench.session.busy }
+        switchBench.shared.save(AIServiceSettings(baseURL: "http://127.0.0.1:11434/v1", model: "fake-text"))
+        #expect(switchBench.session.send("再概括一下"))
+        try await waitUntil { !switchBench.session.busy }
+        #expect(imageDataList(in: switchBench.lines.bodies[1], wire: .chat).isEmpty)
+        #expect(switchBench.session.messages.last?.text == "切到纯文字模型也能追问")
+        #expect(switchBench.session.messages.last?.problem == nil)
     }
 
     @Test func unconsentedCloudServicePromptsViaOnlineConsentAndCancelEmitsZeroRequests() throws {
@@ -807,6 +1010,56 @@ struct RegionAskAISessionAndPersistenceTests {
                 let textOnly = try #require(visibleButton(tr("只发附近文字"), in: panel))
                 #expect(textOnly.frame.width >= textOnly.intrinsicContentSize.width - 1, "\(language)")
                 #expect(textOnly.convert(textOnly.bounds, to: panel).maxX <= 280.5, "\(language)")
+            }
+        }
+    }
+
+    @Test func removingPendingRegionClearsUntouchedDefaultPromptButPreservesCustomText() throws {
+        for language in AppLanguage.allCases {
+            try AppLanguage.$forNow.withValue(language) {
+                let bench = RegionBench([])
+                let panel = AssistantPanel(session: bench.session)
+                panel.frame = CGRect(x: 0, y: 0, width: 320, height: 640)
+
+                // 1. Auto-prefilled default prompt is cleared when clicking × without edits.
+                bench.session.attachRegion(bench.makePendingRegion(page: 1))
+                panel.prepareForCapturedRegion()
+                panel.layoutSubtreeIfNeeded()
+                #expect(panel.input.string == tr("请解释框选的公式或图表"), "\(language)")
+                #expect(panel.sendButton.isEnabled, "\(language)")
+
+                let removeButton = try #require(visibleButton(tr("移除截图"), in: panel), "\(language)")
+                removeButton.performClick(nil)
+                #expect(bench.session.pendingRegion == nil, "\(language)")
+                #expect(panel.input.string.isEmpty, "\(language)")
+                #expect(!panel.sendButton.isEnabled, "\(language)")
+
+                // 2. Re-capturing while untouched default prompt is present, then clicking ×, still clears it.
+                bench.session.attachRegion(bench.makePendingRegion(page: 1))
+                panel.prepareForCapturedRegion()
+                bench.session.attachRegion(bench.makePendingRegion(page: 2))
+                panel.prepareForCapturedRegion()
+                panel.layoutSubtreeIfNeeded()
+                try #require(visibleButton(tr("移除截图"), in: panel), "\(language)").performClick(nil)
+                #expect(panel.input.string.isEmpty, "\(language)")
+
+                // 3. Editing the auto-prefilled prompt preserves the user's edited text on ×.
+                bench.session.attachRegion(bench.makePendingRegion(page: 1))
+                panel.prepareForCapturedRegion()
+                panel.input.string = "Explain column 2 in detail"
+                panel.input.didChangeText()
+                panel.layoutSubtreeIfNeeded()
+                try #require(visibleButton(tr("移除截图"), in: panel), "\(language)").performClick(nil)
+                #expect(bench.session.pendingRegion == nil, "\(language)")
+                #expect(panel.input.string == "Explain column 2 in detail", "\(language)")
+
+                // 4. Custom text already typed before capturing is preserved on ×.
+                bench.session.attachRegion(bench.makePendingRegion(page: 2))
+                panel.prepareForCapturedRegion()
+                panel.layoutSubtreeIfNeeded()
+                try #require(visibleButton(tr("移除截图"), in: panel), "\(language)").performClick(nil)
+                #expect(bench.session.pendingRegion == nil, "\(language)")
+                #expect(panel.input.string == "Explain column 2 in detail", "\(language)")
             }
         }
     }

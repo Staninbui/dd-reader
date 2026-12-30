@@ -1391,16 +1391,6 @@ extension LanguageTable {
         en No text could be extracted near the selected area. Switch to a model that supports images.
         ja 囲んだ範囲の近くに抽出できるテキストがありません。画像に対応したモデルに切り替えてください。
 
-        当前模型拒绝了历史消息里的图片，可改用只发文字重问。
-        繁 目前模型拒絕了歷史訊息裡的圖片，可改用只傳文字重問。
-        en This model rejected an image from earlier in the chat. Retry without earlier images or switch models.
-        ja 現在のモデルが過去の画像を受け付けませんでした。画像なしで聞き直すか、モデルを切り替えてください。
-
-        不带历史图片重问
-        繁 不帶歷史圖片重問
-        en Ask Without Earlier Images
-        ja 過去の画像なしで聞く
-
         截图已不在
         繁 截圖已不在
         en Image no longer available

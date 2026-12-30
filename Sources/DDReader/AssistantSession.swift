@@ -324,7 +324,7 @@ final class AssistantSession {
         changed()
         let ask = Ask(text: retry.question, book: host.book, selection: retry.source, earlier: earlier,
                       memories: picked, endpoint: endpoint, model: model, key: key,
-                      region: region, newImage: nil, omitsHistoryImages: retry.omitsHistoryImages)
+                      region: region, newImage: nil)
         pending = Task { [weak self] in await self?.answer(ask) }
     }
 
@@ -591,7 +591,7 @@ final class AssistantSession {
         changed()
         let ask = Ask(text: text, book: book, selection: selected, earlier: earlier, memories: picked,
                       endpoint: endpoint, model: model, key: key,
-                      region: attachment, newImage: newImage, omitsHistoryImages: false)
+                      region: attachment, newImage: newImage)
         pending = Task { [weak self] in await self?.answer(ask) }
         return true
     }
@@ -636,7 +636,6 @@ final class AssistantSession {
         let key: String?
         var region: AssistantRegionAttachment? = nil
         var newImage: AssistantImagePayload? = nil
-        var omitsHistoryImages: Bool = false
     }
 
     /// What a reply has gathered so far.
@@ -650,7 +649,6 @@ final class AssistantSession {
         /// Scanned pages without text when the last search of the book found nothing.
         var unread = 0
         var sentImages = false
-        var sentHistoryImages = false
     }
     private var working = Working()
 
@@ -687,11 +685,6 @@ final class AssistantSession {
                     reply.fallbackRegionRetry = AssistantRegionRetry(
                         question: ask.text, region: ask.region, source: ask.selection, omitsHistoryImages: true
                     )
-                } else if working.sentHistoryImages {
-                    reply.problem = tr("当前模型拒绝了历史消息里的图片，可改用只发文字重问。")
-                    reply.fallbackRegionRetry = AssistantRegionRetry(
-                        question: ask.text, region: ask.region, source: ask.selection, omitsHistoryImages: true
-                    )
                 } else {
                     reply.problem = aiError.message
                 }
@@ -723,16 +716,9 @@ final class AssistantSession {
         let sight = AssistantSight(inBook: ask.book != nil, pages: usesBook, notes: usesNotes, library: usesLibrary,
                                    selection: ask.selection != nil, writes: !readOnly)
         let offered = useTools ? AssistantTool.offered(sight) : []
-        let fp = place ?? ask.book?.fingerprint ?? AssistantPlace.library
-        let allowHistoryImages = !ask.omitsHistoryImages
-            && models.visionCapability(for: ask.endpoint.absoluteString, model: ask.model) != .unsupported
-        let historyTurns = AssistantPrompt.history(ask.earlier, allowImages: allowHistoryImages, maxImageTurns: 2) { [store] region in
-            store.imagePayload(for: region, fingerprint: fp)
-        }
+        let historyTurns = AssistantPrompt.history(ask.earlier)
         let currentImages = ask.newImage.map { [$0] } ?? []
-        let hasHistoryImages = historyTurns.contains { !$0.images.isEmpty }
-        let hasImages = hasHistoryImages || !currentImages.isEmpty
-        working.sentHistoryImages = hasHistoryImages
+        let hasImages = !currentImages.isEmpty
         working.sentImages = hasImages
 
         var turns = [AssistantTurn(role: .system, content: AssistantPrompt.system(tools: useTools, book: ask.book, sight: sight, hasImages: hasImages))]
