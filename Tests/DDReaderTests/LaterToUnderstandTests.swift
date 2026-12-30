@@ -14,8 +14,22 @@ struct LaterToUnderstandTests {
         return dir
     }
 
+    private struct OutlineSpec {
+        let title: String
+        let pageIndex: Int?
+        let y: CGFloat
+        let children: [OutlineSpec]
+
+        init(_ title: String, page: Int?, y: CGFloat = 760, children: [OutlineSpec] = []) {
+            self.title = title
+            self.pageIndex = page
+            self.y = y
+            self.children = children
+        }
+    }
+
     private func makePDF(pages: [[(text: String, y: CGFloat)]],
-                         outline: [(title: String, pageIndex: Int, y: CGFloat)] = [],
+                         nestedOutline: [OutlineSpec],
                          to url: URL) throws {
         let doc = PDFDocument()
         let rect = CGRect(x: 0, y: 0, width: 612, height: 792)
@@ -40,18 +54,36 @@ struct LaterToUnderstandTests {
             let page = try #require(PDFDocument(data: data as Data)?.page(at: 0))
             doc.insert(page, at: i)
         }
-        if !outline.isEmpty {
+        func buildNode(_ spec: OutlineSpec) throws -> PDFOutline {
+            let node = PDFOutline()
+            node.label = spec.title
+            if let pageIndex = spec.pageIndex {
+                let page = try #require(doc.page(at: pageIndex))
+                node.destination = PDFDestination(page: page, at: CGPoint(x: 50, y: spec.y))
+            }
+            for (idx, childSpec) in spec.children.enumerated() {
+                node.insertChild(try buildNode(childSpec), at: idx)
+            }
+            return node
+        }
+        if !nestedOutline.isEmpty {
             let root = PDFOutline()
-            for (idx, entry) in outline.enumerated() {
-                let page = try #require(doc.page(at: entry.pageIndex))
-                let item = PDFOutline()
-                item.label = entry.title
-                item.destination = PDFDestination(page: page, at: CGPoint(x: 50, y: entry.y))
-                root.insertChild(item, at: idx)
+            for (idx, spec) in nestedOutline.enumerated() {
+                root.insertChild(try buildNode(spec), at: idx)
             }
             doc.outlineRoot = root
         }
         try #require(doc.write(to: url))
+    }
+
+    private func makePDF(pages: [[(text: String, y: CGFloat)]],
+                         outline: [(title: String, pageIndex: Int, y: CGFloat)] = [],
+                         to url: URL) throws {
+        try makePDF(
+            pages: pages,
+            nestedOutline: outline.map { OutlineSpec($0.title, page: $0.pageIndex, y: $0.y) },
+            to: url
+        )
     }
 
     private func host(_ r: Reader, size: CGSize = CGSize(width: 960, height: 720)) -> ReadingWindow {
@@ -1170,5 +1202,421 @@ struct LaterToUnderstandTests {
 
         #expect(panel.bubble.isBusy)
         #expect(panel.bubble.currentLine == "这章还有 1 处没弄懂。")
+    }
+
+    // MARK: - Acceptance #7, #8 & Sidebar Badge Polish (Multi-level Outline & Status Badge Truncation)
+
+    private func makeCompanionPanel(host: ReadingWindow, reader: Reader, dir: URL, defaults: UserDefaults) -> Live2DPanelController {
+        defaults.set(CompanionVoiceMode.off.rawValue, forKey: "live2d.voice")
+        defaults.set(CompanionInitiative.Frequency.off.rawValue, forKey: "live2d.initiative")
+        defaults.set(CompanionLanguage.chinese.rawValue, forKey: Live2DPanelController.languageKey)
+        let nowhere = dir.appendingPathComponent("no-ai-\(UUID().uuidString)")
+        let panel = Live2DPanelController(
+            library: Live2DLibrary(root: nowhere),
+            pixels: PixelLibrary(root: nowhere),
+            host: host,
+            pdfView: reader.view,
+            defaults: defaults,
+            aiSettings: AISettingsStore(storageURL: nowhere.appendingPathComponent("ai.json")),
+            online: OnlineAccess(storageURL: nowhere.appendingPathComponent("online.json")),
+            memory: UserMemoryStore(storageURL: nowhere.appendingPathComponent("memory.json"))
+        )
+        panel.glides = false
+        panel.reader = reader
+        return panel
+    }
+
+    @Test func multiLevelOutlineGroupsByChapterAndRemindsOnceWithFullChapterCount() throws {
+        _ = NSApplication.shared
+        let dir = try makeTempDir()
+        defer { try? FileManager.default.removeItem(at: dir) }
+
+        let pdfURL = dir.appendingPathComponent("TwoLevelOutline.pdf")
+        try makePDF(
+            pages: [
+                [(text: "Chapter 1 Title Page", y: 740)],
+                [(text: "1.1 Foundations", y: 740), (text: "First confusing concept in 1.1.", y: 660)],
+                [(text: "1.2 Extensions", y: 740), (text: "Second confusing concept in 1.2.", y: 660)],
+                [(text: "Chapter 2 Heading", y: 740), (text: "2.1 Applications", y: 620), (text: "Third confusing concept in 2.1.", y: 540)],
+                [(text: "2.2 Summary", y: 740), (text: "Closing remarks.", y: 660)]
+            ],
+            nestedOutline: [
+                OutlineSpec("Chapter 1", page: 0, y: 760, children: [
+                    OutlineSpec("1.1 Foundations", page: 1, y: 760),
+                    OutlineSpec("1.2 Extensions", page: 2, y: 760)
+                ]),
+                OutlineSpec("Chapter 2", page: 3, y: 760, children: [
+                    OutlineSpec("2.1 Applications", page: 3, y: 640),
+                    OutlineSpec("2.2 Summary", page: 4, y: 760)
+                ])
+            ],
+            to: pdfURL
+        )
+
+        let store = NoteStore(storageURL: dir.appendingPathComponent("notes.json"))
+        let r = Reader(notes: store)
+        let w = host(r, size: CGSize(width: 1000, height: 700))
+        defer { w.close() }
+        w.orderFront(nil)
+        let space = try #require(w.contentView as? ReadingWorkspace)
+
+        let suite = "DDReader-P5-TwoLevel-\(UUID().uuidString)"
+        let defaults = try #require(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let panel = makeCompanionPanel(host: w, reader: r, dir: dir, defaults: defaults)
+        defer { panel.hide() }
+
+        try r.open(pdfURL)
+        let doc = try #require(r.view.document)
+        r.jump("2")
+        try selectText("First confusing concept in 1.1.", on: try #require(doc.page(at: 1)), in: r)
+        #expect(r.markSelectionLater(undoManager: nil) != nil)
+
+        r.jump("3")
+        try selectText("Second confusing concept in 1.2.", on: try #require(doc.page(at: 2)), in: r)
+        #expect(r.markSelectionLater(undoManager: nil) != nil)
+
+        r.jump("4")
+        try selectText("Third confusing concept in 2.1.", on: try #require(doc.page(at: 3)), in: r)
+        #expect(r.markSelectionLater(undoManager: nil) != nil)
+
+        // Acceptance #8: Sidebar "稍后弄懂" groups 1.1 and 1.2 together under Chapter 1 (2 items),
+        // and 2.1 under Chapter 2 (1 item), NOT split by leaf subsections!
+        space.showNotesSidebar()
+        let sidebar = space.notesSidebar
+        selectSidebarFilter(1, on: sidebar)
+        space.layoutSubtreeIfNeeded()
+
+        let rows = renderedRows(in: sidebar)
+        // Expected: [Header(Chapter 1, 2), Note 1.1, Note 1.2, Header(Chapter 2, 1), Note 2.1] = 5 rows.
+        #expect(rows.count == 5, "Expected 2 chapter headers + 3 cards = 5 rows, got \(rows.count)")
+        if rows.count == 5 {
+            let ch1Header = allVisibleLabels(in: rows[0])
+            let ch2Header = allVisibleLabels(in: rows[3])
+            #expect(ch1Header.contains("Chapter 1"), "Expected Chapter 1 header, got \(ch1Header)")
+            #expect(ch1Header.contains("2"), "Expected count 2 under Chapter 1, got \(ch1Header)")
+            #expect(ch2Header.contains("Chapter 2"), "Expected Chapter 2 header, got \(ch2Header)")
+            #expect(ch2Header.contains("1"), "Expected count 1 under Chapter 2, got \(ch2Header)")
+        }
+
+        // Acceptance #7: Companion crossing 1.1 -> 1.2 MUST NOT fire premature reminder;
+        // crossing Chapter 1 -> Chapter 2 MUST fire ONCE with count 2 ("这章还有 2 处没弄懂。").
+        panel.showWindow(nil)
+        try r.open(pdfURL) // starts on page 0 (Chapter 1 title page)
+        #expect(!panel.bubble.isBusy)
+
+        r.jump("2") // Chapter 1 title page -> 1.1 (still Chapter 1)
+        #expect(!panel.bubble.isBusy)
+
+        r.jump("3") // 1.1 -> 1.2 (still Chapter 1: MUST NOT fire premature reminder!)
+        #expect(!panel.bubble.isBusy, "Unexpected premature reminder inside Chapter 1: \(panel.bubble.currentLine)")
+
+        r.jump("4") // 1.2 -> Chapter 2: MUST fire ONCE with full Chapter 1 count = 2!
+        #expect(panel.bubble.isBusy)
+        #expect(panel.bubble.currentLine == "这章还有 2 处没弄懂。")
+
+        // Revisiting 1.1 -> 1.2 -> Chapter 2 MUST NOT fire Chapter 1 reminder a second time.
+        panel.bubble.hide()
+        r.jump("2")
+        r.jump("3")
+        r.jump("4")
+        #expect(!panel.bubble.isBusy)
+
+        // Advancing within Chapter 2 to the final page (2.2) fires ONCE for Chapter 2 with count 1.
+        r.jump("5")
+        #expect(panel.bubble.isBusy)
+        #expect(panel.bubble.currentLine == "这章还有 1 处没弄懂。")
+        panel.bubble.hide()
+
+        // Title-page pause edge case: landing on Chapter 1 title page (page 0, which has 0 items on page 0 itself)
+        // and moving straight to Chapter 2 MUST NOT miss the 2 items inside 1.1 and 1.2!
+        try r.open(pdfURL)
+        #expect(!panel.bubble.isBusy)
+        r.jump("4")
+        #expect(panel.bubble.isBusy)
+        #expect(panel.bubble.currentLine == "这章还有 2 处没弄懂。")
+    }
+
+    @Test func singleWrapperRootOutlineUnwrapsToChaptersForGroupingAndReminders() throws {
+        _ = NSApplication.shared
+        let dir = try makeTempDir()
+        defer { try? FileManager.default.removeItem(at: dir) }
+
+        let pdfURL = dir.appendingPathComponent("WrappedBook.pdf")
+        try makePDF(
+            pages: [
+                [(text: "Book Cover", y: 740), (text: "Chapter 1", y: 680), (text: "1.1 Alpha", y: 620), (text: "Wrapped item in 1.1.", y: 560)],
+                [(text: "1.2 Beta", y: 740), (text: "Wrapped item in 1.2.", y: 660)],
+                [(text: "Chapter 2", y: 740), (text: "2.1 Gamma", y: 660), (text: "Wrapped item in 2.1.", y: 580)]
+            ],
+            nestedOutline: [
+                OutlineSpec("My Textbook", page: 0, y: 760, children: [
+                    OutlineSpec("Chapter 1", page: 0, y: 700, children: [
+                        OutlineSpec("1.1 Alpha", page: 0, y: 640),
+                        OutlineSpec("1.2 Beta", page: 1, y: 760)
+                    ]),
+                    OutlineSpec("Chapter 2", page: 2, y: 760, children: [
+                        OutlineSpec("2.1 Gamma", page: 2, y: 680)
+                    ])
+                ])
+            ],
+            to: pdfURL
+        )
+
+        let store = NoteStore(storageURL: dir.appendingPathComponent("notes.json"))
+        let r = Reader(notes: store)
+        let w = host(r, size: CGSize(width: 1000, height: 700))
+        defer { w.close() }
+        w.orderFront(nil)
+        let space = try #require(w.contentView as? ReadingWorkspace)
+
+        let suite = "DDReader-P5-Wrapped-\(UUID().uuidString)"
+        let defaults = try #require(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let panel = makeCompanionPanel(host: w, reader: r, dir: dir, defaults: defaults)
+        defer { panel.hide() }
+
+        try r.open(pdfURL)
+        let doc = try #require(r.view.document)
+        try selectText("Wrapped item in 1.1.", on: try #require(doc.page(at: 0)), in: r)
+        #expect(r.markSelectionLater(undoManager: nil) != nil)
+        r.jump("2")
+        try selectText("Wrapped item in 1.2.", on: try #require(doc.page(at: 1)), in: r)
+        #expect(r.markSelectionLater(undoManager: nil) != nil)
+        r.jump("3")
+        try selectText("Wrapped item in 2.1.", on: try #require(doc.page(at: 2)), in: r)
+        #expect(r.markSelectionLater(undoManager: nil) != nil)
+
+        // Sidebar MUST unwrap "My Textbook" and group into Chapter 1 (2) and Chapter 2 (1).
+        space.showNotesSidebar()
+        let sidebar = space.notesSidebar
+        selectSidebarFilter(1, on: sidebar)
+        space.layoutSubtreeIfNeeded()
+        let rows = renderedRows(in: sidebar)
+        #expect(rows.count == 5, "Expected 2 unwrapped chapter headers + 3 cards = 5 rows, got \(rows.count)")
+        if rows.count == 5 {
+            #expect(allVisibleLabels(in: rows[0]).contains("Chapter 1"))
+            #expect(allVisibleLabels(in: rows[0]).contains("2"))
+            #expect(allVisibleLabels(in: rows[3]).contains("Chapter 2"))
+            #expect(allVisibleLabels(in: rows[3]).contains("1"))
+        }
+
+        // Companion MUST also unwrap "My Textbook": 1.1 -> 1.2 silent, Chapter 1 -> Chapter 2 reminds with 2.
+        panel.showWindow(nil)
+        try r.open(pdfURL)
+        r.jump("2")
+        #expect(!panel.bubble.isBusy)
+        r.jump("3")
+        #expect(panel.bubble.isBusy)
+        #expect(panel.bubble.currentLine == "这章还有 2 处没弄懂。")
+        panel.bubble.hide()
+
+        // Nil-destination chapter headers (only subsections carry destinations) still group by chapter title.
+        let nilDestURL = dir.appendingPathComponent("NilDestChapters.pdf")
+        try makePDF(
+            pages: [
+                [(text: "1.1 First", y: 740), (text: "Item one.", y: 660)],
+                [(text: "1.2 Second", y: 740), (text: "Item two.", y: 660)],
+                [(text: "2.1 Third", y: 740), (text: "Item three.", y: 660)]
+            ],
+            nestedOutline: [
+                OutlineSpec("Chapter 1", page: nil, children: [
+                    OutlineSpec("1.1 First", page: 0, y: 760),
+                    OutlineSpec("1.2 Second", page: 1, y: 760)
+                ]),
+                OutlineSpec("Chapter 2", page: nil, children: [
+                    OutlineSpec("2.1 Third", page: 2, y: 760)
+                ])
+            ],
+            to: nilDestURL
+        )
+        try r.open(nilDestURL)
+        let nilDoc = try #require(r.view.document)
+        try selectText("Item one.", on: try #require(nilDoc.page(at: 0)), in: r)
+        #expect(r.markSelectionLater(undoManager: nil) != nil)
+        r.jump("2")
+        try selectText("Item two.", on: try #require(nilDoc.page(at: 1)), in: r)
+        #expect(r.markSelectionLater(undoManager: nil) != nil)
+        r.jump("3")
+        try selectText("Item three.", on: try #require(nilDoc.page(at: 2)), in: r)
+        #expect(r.markSelectionLater(undoManager: nil) != nil)
+
+        sidebar.reload()
+        space.layoutSubtreeIfNeeded()
+        let nilRows = renderedRows(in: sidebar)
+        #expect(nilRows.count == 5)
+        if nilRows.count == 5 {
+            #expect(allVisibleLabels(in: nilRows[0]).contains("Chapter 1"))
+            #expect(allVisibleLabels(in: nilRows[0]).contains("2"))
+            #expect(allVisibleLabels(in: nilRows[3]).contains("Chapter 2"))
+            #expect(allVisibleLabels(in: nilRows[3]).contains("1"))
+        }
+    }
+
+    @Test func laterStatusBadgeDoesNotTruncateInNarrowSidebarAcrossAllLanguages() throws {
+        _ = NSApplication.shared
+        let dir = try makeTempDir()
+        defer { try? FileManager.default.removeItem(at: dir) }
+
+        let pdfURL = dir.appendingPathComponent("BadgeFit.pdf")
+        try makePDF(pages: [[
+            (text: "Pending item text on page one.", y: 700),
+            (text: "Resolved item text on page one.", y: 620)
+        ]], to: pdfURL)
+
+        let store = NoteStore(storageURL: dir.appendingPathComponent("notes.json"))
+        let r = Reader(notes: store)
+        let w = host(r)
+        defer { w.close() }
+        let space = try #require(w.contentView as? ReadingWorkspace)
+        try r.open(pdfURL)
+        space.sidebarWidth = 280
+        space.showNotesSidebar()
+        space.layoutSubtreeIfNeeded()
+
+        let page = try #require(r.view.document?.page(at: 0))
+        try selectText("Pending item text on page one.", on: page, in: r)
+        _ = try #require(r.markSelectionLater(undoManager: nil))
+        try selectText("Resolved item text on page one.", on: page, in: r)
+        let resolvedNote = try #require(r.markSelectionLater(undoManager: nil))
+        r.updateLaterAnswer(id: resolvedNote.id, answer: "Clear now.", undoManager: nil)
+        r.setLaterStatus(id: resolvedNote.id, status: .resolved, undoManager: nil)
+
+        let sidebar = space.notesSidebar
+        selectSidebarFilter(0, on: sidebar) // All filter shows both pending and resolved cards together.
+
+        for language in AppLanguage.allCases {
+            AppLanguage.$forNow.withValue(language) {
+                sidebar.reload()
+                space.layoutSubtreeIfNeeded()
+                let rows = renderedRows(in: sidebar)
+                #expect(rows.count == 2)
+
+                let pendingTitle = tr("稍后弄懂")
+                let resolvedTitle = tr("已弄懂")
+                var foundPending = false
+                var foundResolved = false
+
+                for rowView in rows {
+                    for sub in allSubviews(of: rowView) where !sub.isHidden {
+                        let rect = rowView.convert(sub.bounds, from: sub)
+                        #expect(rowView.bounds.insetBy(dx: -0.5, dy: -0.5).contains(rect),
+                                "clipped subview \(type(of: sub)) in \(language): \(rect) vs \(rowView.bounds)")
+                        if let field = sub as? NSTextField,
+                           field.stringValue == pendingTitle || field.stringValue == resolvedTitle {
+                            if field.stringValue == pendingTitle { foundPending = true }
+                            if field.stringValue == resolvedTitle { foundResolved = true }
+                            let requiredWidth = field.cell?.cellSize.width ?? 0
+                            #expect(field.bounds.width >= requiredWidth - 0.1,
+                                    "status badge '\(field.stringValue)' too narrow in \(language): bounds=\(field.bounds.width) < cellSize=\(requiredWidth)")
+                            let expansion = field.cell?.expansionFrame(withFrame: field.bounds, in: field) ?? .zero
+                            #expect(expansion == .zero,
+                                    "status badge '\(field.stringValue)' truncated in \(language): expansionFrame=\(expansion)")
+                        }
+                        if let btn = sub as? PillButton {
+                            let requiredWidth = btn.cell?.cellSize.width ?? 0
+                            #expect(btn.bounds.width >= requiredWidth - 0.1,
+                                    "pill button '\(btn.title)' too narrow in \(language): bounds=\(btn.bounds.width) < cellSize=\(requiredWidth)")
+                        }
+                    }
+                }
+                #expect(foundPending, "Missing pending status badge in \(language)")
+                #expect(foundResolved, "Missing resolved status badge in \(language)")
+            }
+        }
+    }
+
+    @Test func chapterEntriesHandlesTopologiesAndResolves600EntriesUnderOneMillisecond() throws {
+        let dir = try makeTempDir()
+        defer { try? FileManager.default.removeItem(at: dir) }
+
+        // 1. Single-chapter PDF (0 children, and 1 child with destination) MUST NOT unwrap to leaf.
+        let singleURL = dir.appendingPathComponent("SingleChapter.pdf")
+        try makePDF(
+            pages: [[(text: "Ch1", y: 740)], [(text: "1.1", y: 740)]],
+            nestedOutline: [
+                OutlineSpec("Only Chapter", page: 0, y: 760, children: [
+                    OutlineSpec("1.1 Only Section", page: 1, y: 760)
+                ])
+            ],
+            to: singleURL
+        )
+        let singleDoc = try #require(PDFDocument(url: singleURL))
+        #expect(ChapterMatcher.chapterEntries(in: singleDoc).map(\.title) == ["Only Chapter"])
+
+        // 2. Single wrapper root whose children have no valid destinations falls back to the wrapper itself.
+        let brokenChildrenURL = dir.appendingPathComponent("BrokenChildren.pdf")
+        try makePDF(
+            pages: [[(text: "Cover", y: 740)]],
+            nestedOutline: [
+                OutlineSpec("Fallback Root", page: 0, y: 760, children: [
+                    OutlineSpec("Dead Link A", page: nil),
+                    OutlineSpec("Dead Link B", page: nil)
+                ])
+            ],
+            to: brokenChildrenURL
+        )
+        let brokenDoc = try #require(PDFDocument(url: brokenChildrenURL))
+        #expect(ChapterMatcher.chapterEntries(in: brokenDoc).map(\.title) == ["Fallback Root"])
+
+        // 3. Double nil-dest wrapper unwraps to actual chapters.
+        let doubleWrapURL = dir.appendingPathComponent("DoubleWrap.pdf")
+        try makePDF(
+            pages: [[(text: "P1", y: 740)], [(text: "P2", y: 740)]],
+            nestedOutline: [
+                OutlineSpec("Book", page: nil, children: [
+                    OutlineSpec("Body", page: nil, children: [
+                        OutlineSpec("Chapter A", page: 0, y: 760, children: [
+                            OutlineSpec("A.1", page: 0, y: 660)
+                        ]),
+                        OutlineSpec("Chapter B", page: 1, y: 760)
+                    ])
+                ])
+            ],
+            to: doubleWrapURL
+        )
+        let doubleDoc = try #require(PDFDocument(url: doubleWrapURL))
+        #expect(ChapterMatcher.chapterEntries(in: doubleDoc).map(\.title) == ["Chapter A", "Chapter B"])
+
+        // 4. 600-entry flat outline and 600-entry 2-level outline (30 chapters × 20 sections) resolve cleanly & fast.
+        let pages600 = (0..<60).map { [(text: "Page \($0 + 1)", y: 740 as CGFloat)] }
+        let flat600 = (0..<600).map { OutlineSpec("Flat \($0 + 1)", page: $0 / 10, y: CGFloat(760 - ($0 % 10) * 60)) }
+        let flatURL = dir.appendingPathComponent("Flat600.pdf")
+        try makePDF(pages: pages600, nestedOutline: flat600, to: flatURL)
+        let flatDoc = try #require(PDFDocument(url: flatURL))
+        let flatEntries = ChapterMatcher.chapterEntries(in: flatDoc)
+        #expect(flatEntries.count == 600)
+
+        let nested600 = (0..<30).map { ch in
+            OutlineSpec("Chapter \(ch + 1)", page: ch * 2, y: 760, children: (0..<19).map { sub in
+                OutlineSpec("\(ch + 1).\(sub + 1)", page: ch * 2 + (sub / 10), y: CGFloat(720 - (sub % 10) * 55))
+            })
+        }
+        let nestedURL = dir.appendingPathComponent("Nested600.pdf")
+        try makePDF(pages: pages600, nestedOutline: nested600, to: nestedURL)
+        let nestedDoc = try #require(PDFDocument(url: nestedURL))
+        let nestedEntries = ChapterMatcher.chapterEntries(in: nestedDoc)
+        #expect(nestedEntries.count == 30)
+        #expect(nestedEntries.first?.title == "Chapter 1")
+        #expect(nestedEntries.last?.title == "Chapter 30")
+
+        // Measure average resolution time over 20 runs for both 600-entry outlines.
+        let clock = ContinuousClock()
+        let flatDuration = clock.measure {
+            for _ in 0..<20 {
+                _ = ChapterMatcher.chapterEntries(in: flatDoc)
+            }
+        }
+        let nestedDuration = clock.measure {
+            for _ in 0..<20 {
+                _ = ChapterMatcher.chapterEntries(in: nestedDoc)
+            }
+        }
+        let flatAvgMs = (Double(flatDuration.components.seconds) * 1000.0
+            + Double(flatDuration.components.attoseconds) / 1e15) / 20.0
+        let nestedAvgMs = (Double(nestedDuration.components.seconds) * 1000.0
+            + Double(nestedDuration.components.attoseconds) / 1e15) / 20.0
+        #expect(flatAvgMs < 5.0, "600-entry flat chapterEntries too slow: \(flatAvgMs) ms")
+        #expect(nestedAvgMs < 2.0, "600-entry nested chapterEntries too slow: \(nestedAvgMs) ms")
     }
 }

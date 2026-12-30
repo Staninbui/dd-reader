@@ -609,7 +609,7 @@ final class NotesSidebarView: NSView, NSTableViewDataSource, NSTableViewDelegate
             let hasOutline: Bool
             let chapterResolver: (ReadingNote) -> (key: String, title: String)?
             if offlineFingerprint == nil, reader.currentFingerprint == fp, let doc = reader.view.document {
-                let outlineEntries = ChapterMatcher.entries(in: doc)
+                let outlineEntries = ChapterMatcher.chapterEntries(in: doc)
                 hasOutline = !outlineEntries.isEmpty
                 chapterResolver = { note in
                     guard note.documentFingerprint == fp else { return nil }
@@ -942,7 +942,7 @@ final class NotesSidebarView: NSView, NSTableViewDataSource, NSTableViewDelegate
         }
         let showNotion = notionSendCoordinator != nil || note.notionRecord != nil
         let width = columnWidth
-        let key = "\(note.id.uuidString)|\(Int(width))|\(showNotion)|\(note.thought.hashValue)|" +
+        let key = "\(note.id.uuidString)|\(Int(width))|\(AppLanguage.current.rawValue)|\(showNotion)|\(note.thought.hashValue)|" +
             "\(note.source.normalizedQuote.hashValue)|\(note.translation?.isEmpty == false)|" +
             "\(note.laterStatus?.rawValue ?? "")|\(note.laterAnswer?.hashValue ?? 0)"
         if let cached = heightCache[key] { return cached }
@@ -1173,6 +1173,8 @@ private final class NoteRowCellView: NSTableCellView {
     private static let measureBadge: NSTextField = {
         let field = NSTextField(labelWithString: "")
         field.font = .systemFont(ofSize: 10.5, weight: .semibold)
+        field.lineBreakMode = .byTruncatingTail
+        field.usesSingleLineMode = true
         return field
     }()
     private static let measurePill: PillButton = {
@@ -1188,15 +1190,16 @@ private final class NoteRowCellView: NSTableCellView {
 
     private static func laterItemSizes(for status: LaterUnderstandingStatus, hasAnswer: Bool) -> [CGSize] {
         measureBadge.stringValue = laterBadgeTitle(for: status)
-        let badgeSize = measureBadge.intrinsicContentSize
+        measureBadge.invalidateIntrinsicContentSize()
+        let badgeSize = LeadingFlowView.measuredFrameSize(of: measureBadge)
 
         measurePill.title = hasAnswer ? tr("改答案") : tr("写答案")
         measurePill.invalidateIntrinsicContentSize()
-        let answerSize = measurePill.intrinsicContentSize
+        let answerSize = LeadingFlowView.measuredFrameSize(of: measurePill)
 
         measurePill.title = status == .pending ? tr("已弄懂") : tr("重新打开")
         measurePill.invalidateIntrinsicContentSize()
-        let toggleSize = measurePill.intrinsicContentSize
+        let toggleSize = LeadingFlowView.measuredFrameSize(of: measurePill)
 
         return [badgeSize, answerSize, toggleSize]
     }
@@ -1295,6 +1298,9 @@ private final class NoteRowCellView: NSTableCellView {
 
         laterStatusBadge.font = .systemFont(ofSize: 10.5, weight: .semibold)
         laterStatusBadge.lineBreakMode = .byTruncatingTail
+        laterStatusBadge.usesSingleLineMode = true
+        laterStatusBadge.setContentHuggingPriority(.required, for: .horizontal)
+        laterStatusBadge.setContentCompressionResistancePriority(.required, for: .horizontal)
 
         translationLabel.font = .systemFont(ofSize: 11)
         translationLabel.textColor = Theme.textSecondary
@@ -1488,6 +1494,7 @@ private final class NoteRowCellView: NSTableCellView {
             laterRowHeight.isActive = true
             laterStatusBadge.stringValue = Self.laterBadgeTitle(for: status)
             laterStatusBadge.textColor = status == .pending ? teal : Theme.statusGreen
+            laterStatusBadge.invalidateIntrinsicContentSize()
             let answerTitle = hasAnswer ? tr("改答案") : tr("写答案")
             answerButton.title = answerTitle
             answerButton.setAccessibilityLabel(answerTitle)
@@ -1508,6 +1515,7 @@ private final class NoteRowCellView: NSTableCellView {
             let activeToggle: NSView = status == .pending ? resolveButton : reopenButton
             laterActionRow.preferredWidth = textWidth
             laterActionRow.items = [laterStatusBadge, answerButton, activeToggle]
+            laterActionRow.invalidateIntrinsicContentSize()
             laterRowHeight.constant = LeadingFlowView.layout(
                 sizes: Self.laterItemSizes(for: status, hasAnswer: hasAnswer),
                 in: textWidth
@@ -1738,8 +1746,24 @@ private final class LeadingFlowView: NSView {
 
     override var intrinsicContentSize: NSSize {
         let width = bounds.width > 0 ? bounds.width : preferredWidth
-        let height = Self.layout(sizes: items.map(\.intrinsicContentSize), in: width).height
+        let height = Self.layout(sizes: items.map(Self.measuredFrameSize(of:)), in: width).height
         return NSSize(width: NSView.noIntrinsicMetric, height: height)
+    }
+
+    /// Converts a view's intrinsic alignment size into the full frame size needed for manual frame
+    /// layout (including `NSTextField` alignment rect / cell padding insets so labels don't truncate).
+    static func measuredFrameSize(of view: NSView) -> CGSize {
+        let intr = view.intrinsicContentSize
+        let base = CGSize(
+            width: intr.width == NSView.noIntrinsicMetric ? view.fittingSize.width : intr.width,
+            height: intr.height == NSView.noIntrinsicMetric ? view.fittingSize.height : intr.height
+        )
+        var size = view.frame(forAlignmentRect: NSRect(origin: .zero, size: base)).size
+        if let textField = view as? NSTextField, let cellSize = textField.cell?.cellSize {
+            size.width = max(size.width, cellSize.width)
+            size.height = max(size.height, cellSize.height)
+        }
+        return CGSize(width: ceil(size.width), height: ceil(size.height))
     }
 
     static func layout(sizes: [CGSize], in width: CGFloat, spacing: CGFloat = 5, lineSpacing: CGFloat = 4) -> (frames: [CGRect], height: CGFloat) {
@@ -1779,7 +1803,7 @@ private final class LeadingFlowView: NSView {
         super.layout()
         let width = bounds.width > 0 ? bounds.width : preferredWidth
         guard width > 0 else { return }
-        let result = Self.layout(sizes: items.map(\.intrinsicContentSize), in: width)
+        let result = Self.layout(sizes: items.map(Self.measuredFrameSize(of:)), in: width)
         for (item, frame) in zip(items, result.frames) {
             item.frame = frame
         }

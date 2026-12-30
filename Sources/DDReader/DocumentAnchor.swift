@@ -342,6 +342,85 @@ enum ChapterMatcher {
         return result
     }
 
+    /// Chapter-level outline entries for grouping and chapter-end reminders.
+    /// Keeps flat outlines intact and unwraps a single root wrapper (such as a book title)
+    /// when it wraps multiple chapters, without splitting chapters into leaf subsections.
+    static func chapterEntries(in doc: PDFDocument) -> [OutlineChapterEntry] {
+        guard let root = doc.outlineRoot, root.numberOfChildren > 0 else { return [] }
+        let container = chapterContainer(from: root)
+        let resolved = directChapterEntries(of: container, in: doc)
+        if !resolved.isEmpty || container === root {
+            return resolved
+        }
+        return directChapterEntries(of: root, in: doc)
+    }
+
+    private static func chapterContainer(from root: PDFOutline) -> PDFOutline {
+        var container = root
+        var depth = 0
+        while depth < 16, container.numberOfChildren == 1, let only = container.child(at: 0) {
+            if only.numberOfChildren >= 2 || (only.numberOfChildren == 1 && destination(of: only) == nil) {
+                container = only
+                depth += 1
+            } else {
+                break
+            }
+        }
+        return container
+    }
+
+    private static func directChapterEntries(of container: PDFOutline, in doc: PDFDocument) -> [OutlineChapterEntry] {
+        var result: [OutlineChapterEntry] = []
+        result.reserveCapacity(container.numberOfChildren)
+        for idx in 0..<container.numberOfChildren {
+            guard let child = container.child(at: idx),
+                  let entry = resolveChapterEntry(for: child, in: doc) else { continue }
+            result.append(entry)
+        }
+        return result
+    }
+
+    private static func destination(of node: PDFOutline) -> PDFDestination? {
+        node.destination ?? (node.action as? PDFActionGoTo)?.destination
+    }
+
+    private static func resolveChapterEntry(for node: PDFOutline, in doc: PDFDocument) -> OutlineChapterEntry? {
+        let ownTitle = node.label?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        if let dest = destination(of: node), let page = dest.page, page.document === doc {
+            let pageIndex = doc.index(for: page)
+            if pageIndex != NSNotFound {
+                let y = dest.point.y.isFinite ? dest.point.y : .greatestFiniteMagnitude
+                return OutlineChapterEntry(title: ownTitle, pageIndex: pageIndex, y: y)
+            }
+        }
+        guard let fallback = firstDescendantDestination(in: node, doc: doc, depth: 0) else { return nil }
+        let title = ownTitle.isEmpty ? fallback.title : ownTitle
+        return OutlineChapterEntry(title: title, pageIndex: fallback.pageIndex, y: fallback.y)
+    }
+
+    private static func firstDescendantDestination(
+        in node: PDFOutline,
+        doc: PDFDocument,
+        depth: Int
+    ) -> OutlineChapterEntry? {
+        guard depth < 16 else { return nil }
+        for idx in 0..<node.numberOfChildren {
+            guard let child = node.child(at: idx) else { continue }
+            if let dest = destination(of: child), let page = dest.page, page.document === doc {
+                let pageIndex = doc.index(for: page)
+                if pageIndex != NSNotFound {
+                    let title = child.label?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+                    let y = dest.point.y.isFinite ? dest.point.y : .greatestFiniteMagnitude
+                    return OutlineChapterEntry(title: title, pageIndex: pageIndex, y: y)
+                }
+            }
+            if let deeper = firstDescendantDestination(in: child, doc: doc, depth: depth + 1) {
+                return deeper
+            }
+        }
+        return nil
+    }
+
     static func chapterTitle(in doc: PDFDocument, pageIndex: Int, y: CGFloat) -> String? {
         let items = entries(in: doc)
         guard let idx = currentChapterIndex(in: items, pageIndex: pageIndex, y: y) else { return nil }

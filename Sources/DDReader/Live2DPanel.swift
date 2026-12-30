@@ -1183,7 +1183,7 @@ final class Live2DPanelController: NSWindowController, NSWindowDelegate {
         let pageTop = page.bounds(for: pdfView.displayBox).maxY
         if topY <= pageTop,
            let firstOnPage = entries.firstIndex(where: { $0.pageIndex == pageIndex }),
-           pageTop - entries[firstOnPage].y <= 56,
+           pageTop - entries[firstOnPage].y <= 88,
            matched.map({ entries[$0].pageIndex < pageIndex }) ?? true {
             return firstOnPage
         }
@@ -1205,7 +1205,7 @@ final class Live2DPanelController: NSWindowController, NSWindowDelegate {
             laterReminder.reset()
             return
         }
-        let entries = ChapterMatcher.entries(in: doc)
+        let entries = ChapterMatcher.chapterEntries(in: doc)
         guard !entries.isEmpty else {
             laterReminder.reset()
             return
@@ -1222,7 +1222,7 @@ final class Live2DPanelController: NSWindowController, NSWindowDelegate {
               reader?.isOpeningDocument != true else { return }
         guard let pdfView, let doc = pdfView.document, let page = pdfView.currentPage,
               let notes = reader?.notes, let fp = reader?.currentFingerprint else { return }
-        let entries = ChapterMatcher.entries(in: doc)
+        let entries = ChapterMatcher.chapterEntries(in: doc)
         guard !entries.isEmpty else { return }
         let pageIndex = doc.index(for: page)
         guard pageIndex != NSNotFound else { return }
