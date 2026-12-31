@@ -1136,6 +1136,7 @@ struct LinklessReferenceTests {
             ("2", "图 2 可视化结果"),
             ("3", "图 3 中国人口分布"),
             ("4", "图 4 能量变化"),
+            ("5", "图 5 系统结构总览"),
             ("6", "图 6 内部结构"),
             ("7", "图 7 中文分词流程"),
             ("8", "图 8 共同作者网络"),
@@ -1144,13 +1145,15 @@ struct LinklessReferenceTests {
             ("1", "表 1 描述统计"),
             ("2", "表 2 比较实验"),
             ("3", "表 3 验证集准确率"),
+            ("4", "表 4 模型参数"),
             ("5", "表 5 总结与对比"),
             ("6", "表 6 分别在两个数据集上的结果"),
             ("7", "表 7 可训练参数量"),
+            ("8", "表 8 实验环境配置"),
         ]
 
         let pdf = LinklessPDFBuilder.build(pages: [
-            // Page 0: body prose citing all 13 captions + line-leading prose + natural connectors + compound traps
+            // Page 0: body prose citing all 16 captions + line-leading prose + natural connectors + compound traps
             .init { ctx, _, _, _ in
                 let font = NSFont(name: "HiraginoSans-W3", size: 10.5) ?? .systemFont(ofSize: 10.5)
                 func drawCJK(_ text: String, x: CGFloat, y: CGFloat) {
@@ -1158,13 +1161,13 @@ struct LinklessReferenceTests {
                     ctx.textPosition = CGPoint(x: x, y: y)
                     CTLineDraw(CTLineCreateWithAttributedString(attr), ctx)
                 }
-                drawCJK("参见图 1、图 2、图 3、图 4、图 6、图 7、图 8 的分析。", x: 54, y: 740)
-                drawCJK("结果列于表 1、表 2、表 3、表 5、表 6、表 7。", x: 54, y: 712)
+                drawCJK("参见图 1、图 2、图 3、图 4、图 5、图 6、图 7、图 8 的分析。", x: 54, y: 740)
+                drawCJK("结果列于表 1、表 2、表 3、表 4、表 5、表 6、表 7、表 8。", x: 54, y: 712)
                 drawCJK("图 2 和表 3 给出核心结论。", x: 54, y: 684)
                 drawCJK("由式 (2) 和式 (3) 可知，将式 (2) 代入并把表 1 作为基线。", x: 54, y: 656)
                 drawCJK("方式 2、方式(2)、代表 2 个样本、模式 1、形式(1)、发表 3 篇、地图 2、试图 3 次。", x: 54, y: 628)
             },
-            // Page 1: all 7 punctuationless Chinese figure captions
+            // Page 1: all 8 punctuationless Chinese figure captions
             .init { ctx, _, _, _ in
                 let font = NSFont(name: "HiraginoSans-W3", size: 10.5) ?? .systemFont(ofSize: 10.5)
                 func drawCJK(_ text: String, x: CGFloat, y: CGFloat) {
@@ -1173,14 +1176,14 @@ struct LinklessReferenceTests {
                     CTLineDraw(CTLineCreateWithAttributedString(attr), ctx)
                 }
                 for (i, item) in requiredFigureCaptions.enumerated() {
-                    let y = CGFloat(740 - i * 95)
+                    let y = CGFloat(740 - i * 86)
                     ctx.setFillColor(red: 0.25, green: 0.45, blue: 0.8, alpha: 1)
-                    ctx.fill(CGRect(x: 160, y: y + 18, width: 160, height: 34))
+                    ctx.fill(CGRect(x: 160, y: y + 16, width: 160, height: 28))
                     ctx.setFillColor(gray: 0, alpha: 1)
                     drawCJK(item.caption, x: 160, y: y)
                 }
             },
-            // Page 2: all 6 punctuationless Chinese table captions + equations (2), (3)
+            // Page 2: all 8 punctuationless Chinese table captions + equations (2), (3)
             .init { ctx, _, _, _ in
                 let font = NSFont(name: "HiraginoSans-W3", size: 10.5) ?? .systemFont(ofSize: 10.5)
                 func drawCJK(_ text: String, x: CGFloat, y: CGFloat) {
@@ -1189,13 +1192,13 @@ struct LinklessReferenceTests {
                     CTLineDraw(CTLineCreateWithAttributedString(attr), ctx)
                 }
                 for (i, item) in requiredTableCaptions.enumerated() {
-                    let y = CGFloat(740 - i * 85)
+                    let y = CGFloat(748 - i * 68)
                     drawCJK(item.caption, x: 150, y: y)
-                    ctx.fill(CGRect(x: 150, y: y - 10, width: 220, height: 1))
-                    drawCJK("指标 A  92.1   指标 B  95.3", x: 150, y: y - 26)
+                    ctx.fill(CGRect(x: 150, y: y - 9, width: 220, height: 1))
+                    drawCJK("指标 A  92.1   指标 B  95.3", x: 150, y: y - 24)
                 }
-                LinklessPDFBuilder.drawEquation("y = ax + b", tag: "(2)", y: 170, in: ctx)
-                LinklessPDFBuilder.drawEquation("z = cy + d", tag: "(3)", y: 120, in: ctx)
+                LinklessPDFBuilder.drawEquation("y = ax + b", tag: "(2)", y: 120, in: ctx)
+                LinklessPDFBuilder.drawEquation("z = cy + d", tag: "(3)", y: 76, in: ctx)
             }
         ])
 
@@ -1251,6 +1254,182 @@ struct LinklessReferenceTests {
             let card = try await stage.hover(trap, onPage: 0)
             #expect(card == nil, "False positive triggered for '\(trap)'")
         }
+    }
+
+    @Test func paragraphLeadingChineseProseBeforeAndAfterPunctuationlessCaptionsDoesNotBlockOrMisdirect() async throws {
+        func drawCJKLine(_ text: String, x: CGFloat, y: CGFloat, in ctx: CGContext) {
+            let font = NSFont(name: "HiraginoSans-W3", size: 10.5) ?? .systemFont(ofSize: 10.5)
+            let attr = NSAttributedString(string: text, attributes: [.font: font])
+            ctx.textPosition = CGPoint(x: x, y: y)
+            CTLineDraw(CTLineCreateWithAttributedString(attr), ctx)
+        }
+
+        // Sample 1: 8 figures + 8 tables with punctuationless captions.
+        // Paragraph-leading prose placed BEFORE captions for 1..4 (page 2) and AFTER captions for 5..8 (page 19),
+        // covering both spaced ("图 1 给出了...") and unspaced ("图 2展示了...", "表 2给出了...") forms
+        // plus every sentence opening required by r5 (给出了/展示了/显示了/列出了/汇总了/描述了/比较了/说明了/是/为/可以看出/可见).
+        var pages: [LinklessPDFBuilder.PageSpec] = [
+            // Page 0: references to 图 1..8
+            .init { ctx, _, _, _ in
+                for n in 1...8 {
+                    drawCJKLine("读者可以见图 \(n) 所示。", x: 54, y: CGFloat(740 - (n - 1) * 28), in: ctx)
+                }
+            },
+            // Page 1: references to 表 1..8
+            .init { ctx, _, _, _ in
+                for n in 1...8 {
+                    drawCJKLine("读者可以见表 \(n) 所示。", x: 54, y: CGFloat(740 - (n - 1) * 28), in: ctx)
+                }
+            },
+            // Page 2: paragraph-leading prose BEFORE captions (1..4)
+            .init { ctx, _, _, _ in
+                let proseBefore = [
+                    "图 1 给出了本文方法的流程，后续各节据此展开。",
+                    "图 2展示了模型在验证集上的表现。",
+                    "图 3 是本文提出的整体结构。",
+                    "图 4 可以看出损失随训练轮数下降。",
+                    "表 1 列出了各模型的结果。",
+                    "表 2给出了消融实验的对比。",
+                    "表 3 是各数据集的统计情况。",
+                    "表 4 汇总了训练时使用的超参数。",
+                ]
+                for (i, line) in proseBefore.enumerated() {
+                    drawCJKLine(line, x: 54, y: CGFloat(740 - i * 48), in: ctx)
+                    drawCJKLine("这一段是普通正文，不含其他编号。", x: 54, y: CGFloat(720 - i * 48), in: ctx)
+                }
+            },
+        ]
+
+        // Pages 3..10: real punctuationless figure captions (图 1..8)
+        let figCaptions = [
+            "图 1 第一组可视化结果", "图 2 第二组可视化结果", "图 3 第三组可视化结果", "图 4 第四组可视化结果",
+            "图 5 第五组可视化结果", "图 6 第六组可视化结果", "图 7 第七组可视化结果", "图 8 第八组可视化结果",
+        ]
+        for caption in figCaptions {
+            pages.append(.init { ctx, _, _, _ in
+                ctx.setFillColor(red: 0.25, green: 0.45, blue: 0.8, alpha: 1)
+                ctx.fill(CGRect(x: 150, y: 650, width: 180, height: 60))
+                ctx.setFillColor(gray: 0, alpha: 1)
+                drawCJKLine(caption, x: 150, y: 626, in: ctx)
+            })
+        }
+
+        // Pages 11..18: real punctuationless table captions (表 1..8)
+        let tabCaptions = [
+            "表 1 描述统计", "表 2 比较实验", "表 3 验证集准确率", "表 4 模型参数",
+            "表 5 总结与对比", "表 6 分别在两个数据集上的结果", "表 7 可训练参数量", "表 8 实验环境配置",
+        ]
+        for caption in tabCaptions {
+            pages.append(.init { ctx, _, _, _ in
+                drawCJKLine(caption, x: 150, y: 680, in: ctx)
+                ctx.fill(CGRect(x: 150, y: 668, width: 220, height: 1))
+                drawCJKLine("方法 A  91.2   方法 B  94.5", x: 150, y: 650, in: ctx)
+            })
+        }
+
+        // Page 19: paragraph-leading prose AFTER captions (5..8), covering remaining r5 sentence starters
+        pages.append(.init { ctx, _, _, _ in
+            let proseAfter = [
+                "图 5 显示了不同超参数下的变化趋势。",
+                "图 6描述了系统各模块之间的数据流向。",
+                "图 7 为本文实验的整体架构。",
+                "图 8 可见模型在十轮内稳定收敛。",
+                "表 5 比较了多种基线方法的精度。",
+                "表 6说明了训练与测试数据的划分方式。",
+                "表 7 是各阶段的耗时统计。",
+                "表 8 汇总了全部硬件与软件环境。",
+            ]
+            for (i, line) in proseAfter.enumerated() {
+                drawCJKLine(line, x: 54, y: CGFloat(740 - i * 48), in: ctx)
+                drawCJKLine("这一段是普通正文，不含其他编号。", x: 54, y: CGFloat(720 - i * 48), in: ctx)
+            }
+        })
+
+        let sample1 = LinklessPDFBuilder.build(pages: pages)
+        let stage1 = try await LinklessStage.open(pdfData: sample1)
+        defer { stage1.cleanup() }
+
+        for n in 1...8 {
+            stage1.clearHover()
+            let figCard = try #require(
+                try await stage1.hover("图 \(n)", onPage: 0, occurrence: 0),
+                "Paragraph-leading prose blocked 图 \(n)"
+            )
+            #expect(figCard.reading.target.kind == .figure)
+            #expect(figCard.reading.target.number == "\(n)")
+            #expect(figCard.reading.pageIndex == 2 + n, "图 \(n) jumped to wrong page \(figCard.reading.pageIndex)")
+        }
+
+        let page1 = try #require(stage1.reader.view.document?.page(at: 1))
+        stage1.reader.view.go(to: page1)
+        stage1.reader.view.layoutSubtreeIfNeeded()
+        for n in 1...8 {
+            stage1.clearHover()
+            let tabCard = try #require(
+                try await stage1.hover("表 \(n)", onPage: 1, occurrence: 0),
+                "Paragraph-leading prose blocked 表 \(n)"
+            )
+            #expect(tabCard.reading.target.kind == .table)
+            #expect(tabCard.reading.target.number == "\(n)")
+            #expect(tabCard.reading.pageIndex == 10 + n, "表 \(n) jumped to wrong page \(tabCard.reading.pageIndex)")
+        }
+
+        // Sample 2 (misdirection guard):
+        //   图 1: colon caption on page 2 + paragraph-leading prose on page 1 -> MUST jump to page 2
+        //   图 2: punctuationless caption on page 3 + paragraph-leading prose on page 1 -> MUST jump to page 3
+        //   图 3: ONLY paragraph-leading prose on page 1 (no real caption anywhere!) -> MUST NOT pop up (nil)
+        //   Also test tie-breaking when two caption-like candidates collide:
+        //   图 9: page 1 has sentence-punctuated "图 9 整体流程，如图所示。" vs page 3 clean "图 9 整体流程" -> page 3 wins
+        //   图 11: page 2 clean "图 11 补充结构" BEFORE page 3 sentence-punctuated "图 11 补充结构，详见附录。" -> page 2 wins
+        //   图 10: page 2 clean "图 10 方案甲" vs page 3 clean "图 10 方案乙" -> still ambiguous -> nil
+        let sample2 = LinklessPDFBuilder.build(pages: [
+            .init { ctx, _, _, _ in
+                drawCJKLine("读者可以见图 1、图 2、图 3、图 9、图 10、图 11 所示。", x: 54, y: 740, in: ctx)
+            },
+            .init { ctx, _, _, _ in
+                drawCJKLine("图 1 给出了本文方法的流程，后续各节据此展开。", x: 54, y: 740, in: ctx)
+                drawCJKLine("图 2 是本文提出的整体结构。", x: 54, y: 690, in: ctx)
+                drawCJKLine("图 3 展示了模型在验证集上的表现。", x: 54, y: 640, in: ctx)
+                drawCJKLine("图 9 整体流程，如图所示。", x: 54, y: 590, in: ctx)
+            },
+            .init { ctx, _, _, _ in
+                drawCJKLine("图 1：带冒号的流程示意", x: 150, y: 680, in: ctx)
+                drawCJKLine("图 10 方案甲", x: 150, y: 560, in: ctx)
+                drawCJKLine("图 11 补充结构", x: 150, y: 460, in: ctx)
+            },
+            .init { ctx, _, _, _ in
+                drawCJKLine("图 2 整体结构示意", x: 150, y: 680, in: ctx)
+                drawCJKLine("图 9 整体流程", x: 150, y: 590, in: ctx)
+                drawCJKLine("图 10 方案乙", x: 150, y: 500, in: ctx)
+                drawCJKLine("图 11 补充结构，详见附录。", x: 150, y: 410, in: ctx)
+            },
+        ])
+        let stage2 = try await LinklessStage.open(pdfData: sample2)
+        defer { stage2.cleanup() }
+
+        stage2.clearHover()
+        let fig1 = try #require(try await stage2.hover("图 1", onPage: 0))
+        #expect(fig1.reading.pageIndex == 2)
+
+        stage2.clearHover()
+        let fig2 = try #require(try await stage2.hover("图 2", onPage: 0))
+        #expect(fig2.reading.pageIndex == 3)
+
+        stage2.clearHover()
+        let fig3 = try await stage2.hover("图 3", onPage: 0)
+        #expect(fig3 == nil, "Prose-only candidate '图 3 展示了...' must NOT misdirect preview to body prose")
+
+        stage2.clearHover()
+        let fig9 = try #require(try await stage2.hover("图 9", onPage: 0))
+        #expect(fig9.reading.pageIndex == 3, "Caption without '，'/'。' must beat earlier sentence-punctuated caption-like line")
+
+        stage2.clearHover()
+        let fig11 = try #require(try await stage2.hover("图 11", onPage: 0))
+        #expect(fig11.reading.pageIndex == 2, "Clean caption must beat later sentence-punctuated caption-like line")
+
+        stage2.clearHover()
+        let fig10 = try await stage2.hover("图 10", onPage: 0)
+        #expect(fig10 == nil, "Two indistinguishable clean captions must stay ambiguous and not pop up")
     }
 
     @Test func wrappedProseLinesDoNotMakeRealFigureOrTableCaptionsAmbiguous() async throws {

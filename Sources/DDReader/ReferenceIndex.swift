@@ -55,9 +55,27 @@ struct ReferenceIndex: Sendable {
         let startMinX: CGFloat?
     }
 
+    private enum TargetRank: Int, Comparable, Sendable {
+        case proseLike = 0
+        case captionWithSentencePunct = 1
+        case captionNoSentencePunct = 2
+        case strong = 3
+
+        static func < (lhs: TargetRank, rhs: TargetRank) -> Bool {
+            lhs.rawValue < rhs.rawValue
+        }
+    }
+
     private enum TargetBucket: Sendable {
-        case single(IndexedAnchor, strong: Bool)
-        case ambiguous(hasStrong: Bool)
+        case single(IndexedAnchor, rank: TargetRank)
+        case ambiguous(bestRank: TargetRank)
+
+        var hasCaptionTarget: Bool {
+            switch self {
+            case let .single(_, rank): return rank > .proseLike
+            case let .ambiguous(bestRank): return bestRank > .proseLike
+            }
+        }
     }
 
     private struct PageParseState {
@@ -77,7 +95,7 @@ struct ReferenceIndex: Sendable {
         let aliasNumber: String?
         let pageIndex: Int
         let box: CGRect
-        let isStrong: Bool
+        let rank: TargetRank
     }
 
     private var scopeBoundaries: [ScopeBoundary]
@@ -207,8 +225,10 @@ struct ReferenceIndex: Sendable {
             let key = Self.normalizeKey(keyNumber)
             if let bucket = scopedTargets[s]?[kind]?[key] {
                 switch bucket {
-                case let .single(anchor, _): return .unique(anchor)
-                case .ambiguous: return .ambiguous
+                case let .single(anchor, rank):
+                    if rank > .proseLike { return .unique(anchor) }
+                case let .ambiguous(bestRank):
+                    if bestRank > .proseLike { return .ambiguous }
                 }
             }
             // Subfigure fallback (e.g. "4a" -> "4")
@@ -216,8 +236,10 @@ struct ReferenceIndex: Sendable {
                 let baseKey = Self.normalizeKey(base)
                 if let bucket = scopedTargets[s]?[kind]?[baseKey] {
                     switch bucket {
-                    case let .single(anchor, _): return .unique(anchor)
-                    case .ambiguous: return .ambiguous
+                    case let .single(anchor, rank):
+                        if rank > .proseLike { return .unique(anchor) }
+                    case let .ambiguous(bestRank):
+                        if bestRank > .proseLike { return .ambiguous }
                     }
                 }
             }
@@ -438,8 +460,8 @@ struct ReferenceIndex: Sendable {
                 box: cap.box,
                 scope: sc
             )
-            insert(anchor: anchor, keyNumber: cap.canonicalNumber, strong: cap.isStrong)
-            if let alias = cap.aliasNumber {
+            insert(anchor: anchor, keyNumber: cap.canonicalNumber, rank: cap.rank)
+            if let alias = cap.aliasNumber, cap.rank > .proseLike {
                 insertAliasIfAbsent(anchor: anchor, aliasNumber: alias)
             }
         }
@@ -477,44 +499,44 @@ struct ReferenceIndex: Sendable {
         rebuildAppendixKinds()
     }
 
-    private mutating func insert(anchor: IndexedAnchor, keyNumber: String, strong: Bool = true) {
+    private mutating func insert(anchor: IndexedAnchor, keyNumber: String, rank: TargetRank = .strong) {
         let key = Self.normalizeKey(keyNumber)
         var byKind = scopedTargets[anchor.scope] ?? [:]
         var byNumber = byKind[anchor.kind] ?? [:]
         if let existing = byNumber[key] {
             switch existing {
-            case let .single(prev, prevStrong):
+            case let .single(prev, prevRank):
                 if prev.pageIndex == anchor.pageIndex,
                    abs(prev.box.midY - anchor.box.midY) < 4, abs(prev.box.minX - anchor.box.minX) < 4 {
-                    if strong && !prevStrong {
-                        byNumber[key] = .single(anchor, strong: true)
+                    if rank > prevRank {
+                        byNumber[key] = .single(anchor, rank: rank)
                         byKind[anchor.kind] = byNumber
                         scopedTargets[anchor.scope] = byKind
                     }
                     return
                 }
-                // A genuine delimited caption beats a weak undelimited prose candidate rather than causing false ambiguity.
-                if strong && !prevStrong {
-                    byNumber[key] = .single(anchor, strong: true)
+                // Higher-ranked candidates (strong > clean caption > sentence-punctuated caption > prose-like)
+                // win unambiguously over lower-ranked candidates regardless of document order.
+                if rank > prevRank {
+                    byNumber[key] = .single(anchor, rank: rank)
                     byKind[anchor.kind] = byNumber
                     scopedTargets[anchor.scope] = byKind
                     return
                 }
-                if !strong && prevStrong {
+                if rank < prevRank {
                     return
                 }
-                byNumber[key] = .ambiguous(hasStrong: strong || prevStrong)
-            case let .ambiguous(hasStrong):
-                // If earlier ambiguity came solely from weak undelimited prose candidates,
-                // a single genuine delimited caption still wins unambiguously.
-                if strong && !hasStrong {
-                    byNumber[key] = .single(anchor, strong: true)
+                byNumber[key] = .ambiguous(bestRank: rank)
+            case let .ambiguous(bestRank):
+                // A single higher-ranked candidate beats earlier lower-ranked ambiguity.
+                if rank > bestRank {
+                    byNumber[key] = .single(anchor, rank: rank)
                 } else {
-                    byNumber[key] = .ambiguous(hasStrong: hasStrong || strong)
+                    byNumber[key] = .ambiguous(bestRank: max(bestRank, rank))
                 }
             }
         } else {
-            byNumber[key] = .single(anchor, strong: strong)
+            byNumber[key] = .single(anchor, rank: rank)
         }
         byKind[anchor.kind] = byNumber
         scopedTargets[anchor.scope] = byKind
@@ -525,7 +547,7 @@ struct ReferenceIndex: Sendable {
         var byKind = scopedTargets[anchor.scope] ?? [:]
         var byNumber = byKind[anchor.kind] ?? [:]
         if byNumber[key] == nil {
-            byNumber[key] = .single(anchor, strong: true)
+            byNumber[key] = .single(anchor, rank: .strong)
             byKind[anchor.kind] = byNumber
             scopedTargets[anchor.scope] = byKind
         }
@@ -538,9 +560,9 @@ struct ReferenceIndex: Sendable {
                abs(prev.box.midY - anchor.box.midY) < 4, abs(prev.box.minX - anchor.box.minX) < 4 {
                 return
             }
-            citationTargets[key] = .ambiguous(hasStrong: true)
+            citationTargets[key] = .ambiguous(bestRank: .strong)
         } else {
-            citationTargets[key] = .single(anchor, strong: true)
+            citationTargets[key] = .single(anchor, rank: .strong)
         }
         if let num = Int(anchor.canonicalNumber), num > maxCitationNumber {
             maxCitationNumber = num
@@ -556,9 +578,11 @@ struct ReferenceIndex: Sendable {
         let mainByKind = scopedTargets[.mainBody] ?? [:]
         for (scope, byKind) in scopedTargets {
             if case .appendix = scope {
-                for (kind, byNumber) in byKind where !byNumber.isEmpty {
-                    let mainKeys = Set((mainByKind[kind] ?? [:]).keys)
-                    let renumbers = byNumber.keys.contains { key in
+                for (kind, byNumber) in byKind {
+                    let realAppendixKeys = byNumber.compactMap { $0.value.hasCaptionTarget ? $0.key : nil }
+                    guard !realAppendixKeys.isEmpty else { continue }
+                    let mainKeys = Set((mainByKind[kind] ?? [:]).compactMap { $0.value.hasCaptionTarget ? $0.key : nil })
+                    let renumbers = realAppendixKeys.contains { key in
                         !Self.isAppendixPrefixed(key) && (mainKeys.contains(key) || (key == "1" || key == "I"))
                     }
                     if renumbers {
@@ -610,10 +634,12 @@ struct ReferenceIndex: Sendable {
     )
 
     // kept: begin
-    /// Rejects unambiguous CJK compound-reference prose at line start (e.g. "图 2 和表 3 给出..."),
-    /// without blocking punctuationless CJK captions whose titles begin with common words.
+    /// Classifies unambiguous CJK sentence-opening prose after a line-leading `图 N` / `表 N`
+    /// (compound mentions like "图 2 和表 3 给出..." or sentence-verb openings like "图 2 给出了...",
+    /// "图 3 是...", "图 4 可以看出..."), without flagging noun-phrase captions like "表 1 描述统计"
+    /// or "表 7 可训练参数量".
     private static let cjkProseFollowRegex = try! NSRegularExpression(
-        pattern: #"^\s*(?:和|与|與|及|、)\s*(?:图|圖|図|表|公式|式)\s*(?:[(（]\s*)?(?:(?:[A-Z]{1,2}\.?)?\d+|[IVXL]+)"#
+        pattern: #"^\s*(?:(?:和|与|與|及|、)\s*(?:图|圖|図|表|公式|式)\s*(?:[(（]\s*)?(?:(?:[A-Z]{1,2}\.?)?\d+|[IVXL]+)|给出了|給出了|展示了|显示了|顯示了|列出了|汇总了|彙總了|描述了|比较了|比較了|说明了|說明了|总结了|總結了|反映了|揭示了|验证了|驗證了|表明了|统计了|統計了|对比了|對比了|绘制了|繪製了|呈现了|呈現了|提供了|包含了|是|为|為|可以看出|可见|可見)"#
     )
     // kept: end
 
@@ -763,22 +789,32 @@ struct ReferenceIndex: Sendable {
                     isStandaloneLabel = true // standalone caption header like "Figure 4" / "TABLE I"
                 }
 
-                if !hasExplicitDelimiter && !isStandaloneLabel {
+                let rank: TargetRank
+                if hasExplicitDelimiter || isStandaloneLabel {
+                    rank = .strong
+                } else {
                     let tailNS = tail as NSString
                     let tailRange = NSRange(location: 0, length: tailNS.length)
-                    if proseFollowRegex.firstMatch(in: tail, range: tailRange) != nil
-                        || cjkProseFollowRegex.firstMatch(in: tail, range: tailRange) != nil {
-                        continue
-                    }
-                    // Also reject "Figure 4 (left) evaluates..." / "Figure 4 (a) shows..."
-                    if let paren = parenSubfigurePrefixRegex.firstMatch(in: tail, range: NSRange(location: 0, length: tailNS.length)) {
+                    var isProseLike = proseFollowRegex.firstMatch(in: tail, range: tailRange) != nil
+                        || cjkProseFollowRegex.firstMatch(in: tail, range: tailRange) != nil
+                    // Also classify "Figure 4 (left) evaluates..." / "图 2 (a) 展示了..." as prose-like.
+                    if !isProseLike,
+                       let paren = parenSubfigurePrefixRegex.firstMatch(in: tail, range: tailRange) {
                         let afterParen = tailNS.substring(from: NSMaxRange(paren.range))
+                        let afterRange = NSRange(location: 0, length: (afterParen as NSString).length)
                         if let afterFirst = afterParen.trimmingCharacters(in: .whitespaces).first, ",;)]".contains(afterFirst) {
-                            continue
+                            isProseLike = true
+                        } else if proseFollowRegex.firstMatch(in: afterParen, range: afterRange) != nil
+                            || cjkProseFollowRegex.firstMatch(in: afterParen, range: afterRange) != nil {
+                            isProseLike = true
                         }
-                        if proseFollowRegex.firstMatch(in: afterParen, range: NSRange(location: 0, length: (afterParen as NSString).length)) != nil {
-                            continue
-                        }
+                    }
+                    if isProseLike {
+                        rank = .proseLike
+                    } else if trimmed.contains("，") || trimmed.contains("。") { // kept
+                        rank = .captionWithSentencePunct
+                    } else {
+                        rank = .captionNoSentencePunct
                     }
                 }
 
@@ -814,7 +850,7 @@ struct ReferenceIndex: Sendable {
                     aliasNumber: alias,
                     pageIndex: pageIndex,
                     box: box,
-                    isStrong: hasExplicitDelimiter || isStandaloneLabel
+                    rank: rank
                 ))
             }
         }
@@ -1070,8 +1106,8 @@ struct ReferenceIndex: Sendable {
                     box: cap.box,
                     scope: sc
                 )
-                index.insert(anchor: anchor, keyNumber: cap.canonicalNumber, strong: cap.isStrong)
-                if let alias = cap.aliasNumber {
+                index.insert(anchor: anchor, keyNumber: cap.canonicalNumber, rank: cap.rank)
+                if let alias = cap.aliasNumber, cap.rank > .proseLike {
                     index.insertAliasIfAbsent(anchor: anchor, aliasNumber: alias)
                 }
             }
